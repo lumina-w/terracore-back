@@ -24,6 +24,7 @@ INSTALLED_APPS = [
     'animals',
     'inventory',
     'production',
+    'health',
 ]
 
 MIDDLEWARE = [
