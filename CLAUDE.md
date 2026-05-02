@@ -7,7 +7,6 @@
 | Backend | Python 3.11+, Django, Django REST Framework |
 | Base de datos | PostgreSQL (schema único) |
 | Auth | JWT stateless (access + refresh token) |
-| Frontend | React, TypeScript, Tailwind CSS, shadcn/ui |
 | Proxy | Nginx |
 | Containers | Docker, Docker Compose |
 
@@ -17,23 +16,23 @@ Cada modelo operativo tiene `tenant_id` (FK → Tenant). El `tenant_id`
 se extrae del JWT en cada request — nunca del body ni de la URL.
 Todo queryset base filtra por `tenant_id` antes de responder.
 
-## Estructura de Apps (Backend)
+## Estructura de Apps
 
-``` 
-terracore/
-  core/        # config base, middleware, base querysets
-  accounts/    # usuarios, roles, JWT
-  animals/     # registro de animales
-  inventory/   # insumos y herramientas
-  production/  # lotes de producción
-  health/      # vacunas y salud animal
-  dashboard/   # métricas agregadas (solo lectura)
+```
+backend/
+core/        # config base, middleware, base querysets
+accounts/    # usuarios, roles, JWT
+animals/     # registro de animales
+inventory/   # insumos y herramientas
+production/  # lotes de producción
+health/      # vacunas y salud animal
+dashboard/   # métricas agregadas (solo lectura)
 ```
 
 ## Convenciones de Código
 
-- Snake_case en Python, camelCase en TypeScript
-- Serializers en `serializers.py`, lógica en `services.py` (no en views)
+- Snake_case en Python
+- Serializers en `serializers.py`, lógica en `services.py` — no en views
 - ViewSets con routers DRF — no vistas function-based salvo excepción justificada
 - Variables de entorno vía `.env` — ningún secreto en código
 - UUIDs como PK en todos los modelos
