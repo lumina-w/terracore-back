@@ -31,6 +31,7 @@ class Animal(models.Model):
     weight_kg = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     health_status = models.CharField(max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO)
     location = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 

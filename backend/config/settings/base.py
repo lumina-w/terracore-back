@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     'inventory',
     'production',
     'health',
+    'dashboard',
 ]
 
 MIDDLEWARE = [
