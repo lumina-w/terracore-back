@@ -7,8 +7,9 @@ backend/
   config/                  # settings, urls raíz, wsgi, asgi
     api_router.py          # DefaultRouter central con todos los ViewSets
     settings/
-      base.py              # configuración común (única activa)
-      local.py             # from .base import * (override local)
+      base.py              # configuración común
+      local.py             # override dev (DEBUG=True, sin HTTPS)
+      production.py        # override prod (HTTPS, cookies seguras, DEBUG=False)
   core/                    # middleware TenantMiddleware, TenantQuerySet, TenantManager
   accounts/                # User, UserManager, JWT login/refresh
   animals/                 # Animal, AnimalViewSet
@@ -20,6 +21,9 @@ backend/
     base.txt               # dependencias comunes
     local.txt              # dependencias dev
   .env.example             # variables requeridas sin valores reales
+  .dockerignore
+  Dockerfile               # python:3.11-slim, instala requirements/local.txt
+  docker-compose.yml       # servicios web + db para desarrollo con Docker
   manage.py
 ```
 
@@ -46,7 +50,7 @@ backend/
 ```
 /
   backend/
-  docker-compose.yml       # servicio PostgreSQL local (terracore/terracore)
+  docker-compose.yml       # servicio db standalone (PostgreSQL, puerto 5432)
   .gitignore
   CLAUDE.md
   agents.md
