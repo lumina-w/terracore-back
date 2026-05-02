@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     'accounts',
     'animals',
     'inventory',
+    'production',
 ]
 
 MIDDLEWARE = [
