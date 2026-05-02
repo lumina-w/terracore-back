@@ -18,9 +18,9 @@
 
 ```
 src/components/
-ui/          # componentes shadcn (no modificar directamente)
-common/      # wrappers reutilizables (TableWrapper, PageHeader, AlertBadge)
-modules/     # componentes específicos por módulo (AnimalCard, StockAlert)
+  ui/          # componentes shadcn (no modificar directamente)
+  common/      # wrappers reutilizables (TableWrapper, PageHeader, AlertBadge)
+  modules/     # componentes específicos por módulo (AnimalCard, StockAlert)
 ```
 
 - Un componente = una responsabilidad
@@ -32,7 +32,7 @@ modules/     # componentes específicos por módulo (AnimalCard, StockAlert)
 - Estados de carga: `Skeleton` de shadcn — no spinners custom
 - Formularios: `react-hook-form` + validación con `zod`
 - Tablas: componente `DataTable` de shadcn con columnas tipadas
-- Alertas de stock / vacunas: badge de color consistente (`destructive` = crítico, `warning` = próximo)
+- Alertas de stock y vacunas: badge de color consistente (`destructive` = crítico, `warning` = próximo)
 
 ## Manejo de Estado y API
 
@@ -40,18 +40,17 @@ modules/     # componentes específicos por módulo (AnimalCard, StockAlert)
 - Estado global de UI: `React Context` — solo para auth y tenant activo
 - No usar Redux ni Zustand salvo instrucción explícita
 - Llamadas a la API centralizadas en `src/api/<módulo>.ts`
-- Errores HTTP manejados globalmente en el cliente de axios/fetch — no en cada componente
+- Errores HTTP manejados globalmente en el cliente axios — no en cada componente
 
 ## Estructura Frontend (Alto Nivel)
 
 ```
 src/
-api/         # funciones de llamada a la API por módulo
-components/  # ui / common / modules
-context/     # AuthContext, TenantContext
-hooks/       # custom hooks (useAnimals, useInventory, etc.)
-pages/       # una carpeta por módulo
-types/       # interfaces TypeScript globales
-lib/         # utilidades, helpers, configuración de query client
+  api/         # funciones de llamada a la API por módulo
+  components/  # ui / common / modules
+  context/     # AuthContext, TenantContext
+  hooks/       # custom hooks (useAnimals, useInventory, etc.)
+  pages/       # una carpeta por módulo
+  types/       # interfaces TypeScript globales
+  lib/         # utilidades, helpers, configuración de query client
 ```
-
