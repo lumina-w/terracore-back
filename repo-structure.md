@@ -5,21 +5,21 @@
 ```
 backend/
   config/                  # settings, urls raíz, wsgi, asgi
+    api_router.py          # DefaultRouter central con todos los ViewSets
     settings/
-      base.py              # configuración común
-      development.py       # overrides dev
-      production.py        # overrides prod
-  core/                    # middleware, base querysets, mixins de tenant
-  accounts/                # modelos User/Tenant, auth JWT, permisos
-  animals/                 # app de animales
-  inventory/               # app de insumos y herramientas
-  production/              # app de lotes de producción
-  health/                  # app de salud animal y vacunas
-  dashboard/               # endpoints de métricas agregadas (solo lectura)
+      base.py              # configuración común (única activa)
+      local.py             # from .base import * (override local)
+  core/                    # middleware TenantMiddleware, TenantQuerySet, TenantManager
+  accounts/                # User, UserManager, JWT login/refresh
+  animals/                 # Animal, AnimalViewSet
+  inventory/               # Supply, Tool, SupplyViewSet, ToolViewSet
+  production/              # ProductionBatch, batch_code auto-generado
+  health/                  # VaccineRecord, alertas de vencimiento
+  dashboard/               # DashboardView, métricas agregadas (solo lectura)
   requirements/
     base.txt               # dependencias comunes
-    development.txt        # dependencias dev
-    production.txt         # dependencias prod
+    local.txt              # dependencias dev
+  .env.example             # variables requeridas sin valores reales
   manage.py
 ```
 
@@ -30,43 +30,36 @@ backend/
   models.py
   serializers.py
   views.py
-  services.py              # lógica de negocio
-  urls.py
-  permissions.py           # permisos específicos de la app
+  services.py              # lógica de negocio (pendiente implementar)
+  urls.py                  # router local (existente, no incluido en urls raíz)
+  permissions.py           # permisos específicos (pendiente implementar)
   tests/
     test_api.py
     test_services.py
   migrations/
 ```
 
+> Las apps actuales no tienen `services.py`, `permissions.py` ni `tests/` — estructuras a crear en siguientes iteraciones.
+
 ## Raíz del Repositorio
 
 ```
 /
   backend/
-  nginx/
-    nginx.conf
-  docker-compose.yml
-  docker-compose.prod.yml
-  .env.example             # variables requeridas sin valores reales
+  docker-compose.yml       # servicio PostgreSQL local (terracore/terracore)
   .gitignore
   CLAUDE.md
   agents.md
   design.md
   repo-structure.md
-  PRODUCT.md
-  SYSTEM_OVERVIEW.md
-  MODULES.md
-  DATA_MODEL.md
-  BUSINESS_MODEL.md
 ```
 
 ## Reglas de Organización
 
 - Lógica de negocio en `services.py` — nunca en `views.py` ni `serializers.py`
 - Un archivo de tests por capa (`test_api.py`, `test_services.py`)
-- Migraciones solo generadas con `makemigrations` — nunca escritas a mano
-- Variables de entorno definidas en `.env.example` — documentadas, sin valores reales
+- Migraciones generadas con `makemigrations`; escritura manual solo cuando el detector interactivo bloquea CI (e.g. `auto_now_add` en tabla existente)
+- Variables de entorno definidas en `backend/.env.example` — documentadas, sin valores reales
 
 ## Convenciones de Naming
 
@@ -75,5 +68,4 @@ backend/
 | Modelos Django | PascalCase (`ProductionBatch`) |
 | Serializers | `<Model>Serializer` |
 | ViewSets | `<Model>ViewSet` |
-| Services | `<dominio>_service.py` |
 | Variables env | `SCREAMING_SNAKE_CASE` |
