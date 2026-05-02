@@ -1,6 +1,5 @@
 import uuid
 from django.db import models
-from .querysets import TenantManager
 
 
 class Tenant(models.Model):
@@ -14,8 +13,6 @@ class Tenant(models.Model):
     plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.SEMILLA)
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
-
-    objects = TenantManager()
 
     class Meta:
         db_table = 'tenants'
