@@ -32,7 +32,6 @@ Formato: `type(scope): descripción corta`
 | `docs` | documentación |
 
 Ejemplos:
-
 ```
 feat(animals): add health_status filter to list endpoint
 fix(inventory): enforce tenant_id on supply queryset
@@ -48,7 +47,6 @@ chore/<descripción-corta>
 ```
 
 Ejemplos:
-
 ```
 feat/animals-health-filter
 fix/inventory-tenant-leak
@@ -60,7 +58,7 @@ chore/docker-env-cleanup
 - [ ] El endpoint devuelve 401 sin token
 - [ ] El endpoint no devuelve datos de otro tenant
 - [ ] El serializer no expone campos sensibles (`password_hash`, `tenant_id` interno)
-- [ ] No hay `print()` ni `console.log()` en código commiteado
+- [ ] No hay `print()` en código commiteado
 
 ## Testing
 
@@ -71,8 +69,7 @@ chore/docker-env-cleanup
 
 ## Reportar Bloqueadores
 
-Formato de reporte:
-
+Formato:
 ```
 BLOQUEADO: <descripción de la tarea>
 RAZÓN: <qué falta o qué es ambiguo>
