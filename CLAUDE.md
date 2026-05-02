@@ -20,13 +20,13 @@ Todo queryset base filtra por `tenant_id` antes de responder.
 
 ```
 backend/
-core/        # config base, middleware, base querysets
-accounts/    # usuarios, roles, JWT
-animals/     # registro de animales
-inventory/   # insumos y herramientas
-production/  # lotes de producción
-health/      # vacunas y salud animal
-dashboard/   # métricas agregadas (solo lectura)
+  core/        # config base, middleware, base querysets
+  accounts/    # usuarios, roles, JWT
+  animals/     # registro de animales
+  inventory/   # insumos y herramientas
+  production/  # lotes de producción
+  health/      # vacunas y salud animal
+  dashboard/   # métricas agregadas (solo lectura)
 ```
 
 ## Convenciones de Código
