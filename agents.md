@@ -55,6 +55,12 @@ chore/docker-env-cleanup
 
 ## QA Mínima Antes de Commit
 
+<<<<<<< HEAD
+=======
+- [ ] `python manage.py check` — sin issues
+- [ ] `DJANGO_SETTINGS_MODULE=config.settings.production python manage.py check --deploy` — sin issues (W009 permitido si SECRET_KEY es dev)
+- [ ] `python manage.py makemigrations --check` — No changes detected
+>>>>>>> features/F0.1
 - [ ] El endpoint devuelve 401 sin token
 - [ ] El endpoint no devuelve datos de otro tenant
 - [ ] El serializer no expone campos sensibles (`password_hash`, `tenant_id` interno)
