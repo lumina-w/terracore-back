@@ -7,6 +7,8 @@ RUN pip install --no-cache-dir -r requirements/base.txt
 
 COPY . .
 
+RUN mkdir -p /app/logs && touch /app/logs/audit.log
+
 # collectstatic runs at build time with dummy vars — no real secrets needed
 # because this API has no admin and no frontend; output goes to /app/staticfiles
 RUN SECRET_KEY=collectstatic-build-dummy \

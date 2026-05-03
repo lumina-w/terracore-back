@@ -7,3 +7,4 @@ django-cors-headers==4.6.0
 pytest==8.3.5
 pytest-django==4.9.0
 model-bakery==1.19.5
+gunicorn==25.3.0
