@@ -1,15 +1,15 @@
 import pytest
 from rest_framework.test import APIClient
 
-DASHBOARD_URL = '/api/v1/dashboard/'
+DASHBOARD_URL = "/api/v1/dashboard/"
 EXPECTED_KEYS = {
-    'animals_active',
-    'animals_this_month',
-    'supplies_low_stock',
-    'vaccines_expired',
-    'vaccines_due_soon',
-    'production_this_month',
-    'production_last_month',
+    "animals_active",
+    "animals_this_month",
+    "supplies_low_stock",
+    "vaccines_expired",
+    "vaccines_due_soon",
+    "production_this_month",
+    "production_last_month",
 }
 
 

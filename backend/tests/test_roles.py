@@ -1,53 +1,61 @@
 """Role permissions: readonly can read, operator can write but not delete, admin has full access."""
-import pytest
+
 from datetime import date
+
+import pytest
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
+from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
-from health.models import VaccineRecord
 from rest_framework.test import APIClient
 
-ANIMALS_URL = '/api/v1/animals/'
-SUPPLIES_URL = '/api/v1/inventory/supplies/'
-TOOLS_URL = '/api/v1/inventory/tools/'
-BATCHES_URL = '/api/v1/production/batches/'
-VACCINES_URL = '/api/v1/health/vaccines/'
+ANIMALS_URL = "/api/v1/animals/"
+SUPPLIES_URL = "/api/v1/inventory/supplies/"
+TOOLS_URL = "/api/v1/inventory/tools/"
+BATCHES_URL = "/api/v1/production/batches/"
+VACCINES_URL = "/api/v1/health/vaccines/"
 
 
 def _client(user):
     token = CustomTokenObtainPairSerializer.get_token(user)
     c = APIClient()
-    c.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token.access_token)}')
+    c.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
     return c
 
 
-def _animal_payload(code='X1'):
-    return {'code': code, 'name': 'Test Animal', 'type': 'bovino'}
+def _animal_payload(code="X1"):
+    return {"code": code, "name": "Test Animal", "type": "bovino"}
 
 
-def _supply_payload(name='Sup1'):
-    return {'name': name, 'category': 'alimento', 'quantity': 10, 'unit': 'kg'}
+def _supply_payload(name="Sup1"):
+    return {"name": name, "category": "alimento", "quantity": 10, "unit": "kg"}
 
 
-def _tool_payload(name='Tool1'):
-    return {'name': name}
+def _tool_payload(name="Tool1"):
+    return {"name": name}
 
 
 def _batch_payload():
-    return {'date': str(date.today()), 'product_type': 'leche', 'quantity': 100, 'unit': 'L'}
+    return {
+        "date": str(date.today()),
+        "product_type": "leche",
+        "quantity": 100,
+        "unit": "L",
+    }
 
 
 def _vaccine_payload(animal_id):
     return {
-        'animal': str(animal_id),
-        'vaccine_name': 'VacTest',
-        'applied_at': str(date.today()),
-        'expires_at': str(date.today()),
+        "animal": str(animal_id),
+        "vaccine_name": "VacTest",
+        "applied_at": str(date.today()),
+        "expires_at": str(date.today()),
     }
 
 
 # ── Animals ───────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 class TestAnimalReadonlyRole:
@@ -62,8 +70,8 @@ class TestAnimalReadonlyRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code='RD1', name='Del', type='bovino')
-        assert _client(ro).delete(f'{ANIMALS_URL}{animal.pk}/').status_code == 403
+        animal = Animal.objects.create(tenant=ta, code="RD1", name="Del", type="bovino")
+        assert _client(ro).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -74,13 +82,13 @@ class TestAnimalOperatorRole:
 
     def test_post_201(self, users):
         _, op, _ = users
-        assert _client(op).post(ANIMALS_URL, _animal_payload('OP1')).status_code == 201
+        assert _client(op).post(ANIMALS_URL, _animal_payload("OP1")).status_code == 201
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code='OD1', name='Del', type='bovino')
-        assert _client(op).delete(f'{ANIMALS_URL}{animal.pk}/').status_code == 403
+        animal = Animal.objects.create(tenant=ta, code="OD1", name="Del", type="bovino")
+        assert _client(op).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -91,16 +99,19 @@ class TestAnimalAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert _client(adm).post(ANIMALS_URL, _animal_payload('ADM1')).status_code == 201
+        assert (
+            _client(adm).post(ANIMALS_URL, _animal_payload("ADM1")).status_code == 201
+        )
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code='AD1', name='Del', type='bovino')
-        assert _client(adm).delete(f'{ANIMALS_URL}{animal.pk}/').status_code == 204
+        animal = Animal.objects.create(tenant=ta, code="AD1", name="Del", type="bovino")
+        assert _client(adm).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 204
 
 
 # ── Supplies ──────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 class TestSupplyReadonlyRole:
@@ -115,8 +126,10 @@ class TestSupplyReadonlyRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        supply = Supply.objects.create(tenant=ta, name='S1', category='alimento', quantity=5, unit='kg')
-        assert _client(ro).delete(f'{SUPPLIES_URL}{supply.pk}/').status_code == 403
+        supply = Supply.objects.create(
+            tenant=ta, name="S1", category="alimento", quantity=5, unit="kg"
+        )
+        assert _client(ro).delete(f"{SUPPLIES_URL}{supply.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -127,13 +140,17 @@ class TestSupplyOperatorRole:
 
     def test_post_201(self, users):
         _, op, _ = users
-        assert _client(op).post(SUPPLIES_URL, _supply_payload('SupOp1')).status_code == 201
+        assert (
+            _client(op).post(SUPPLIES_URL, _supply_payload("SupOp1")).status_code == 201
+        )
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        supply = Supply.objects.create(tenant=ta, name='S2', category='alimento', quantity=5, unit='kg')
-        assert _client(op).delete(f'{SUPPLIES_URL}{supply.pk}/').status_code == 403
+        supply = Supply.objects.create(
+            tenant=ta, name="S2", category="alimento", quantity=5, unit="kg"
+        )
+        assert _client(op).delete(f"{SUPPLIES_URL}{supply.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -144,16 +161,22 @@ class TestSupplyAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert _client(adm).post(SUPPLIES_URL, _supply_payload('SupAdm1')).status_code == 201
+        assert (
+            _client(adm).post(SUPPLIES_URL, _supply_payload("SupAdm1")).status_code
+            == 201
+        )
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        supply = Supply.objects.create(tenant=ta, name='S3', category='alimento', quantity=5, unit='kg')
-        assert _client(adm).delete(f'{SUPPLIES_URL}{supply.pk}/').status_code == 204
+        supply = Supply.objects.create(
+            tenant=ta, name="S3", category="alimento", quantity=5, unit="kg"
+        )
+        assert _client(adm).delete(f"{SUPPLIES_URL}{supply.pk}/").status_code == 204
 
 
 # ── Tools ─────────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 class TestToolReadonlyRole:
@@ -168,8 +191,8 @@ class TestToolReadonlyRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        tool = Tool.objects.create(tenant=ta, name='T1')
-        assert _client(ro).delete(f'{TOOLS_URL}{tool.pk}/').status_code == 403
+        tool = Tool.objects.create(tenant=ta, name="T1")
+        assert _client(ro).delete(f"{TOOLS_URL}{tool.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -180,13 +203,13 @@ class TestToolOperatorRole:
 
     def test_post_201(self, users):
         _, op, _ = users
-        assert _client(op).post(TOOLS_URL, _tool_payload('ToolOp1')).status_code == 201
+        assert _client(op).post(TOOLS_URL, _tool_payload("ToolOp1")).status_code == 201
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        tool = Tool.objects.create(tenant=ta, name='T2')
-        assert _client(op).delete(f'{TOOLS_URL}{tool.pk}/').status_code == 403
+        tool = Tool.objects.create(tenant=ta, name="T2")
+        assert _client(op).delete(f"{TOOLS_URL}{tool.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -197,16 +220,19 @@ class TestToolAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert _client(adm).post(TOOLS_URL, _tool_payload('ToolAdm1')).status_code == 201
+        assert (
+            _client(adm).post(TOOLS_URL, _tool_payload("ToolAdm1")).status_code == 201
+        )
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        tool = Tool.objects.create(tenant=ta, name='T3')
-        assert _client(adm).delete(f'{TOOLS_URL}{tool.pk}/').status_code == 204
+        tool = Tool.objects.create(tenant=ta, name="T3")
+        assert _client(adm).delete(f"{TOOLS_URL}{tool.pk}/").status_code == 204
 
 
 # ── Production batches ────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 class TestBatchReadonlyRole:
@@ -222,9 +248,13 @@ class TestBatchReadonlyRole:
         ta, _ = two_tenants
         _, _, ro = users
         batch = ProductionBatch.objects.create(
-            tenant=ta, date=date.today(), product_type='leche', quantity=100, unit='L',
+            tenant=ta,
+            date=date.today(),
+            product_type="leche",
+            quantity=100,
+            unit="L",
         )
-        assert _client(ro).delete(f'{BATCHES_URL}{batch.pk}/').status_code == 403
+        assert _client(ro).delete(f"{BATCHES_URL}{batch.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -241,9 +271,13 @@ class TestBatchOperatorRole:
         ta, _ = two_tenants
         _, op, _ = users
         batch = ProductionBatch.objects.create(
-            tenant=ta, date=date.today(), product_type='leche', quantity=100, unit='L',
+            tenant=ta,
+            date=date.today(),
+            product_type="leche",
+            quantity=100,
+            unit="L",
         )
-        assert _client(op).delete(f'{BATCHES_URL}{batch.pk}/').status_code == 403
+        assert _client(op).delete(f"{BATCHES_URL}{batch.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -260,12 +294,17 @@ class TestBatchAdminRole:
         ta, _ = two_tenants
         adm, _, _ = users
         batch = ProductionBatch.objects.create(
-            tenant=ta, date=date.today(), product_type='leche', quantity=100, unit='L',
+            tenant=ta,
+            date=date.today(),
+            product_type="leche",
+            quantity=100,
+            unit="L",
         )
-        assert _client(adm).delete(f'{BATCHES_URL}{batch.pk}/').status_code == 204
+        assert _client(adm).delete(f"{BATCHES_URL}{batch.pk}/").status_code == 204
 
 
 # ── Vaccines ──────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 class TestVaccineReadonlyRole:
@@ -276,17 +315,24 @@ class TestVaccineReadonlyRole:
     def test_post_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code='VA1', name='VA1', type='bovino')
-        assert _client(ro).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 403
+        animal = Animal.objects.create(tenant=ta, code="VA1", name="VA1", type="bovino")
+        assert (
+            _client(ro).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
+            == 403
+        )
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code='VD1', name='VD1', type='bovino')
+        animal = Animal.objects.create(tenant=ta, code="VD1", name="VD1", type="bovino")
         vac = VaccineRecord.objects.create(
-            tenant=ta, animal=animal, vaccine_name='V', applied_at=date.today(), expires_at=date.today(),
+            tenant=ta,
+            animal=animal,
+            vaccine_name="V",
+            applied_at=date.today(),
+            expires_at=date.today(),
         )
-        assert _client(ro).delete(f'{VACCINES_URL}{vac.pk}/').status_code == 403
+        assert _client(ro).delete(f"{VACCINES_URL}{vac.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -298,17 +344,24 @@ class TestVaccineOperatorRole:
     def test_post_201(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code='VA2', name='VA2', type='bovino')
-        assert _client(op).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 201
+        animal = Animal.objects.create(tenant=ta, code="VA2", name="VA2", type="bovino")
+        assert (
+            _client(op).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
+            == 201
+        )
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code='VD2', name='VD2', type='bovino')
+        animal = Animal.objects.create(tenant=ta, code="VD2", name="VD2", type="bovino")
         vac = VaccineRecord.objects.create(
-            tenant=ta, animal=animal, vaccine_name='V', applied_at=date.today(), expires_at=date.today(),
+            tenant=ta,
+            animal=animal,
+            vaccine_name="V",
+            applied_at=date.today(),
+            expires_at=date.today(),
         )
-        assert _client(op).delete(f'{VACCINES_URL}{vac.pk}/').status_code == 403
+        assert _client(op).delete(f"{VACCINES_URL}{vac.pk}/").status_code == 403
 
 
 @pytest.mark.django_db
@@ -320,14 +373,21 @@ class TestVaccineAdminRole:
     def test_post_201(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code='VA3', name='VA3', type='bovino')
-        assert _client(adm).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 201
+        animal = Animal.objects.create(tenant=ta, code="VA3", name="VA3", type="bovino")
+        assert (
+            _client(adm).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
+            == 201
+        )
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code='VD3', name='VD3', type='bovino')
+        animal = Animal.objects.create(tenant=ta, code="VD3", name="VD3", type="bovino")
         vac = VaccineRecord.objects.create(
-            tenant=ta, animal=animal, vaccine_name='V', applied_at=date.today(), expires_at=date.today(),
+            tenant=ta,
+            animal=animal,
+            vaccine_name="V",
+            applied_at=date.today(),
+            expires_at=date.today(),
         )
-        assert _client(adm).delete(f'{VACCINES_URL}{vac.pk}/').status_code == 204
+        assert _client(adm).delete(f"{VACCINES_URL}{vac.pk}/").status_code == 204

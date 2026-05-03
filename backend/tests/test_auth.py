@@ -1,64 +1,78 @@
 import pytest
-from rest_framework.test import APIClient
 from accounts.models import User
 from core.models import Tenant
+from rest_framework.test import APIClient
 
-LOGIN_URL = '/api/v1/auth/login/'
-REFRESH_URL = '/api/v1/auth/refresh/'
-LOGOUT_URL = '/api/v1/auth/logout/'
+LOGIN_URL = "/api/v1/auth/login/"
+REFRESH_URL = "/api/v1/auth/refresh/"
+LOGOUT_URL = "/api/v1/auth/logout/"
 
 
 @pytest.mark.django_db
 class TestLogin:
     def test_valid_credentials_returns_tokens(self):
-        tenant = Tenant.objects.create(name='T1')
-        User.objects.create_user(email='valid@t.com', password='pass1234', tenant=tenant)
-        resp = APIClient().post(LOGIN_URL, {'email': 'valid@t.com', 'password': 'pass1234'})
+        tenant = Tenant.objects.create(name="T1")
+        User.objects.create_user(
+            email="valid@t.com", password="pass1234", tenant=tenant
+        )
+        resp = APIClient().post(
+            LOGIN_URL, {"email": "valid@t.com", "password": "pass1234"}
+        )
         assert resp.status_code == 200
-        assert 'access' in resp.data
-        assert 'refresh' in resp.data
+        assert "access" in resp.data
+        assert "refresh" in resp.data
 
     def test_invalid_credentials_returns_400_generic(self):
-        resp = APIClient().post(LOGIN_URL, {'email': 'ghost@x.com', 'password': 'wrong'})
+        resp = APIClient().post(
+            LOGIN_URL, {"email": "ghost@x.com", "password": "wrong"}
+        )
         assert resp.status_code == 400
-        assert 'access' not in resp.data
-        assert 'refresh' not in resp.data
+        assert "access" not in resp.data
+        assert "refresh" not in resp.data
 
     def test_tenantless_user_returns_400_generic(self):
-        User.objects.create_user(email='notenant@x.com', password='pass1234', tenant=None)
-        resp = APIClient().post(LOGIN_URL, {'email': 'notenant@x.com', 'password': 'pass1234'})
+        User.objects.create_user(
+            email="notenant@x.com", password="pass1234", tenant=None
+        )
+        resp = APIClient().post(
+            LOGIN_URL, {"email": "notenant@x.com", "password": "pass1234"}
+        )
         assert resp.status_code == 400
         # must not leak tenant-specific info — generic message only
-        assert 'access' not in resp.data
-        assert 'refresh' not in resp.data
+        assert "access" not in resp.data
+        assert "refresh" not in resp.data
 
 
 @pytest.mark.django_db
 class TestRefresh:
     def test_valid_refresh_returns_200(self):
-        tenant = Tenant.objects.create(name='T2')
-        User.objects.create_user(email='refresh@t.com', password='pass1234', tenant=tenant)
-        login = APIClient().post(LOGIN_URL, {'email': 'refresh@t.com', 'password': 'pass1234'})
-        resp = APIClient().post(REFRESH_URL, {'refresh': login.data['refresh']})
+        tenant = Tenant.objects.create(name="T2")
+        User.objects.create_user(
+            email="refresh@t.com", password="pass1234", tenant=tenant
+        )
+        login = APIClient().post(
+            LOGIN_URL, {"email": "refresh@t.com", "password": "pass1234"}
+        )
+        resp = APIClient().post(REFRESH_URL, {"refresh": login.data["refresh"]})
         assert resp.status_code == 200
 
 
 @pytest.mark.django_db
 class TestLogout:
-    def _login(self, email='logout@t.com'):
-        tenant = Tenant.objects.create(name='TLogout')
-        user = User.objects.create_user(email=email, password='pass1234', tenant=tenant)
-        login = APIClient().post(LOGIN_URL, {'email': email, 'password': 'pass1234'})
-        return user, login.data['refresh']
+    def _login(self, email="logout@t.com"):
+        tenant = Tenant.objects.create(name="TLogout")
+        user = User.objects.create_user(email=email, password="pass1234", tenant=tenant)
+        login = APIClient().post(LOGIN_URL, {"email": email, "password": "pass1234"})
+        return user, login.data["refresh"]
 
     def test_valid_refresh_returns_205(self, auth_client):
-        user, refresh_token = self._login('logout1@t.com')
-        resp = auth_client(user).post(LOGOUT_URL, {'refresh': refresh_token})
+        user, refresh_token = self._login("logout1@t.com")
+        resp = auth_client(user).post(LOGOUT_URL, {"refresh": refresh_token})
         assert resp.status_code == 205
 
     def test_blacklisted_token_returns_400(self, auth_client):
-        user, refresh_token = self._login('logout2@t.com')
+        user, refresh_token = self._login("logout2@t.com")
         client = auth_client(user)
-        client.post(LOGOUT_URL, {'refresh': refresh_token})
-        resp = client.post(LOGOUT_URL, {'refresh': refresh_token})
+        client.post(LOGOUT_URL, {"refresh": refresh_token})
+        resp = client.post(LOGOUT_URL, {"refresh": refresh_token})
         assert resp.status_code == 400

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+
 from .models import VaccineRecord
 
 
@@ -9,13 +10,22 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
     class Meta:
         model = VaccineRecord
         fields = [
-            'id', 'animal', 'vaccine_name', 'applied_at', 'expires_at',
-            'responsible', 'result', 'is_expired', 'is_due_soon',
+            "id",
+            "animal",
+            "vaccine_name",
+            "applied_at",
+            "expires_at",
+            "responsible",
+            "result",
+            "is_expired",
+            "is_due_soon",
         ]
-        read_only_fields = ['id']
+        read_only_fields = ["id"]
 
     def validate_animal(self, animal):
-        tenant = self.context['request'].tenant
+        tenant = self.context["request"].tenant
         if animal.tenant_id != tenant.id:
-            raise serializers.ValidationError('Animal no pertenece al tenant autenticado.')
+            raise serializers.ValidationError(
+                "Animal no pertenece al tenant autenticado."
+            )
         return animal

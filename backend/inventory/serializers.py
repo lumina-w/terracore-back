@@ -1,4 +1,5 @@
 from rest_framework import serializers
+
 from .models import Supply, Tool
 
 
@@ -8,14 +9,21 @@ class SupplySerializer(serializers.ModelSerializer):
     class Meta:
         model = Supply
         fields = [
-            'id', 'name', 'category', 'quantity', 'min_quantity',
-            'unit', 'supplier', 'last_purchase', 'is_low_stock',
+            "id",
+            "name",
+            "category",
+            "quantity",
+            "min_quantity",
+            "unit",
+            "supplier",
+            "last_purchase",
+            "is_low_stock",
         ]
-        read_only_fields = ['id']
+        read_only_fields = ["id"]
 
 
 class ToolSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tool
-        fields = ['id', 'name', 'condition', 'last_maintenance', 'notes']
-        read_only_fields = ['id']
+        fields = ["id", "name", "condition", "last_maintenance", "notes"]
+        read_only_fields = ["id"]

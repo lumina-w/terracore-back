@@ -1,14 +1,14 @@
 import pytest
-from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
+from rest_framework.test import APIClient
 
 
 @pytest.fixture
 def two_tenants(db):
-    tenant_a = Tenant.objects.create(name='Tenant A')
-    tenant_b = Tenant.objects.create(name='Tenant B')
+    tenant_a = Tenant.objects.create(name="Tenant A")
+    tenant_b = Tenant.objects.create(name="Tenant B")
     return tenant_a, tenant_b
 
 
@@ -16,16 +16,22 @@ def two_tenants(db):
 def users(two_tenants):
     tenant_a, _ = two_tenants
     admin = User.objects.create_user(
-        email='admin@a.com', password='pass1234',
-        tenant=tenant_a, role=User.Role.ADMIN,
+        email="admin@a.com",
+        password="pass1234",
+        tenant=tenant_a,
+        role=User.Role.ADMIN,
     )
     operator = User.objects.create_user(
-        email='operator@a.com', password='pass1234',
-        tenant=tenant_a, role=User.Role.OPERATOR,
+        email="operator@a.com",
+        password="pass1234",
+        tenant=tenant_a,
+        role=User.Role.OPERATOR,
     )
     readonly = User.objects.create_user(
-        email='readonly@a.com', password='pass1234',
-        tenant=tenant_a, role=User.Role.READONLY,
+        email="readonly@a.com",
+        password="pass1234",
+        tenant=tenant_a,
+        role=User.Role.READONLY,
     )
     return admin, operator, readonly
 
@@ -35,6 +41,7 @@ def auth_client():
     def _make(user):
         token = CustomTokenObtainPairSerializer.get_token(user)
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token.access_token)}')
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
         return client
+
     return _make

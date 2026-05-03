@@ -1,16 +1,16 @@
-from rest_framework.permissions import BasePermission, SAFE_METHODS
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
 class IsAdminRole(BasePermission):
     def has_permission(self, request, view):
-        return getattr(request.user, 'role', None) == 'admin'
+        return getattr(request.user, "role", None) == "admin"
 
 
 class IsOperatorOrAbove(BasePermission):
     def has_permission(self, request, view):
         return (
-            getattr(request.user, 'role', None) in ('admin', 'operator')
-            and request.method != 'DELETE'
+            getattr(request.user, "role", None) in ("admin", "operator")
+            and request.method != "DELETE"
         )
 
 

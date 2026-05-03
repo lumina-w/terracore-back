@@ -1,4 +1,5 @@
 from rest_framework import serializers
+
 from .models import ProductionBatch
 
 
@@ -6,27 +7,37 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductionBatch
         fields = [
-            'id', 'batch_code', 'date', 'product_type',
-            'quantity', 'unit', 'supplies_used',
-            'responsible', 'hours_worked',
+            "id",
+            "batch_code",
+            "date",
+            "product_type",
+            "quantity",
+            "unit",
+            "supplies_used",
+            "responsible",
+            "hours_worked",
         ]
-        read_only_fields = ['id', 'batch_code']
+        read_only_fields = ["id", "batch_code"]
 
     def validate_supplies_used(self, value):
         if not isinstance(value, list):
-            raise serializers.ValidationError('supplies_used debe ser una lista.')
+            raise serializers.ValidationError("supplies_used debe ser una lista.")
         for i, item in enumerate(value):
             if not isinstance(item, dict):
                 raise serializers.ValidationError(
-                    f'El elemento {i} debe ser un objeto.'
+                    f"El elemento {i} debe ser un objeto."
                 )
-            name = item.get('name')
+            name = item.get("name")
             if not isinstance(name, str) or not name.strip():
                 raise serializers.ValidationError(
                     f'El elemento {i} debe tener "name" como texto no vacío.'
                 )
-            quantity = item.get('quantity')
-            if quantity is None or not isinstance(quantity, (int, float)) or isinstance(quantity, bool):
+            quantity = item.get("quantity")
+            if (
+                quantity is None
+                or not isinstance(quantity, (int, float))
+                or isinstance(quantity, bool)
+            ):
                 raise serializers.ValidationError(
                     f'El elemento {i} debe tener "quantity" como número.'
                 )
@@ -34,7 +45,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f'El elemento {i}: "quantity" debe ser mayor que cero.'
                 )
-            unit = item.get('unit')
+            unit = item.get("unit")
             if not isinstance(unit, str) or not unit.strip():
                 raise serializers.ValidationError(
                     f'El elemento {i} debe tener "unit" como texto no vacío.'
