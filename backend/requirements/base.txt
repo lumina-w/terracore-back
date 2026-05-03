@@ -4,3 +4,6 @@ psycopg2-binary==2.9.12
 python-decouple==3.8
 djangorestframework-simplejwt==5.5.1
 django-cors-headers==4.6.0
+pytest==8.3.5
+pytest-django==4.9.0
+model-bakery==1.19.5
