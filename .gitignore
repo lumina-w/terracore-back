@@ -38,3 +38,6 @@ Thumbs.db
 .pytest_cache/
 htmlcov/
 .coverage
+
+# Generated
+openapi.yaml

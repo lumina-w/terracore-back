@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "production",
     "health",
     "dashboard",
+    "drf_spectacular",
 ]
 
 MIDDLEWARE = [
@@ -91,6 +92,15 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "TerraCore API",
+    "DESCRIPTION": "API REST para gestión agroindustrial multitenant",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SCHEMA_PATH_PREFIX": "/api/v1",
 }
 
 SIMPLE_JWT = {
