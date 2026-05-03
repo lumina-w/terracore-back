@@ -1,0 +1,297 @@
+"""Health module: auth, is_expired, is_due_soon, cross-tenant animal, tenant isolation, CRUD, filters."""
+
+from datetime import timedelta
+
+import pytest
+from accounts.models import User
+from accounts.serializers import CustomTokenObtainPairSerializer
+from animals.models import Animal
+from core.models import Tenant
+from django.utils import timezone
+from health.models import VaccineRecord
+from rest_framework.test import APIClient
+
+VACCINES_URL = "/api/v1/health/vaccines/"
+
+
+def _client(user):
+    token = CustomTokenObtainPairSerializer.get_token(user)
+    c = APIClient()
+    c.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
+    return c
+
+
+def _vaccine_payload(animal_id, **overrides):
+    today = timezone.localdate()
+    payload = {
+        "animal": str(animal_id),
+        "vaccine_name": "VacTest",
+        "applied_at": str(today),
+        "expires_at": str(today + timedelta(days=90)),
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.fixture
+def tenant_user(db):
+    tenant = Tenant.objects.create(name="FarmA")
+    user = User.objects.create_user(
+        email="admin@farma.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+    )
+    return tenant, user
+
+
+@pytest.fixture
+def other_tenant_user(db):
+    tenant = Tenant.objects.create(name="FarmB")
+    user = User.objects.create_user(
+        email="admin@farmb.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+    )
+    return tenant, user
+
+
+@pytest.fixture
+def animal(tenant_user):
+    tenant, _ = tenant_user
+    return Animal.objects.create(tenant=tenant, code="A001", name="Vaca1", type="bovino")
+
+
+@pytest.fixture
+def other_animal(other_tenant_user):
+    tenant, _ = other_tenant_user
+    return Animal.objects.create(tenant=tenant, code="B001", name="Vaca2", type="bovino")
+
+
+def _make_record(tenant, animal, expires_at):
+    today = timezone.localdate()
+    return VaccineRecord.objects.create(
+        tenant=tenant,
+        animal=animal,
+        vaccine_name="VacTest",
+        applied_at=today,
+        expires_at=expires_at,
+    )
+
+
+# ── Authentication ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAuthentication:
+    def test_unauthenticated_get_returns_401(self):
+        assert APIClient().get(VACCINES_URL).status_code == 401
+
+    def test_unauthenticated_post_returns_401(self, animal):
+        payload = _vaccine_payload(animal.id)
+        assert APIClient().post(VACCINES_URL, payload, format="json").status_code == 401
+
+
+# ── is_expired property ────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestIsExpired:
+    def test_true_when_expires_yesterday(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() - timedelta(days=1))
+        assert record.is_expired is True
+
+    def test_false_when_expires_today(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate())
+        assert record.is_expired is False
+
+    def test_false_when_expires_in_future(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() + timedelta(days=30))
+        assert record.is_expired is False
+
+    def test_serialized_in_api_response(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        today = timezone.localdate()
+        payload = _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1)))
+        create = c.post(VACCINES_URL, payload, format="json")
+        resp = c.get(f"{VACCINES_URL}{create.data['id']}/")
+        assert resp.data["is_expired"] is True
+
+
+# ── is_due_soon property ───────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestIsDueSoon:
+    def test_true_when_expires_today(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate())
+        assert record.is_due_soon is True
+
+    def test_true_when_expires_within_30_days(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() + timedelta(days=15))
+        assert record.is_due_soon is True
+
+    def test_true_when_expires_exactly_30_days(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() + timedelta(days=30))
+        assert record.is_due_soon is True
+
+    def test_false_when_expired_yesterday(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() - timedelta(days=1))
+        assert record.is_due_soon is False
+
+    def test_false_when_expires_31_days(self, tenant_user, animal):
+        tenant, _ = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate() + timedelta(days=31))
+        assert record.is_due_soon is False
+
+    def test_serialized_in_api_response(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        today = timezone.localdate()
+        payload = _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=10)))
+        create = c.post(VACCINES_URL, payload, format="json")
+        resp = c.get(f"{VACCINES_URL}{create.data['id']}/")
+        assert resp.data["is_due_soon"] is True
+
+
+# ── Cross-tenant animal validation ─────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestCrossTenantAnimalValidation:
+    def test_animal_from_other_tenant_returns_400(self, tenant_user, other_animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(other_animal.id)
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+    def test_error_message_does_not_leak_tenant_info(self, tenant_user, other_animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(other_animal.id)
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert "tenant" not in str(resp.data).lower() or "no pertenece" in str(resp.data)
+
+    def test_own_tenant_animal_returns_201(self, tenant_user, animal):
+        _, user = tenant_user
+        resp = _client(user).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        assert resp.status_code == 201
+
+
+# ── Tenant isolation ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestTenantIsolation:
+    def test_list_excludes_other_tenant_records(self, tenant_user, other_tenant_user, animal, other_animal):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        _client(user_a).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        resp = _client(user_b).get(VACCINES_URL)
+        assert resp.status_code == 200
+        assert len(resp.data) == 0
+
+    def test_retrieve_other_tenant_record_returns_404(self, tenant_user, other_tenant_user, animal, other_animal):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        create = _client(user_a).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        resp = _client(user_b).get(f"{VACCINES_URL}{create.data['id']}/")
+        assert resp.status_code == 404
+
+
+# ── CRUD ───────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestCRUD:
+    def test_create_returns_201(self, tenant_user, animal):
+        _, user = tenant_user
+        resp = _client(user).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        assert resp.status_code == 201
+        assert "id" in resp.data
+
+    def test_list_returns_own_records(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, vaccine_name="Vac1"), format="json")
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, vaccine_name="Vac2"), format="json")
+        resp = c.get(VACCINES_URL)
+        assert resp.status_code == 200
+        assert len(resp.data) == 2
+
+    def test_retrieve_returns_200(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        resp = c.get(f"{VACCINES_URL}{create.data['id']}/")
+        assert resp.status_code == 200
+        assert resp.data["id"] == create.data["id"]
+
+    def test_partial_update_result(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        resp = c.patch(f"{VACCINES_URL}{create.data['id']}/", {"result": "exitoso"}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["result"] == "exitoso"
+
+    def test_delete_returns_204(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        resp = c.delete(f"{VACCINES_URL}{create.data['id']}/")
+        assert resp.status_code == 204
+
+
+# ── Filters ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestFilters:
+    def test_filter_expired_true(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        today = timezone.localdate()
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1))), format="json")
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))), format="json")
+        resp = c.get(VACCINES_URL, {"expired": "true"})
+        assert resp.status_code == 200
+        assert len(resp.data) == 1
+        assert resp.data[0]["is_expired"] is True
+
+    def test_filter_due_soon_true(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        today = timezone.localdate()
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=10))), format="json")
+        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))), format="json")
+        resp = c.get(VACCINES_URL, {"due_soon": "true"})
+        assert resp.status_code == 200
+        assert len(resp.data) == 1
+        assert resp.data[0]["is_due_soon"] is True
+
+    def test_filter_by_animal_id(self, tenant_user, animal):
+        _, user = tenant_user
+        tenant, _ = tenant_user
+        animal2 = Animal.objects.create(tenant=tenant, code="A002", name="Vaca2", type="bovino")
+        c = _client(user)
+        c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        c.post(VACCINES_URL, _vaccine_payload(animal2.id), format="json")
+        resp = c.get(VACCINES_URL, {"animal_id": str(animal.id)})
+        assert resp.status_code == 200
+        assert len(resp.data) == 1
+        assert resp.data[0]["animal"] == str(animal.id)
+
+    def test_filter_invalid_animal_id_uuid_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).get(VACCINES_URL, {"animal_id": "not-a-uuid"})
+        assert resp.status_code == 400
