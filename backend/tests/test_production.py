@@ -1,0 +1,263 @@
+"""Production module: auth, tenant isolation, batch_code generation, CRUD, filters."""
+
+from datetime import date
+
+import pytest
+from accounts.models import User
+from accounts.serializers import CustomTokenObtainPairSerializer
+from core.models import Tenant
+from production.models import ProductionBatch
+from rest_framework.test import APIClient
+
+BATCHES_URL = "/api/v1/production/batches/"
+
+
+def _client(user):
+    token = CustomTokenObtainPairSerializer.get_token(user)
+    c = APIClient()
+    c.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
+    return c
+
+
+def _batch_payload(**overrides):
+    payload = {
+        "date": "2026-05-03",
+        "product_type": "leche",
+        "quantity": "100.00",
+        "unit": "L",
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.fixture
+def tenant_user(db):
+    tenant = Tenant.objects.create(name="FarmA")
+    user = User.objects.create_user(
+        email="admin@farma.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+    )
+    return tenant, user
+
+
+@pytest.fixture
+def other_tenant_user(db):
+    tenant = Tenant.objects.create(name="FarmB")
+    user = User.objects.create_user(
+        email="admin@farmb.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+    )
+    return tenant, user
+
+
+# ── Authentication ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAuthentication:
+    def test_unauthenticated_returns_401(self):
+        assert APIClient().get(BATCHES_URL).status_code == 401
+
+    def test_unauthenticated_post_returns_401(self):
+        assert APIClient().post(BATCHES_URL, _batch_payload(), format="json").status_code == 401
+
+
+# ── batch_code auto-generation ─────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestBatchCode:
+    def test_auto_generated_on_create(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BATCHES_URL, _batch_payload(), format="json")
+        assert resp.status_code == 201
+        assert resp.data["batch_code"] != ""
+
+    def test_format_prefix_date_sequence(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(
+            BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-03"), format="json"
+        )
+        assert resp.data["batch_code"] == "LCH-2026-05-03-001"
+
+    def test_sequential_increments_per_day_and_type(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        r1 = c.post(BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json")
+        r2 = c.post(BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json")
+        assert r1.data["batch_code"] == "CRN-2026-05-03-001"
+        assert r2.data["batch_code"] == "CRN-2026-05-03-002"
+
+    def test_different_days_restart_sequence(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        r1 = c.post(BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-01"), format="json")
+        r2 = c.post(BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-02"), format="json")
+        assert r1.data["batch_code"].endswith("-001")
+        assert r2.data["batch_code"].endswith("-001")
+
+    @pytest.mark.parametrize("product_type,prefix", [
+        ("leche", "LCH"),
+        ("carne", "CRN"),
+        ("huevo", "HVO"),
+        ("miel", "MIL"),
+        ("lana", "LNA"),
+        ("otro", "OTR"),
+    ])
+    def test_prefix_per_product_type(self, tenant_user, product_type, prefix):
+        _, user = tenant_user
+        resp = _client(user).post(
+            BATCHES_URL,
+            _batch_payload(product_type=product_type, date="2026-01-01"),
+            format="json",
+        )
+        assert resp.status_code == 201
+        assert resp.data["batch_code"].startswith(f"{prefix}-")
+
+    def test_batch_code_field_is_readonly(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["batch_code"] = "CUSTOM-IGNORED"
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert resp.data["batch_code"] != "CUSTOM-IGNORED"
+
+
+# ── Tenant isolation ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestTenantIsolation:
+    def test_list_excludes_other_tenant_batches(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        _client(user_a).post(BATCHES_URL, _batch_payload(), format="json")
+        resp = _client(user_b).get(BATCHES_URL)
+        assert resp.status_code == 200
+        assert len(resp.data) == 0
+
+    def test_retrieve_other_tenant_batch_returns_404(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        create = _client(user_a).post(BATCHES_URL, _batch_payload(), format="json")
+        resp = _client(user_b).get(f"{BATCHES_URL}{create.data['id']}/")
+        assert resp.status_code == 404
+
+
+# ── CRUD ───────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestCRUD:
+    def test_create_returns_201(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BATCHES_URL, _batch_payload(), format="json")
+        assert resp.status_code == 201
+        assert "id" in resp.data
+
+    def test_list_returns_own_batches(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        c.post(BATCHES_URL, _batch_payload(date="2026-05-01"), format="json")
+        c.post(BATCHES_URL, _batch_payload(date="2026-05-02"), format="json")
+        resp = c.get(BATCHES_URL)
+        assert resp.status_code == 200
+        assert len(resp.data) == 2
+
+    def test_retrieve_returns_200(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(BATCHES_URL, _batch_payload(), format="json")
+        resp = c.get(f"{BATCHES_URL}{create.data['id']}/")
+        assert resp.status_code == 200
+        assert resp.data["id"] == create.data["id"]
+
+    def test_partial_update_quantity(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(BATCHES_URL, _batch_payload(), format="json")
+        resp = c.patch(f"{BATCHES_URL}{create.data['id']}/", {"quantity": "250.00"}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["quantity"] == "250.00"
+
+    def test_delete_returns_204(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(BATCHES_URL, _batch_payload(), format="json")
+        resp = c.delete(f"{BATCHES_URL}{create.data['id']}/")
+        assert resp.status_code == 204
+
+
+# ── Filters ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestFilters:
+    def test_filter_by_product_type(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        c.post(BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-01"), format="json")
+        c.post(BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-02"), format="json")
+        resp = c.get(BATCHES_URL, {"product_type": "leche"})
+        assert resp.status_code == 200
+        assert len(resp.data) == 1
+        assert resp.data[0]["product_type"] == "leche"
+
+    def test_filter_by_date_range(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        c.post(BATCHES_URL, _batch_payload(date="2026-01-10"), format="json")
+        c.post(BATCHES_URL, _batch_payload(date="2026-03-15"), format="json")
+        c.post(BATCHES_URL, _batch_payload(date="2026-06-01"), format="json")
+        resp = c.get(BATCHES_URL, {"date__gte": "2026-02-01", "date__lte": "2026-05-01"})
+        assert resp.status_code == 200
+        assert len(resp.data) == 1
+        assert resp.data[0]["date"] == "2026-03-15"
+
+    def test_invalid_product_type_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).get(BATCHES_URL, {"product_type": "naranja"})
+        assert resp.status_code == 400
+
+    def test_invalid_date_format_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).get(BATCHES_URL, {"date__gte": "03-05-2026"})
+        assert resp.status_code == 400
+
+
+# ── Serializer validation ──────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestSuppliesUsedValidation:
+    def test_missing_name_returns_400(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [{"quantity": 10, "unit": "kg"}]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+    def test_quantity_zero_returns_400(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [{"name": "Pasto", "quantity": 0, "unit": "kg"}]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+    def test_not_a_list_returns_400(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = {"name": "Pasto", "quantity": 10, "unit": "kg"}
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+    def test_valid_supplies_used_accepted(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [{"name": "Pasto", "quantity": 50, "unit": "kg"}]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 201
