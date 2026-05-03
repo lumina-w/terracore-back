@@ -54,16 +54,23 @@ backend/
   models.py
   serializers.py
   views.py
-  services.py              # lógica de negocio (pendiente en algunas apps)
+  services.py              # lógica de negocio (filtros, validaciones, agregaciones)
   urls.py
-  permissions.py           # pendiente implementar
-  tests/
-    test_api.py
-    test_services.py
+  admin.py
   migrations/
 ```
 
-> `services.py`, `permissions.py` y `tests/` pendientes en algunas apps.
+Tests centralizados en `backend/tests/`:
+```
+tests/
+  conftest.py
+  test_auth.py
+  test_roles.py
+  test_tenant_isolation.py
+  test_dashboard.py
+```
+
+Permisos en `core/permissions.py`: `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly`.
 
 ## Reglas de Organización
 

@@ -46,7 +46,7 @@ backend/
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
 2. JWT requerido en todos los endpoints salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/` (tienen `AllowAny`)
-3. Permisos por rol en cada ViewSet — clases `IsAdmin`, `IsOperator`, `IsReadOnly` pendientes de implementar
+3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
 
