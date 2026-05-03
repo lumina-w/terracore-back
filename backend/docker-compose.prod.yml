@@ -3,6 +3,7 @@ version: '3.9'
 services:
   db:
     image: postgres:16-alpine
+    container_name: terracore-db
     env_file: .env
     environment:
       POSTGRES_DB: ${DB_NAME}

@@ -289,9 +289,92 @@ class TestFilters:
         resp = c.get(VACCINES_URL, {"animal_id": str(animal.id)})
         assert resp.status_code == 200
         assert len(resp.data) == 1
-        assert resp.data[0]["animal"] == str(animal.id)
+        assert str(resp.data[0]["animal"]) == str(animal.id)
 
     def test_filter_invalid_animal_id_uuid_returns_400(self, tenant_user):
         _, user = tenant_user
         resp = _client(user).get(VACCINES_URL, {"animal_id": "not-a-uuid"})
         assert resp.status_code == 400
+
+
+# ── Cross-tenant animal validation on update ───────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestCrossTenantAnimalOnUpdate:
+    """
+    validate_animal is a DRF field-level validator — runs whenever `animal`
+    is present in the payload, including PUT and PATCH.
+    PrimaryKeyRelatedField resolves Animal.objects.all() (no tenant filter),
+    so validate_animal is the only guard on writes.
+    """
+
+    def _create_record(self, user, animal):
+        resp = _client(user).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        assert resp.status_code == 201
+        return resp.data["id"]
+
+    def _full_payload(self, animal_id, **overrides):
+        today = timezone.localdate()
+        payload = {
+            "animal": str(animal_id),
+            "vaccine_name": "VacUpdate",
+            "applied_at": str(today),
+            "expires_at": str(today + timedelta(days=90)),
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_put_with_other_tenant_animal_returns_400(self, tenant_user, animal, other_animal):
+        _, user = tenant_user
+        record_id = self._create_record(user, animal)
+        resp = _client(user).put(
+            f"{VACCINES_URL}{record_id}/",
+            self._full_payload(other_animal.id),
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_patch_with_other_tenant_animal_returns_400(self, tenant_user, animal, other_animal):
+        _, user = tenant_user
+        record_id = self._create_record(user, animal)
+        resp = _client(user).patch(
+            f"{VACCINES_URL}{record_id}/",
+            {"animal": str(other_animal.id)},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_put_with_own_tenant_animal_returns_200(self, tenant_user, animal):
+        _, user = tenant_user
+        record_id = self._create_record(user, animal)
+        resp = _client(user).put(
+            f"{VACCINES_URL}{record_id}/",
+            self._full_payload(animal.id, vaccine_name="Updated"),
+            format="json",
+        )
+        assert resp.status_code == 200
+        assert resp.data["vaccine_name"] == "Updated"
+
+    def test_patch_without_animal_field_returns_200(self, tenant_user, animal):
+        _, user = tenant_user
+        record_id = self._create_record(user, animal)
+        resp = _client(user).patch(
+            f"{VACCINES_URL}{record_id}/",
+            {"vaccine_name": "PatchedName"},
+            format="json",
+        )
+        assert resp.status_code == 200
+        assert resp.data["vaccine_name"] == "PatchedName"
+        assert str(resp.data["animal"]) == str(animal.id)
+
+    def test_put_does_not_change_animal_to_other_tenant(self, tenant_user, animal, other_animal):
+        _, user = tenant_user
+        record_id = self._create_record(user, animal)
+        _client(user).put(
+            f"{VACCINES_URL}{record_id}/",
+            self._full_payload(other_animal.id),
+            format="json",
+        )
+        record = VaccineRecord.objects.get(pk=record_id)
+        assert record.animal_id == animal.id
