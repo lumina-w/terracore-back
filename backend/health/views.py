@@ -2,12 +2,15 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import IsAuthenticated
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
 from .models import VaccineRecord
 from .serializers import VaccineRecordSerializer
 
 
 class VaccineRecordViewSet(viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
     queryset = VaccineRecord.objects.none()
 
     def get_queryset(self):
