@@ -1,10 +1,11 @@
 from rest_framework import viewsets
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from core.audit import log_action
 from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .models import Animal
 from .serializers import AnimalSerializer
+from .services import get_filtered_animals
 
 
 class AnimalViewSet(viewsets.ModelViewSet):
@@ -16,20 +17,7 @@ class AnimalViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied('Tenant no identificado.')
-        qs = Animal.objects.for_tenant(tenant)
-        type_filter = self.request.query_params.get('type')
-        health_filter = self.request.query_params.get('health_status')
-        if type_filter:
-            valid_types = Animal.Type.values
-            if type_filter not in valid_types:
-                raise ValidationError({'type': f'Valor inválido. Opciones: {valid_types}.'})
-            qs = qs.filter(type=type_filter)
-        if health_filter:
-            valid_statuses = Animal.HealthStatus.values
-            if health_filter not in valid_statuses:
-                raise ValidationError({'health_status': f'Valor inválido. Opciones: {valid_statuses}.'})
-            qs = qs.filter(health_status=health_filter)
-        return qs
+        return get_filtered_animals(tenant, self.request.query_params)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant
