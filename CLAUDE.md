@@ -1,5 +1,9 @@
 # CLAUDE.md — TerraCore Runtime Context
 
+## Deploy
+
+✅ Backend en producción: **https://terracoreapp.co** (Hostinger VPS, IP `2.24.66.223`)
+
 ## Stack
 
 | Capa | Tecnología |
@@ -41,13 +45,8 @@ backend/
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-<<<<<<< HEAD
-2. JWT requerido en todos los endpoints salvo `/auth/login/` y `/auth/refresh/`
-3. Permisos por rol en cada ViewSet (`IsAdmin`, `IsOperator`, `IsReadOnly`)
-=======
 2. JWT requerido en todos los endpoints salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/` (tienen `AllowAny`)
 3. Permisos por rol en cada ViewSet — clases `IsAdmin`, `IsOperator`, `IsReadOnly` pendientes de implementar
->>>>>>> features/F0.1
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
 
