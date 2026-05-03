@@ -1,12 +1,12 @@
 from core.audit import log_action
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from django.db.models import F
+from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Supply, Tool
 from .serializers import SupplySerializer, ToolSerializer
+from .services import get_supply_queryset, get_tool_queryset
 
 
 class SupplyViewSet(viewsets.ModelViewSet):
@@ -21,10 +21,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        qs = Supply.objects.for_tenant(tenant)
-        if self.request.query_params.get("low_stock") == "true":
-            qs = qs.filter(quantity__lt=F("min_quantity"))
-        return qs
+        return get_supply_queryset(tenant, self.request.query_params)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant
@@ -50,7 +47,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return Tool.objects.for_tenant(tenant)
+        return get_tool_queryset(tenant)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant

@@ -1,4 +1,4 @@
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response

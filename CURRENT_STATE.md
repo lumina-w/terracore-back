@@ -39,19 +39,13 @@
 - ✅ `production/services.py`
 - ✅ `health/services.py`
 - ✅ `dashboard/services.py`
+- ✅ `inventory/services.py`
+- ✅ `accounts/services.py`
 
 ## Lo que falta
-
-### Services pendientes
-- ❌ `inventory/services.py` — lógica de negocio actualmente en `views.py`
-- ❌ `accounts/services.py` — lógica de negocio actualmente en `views.py`
 
 ### Frontend
 - ❌ No existe. No hay ETA.
 
 ### Mobile
 - ❌ No existe. No hay ETA.
-
-## Deuda técnica conocida
-
-- `inventory/services.py` y `accounts/services.py` pendientes — lógica de negocio actualmente en `views.py`
