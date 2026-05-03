@@ -6,6 +6,7 @@ from .serializers import AnimalSerializer
 
 class AnimalViewSet(viewsets.ModelViewSet):
     serializer_class = AnimalSerializer
+    queryset = Animal.objects.none()
 
     def get_queryset(self):
         tenant = self.request.tenant

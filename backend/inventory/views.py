@@ -7,6 +7,7 @@ from .serializers import SupplySerializer, ToolSerializer
 
 class SupplyViewSet(viewsets.ModelViewSet):
     serializer_class = SupplySerializer
+    queryset = Supply.objects.none()
 
     def get_queryset(self):
         tenant = self.request.tenant
@@ -26,6 +27,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
 class ToolViewSet(viewsets.ModelViewSet):
     serializer_class = ToolSerializer
+    queryset = Tool.objects.none()
 
     def get_queryset(self):
         tenant = self.request.tenant

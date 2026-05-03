@@ -8,6 +8,7 @@ from .serializers import VaccineRecordSerializer
 
 class VaccineRecordViewSet(viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
+    queryset = VaccineRecord.objects.none()
 
     def get_queryset(self):
         tenant = self.request.tenant

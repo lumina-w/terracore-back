@@ -6,6 +6,7 @@ from .serializers import ProductionBatchSerializer
 
 class ProductionBatchViewSet(viewsets.ModelViewSet):
     serializer_class = ProductionBatchSerializer
+    queryset = ProductionBatch.objects.none()
 
     def get_queryset(self):
         tenant = self.request.tenant
