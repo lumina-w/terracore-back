@@ -1,6 +1,8 @@
+from datetime import datetime
 from rest_framework import viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
+from core.audit import log_action
 from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
 from .models import ProductionBatch
 from .serializers import ProductionBatchSerializer
@@ -19,6 +21,12 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         params = self.request.query_params
         if params.get('product_type'):
             qs = qs.filter(product_type=params['product_type'])
+        for key in ('date__gte', 'date__lte'):
+            if params.get(key):
+                try:
+                    datetime.strptime(params[key], '%Y-%m-%d')
+                except ValueError:
+                    raise ValidationError({'date': 'Formato inválido. Use YYYY-MM-DD.'})
         if params.get('date__gte'):
             qs = qs.filter(date__gte=params['date__gte'])
         if params.get('date__lte'):
@@ -29,4 +37,9 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied('Tenant no identificado.')
-        serializer.save(tenant=tenant)
+        instance = serializer.save(tenant=tenant)
+        log_action(self.request.user, 'CREATE', 'ProductionBatch', instance.pk)
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, 'DELETE', 'ProductionBatch', instance.pk)
+        super().perform_destroy(instance)

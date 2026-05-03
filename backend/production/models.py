@@ -1,5 +1,5 @@
 import uuid
-from django.db import models
+from django.db import models, transaction
 from core.models import Tenant
 from core.querysets import TenantManager
 
@@ -42,15 +42,20 @@ class ProductionBatch(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.batch_code:
-            prefix = TYPE_PREFIX.get(self.product_type, 'OTR')
-            date_str = self.date.strftime('%Y-%m-%d')
-            base = f'{prefix}-{date_str}'
-            seq = ProductionBatch.objects.filter(
-                tenant=self.tenant,
-                batch_code__startswith=base,
-            ).count() + 1
-            self.batch_code = f'{base}-{seq:03d}'
-        super().save(*args, **kwargs)
+            with transaction.atomic():
+                prefix = TYPE_PREFIX.get(self.product_type, 'OTR')
+                date_str = self.date.strftime('%Y-%m-%d')
+                base = f'{prefix}-{date_str}'
+                seq = (
+                    ProductionBatch.objects
+                    .select_for_update()
+                    .filter(tenant=self.tenant, batch_code__startswith=base)
+                    .count() + 1
+                )
+                self.batch_code = f'{base}-{seq:03d}'
+                super().save(*args, **kwargs)
+        else:
+            super().save(*args, **kwargs)
 
     def __str__(self):
         return self.batch_code

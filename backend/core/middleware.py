@@ -18,10 +18,16 @@ class TenantMiddleware:
                     )
                 )
                 tenant_id = validated.get('tenant_id')
-                if tenant_id:
+                user_id = validated.get('user_id')
+                if tenant_id and user_id:
                     try:
+                        from accounts.models import User
                         from core.models import Tenant
-                        request.tenant = Tenant.objects.filter(id=tenant_id, active=True).first()
+                        user = User.objects.filter(
+                            pk=user_id, tenant_id=tenant_id, is_active=True
+                        ).first()
+                        if user is not None:
+                            request.tenant = Tenant.objects.filter(id=tenant_id, active=True).first()
                     except (ValueError, Exception):
                         pass
             except (InvalidToken, TokenError):

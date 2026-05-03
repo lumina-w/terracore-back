@@ -2,6 +2,7 @@ from django.db.models import F
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
+from core.audit import log_action
 from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
 from .models import Supply, Tool
 from .serializers import SupplySerializer, ToolSerializer
@@ -25,7 +26,12 @@ class SupplyViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied('Tenant no identificado.')
-        serializer.save(tenant=tenant)
+        instance = serializer.save(tenant=tenant)
+        log_action(self.request.user, 'CREATE', 'Supply', instance.pk)
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, 'DELETE', 'Supply', instance.pk)
+        super().perform_destroy(instance)
 
 
 class ToolViewSet(viewsets.ModelViewSet):
@@ -43,4 +49,9 @@ class ToolViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied('Tenant no identificado.')
-        serializer.save(tenant=tenant)
+        instance = serializer.save(tenant=tenant)
+        log_action(self.request.user, 'CREATE', 'Tool', instance.pk)
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, 'DELETE', 'Tool', instance.pk)
+        super().perform_destroy(instance)
