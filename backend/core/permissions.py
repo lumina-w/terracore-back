@@ -14,6 +14,6 @@ class IsOperatorOrAbove(BasePermission):
         )
 
 
-class IsReadOnlyOrAbove(BasePermission):
+class IsSafeMethodOnly(BasePermission):
     def has_permission(self, request, view):
         return request.method in SAFE_METHODS

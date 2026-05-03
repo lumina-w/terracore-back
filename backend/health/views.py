@@ -5,14 +5,14 @@ from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from core.audit import log_action
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .models import VaccineRecord
 from .serializers import VaccineRecordSerializer
 
 
 class VaccineRecordViewSet(viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = VaccineRecord.objects.none()
 
     def get_queryset(self):

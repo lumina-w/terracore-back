@@ -22,6 +22,7 @@ env/
 *.sqlite3
 media/
 staticfiles/
+logs/*.log
 
 # IDE
 .vscode/

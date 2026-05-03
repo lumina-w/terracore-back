@@ -28,7 +28,7 @@ class TenantMiddleware:
                         ).first()
                         if user is not None:
                             request.tenant = Tenant.objects.filter(id=tenant_id, active=True).first()
-                    except (ValueError, Exception):
+                    except (ValueError, TypeError):
                         pass
             except (InvalidToken, TokenError):
                 pass

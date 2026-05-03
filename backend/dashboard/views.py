@@ -1,9 +1,11 @@
 from datetime import timedelta
 from django.db.models import F, Sum
 from django.utils import timezone
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
 from animals.models import Animal
 from inventory.models import Supply
@@ -12,6 +14,8 @@ from production.models import ProductionBatch
 
 
 class DashboardView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+
     def get(self, request):
         tenant = request.tenant
         if tenant is None:

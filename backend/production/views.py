@@ -3,14 +3,14 @@ from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from core.audit import log_action
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .models import ProductionBatch
 from .serializers import ProductionBatchSerializer
 
 
 class ProductionBatchViewSet(viewsets.ModelViewSet):
     serializer_class = ProductionBatchSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = ProductionBatch.objects.none()
 
     def get_queryset(self):
@@ -20,6 +20,9 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         qs = ProductionBatch.objects.for_tenant(tenant)
         params = self.request.query_params
         if params.get('product_type'):
+            valid_types = ProductionBatch.ProductType.values
+            if params['product_type'] not in valid_types:
+                raise ValidationError({'product_type': f'Valor inválido. Opciones: {valid_types}.'})
             qs = qs.filter(product_type=params['product_type'])
         for key in ('date__gte', 'date__lte'):
             if params.get(key):

@@ -3,14 +3,14 @@ from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from core.audit import log_action
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .models import Supply, Tool
 from .serializers import SupplySerializer, ToolSerializer
 
 
 class SupplyViewSet(viewsets.ModelViewSet):
     serializer_class = SupplySerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = Supply.objects.none()
 
     def get_queryset(self):
@@ -36,7 +36,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
 class ToolViewSet(viewsets.ModelViewSet):
     serializer_class = ToolSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = Tool.objects.none()
 
     def get_queryset(self):

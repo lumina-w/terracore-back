@@ -2,14 +2,14 @@ from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from core.audit import log_action
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsReadOnlyOrAbove
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .models import Animal
 from .serializers import AnimalSerializer
 
 
 class AnimalViewSet(viewsets.ModelViewSet):
     serializer_class = AnimalSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsReadOnlyOrAbove]
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = Animal.objects.none()
 
     def get_queryset(self):
