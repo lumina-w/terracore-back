@@ -24,17 +24,27 @@
 - ✅ `tenant_id` extraído del JWT en cada request
 - ✅ Multitenancy activa en todos los querysets
 
-## Lo que falta
-
 ### Permisos por rol
-- ❌ Clases `IsAdmin`, `IsOperator`, `IsReadOnly` no implementadas
-- Actualmente todos los endpoints autenticados tienen el mismo nivel de acceso
+- ✅ `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py`
+- ✅ Aplicados en todos los ViewSets: `animals`, `inventory`, `production`, `health`, `dashboard`
 
 ### Tests
-- ❌ `test_api.py` y `test_services.py` no existen en ninguna app
+- ✅ `backend/tests/test_auth.py`
+- ✅ `backend/tests/test_roles.py`
+- ✅ `backend/tests/test_tenant_isolation.py`
+- ✅ `backend/tests/test_dashboard.py`
 
 ### Services
-- ❌ `services.py` pendiente en la mayoría de apps (lógica en views por ahora)
+- ✅ `animals/services.py`
+- ✅ `production/services.py`
+- ✅ `health/services.py`
+- ✅ `dashboard/services.py`
+
+## Lo que falta
+
+### Services pendientes
+- ❌ `inventory/services.py` — lógica de negocio actualmente en `views.py`
+- ❌ `accounts/services.py` — lógica de negocio actualmente en `views.py`
 
 ### Frontend
 - ❌ No existe. No hay ETA.
@@ -44,5 +54,4 @@
 
 ## Deuda técnica conocida
 
-- Merge conflict sin resolver en `CLAUDE.md` y `repo-structure.md` entre `HEAD` y `features/F0.1` (resuelto en 2026-05-03)
 - `docker-compose.yml` en raíz solo tiene `db` — no tiene `web`. No usar para prod.
