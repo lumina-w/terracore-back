@@ -36,7 +36,6 @@ backend/
 ```
 /
   backend/
-  docker-compose.yml       # solo PostgreSQL en :5432 para dev local
   .gitignore
   CLAUDE.md
   README.md

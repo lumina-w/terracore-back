@@ -54,4 +54,4 @@
 
 ## Deuda técnica conocida
 
-- `docker-compose.yml` en raíz solo tiene `db` — no tiene `web`. No usar para prod.
+- `inventory/services.py` y `accounts/services.py` pendientes — lógica de negocio actualmente en `views.py`
