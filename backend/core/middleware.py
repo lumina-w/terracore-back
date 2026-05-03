@@ -19,8 +19,11 @@ class TenantMiddleware:
                 )
                 tenant_id = validated.get('tenant_id')
                 if tenant_id:
-                    from core.models import Tenant
-                    request.tenant = Tenant.objects.filter(id=tenant_id, active=True).first()
+                    try:
+                        from core.models import Tenant
+                        request.tenant = Tenant.objects.filter(id=tenant_id, active=True).first()
+                    except (ValueError, Exception):
+                        pass
             except (InvalidToken, TokenError):
                 pass
         return self.get_response(request)
