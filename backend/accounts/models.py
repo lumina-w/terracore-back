@@ -34,6 +34,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         Tenant, on_delete=models.CASCADE, related_name="users", null=True, blank=True
     )
     email = models.EmailField(unique=True)
+    full_name = models.CharField(max_length=255, default="")
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.READONLY)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
