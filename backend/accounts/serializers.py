@@ -3,11 +3,11 @@ import re
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from core.models import Tenant
 
-from .models import User
+from .models import EmailConfirmationToken, User
+from .services import generate_tokens_for_user, send_confirmation_email
 
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
@@ -56,11 +56,31 @@ class RegisterSerializer(serializers.Serializer):
             full_name=validated_data["full_name"],
             tenant=tenant,
             role=User.Role.ADMIN,
+            is_active=False,
         )
-        refresh = RefreshToken.for_user(user)
-        refresh["tenant_id"] = str(tenant.id)
-        refresh["role"] = user.role
-        return {
-            "access": str(refresh.access_token),
-            "refresh": str(refresh),
-        }
+        token = EmailConfirmationToken.create_for_user(user)
+        send_confirmation_email(user.email, token.code)
+        return {"detail": "Cuenta creada. Revisa tu email para confirmar."}
+
+
+class ConfirmEmailSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=6, min_length=6)
+
+    def validate_code(self, value):
+        try:
+            token = EmailConfirmationToken.objects.select_related("user").get(code=value)
+        except EmailConfirmationToken.DoesNotExist:
+            raise serializers.ValidationError("Código inválido o expirado.")
+        if not token.is_valid():
+            token.delete()
+            raise serializers.ValidationError("Código inválido o expirado.")
+        self._token = token
+        return value
+
+    def save(self):
+        token = self._token
+        user = token.user
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        token.delete()
+        return generate_tokens_for_user(user)

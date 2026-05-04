@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .serializers import CustomTokenObtainPairSerializer, RegisterSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, RegisterSerializer
 from .services import blacklist_refresh_token
 
 
@@ -50,5 +50,17 @@ class RegisterView(APIView):
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        result = serializer.save()
+        return Response(result, status=status.HTTP_201_CREATED)
+
+
+class ConfirmEmailView(APIView):
+    """Confirma email y activa usuario."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ConfirmEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         tokens = serializer.save()
-        return Response(tokens, status=status.HTTP_201_CREATED)
+        return Response(tokens, status=status.HTTP_200_OK)
