@@ -114,18 +114,6 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
-<<<<<<< HEAD
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:5173",
-]
-=======
-CORS_ALLOWED_ORIGINS = ["http://localhost:5173",  
-    "http://localhost:3000",
-"http://127.0.0.1:5173"]
->>>>>>> fix/auth-integration
-
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
