@@ -37,8 +37,8 @@ backend/
 /
   backend/
   ops/
-    backup-pg.sh    # cron-ready pg_dump → /opt/backups/postgres/ (daily 7d + weekly 4w)
-    restore-pg.sh   # restore from .sql.gz into terracore-db container
+    backup-pg.sh   # cron-ready pg_dump → /opt/backups/postgres/ (daily 7d + weekly 4w)
+    restore-pg.sh  # restore from .sql.gz into terracore-db container
   .gitignore
   CLAUDE.md
   README.md
