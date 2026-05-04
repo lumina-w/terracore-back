@@ -1,10 +1,5 @@
-<<<<<<< HEAD
-from django.contrib.auth import get_user_model
-User = get_user_model()
-=======
 import re
 
->>>>>>> fix/auth-integration
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -34,43 +29,6 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise serializers.ValidationError(_GENERIC_AUTH_ERROR)
 
 
-<<<<<<< HEAD
-
-class RegisterSerializer(serializers.ModelSerializer):
-
-    password = serializers.CharField(write_only=True, min_length=8)
-
-    password_confirm = serializers.CharField(write_only=True, min_length=8)
-
-    
-
-    class Meta:
-
-        model = User
-
-        fields = ['email', 'password', 'password_confirm', 'tenant_id']
-
-    
-
-    def validate(self, data):
-
-        if data['password'] != data['password_confirm']:
-
-            raise serializers.ValidationError("Las contraseñas no coinciden.")
-
-        return data
-
-    
-
-    def create(self, validated_data):
-
-        validated_data.pop('password_confirm')
-
-        user = User.objects.create_user(**validated_data)
-
-        return user
-
-=======
 class RegisterSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
@@ -126,4 +84,3 @@ class ConfirmEmailSerializer(serializers.Serializer):
         user.save(update_fields=["is_active"])
         token.delete()
         return generate_tokens_for_user(user)
->>>>>>> fix/auth-integration
