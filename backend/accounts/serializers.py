@@ -95,10 +95,10 @@ class GoogleOAuthSerializer(serializers.Serializer):
             
             request = requests.Request()
             idinfo = id_token.verify_oauth2_token(
-                value, 
-                request, 
-                settings.SOCIALACCOUNT_PROVIDERS['google']['APP_ID']
-            )
+    value, 
+    request, 
+    "664259589527-ob84g06sd5qgk54e9jsi39c913qlsucv.apps.googleusercontent.com"
+)
             return idinfo
         except Exception as e:
             raise serializers.ValidationError(f"Token inválido: {str(e)}")
