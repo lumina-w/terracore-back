@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from pathlib import Path
 
@@ -98,10 +99,12 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "TerraCore API",
-    "DESCRIPTION": "API REST para gestión agroindustrial multitenant",
+    "DESCRIPTION": "API REST para gestión agroindustrial multitenant.\n\nTodos los endpoints requieren autenticación JWT (Bearer token) salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/`.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": "/api/v1",
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SORT_OPERATIONS": False,
 }
 
 SIMPLE_JWT = {
@@ -111,11 +114,17 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,
 }
 
+<<<<<<< HEAD
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
     "http://localhost:3000",
     "http://127.0.0.1:5173",
 ]
+=======
+CORS_ALLOWED_ORIGINS = ["http://localhost:5173",  
+    "http://localhost:3000",
+"http://127.0.0.1:5173"]
+>>>>>>> fix/auth-integration
 
 LOGGING = {
     "version": 1,
@@ -146,3 +155,12 @@ LOGGING = {
         },
     },
 }
+
+# Email configuration
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', True)
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD')
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL')

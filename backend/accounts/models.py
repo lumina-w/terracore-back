@@ -1,10 +1,13 @@
+import random
 import uuid
+from datetime import timedelta
 
 from core.models import Tenant
 from django.contrib.auth.models import (
     AbstractBaseUser, BaseUserManager, PermissionsMixin,
 )
 from django.db import models
+from django.utils import timezone
 
 
 class UserManager(BaseUserManager):
@@ -34,6 +37,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         Tenant, on_delete=models.CASCADE, related_name="users", null=True, blank=True
     )
     email = models.EmailField(unique=True)
+    full_name = models.CharField(max_length=255, default="")
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.READONLY)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
@@ -48,3 +52,25 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+
+class EmailConfirmationToken(models.Model):
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="email_confirmation_token"
+    )
+    code = models.CharField(max_length=6, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "email_confirmation_tokens"
+
+    def is_valid(self):
+        return self.expires_at > timezone.now()
+
+    @classmethod
+    def create_for_user(cls, user):
+        cls.objects.filter(user=user).delete()
+        code = f"{random.randint(0, 999999):06d}"
+        expires_at = timezone.now() + timedelta(minutes=15)
+        return cls.objects.create(user=user, code=code, expires_at=expires_at)

@@ -1,5 +1,7 @@
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -9,6 +11,24 @@ from .serializers import VaccineRecordSerializer
 from .services import get_filtered_vaccine_records
 
 
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Health"],
+        parameters=[
+            OpenApiParameter("expired", OpenApiTypes.STR, required=False,
+                enum=["true"], description="Return only expired vaccine records."),
+            OpenApiParameter("due_soon", OpenApiTypes.STR, required=False,
+                enum=["true"], description="Return records expiring within 30 days."),
+            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
+                description="Filter by animal UUID."),
+        ],
+    ),
+    create=extend_schema(tags=["Health"]),
+    retrieve=extend_schema(tags=["Health"]),
+    update=extend_schema(tags=["Health"]),
+    partial_update=extend_schema(tags=["Health"]),
+    destroy=extend_schema(tags=["Health"]),
+)
 class VaccineRecordViewSet(viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
     permission_classes = [

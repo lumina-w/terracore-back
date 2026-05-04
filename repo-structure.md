@@ -27,7 +27,8 @@ backend/
   .dockerignore
   Dockerfile
   Dockerfile.prod
-  docker-compose.prod.yml  # web + db + nginx, puertos 80/443
+  docker-compose.yml       # dev — web + db, puerto 8000 directo, sin nginx
+  docker-compose.prod.yml  # prod — web + db + nginx, puertos 80/443, container_name fijos
   manage.py
 ```
 
@@ -37,8 +38,8 @@ backend/
 /
   backend/
   ops/
-    backup-pg.sh    # cron-ready pg_dump → /opt/backups/postgres/ (daily 7d + weekly 4w)
-    restore-pg.sh   # restore from .sql.gz into terracore-db container
+    backup-pg.sh   # cron-ready pg_dump → /opt/backups/postgres/ (daily 7d + weekly 4w)
+    restore-pg.sh  # restore from .sql.gz into terracore-db container
   .gitignore
   CLAUDE.md
   README.md

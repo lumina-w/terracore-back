@@ -1,4 +1,6 @@
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -7,6 +9,23 @@ from rest_framework.views import APIView
 from .services import get_dashboard_metrics
 
 
+@extend_schema(
+    tags=["Dashboard"],
+    responses={
+        200: inline_serializer(
+            "DashboardMetrics",
+            fields={
+                "animals_active": serializers.IntegerField(),
+                "animals_this_month": serializers.IntegerField(),
+                "supplies_low_stock": serializers.IntegerField(),
+                "vaccines_expired": serializers.IntegerField(),
+                "vaccines_due_soon": serializers.IntegerField(),
+                "production_this_month": serializers.DictField(child=serializers.FloatField()),
+                "production_last_month": serializers.DictField(child=serializers.FloatField()),
+            },
+        )
+    },
+)
 class DashboardView(APIView):
     permission_classes = [
         IsAuthenticated,

@@ -1,5 +1,7 @@
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -9,6 +11,24 @@ from .serializers import ProductionBatchSerializer
 from .services import get_filtered_batches
 
 
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Production"],
+        parameters=[
+            OpenApiParameter("product_type", OpenApiTypes.STR, required=False,
+                enum=["leche", "carne", "huevo", "miel", "lana", "otro"]),
+            OpenApiParameter("date__gte", OpenApiTypes.DATE, required=False,
+                description="Batches on or after this date (YYYY-MM-DD)."),
+            OpenApiParameter("date__lte", OpenApiTypes.DATE, required=False,
+                description="Batches on or before this date (YYYY-MM-DD)."),
+        ],
+    ),
+    create=extend_schema(tags=["Production"]),
+    retrieve=extend_schema(tags=["Production"]),
+    update=extend_schema(tags=["Production"]),
+    partial_update=extend_schema(tags=["Production"]),
+    destroy=extend_schema(tags=["Production"]),
+)
 class ProductionBatchViewSet(viewsets.ModelViewSet):
     serializer_class = ProductionBatchSerializer
     permission_classes = [
