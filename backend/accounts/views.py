@@ -1,4 +1,5 @@
-from rest_framework import status
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -18,6 +19,11 @@ class RefreshView(TokenRefreshView):
     permission_classes = [AllowAny]
 
 
+@extend_schema(
+    tags=["Auth"],
+    request=inline_serializer("LogoutRequest", {"refresh": serializers.CharField()}),
+    responses={205: None, 400: inline_serializer("LogoutError", {"detail": serializers.CharField()})},
+)
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 

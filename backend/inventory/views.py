@@ -1,5 +1,7 @@
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -9,6 +11,20 @@ from .serializers import SupplySerializer, ToolSerializer
 from .services import get_supply_queryset, get_tool_queryset
 
 
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Inventory"],
+        parameters=[
+            OpenApiParameter("low_stock", OpenApiTypes.STR, required=False,
+                enum=["true"], description="Return only supplies below min_quantity."),
+        ],
+    ),
+    create=extend_schema(tags=["Inventory"]),
+    retrieve=extend_schema(tags=["Inventory"]),
+    update=extend_schema(tags=["Inventory"]),
+    partial_update=extend_schema(tags=["Inventory"]),
+    destroy=extend_schema(tags=["Inventory"]),
+)
 class SupplyViewSet(viewsets.ModelViewSet):
     serializer_class = SupplySerializer
     permission_classes = [
@@ -35,6 +51,14 @@ class SupplyViewSet(viewsets.ModelViewSet):
         super().perform_destroy(instance)
 
 
+@extend_schema_view(
+    list=extend_schema(tags=["Inventory"]),
+    create=extend_schema(tags=["Inventory"]),
+    retrieve=extend_schema(tags=["Inventory"]),
+    update=extend_schema(tags=["Inventory"]),
+    partial_update=extend_schema(tags=["Inventory"]),
+    destroy=extend_schema(tags=["Inventory"]),
+)
 class ToolViewSet(viewsets.ModelViewSet):
     serializer_class = ToolSerializer
     permission_classes = [

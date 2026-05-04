@@ -98,10 +98,12 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "TerraCore API",
-    "DESCRIPTION": "API REST para gestión agroindustrial multitenant",
+    "DESCRIPTION": "API REST para gestión agroindustrial multitenant.\n\nTodos los endpoints requieren autenticación JWT (Bearer token) salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/`.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "SCHEMA_PATH_PREFIX": "/api/v1",
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SORT_OPERATIONS": False,
 }
 
 SIMPLE_JWT = {

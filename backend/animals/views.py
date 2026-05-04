@@ -1,5 +1,7 @@
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -9,6 +11,22 @@ from .serializers import AnimalSerializer
 from .services import get_filtered_animals
 
 
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Animals"],
+        parameters=[
+            OpenApiParameter("type", OpenApiTypes.STR, required=False,
+                enum=["bovino", "porcino", "ovino", "caprino", "equino", "avicola", "otro"]),
+            OpenApiParameter("health_status", OpenApiTypes.STR, required=False,
+                enum=["sano", "enfermo", "en_tratamiento", "cuarentena", "fallecido"]),
+        ],
+    ),
+    create=extend_schema(tags=["Animals"]),
+    retrieve=extend_schema(tags=["Animals"]),
+    update=extend_schema(tags=["Animals"]),
+    partial_update=extend_schema(tags=["Animals"]),
+    destroy=extend_schema(tags=["Animals"]),
+)
 class AnimalViewSet(viewsets.ModelViewSet):
     serializer_class = AnimalSerializer
     permission_classes = [

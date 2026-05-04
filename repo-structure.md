@@ -27,7 +27,8 @@ backend/
   .dockerignore
   Dockerfile
   Dockerfile.prod
-  docker-compose.prod.yml  # web + db + nginx, puertos 80/443
+  docker-compose.yml       # dev — web + db, puerto 8000 directo, sin nginx
+  docker-compose.prod.yml  # prod — web + db + nginx, puertos 80/443, container_name fijos
   manage.py
 ```
 
