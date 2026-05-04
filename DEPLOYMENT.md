@@ -34,6 +34,14 @@ cp backend/.env.example backend/.env
 #   SECRET_KEY, DB_NAME, DB_USER, DB_PASSWORD, ALLOWED_HOSTS=terracoreapp.co
 #   DJANGO_SETTINGS_MODULE=config.settings.production
 #   DEBUG=False
+#
+# Email (SMTP Gmail):
+#   EMAIL_HOST_USER=cuenta@gmail.com
+#   EMAIL_HOST_PASSWORD=app-password-16-chars
+#   DEFAULT_FROM_EMAIL=TerraCore <cuenta@gmail.com>
+#   EMAIL_HOST=smtp.gmail.com          # default
+#   EMAIL_PORT=587                     # default
+#   EMAIL_USE_TLS=True                 # default
 ```
 
 ### 3. Obtener certificado SSL
@@ -85,9 +93,37 @@ docker compose -f docker-compose.prod.yml exec web python manage.py migrate
 - `nginx.prod.conf` montado en `/etc/nginx/nginx.conf`
 - HTTP → HTTPS redirect automático
 - SSL via Let's Encrypt (`/etc/letsencrypt/live/terracoreapp.co/`)
+- CORS headers para React frontend (`https://terracore.app`) — `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`
 - Rate limiting en `/api/v1/auth/login/` (5 req/min) y `/api/v1/auth/refresh/` (10 req/min)
 - `/admin/` bloqueado (404)
 - `/tc-internal-ops/` solo desde localhost
+
+## CI/CD — GitHub Actions
+
+Dos workflows en `.github/workflows/`:
+
+### `ci.yml` — corre en push y PR a `main`
+1. Setup Python 3.12 + cache pip
+2. `pip install -r requirements/base.txt`
+3. `django check --settings=config.settings.test`
+4. `makemigrations --check` (falla si hay migraciones sin commitear)
+5. `pytest --tb=short -q`
+
+Variables de entorno inyectadas directamente en el workflow (valores de CI, no producción).
+
+### `deploy.yml` — corre solo en push a `main`
+1. SSH al VPS via `appleboy/ssh-action`
+2. Ejecuta `/home/terracore/deploy.sh` en el servidor
+
+**Secret requerido:** `HOSTINGER_PASSWORD` en GitHub → Settings → Secrets.
+
+`deploy.sh` en el VPS debe hacer como mínimo:
+```bash
+cd /home/terracore
+git pull
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec -T web python manage.py migrate
+```
 
 ## Renovación de certificados
 
