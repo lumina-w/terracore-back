@@ -64,3 +64,34 @@ class RegisterView(APIView):
 
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+
+
+
+class RegisterView(APIView):
+
+    permission_classes = [AllowAny]
+
+
+
+    def post(self, request):
+
+        from .serializers import RegisterSerializer
+
+        serializer = RegisterSerializer(data=request.data)
+
+        if serializer.is_valid():
+
+            user = serializer.save()
+
+            refresh = CustomTokenObtainPairSerializer.get_token(user)
+
+            return Response({
+
+                'access': str(refresh.access_token),
+
+                'refresh': str(refresh),
+
+            }, status=status.HTTP_201_CREATED)
+
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
