@@ -1,0 +1,19 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Deploy to Hostinger
+        uses: appleboy/ssh-action@master
+        with:
+          host: 2.24.66.223
+          username: root
+          password: ${{ secrets.HOSTINGER_PASSWORD }}
+          script: /home/terracore/deploy.sh
