@@ -10,3 +10,6 @@ pytest-django==4.9.0
 model-bakery==1.19.5
 gunicorn==25.3.0
 whitenoise==6.6.0
+google-auth==2.28.0
+google-auth-httplib2==0.2.0
+google-auth-oauthlib==1.2.0

@@ -7,4 +7,5 @@ urlpatterns = [
     path("refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
     path("confirm-email/", ConfirmEmailView.as_view(), name="confirm-email"),
+    path("google/", GoogleOAuthView.as_view(), name="auth-google"),
 ]

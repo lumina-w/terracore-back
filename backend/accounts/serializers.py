@@ -84,3 +84,37 @@ class ConfirmEmailSerializer(serializers.Serializer):
         user.save(update_fields=["is_active"])
         token.delete()
         return generate_tokens_for_user(user)
+
+class GoogleOAuthSerializer(serializers.Serializer):
+    id_token = serializers.CharField()
+    
+    def validate_id_token(self, value):
+        try:
+            from google.auth.transport import requests
+            from google.oauth2 import id_token
+            
+            request = requests.Request()
+            idinfo = id_token.verify_oauth2_token(
+                value, 
+                request, 
+                settings.SOCIALACCOUNT_PROVIDERS['google']['APP_ID']
+            )
+            return idinfo
+        except Exception as e:
+            raise serializers.ValidationError(f"Token inválido: {str(e)}")
+    
+    def create(self, validated_data):
+        idinfo = validated_data['id_token']
+        email = idinfo.get('email')
+        name = idinfo.get('name', '')
+        
+        user, created = User.objects.get_or_create(
+            email=email,
+            defaults={
+                'username': email.split('@')[0],
+                'full_name': name,
+                'is_active': True,
+            }
+        )
+        
+        return generate_tokens_for_user(user)
