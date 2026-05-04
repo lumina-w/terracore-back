@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import LoginView, LogoutView, RefreshView, RegisterView, ConfirmEmailView
+from .views import LoginView, LogoutView, RefreshView, RegisterView, ConfirmEmailView, GoogleOAuthView
 
 urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
