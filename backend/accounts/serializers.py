@@ -1,5 +1,10 @@
+import json
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 
+from decouple import config
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -83,5 +88,52 @@ class ConfirmEmailSerializer(serializers.Serializer):
         user.is_active = True
         user.save(update_fields=["is_active"])
         token.delete()
+        return generate_tokens_for_user(user)
+
+
+class GoogleOAuthSerializer(serializers.Serializer):
+    id_token = serializers.CharField()
+
+    def validate_id_token(self, value):
+        params = urllib.parse.urlencode({"id_token": value})
+        url = f"https://oauth2.googleapis.com/tokeninfo?{params}"
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                payload = json.loads(response.read())
+        except urllib.error.HTTPError:
+            raise serializers.ValidationError("Token de Google inválido.")
+        except Exception:
+            raise serializers.ValidationError("No se pudo verificar el token de Google.")
+
+        client_id = config("GOOGLE_CLIENT_ID", default="")
+        if client_id and payload.get("aud") != client_id:
+            raise serializers.ValidationError("Token de Google inválido.")
+
+        if not payload.get("email"):
+            raise serializers.ValidationError("No se pudo obtener el email de Google.")
+        if not payload.get("email_verified"):
+            raise serializers.ValidationError("Email de Google no verificado.")
+
+        self._google_payload = payload
+        return value
+
+    def create(self, validated_data):
+        payload = self._google_payload
+        email = payload["email"]
+        full_name = payload.get("name", email.split("@")[0])
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            tenant = Tenant.objects.create(name=full_name)
+            user = User.objects.create_user(
+                email=email,
+                password=None,
+                full_name=full_name,
+                tenant=tenant,
+                role=User.Role.ADMIN,
+                is_active=True,
+            )
+
         return generate_tokens_for_user(user)
 

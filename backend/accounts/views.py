@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, RegisterSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, GoogleOAuthSerializer, RegisterSerializer
 from .services import blacklist_refresh_token
 
 
@@ -71,18 +71,16 @@ class ConfirmEmailView(APIView):
 
 class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
-    
+
     def post(self, request):
         try:
-            from .serializers import GoogleOAuthSerializer
             serializer = GoogleOAuthSerializer(data=request.data)
             if serializer.is_valid():
                 tokens = serializer.create(serializer.validated_data)
                 return Response(tokens, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            import traceback
+        except Exception:
             return Response(
-                {"error": str(e), "traceback": traceback.format_exc()},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"detail": "Error interno al procesar la autenticación con Google."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
