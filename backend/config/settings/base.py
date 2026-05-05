@@ -128,12 +128,6 @@ LOGGING = {
         },
     },
     "handlers": {
-        "audit_file": {
-            "class": "logging.FileHandler",
-            "filename": BASE_DIR / "logs" / "audit.log",
-            "formatter": "audit",
-            "level": "INFO",
-        },
         "audit_console": {
             "class": "logging.StreamHandler",
             "formatter": "audit",
