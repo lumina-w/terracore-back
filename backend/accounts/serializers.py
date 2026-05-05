@@ -9,9 +9,6 @@ from core.models import Tenant
 from .models import EmailConfirmationToken, User
 from .services import generate_tokens_for_user, send_confirmation_email
 
-from google.auth.transport import requests
-from google.oauth2 import id_token
-
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
 
@@ -88,19 +85,3 @@ class ConfirmEmailSerializer(serializers.Serializer):
         token.delete()
         return generate_tokens_for_user(user)
 
-class GoogleOAuthView(APIView):
-    permission_classes = [AllowAny]
-    
-    def post(self, request):
-        try:
-            serializer = GoogleOAuthSerializer(data=request.data)
-            if serializer.is_valid():
-                tokens = serializer.create(serializer.validated_data)
-                return Response(tokens, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            import traceback
-            return Response(
-                {"error": str(e), "traceback": traceback.format_exc()},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )

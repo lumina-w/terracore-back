@@ -46,31 +46,43 @@ class LogoutView(APIView):
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
-
+    
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        result = serializer.save()
-        return Response(result, status=status.HTTP_201_CREATED)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                {"detail": "Usuario registrado. Verifica tu email para confirmar."},
+                status=status.HTTP_201_CREATED,
+            )
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 class ConfirmEmailView(APIView):
-    """Confirma email y activa usuario."""
-
     permission_classes = [AllowAny]
-
+    
     def post(self, request):
         serializer = ConfirmEmailSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        tokens = serializer.save()
-        return Response(tokens, status=status.HTTP_200_OK)
+        if serializer.is_valid():
+            tokens = serializer.save()
+            return Response(tokens, status=status.HTTP_200_OK)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 
 class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
     
     def post(self, request):
-        serializer = GoogleOAuthSerializer(data=request.data)
-        if serializer.is_valid():
-            tokens = serializer.create(serializer.validated_data)
-            return Response(tokens, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            from .serializers import GoogleOAuthSerializer
+            serializer = GoogleOAuthSerializer(data=request.data)
+            if serializer.is_valid():
+                tokens = serializer.create(serializer.validated_data)
+                return Response(tokens, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            import traceback
+            return Response(
+                {"error": str(e), "traceback": traceback.format_exc()},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
