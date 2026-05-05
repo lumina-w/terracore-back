@@ -1,9 +1,7 @@
 FROM nginx:1.27-alpine
 
-# Copiar dist/ desde el submodule (que está fuera de backend/)
-COPY ../frontend/dist /usr/share/nginx/html/
+COPY frontend/dist /usr/share/nginx/html/
 
-# Copiar configuración
 COPY nginx/nginx.prod.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80 443
