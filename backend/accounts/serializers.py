@@ -88,37 +88,19 @@ class ConfirmEmailSerializer(serializers.Serializer):
         token.delete()
         return generate_tokens_for_user(user)
 
-class GoogleOAuthSerializer(serializers.Serializer):
-    id_token = serializers.CharField()
+class GoogleOAuthView(APIView):
+    permission_classes = [AllowAny]
     
-    def validate_id_token(self, value):
+    def post(self, request):
         try:
-            from google.auth.transport import requests
-            from google.oauth2 import id_token
-            
-            request = requests.Request()
-            idinfo = id_token.verify_oauth2_token(
-                value, 
-                request, 
-                "664259589527-ob84g06sd5qgk54e9jsi39c913qlsucv.apps.googleusercontent.com"
-            )
-            self._idinfo = idinfo 
-            return value
+            serializer = GoogleOAuthSerializer(data=request.data)
+            if serializer.is_valid():
+                tokens = serializer.create(serializer.validated_data)
+                return Response(tokens, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            raise serializers.ValidationError(f"Token inválido: {str(e)}")
-    
-    def create(self, validated_data):
-        idinfo = self._idinfo  
-        email = idinfo.get('email')
-        name = idinfo.get('name', '')
-        
-        user, created = User.objects.get_or_create(
-            email=email,
-            defaults={
-                'username': email.split('@')[0],
-                'full_name': name,
-                'is_active': True,
-            }
-        )
-        
-        return generate_tokens_for_user(user)
+            import traceback
+            return Response(
+                {"error": str(e), "traceback": traceback.format_exc()},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
