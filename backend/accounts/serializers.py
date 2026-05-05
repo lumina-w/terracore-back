@@ -11,7 +11,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from core.models import Tenant
 
-from .models import EmailConfirmationToken, User
+from .models import EmailConfirmationToken, PasswordResetToken, User
 from .services import generate_tokens_for_user, send_confirmation_email
 
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
@@ -89,6 +89,39 @@ class ConfirmEmailSerializer(serializers.Serializer):
         user.save(update_fields=["is_active"])
         token.delete()
         return generate_tokens_for_user(user)
+
+
+class ForgotPasswordSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class ResetPasswordSerializer(serializers.Serializer):
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        token_str = attrs.get("token", "").strip()
+        if not token_str:
+            raise serializers.ValidationError({"token": "Token requerido."})
+
+        try:
+            reset_token = PasswordResetToken.objects.select_related("user").get(token=token_str)
+        except PasswordResetToken.DoesNotExist:
+            raise serializers.ValidationError({"token": "Invalid or expired token."})
+
+        if not reset_token.is_valid():
+            raise serializers.ValidationError({"token": "Invalid or expired token."})
+
+        try:
+            validate_password(attrs["new_password"], user=reset_token.user)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError({"new_password": list(e.messages)})
+
+        attrs["_reset_token"] = reset_token
+        return attrs
 
 
 class GoogleOAuthSerializer(serializers.Serializer):

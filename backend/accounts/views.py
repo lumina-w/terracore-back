@@ -6,7 +6,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, GoogleOAuthSerializer, RegisterSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
 
@@ -67,6 +67,70 @@ class ConfirmEmailView(APIView):
             tokens = serializer.save()
             return Response(tokens, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ForgotPasswordView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        import secrets
+
+        from .models import PasswordResetToken
+        from .services import send_password_reset_email
+
+        serializer = ForgotPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data["email"]
+        from .models import User as _User
+        try:
+            user = _User.objects.get(email=email, is_active=True)
+            token_str = secrets.token_urlsafe(48)[:64]
+            PasswordResetToken.objects.create(user=user, token=token_str)
+            send_password_reset_email(user, token_str)
+        except _User.DoesNotExist:
+            pass
+
+        return Response(
+            {"detail": "If the email exists, a reset link was sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from django.db import transaction
+        from django.utils import timezone
+
+        from .models import PasswordResetToken
+
+        serializer = ResetPasswordSerializer(data=request.data)
+        if not serializer.is_valid():
+            errors = serializer.errors
+            token_errors = errors.get("token", [])
+            pw_errors = errors.get("new_password", [])
+            if token_errors:
+                return Response({"detail": token_errors[0]}, status=status.HTTP_400_BAD_REQUEST)
+            if pw_errors:
+                return Response({"detail": pw_errors}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        reset_token = serializer.validated_data["_reset_token"]
+        new_password = serializer.validated_data["new_password"]
+        user = reset_token.user
+
+        with transaction.atomic():
+            user.set_password(new_password)
+            user.save()
+            reset_token.used_at = timezone.now()
+            reset_token.save()
+            PasswordResetToken.objects.filter(
+                user=user, used_at__isnull=True
+            ).exclude(pk=reset_token.pk).update(used_at=timezone.now())
+
+        return Response({"detail": "Password reset successful."}, status=status.HTTP_200_OK)
 
 
 class GoogleOAuthView(APIView):

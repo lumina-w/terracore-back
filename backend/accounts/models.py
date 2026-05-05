@@ -54,6 +54,20 @@ class User(AbstractBaseUser, PermissionsMixin):
         return self.email
 
 
+class PasswordResetToken(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="password_reset_tokens")
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "used_at"])]
+
+    def is_valid(self) -> bool:
+        from datetime import timedelta
+        return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
+
+
 class EmailConfirmationToken(models.Model):
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name="email_confirmation_token"
