@@ -98,16 +98,17 @@ class GoogleOAuthSerializer(serializers.Serializer):
             
             request = requests.Request()
             idinfo = id_token.verify_oauth2_token(
-    value, 
-    request, 
-    "664259589527-ob84g06sd5qgk54e9jsi39c913qlsucv.apps.googleusercontent.com"
-)
-            return idinfo
+                value, 
+                request, 
+                "664259589527-ob84g06sd5qgk54e9jsi39c913qlsucv.apps.googleusercontent.com"
+            )
+            self._idinfo = idinfo 
+            return value
         except Exception as e:
             raise serializers.ValidationError(f"Token inválido: {str(e)}")
     
     def create(self, validated_data):
-        idinfo = validated_data['id_token']
+        idinfo = self._idinfo  
         email = idinfo.get('email')
         name = idinfo.get('name', '')
         
