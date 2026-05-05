@@ -136,7 +136,7 @@ LOGGING = {
     },
     "loggers": {
         "terracore.audit": {
-            "handlers": ["audit_file", "audit_console"],
+            "handlers": ["audit_console"],
             "level": "INFO",
             "propagate": False,
         },
