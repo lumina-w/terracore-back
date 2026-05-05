@@ -9,6 +9,9 @@ from core.models import Tenant
 from .models import EmailConfirmationToken, User
 from .services import generate_tokens_for_user, send_confirmation_email
 
+from google.auth.transport import requests
+from google.oauth2 import id_token
+
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
 
