@@ -49,6 +49,8 @@ services:
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./frontend/dist:/usr/share/nginx/html:ro
+      - /home/terracore/landing/dist:/usr/share/nginx/landing:ro
     depends_on:
       - web
     restart: unless-stopped
