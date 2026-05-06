@@ -9,6 +9,20 @@
 
 ---
 
+## Reglas de Multitenancy
+
+**Regla 1 — Filtro de tenant obligatorio:** todo queryset base filtra por `tenant_id` antes de responder. Ningún endpoint devuelve datos sin validar `tenant_id`.
+
+**Regla 2 — tenant_id desde JWT:** el `tenant_id` se extrae del token JWT en cada request — nunca del body ni de la URL.
+
+**Regla 3 — Aislamiento total:** un tenant nunca puede leer ni escribir datos de otro tenant, independientemente de los parámetros recibidos.
+
+**Regla 4 — branch hereda tenant:** un `Branch` siempre pertenece al tenant del usuario autenticado. No es posible asignar un branch de otro tenant.
+
+**Regla 5 — Validación de branch ownership:** cuando un endpoint recibe `?branch=<uuid>`, el backend debe verificar que `Branch.tenant_id` coincide con el `tenant_id` del JWT antes de filtrar. Si no coincide, retornar `403 Forbidden`. El `branch_id` nunca se acepta como confiable por sí solo — siempre se valida contra el tenant del usuario autenticado.
+
+---
+
 ## core
 
 ### Tenant
@@ -18,6 +32,25 @@
 | `id` | UUID PK | |
 | `name` | CharField(255) | Nombre de la finca/organización |
 | `created_at` | DateTimeField | auto_now_add |
+
+### Branch *(nuevo)*
+
+Representa una sede o finca individual dentro de un tenant. Permite multitenancy con múltiples ubicaciones bajo el mismo tenant.
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID PK | |
+| `tenant` | FK → Tenant | CASCADE |
+| `name` | CharField(255) | Nombre de la sede |
+| `location` | CharField(255) | blank; descripción de ubicación geográfica |
+| `active` | BooleanField | default `True`; sedes inactivas no aparecen en listados |
+| `created_at` | DateTimeField | auto_now_add |
+
+**Reglas:**
+- Un tenant puede tener una o más sedes.
+- Tenants en plan no-Enterprise operan con una sola sede (o sin sede explícita — `branch` null).
+- Tenants en plan Enterprise pueden tener múltiples sedes y acceder al dashboard multifinca.
+- El queryset de Branch filtra por `tenant_id` vía `TenantManager`.
 
 ---
 
@@ -55,6 +88,7 @@
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; sede a la que pertenece el animal *(nuevo)* |
 | `code` | CharField(50) | unique_together con tenant |
 | `name` | CharField(255) | |
 | `type` | CharField | `bovino` / `porcino` / `ovino` / `caprino` / `equino` / `avicola` / `otro` |
@@ -77,6 +111,7 @@
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; sede a la que pertenece el insumo *(nuevo)* |
 | `name` | CharField(255) | |
 | `category` | CharField | `alimento` / `medicamento` / `vacuna` / `fertilizante` / `pesticida` / `combustible` / `otro` |
 | `quantity` | DecimalField(10,2) | stock actual; default 0 |
@@ -95,6 +130,7 @@ El stock se descuenta automáticamente cuando se registra un `VaccineRecord` que
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; sede a la que pertenece la herramienta *(nuevo)* |
 | `name` | CharField(255) | |
 | `condition` | CharField | `bueno` / `regular` / `malo` / `fuera_de_servicio`; default `bueno` |
 | `last_maintenance` | DateField | null/blank |
@@ -110,6 +146,7 @@ El stock se descuenta automáticamente cuando se registra un `VaccineRecord` que
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; heredado de Animal al crear *(nuevo)* |
 | `animal` | FK → Animal | CASCADE |
 | `supply_used` | FK → Supply | null/blank; insumo (frasco/dosis) utilizado *(nuevo)* |
 | `dose_quantity` | DecimalField(10,2) | null/blank; cantidad descontada del insumo *(nuevo)* |
@@ -134,6 +171,7 @@ Representa un próximo refuerzo de vacuna programado automáticamente.
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; heredado de Animal al crear *(nuevo)* |
 | `vaccine_record` | FK → VaccineRecord | CASCADE; registro que originó este schedule |
 | `animal` | FK → Animal | CASCADE; desnormalizado para consultas eficientes |
 | `vaccine_name` | CharField(255) | copiado de VaccineRecord al crear |
@@ -156,6 +194,7 @@ Representa un próximo refuerzo de vacuna programado automáticamente.
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; sede donde se generó el lote *(nuevo)* |
 | `batch_code` | CharField(30) | auto-generado; unique_together con tenant |
 | `date` | DateField | |
 | `product_type` | CharField | `leche` / `carne` / `huevo` / `miel` / `lana` / `otro` |
@@ -173,6 +212,7 @@ Representa un próximo refuerzo de vacuna programado automáticamente.
 
 ```
 Tenant ──< User
+Tenant ──< Branch
 Tenant ──< Animal
 Tenant ──< Supply
 Tenant ──< Tool
@@ -180,10 +220,17 @@ Tenant ──< VaccineRecord
 Tenant ──< VaccineSchedule
 Tenant ──< ProductionBatch
 
+Branch ──< Animal           (nullable)
+Branch ──< Supply           (nullable)
+Branch ──< Tool             (nullable)
+Branch ──< VaccineRecord    (nullable, heredado de Animal)
+Branch ──< VaccineSchedule  (nullable, heredado de Animal)
+Branch ──< ProductionBatch  (nullable)
+
 Animal ──< VaccineRecord
 Animal ──< VaccineSchedule
 
-Supply ──< VaccineRecord  (supply_used, nullable)
+Supply ──< VaccineRecord    (supply_used, nullable)
 VaccineRecord ──< VaccineSchedule
 ```
 
@@ -195,5 +242,9 @@ Las siguientes migraciones deben crearse para implementar las nuevas funcionalid
 
 | App | Cambio | Nombre sugerido |
 |---|---|---|
+| `core` | Crear modelo `Branch` | `0002_branch` |
+| `animals` | Agregar `branch` FK nullable a `Animal` | `0002_animal_branch` |
+| `inventory` | Agregar `branch` FK nullable a `Supply` y `Tool` | `0002_supply_tool_branch` |
+| `production` | Agregar `branch` FK nullable a `ProductionBatch` | `0002_productionbatch_branch` |
 | `health` | Agregar `supply_used` FK + `dose_quantity` a `VaccineRecord` | `0002_vaccinerecord_supply_integration` |
-| `health` | Crear modelo `VaccineSchedule` | `0003_vaccineschedule` |
+| `health` | Crear modelo `VaccineSchedule` + agregar `branch` FK a `VaccineRecord` y `VaccineSchedule` | `0003_vaccineschedule_branch` |

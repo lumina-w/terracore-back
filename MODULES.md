@@ -5,7 +5,17 @@
 - Todos los endpoints requieren `Authorization: Bearer <access>` salvo los de auth pública.
 - `tenant_id` se extrae del JWT — nunca del body ni de la URL.
 - Todo queryset base filtra por `tenant_id`.
+- `branch_id` se acepta como query param opcional para filtrar por sede (`?branch=<uuid>`). **El backend debe verificar que `Branch.tenant_id` coincide con el `tenant_id` del JWT antes de filtrar — si no coincide, retornar `403`.** El `branch_id` nunca se trata como confiable por sí solo.
 - Lógica de negocio en `services.py` — nunca en `views.py` ni `serializers.py`.
+
+## Planes
+
+| Plan | Sedes | Dashboard multifinca |
+|---|---|---|
+| Básico / Estándar | 1 sede (branch nullable) | ❌ |
+| Enterprise | Múltiples sedes | ✅ |
+
+El plan se verifica en el backend; los endpoints Enterprise devuelven `403` si el tenant no tiene el plan habilitado.
 
 ---
 
@@ -150,9 +160,54 @@ Endpoint de solo lectura. Agrega métricas del tenant.
 
 ---
 
+## Módulo: Dashboard Multifinca (`dashboard`) — Enterprise
+
+Panel consolidado para tenants con múltiples sedes. Complementa el dashboard individual por sede — no lo reemplaza.
+
+| Método | Ruta | Permisos | Disponibilidad |
+|---|---|---|---|
+| GET | `/api/v1/dashboard/multifinca/` | `IsAdminRole` | Solo plan Enterprise |
+
+**Query params opcionales:**
+- `?branch=<uuid>` — filtra métricas a una sede específica
+- Sin parámetro — agrega todas las sedes activas del tenant
+
+**Campos de respuesta:**
+
+```json
+{
+  "branches": [
+    {
+      "branch_id": "uuid",
+      "branch_name": "string",
+      "animals_active": 0,
+      "supplies_low_stock": 0,
+      "vaccines_expired": 0,
+      "upcoming_vaccine_schedules": 0,
+      "production_this_month": {}
+    }
+  ],
+  "totals": {
+    "animals_active": 0,
+    "supplies_low_stock": 0,
+    "vaccines_expired": 0,
+    "upcoming_vaccine_schedules": 0,
+    "production_this_month": {}
+  }
+}
+```
+
+**Reglas:**
+- Solo sedes con `active=True` aparecen en el resultado.
+- `totals` agrega todas las sedes del tenant (o la sede filtrada si se pasa `?branch`).
+- Si el tenant no es Enterprise, el endpoint devuelve `403 Forbidden`.
+- Lógica de agregación en `dashboard/services.py` — función separada de `get_dashboard_metrics`.
+
+---
+
 ## Funcionalidad Offline (PWA)
 
-La PWA debe operar sin conexión. Los registros creados offline se almacenan localmente y se sincronizan automáticamente cuando se recupera señal.
+Disponible en todos los planes. La PWA opera sin conexión mediante Service Workers + IndexedDB. Los registros creados offline se almacenan localmente y se sincronizan automáticamente al recuperar señal.
 
 ### Soporte por módulo
 
@@ -161,19 +216,45 @@ La PWA debe operar sin conexión. Los registros creados offline se almacenan loc
 | Animals | ✅ | ✅ |
 | Health | ✅ | ✅ |
 | Inventory | ✅ | ✅ |
-| Production | ✅ último estado conocido | ❌ solo lectura |
-| Dashboard | ✅ último estado conocido | ❌ solo lectura |
+| Production | ✅ último estado conocido | ❌ |
+| Dashboard | ✅ último estado conocido | ❌ |
 
-### Comportamiento de sincronización
+### Implementación técnica
 
-- Registros creados offline se encolan localmente con timestamp de creación.
-- Al recuperar conexión, la PWA envía los registros en orden cronológico.
-- El backend procesa cada registro normalmente (incluyendo efectos secundarios de health).
-- Conflictos (ej. insumo sin stock suficiente al momento de sincronizar): el backend responde con error por registro; la PWA notifica al usuario para resolución manual.
-- Los efectos secundarios (descuento de insumo, creación de schedule, actualización de health_status) se ejecutan en el servidor al recibir la sincronización — no en el cliente offline.
+- **Service Workers:** interceptan requests de red. Si offline, sirven desde caché (lectura) o encolan en IndexedDB (escritura).
+- **IndexedDB:** almacén local de datos sincronizados y cola de operaciones pendientes (`sync_queue`).
+- **Background Sync API:** trigger automático de sincronización cuando se recupera conexión.
+
+### Cola de sincronización
+
+Cada operación offline se almacena en `sync_queue` (IndexedDB) con:
+
+```json
+{
+  "id": "uuid-local",
+  "module": "health",
+  "method": "POST",
+  "url": "/api/v1/vaccine-records/",
+  "payload": {},
+  "created_at_device": "2026-05-05T14:30:00Z",
+  "status": "pending"
+}
+```
+
+Al sincronizar, las operaciones se envían en orden por `created_at_device`.
+
+### Estrategia de conflictos
+
+**Last-write-wins con timestamp del dispositivo.**
+
+- El payload incluye `created_at_device` (timestamp ISO del momento de creación en el dispositivo).
+- El backend acepta el registro y lo procesa normalmente.
+- Si hay conflicto de stock (insumo sin cantidad suficiente al sincronizar), el backend devuelve `400` por ese registro; la PWA lo marca como `failed` en la cola y notifica al usuario para resolución manual.
+- Los efectos secundarios de health (descuento de insumo, creación de schedule, actualización de `health_status`) se ejecutan en el servidor al recibir la sincronización — no en el cliente offline.
 
 ### Restricciones
 
 - La escritura offline en Inventory aplica a `Supply` y `Tool` (ajustes de stock, notas de condición).
-- Los descuentos de stock por vacunación offline quedan pendientes hasta sincronizar — el stock visible en modo offline puede no reflejar consumos no sincronizados aún.
-- El modo offline no aplica a autenticación: se requiere sesión activa previa (tokens almacenados en `localStorage`/`IndexedDB` con expiración extendida para uso offline).
+- El stock visible en modo offline puede no reflejar consumos offline no sincronizados aún.
+- Autenticación no opera offline: se requiere sesión activa previa (tokens en `IndexedDB` con expiración extendida).
+- El dashboard multifinca no opera offline.
