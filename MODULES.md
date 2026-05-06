@@ -10,12 +10,15 @@
 
 ## Planes
 
-| Plan | Sedes | Dashboard multifinca |
-|---|---|---|
-| Básico / Estándar | 1 sede (branch nullable) | ❌ |
-| Enterprise | Múltiples sedes | ✅ |
+| Plan | Sedes | Dashboard multifinca | Trazabilidad | API externa |
+|---|---|---|---|---|
+| Semilla | 1 sede (branch nullable) | ❌ | Básica | ❌ |
+| Profesional | 1 sede (branch nullable) | ❌ | Básica | ❌ |
+| Enterprise | Múltiples sedes | ✅ | Completa | ✅ |
 
-El plan se verifica en el backend; los endpoints Enterprise devuelven `403` si el tenant no tiene el plan habilitado.
+El plan se verifica en el backend; los endpoints de plan superior devuelven `403` si el tenant no tiene el plan habilitado.
+
+`Tenant.plan` ∈ `['semilla', 'profesional', 'enterprise']`.
 
 ---
 
@@ -258,3 +261,249 @@ Al sincronizar, las operaciones se envían en orden por `created_at_device`.
 - El stock visible en modo offline puede no reflejar consumos offline no sincronizados aún.
 - Autenticación no opera offline: se requiere sesión activa previa (tokens en `IndexedDB` con expiración extendida).
 - El dashboard multifinca no opera offline.
+
+---
+
+## Importación Masiva (todos los planes)
+
+Permite cargar registros en bulk desde archivos Excel (`.xlsx`) o CSV. Fase 1 cubre Animals, Supplies y Tools.
+
+| Método | Ruta | Permisos | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/import/template/{module}/` | `IsOperatorOrAbove` | Descarga plantilla con columnas predefinidas |
+| POST | `/api/v1/import/{module}/` | `IsOperatorOrAbove` | Sube archivo y ejecuta importación |
+
+`{module}` ∈ `['animals', 'supplies', 'tools']`
+
+### Flujo
+
+1. Cliente sube archivo (multipart/form-data, campo `file`).
+2. Backend valida formato y columnas obligatorias antes de procesar.
+3. Procesa filas en bulk; las válidas se crean, las inválidas se reportan.
+4. Los errores por fila **no bloquean** el lote completo.
+5. Respuesta incluye reporte completo.
+
+### Respuesta
+
+```json
+{
+  "created": 45,
+  "failed": 3,
+  "errors": [
+    { "row": 12, "field": "birth_date", "message": "Formato inválido. Use YYYY-MM-DD." },
+    { "row": 17, "field": "species",    "message": "Valor requerido." },
+    { "row": 31, "field": "quantity",   "message": "Debe ser número positivo." }
+  ]
+}
+```
+
+### Reglas de implementación
+
+- Lógica en `{module}/services.py` → función `bulk_import_{module}(rows, tenant_id)`.
+- Cada fila se valida con el serializer correspondiente en modo `many=False`; los errores se acumulan.
+- Creación final con `Model.objects.bulk_create(valid_objects, ignore_conflicts=False)` dentro de transacción.
+- Plantillas sirven como archivo estático o se generan en tiempo real con `openpyxl`.
+- Dependencia: `openpyxl` y `unicodecsv` → agregar a `requirements.txt`.
+
+---
+
+## Dashboard — Diferenciación por Plan
+
+El endpoint `/api/v1/dashboard/` ajusta campos según `tenant.plan`.
+
+### Semilla — 6 métricas base
+
+```json
+{
+  "animals_active": 0,
+  "animals_this_month": 0,
+  "supplies_low_stock": 0,
+  "vaccines_expired": 0,
+  "upcoming_vaccine_schedules": 0,
+  "estimated_revenue_this_month": 0
+}
+```
+
+### Profesional — todo Semilla + analítica
+
+```json
+{
+  "animals_active": 0,
+  "animals_this_month": 0,
+  "supplies_low_stock": 0,
+  "vaccines_expired": 0,
+  "upcoming_vaccine_schedules": 0,
+  "estimated_revenue_this_month": 0,
+  "production_trend": [{ "month": "YYYY-MM", "total": 0 }],
+  "production_comparison": { "this_month": 0, "last_month": 0, "diff_pct": 0 },
+  "cost_per_batch": [{ "batch_id": "uuid", "cost": 0 }],
+  "supply_consumption_period": [{ "supply_id": "uuid", "name": "", "consumed": 0 }]
+}
+```
+
+### Enterprise — todo Profesional + multifinca + widgets configurables
+
+Agrega los campos de Profesional más:
+
+```json
+{
+  "multifinca_summary": { "branches": [], "totals": {} },
+  "custom_widgets": [{ "widget_id": "uuid", "type": "", "config": {} }]
+}
+```
+
+`custom_widgets` son configurables por usuario (`UserDashboardWidget` model, FK → User).
+
+### Reglas de implementación
+
+- `dashboard/services.py` → función `get_dashboard_metrics(tenant)` que retorna dict según `tenant.plan`.
+- Campos de plan superior ausentes en la respuesta si el tenant no tiene ese plan — no retornar `null`, simplemente omitir.
+
+---
+
+## Trazabilidad
+
+Registro cronológico de eventos por animal.
+
+| Método | Ruta | Permisos | Disponibilidad |
+|---|---|---|---|
+| GET | `/api/v1/animals/{id}/timeline/` | Cualquier rol | Semilla + Profesional + Enterprise |
+| GET | `/api/v1/animals/{id}/trace/` | Cualquier rol | Solo Enterprise |
+
+### Básica (Semilla + Profesional) — `/timeline/`
+
+Lista cronológica de eventos del animal:
+
+```json
+{
+  "animal_id": "uuid",
+  "events": [
+    {
+      "date": "2026-05-01",
+      "type": "vaccine",
+      "description": "Vacuna FMD aplicada",
+      "operator": "Juan Pérez"
+    }
+  ]
+}
+```
+
+Tipos de evento: `vaccine`, `movement`, `production`, `status_change`.
+
+### Completa (Enterprise) — `/trace/`
+
+Cadena desde animal hasta producto final. Compatible con requisitos GlobalG.A.P.
+
+```json
+{
+  "animal_id": "uuid",
+  "chain": [
+    {
+      "date": "2026-04-01",
+      "type": "batch_entry",
+      "batch_id": "uuid",
+      "batch_code": "BOVINO-2026-04-01-001",
+      "operator": "Juan Pérez",
+      "supplies_used": [{ "supply_id": "uuid", "name": "Vitamina B12", "dose": 2.5 }]
+    }
+  ]
+}
+```
+
+### Reglas de implementación
+
+- Lógica en `animals/services.py` → `get_animal_timeline(animal_id, tenant_id)` y `get_animal_trace(animal_id, tenant_id)`.
+- `/trace/` devuelve `403` si `tenant.plan != 'enterprise'`.
+- Eventos de timeline se construyen consultando `VaccineRecord`, `ProductionBatch`, `Animal` (historial de `health_status`).
+
+---
+
+## SLA por Plan
+
+| Plan | Tipo de soporte | Tiempo de respuesta | Disponibilidad garantizada | Penalidades |
+|---|---|---|---|---|
+| Semilla | Best effort | Sin garantía | Sin garantía | No aplica |
+| Profesional | Best effort | Sin garantía | Sin garantía | No aplica |
+| Enterprise | Contractual | ≤ 2 h | 99.9 % mensual | Definidas en contrato |
+
+- El SLA de Enterprise se formaliza en contrato bilateral — no en el sistema.
+- El backend no implementa lógica de SLA; es contexto comercial y contractual.
+
+---
+
+## API Externa (Solo Enterprise)
+
+Acceso programático a endpoints seleccionados, con autenticación por API key y rate limiting por tenant.
+
+| Método | Ruta | Permisos | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/animals/` | API key Enterprise | Lectura de animales |
+| GET | `/api/v1/production-batches/` | API key Enterprise | Lectura de lotes |
+| GET | `/api/v1/dashboard/` | API key Enterprise | Métricas del tenant |
+
+Endpoints elegibles para API externa se definen en contrato — no todos los endpoints del sistema son accesibles.
+
+### Autenticación
+
+Header: `X-API-Key: <key>`
+
+`APIKey` model (FK → Tenant, `plan='enterprise'`):
+
+| Campo | Tipo | Descripción |
+|---|---|---|
+| `key` | `CharField` unique | Hash SHA-256 del token |
+| `tenant` | FK → Tenant | Propietario |
+| `is_active` | `BooleanField` | Permite revocar sin borrar |
+| `created_at` | `DateTimeField` | |
+| `last_used_at` | `DateTimeField` nullable | |
+
+### Rate Limiting
+
+- Límite por tenant Enterprise — valor configurable en `settings.py` vía `ENTERPRISE_API_RATE_LIMIT` (default: 1000 req/día).
+- Implementar con `django-ratelimit` o middleware propio en `core/middleware.py`.
+- Al superar el límite: `429 Too Many Requests`.
+
+### Reglas de implementación
+
+- Middleware `core/middleware.py` → `APIKeyMiddleware`: extrae `X-API-Key`, valida contra `APIKey` table, verifica `tenant.plan == 'enterprise'`.
+- Si no hay API key o el plan no es Enterprise: `401` o `403` respectivamente.
+- Variables de entorno: ninguna adicional — la key se gestiona en base de datos.
+
+---
+
+## Waitlist — Planes Próximamente
+
+Planes Profesional y Enterprise muestran badge **"Próximamente"** en el frontend. El botón "Notifícame" captura el email del interesado y lo agrega a la lista en Brevo.
+
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| POST | `/api/v1/waitlist/` | No | Agrega email a lista Brevo |
+
+### Request
+
+```json
+{ "email": "usuario@ejemplo.com", "plan": "profesional" }
+```
+
+`plan` ∈ `['profesional', 'enterprise']`
+
+### Flujo
+
+1. Validar email formato.
+2. Llamar API Brevo: `POST https://api.brevo.com/v3/contacts` con `listIds: [BREVO_LIST_ID]`.
+3. Si Brevo responde `201` o `204` (contacto ya existe): retornar `200 { "status": "subscribed" }`.
+4. Si Brevo falla: retornar `502 { "error": "No se pudo registrar el email. Intente de nuevo." }` — no exponer detalles del error de Brevo.
+
+### Variables de entorno requeridas
+
+| Variable | Descripción |
+|---|---|
+| `BREVO_API_KEY` | API key de Brevo (cuenta TerraCore) |
+| `BREVO_LIST_ID` | ID numérico de la lista "Waitlist TerraCore" en Brevo |
+
+### Reglas de implementación
+
+- Lógica en `accounts/services.py` → función `add_to_waitlist(email, plan)`.
+- No almacenar el email en base de datos propia — Brevo es la fuente de verdad.
+- Endpoint `AllowAny` — no requiere JWT.
+- No enviar emails transaccionales desde este endpoint (Brevo maneja eso según configuración de la lista).
