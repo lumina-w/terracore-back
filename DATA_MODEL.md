@@ -208,6 +208,33 @@ Representa un próximo refuerzo de vacuna programado automáticamente.
 
 ---
 
+## imports
+
+### ImportLog
+
+Registro de cada importación masiva ejecutada por el tenant.
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID PK | |
+| `tenant` | FK → Tenant | CASCADE |
+| `branch` | FK → Branch | null/blank; sede destino de la importación si aplica |
+| `module` | CharField | `animals` / `supplies` / `tools` |
+| `filename` | CharField(255) | nombre del archivo subido |
+| `total_rows` | PositiveIntegerField | filas procesadas (excluye encabezado) |
+| `created_count` | PositiveIntegerField | registros creados exitosamente |
+| `error_count` | PositiveIntegerField | filas con error |
+| `errors` | JSONField | array de `{ "row": int, "field": str, "message": str }` |
+| `created_at` | DateTimeField | auto_now_add |
+| `created_by` | FK → User | SET_NULL null/blank; usuario que ejecutó la importación |
+
+**Reglas:**
+- Se crea un `ImportLog` por cada `POST /api/v1/import/{module}/` ejecutado.
+- `errors` almacena detalle de filas inválidas — puede ser array vacío si no hubo errores.
+- `total_rows = created_count + error_count`.
+
+---
+
 ## Relaciones clave
 
 ```
@@ -219,6 +246,7 @@ Tenant ──< Tool
 Tenant ──< VaccineRecord
 Tenant ──< VaccineSchedule
 Tenant ──< ProductionBatch
+Tenant ──< ImportLog
 
 Branch ──< Animal           (nullable)
 Branch ──< Supply           (nullable)
@@ -226,13 +254,18 @@ Branch ──< Tool             (nullable)
 Branch ──< VaccineRecord    (nullable, heredado de Animal)
 Branch ──< VaccineSchedule  (nullable, heredado de Animal)
 Branch ──< ProductionBatch  (nullable)
+Branch ──< ImportLog        (nullable)
 
 Animal ──< VaccineRecord
 Animal ──< VaccineSchedule
 
 Supply ──< VaccineRecord    (supply_used, nullable)
 VaccineRecord ──< VaccineSchedule
+
+User ──< ImportLog          (created_by, nullable)
 ```
+
+---
 
 ---
 
@@ -248,3 +281,4 @@ Las siguientes migraciones deben crearse para implementar las nuevas funcionalid
 | `production` | Agregar `branch` FK nullable a `ProductionBatch` | `0002_productionbatch_branch` |
 | `health` | Agregar `supply_used` FK + `dose_quantity` a `VaccineRecord` | `0002_vaccinerecord_supply_integration` |
 | `health` | Crear modelo `VaccineSchedule` + agregar `branch` FK a `VaccineRecord` y `VaccineSchedule` | `0003_vaccineschedule_branch` |
+| `imports` | Crear app + modelo `ImportLog` | `0001_initial` |
