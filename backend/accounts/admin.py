@@ -8,7 +8,7 @@ from .models import User
 class UserAdmin(BaseUserAdmin):
     list_display = ("email", "tenant", "role", "is_active", "last_login")
     list_filter = ("role", "is_active")
-    search_fields = ("email",)
+    search_fields = ("email", "tenant__name")
     ordering = ("email",)
     readonly_fields = ("id", "last_login")
 

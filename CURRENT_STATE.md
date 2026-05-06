@@ -1,9 +1,10 @@
-# CURRENT_STATE.md — Estado actual del proyecto (2026-05-04)
+# CURRENT_STATE.md — Estado actual del proyecto (2026-05-05)
 
 ## Lo que existe
 
 ### Infraestructura
-- ✅ Backend en producción: `https://terracoreapp.co`
+- ✅ Backend en producción: `https://terracoreapp.co` (Hostinger VPS, IP `2.24.66.223`)
+- ✅ Frontend deployado en producción: misma IP `2.24.66.223`, servido por Nginx
 - ✅ Nginx con SSL (Let's Encrypt), HSTS, rate limiting
 - ✅ CORS headers en Nginx para React frontend (`https://terracore.app`)
 - ✅ PostgreSQL en Docker (sin puerto expuesto)
@@ -63,8 +64,17 @@ Flujo completo: registro crea usuario con `is_active=False` + envía código SMT
 - ❌ OAuth / login social (Google)
 - ❌ Reset de contraseña por email
 
-### Frontend
-- ❌ No existe. No hay ETA.
+### Próximos
+
+- ❌ Importación masiva desde Excel/CSV (Animals, Supplies, Tools — todos los planes)
+- ❌ Dashboards diferenciados por plan (Semilla / Profesional / Enterprise)
+- ❌ Trazabilidad completa `GET /animals/{id}/trace/` (solo Enterprise, GlobalG.A.P.)
+- ❌ API externa con API key + rate limiting (solo Enterprise)
+- ❌ Vista consolidada multifinca `GET /dashboard/multifinca/` (solo Enterprise)
+- ❌ Funcionalidad offline + sync PWA (todos los planes)
+- ❌ Integración vacuna → descuento insumo automático + VaccineSchedule
+- ❌ Super admin `/lw-console/` (Django Admin con Tenant + User configurados)
+- ❌ Waitlist Brevo `POST /api/v1/waitlist/` (Profesional + Enterprise)
 
 ### Mobile
 - ❌ No existe. No hay ETA.

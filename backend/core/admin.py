@@ -14,7 +14,7 @@ _MRR = {
 class TenantAdmin(admin.ModelAdmin):
     list_display = ("name", "plan", "active", "created_at", "user_count", "last_activity", "estimated_mrr")
     list_filter = ("plan", "active", ("created_at", admin.DateFieldListFilter))
-    search_fields = ("name",)
+    search_fields = ("name", "users__email")
     readonly_fields = ("id", "created_at")
     ordering = ("-created_at",)
 
