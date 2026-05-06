@@ -1,6 +1,12 @@
+import json
+import os
+import urllib.error
+import urllib.request
+
 from django.contrib import admin
 from django.http import JsonResponse
 from django.urls import include, path
+from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
 from .api_router import router
@@ -19,9 +25,60 @@ def health(request):
         return JsonResponse({"status": "db_error"}, status=503)
 
 
+@csrf_exempt
+def waitlist(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+
+    try:
+        body = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+
+    email = (body.get('email') or '').strip().lower()
+    if not email or '@' not in email or '.' not in email.split('@')[-1]:
+        return JsonResponse({'error': 'Invalid email'}, status=400)
+
+    api_key = os.environ.get('BREVO_API_KEY', '')
+    list_id_str = os.environ.get('BREVO_LIST_ID', '')
+
+    if not api_key or not list_id_str:
+        return JsonResponse({'error': 'Service not configured'}, status=503)
+
+    try:
+        list_id = int(list_id_str)
+    except ValueError:
+        return JsonResponse({'error': 'Service not configured'}, status=503)
+
+    payload = json.dumps({
+        'email': email,
+        'listIds': [list_id],
+        'updateEnabled': True,
+    }).encode('utf-8')
+
+    req = urllib.request.Request(
+        'https://api.brevo.com/v3/contacts',
+        data=payload,
+        headers={
+            'Content-Type': 'application/json',
+            'api-key': api_key,
+        },
+        method='POST',
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return JsonResponse({'success': True})
+    except urllib.error.HTTPError:
+        return JsonResponse({'error': 'Failed to add contact'}, status=502)
+    except Exception:
+        return JsonResponse({'error': 'Service error'}, status=502)
+
+
 urlpatterns = [
     path("lw-console/", admin.site.urls),
     path("api/v1/health/", health, name="health"),
+    path("api/v1/waitlist/", waitlist, name="waitlist"),
     path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/dashboard/", include("dashboard.urls")),
     path("api/v1/", include(router.urls)),
