@@ -1,0 +1,35 @@
+from rest_framework import serializers
+from .models import User
+
+
+class UserListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'code', 'full_name', 'email', 'role',
+                  'phone', 'is_active', 'date_joined', 'last_login']
+        read_only_fields = ['id', 'code', 'last_login']
+
+
+class UserCreateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['full_name', 'email', 'role', 'phone']
+
+    def validate_email(self, value):
+        if User.objects.filter(email=value).exists():
+            raise serializers.ValidationError("Ya existe un usuario con este correo.")
+        return value
+
+
+class UserUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['full_name', 'email', 'role', 'phone', 'is_active']
+
+
+class MeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'code', 'full_name', 'email', 'role',
+                  'phone', 'is_active', 'date_joined', 'last_login']
+        read_only_fields = ['id', 'code', 'role', 'is_active', 'date_joined', 'last_login']

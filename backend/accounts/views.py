@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from .models import User
 from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
@@ -148,3 +149,97 @@ class GoogleOAuthView(APIView):
                 {"detail": "Error interno al procesar la autenticación con Google."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+import secrets
+from .models import PasswordResetToken
+from .serializers_users import (
+    UserListSerializer, UserCreateSerializer,
+    UserUpdateSerializer, MeSerializer,
+)
+from core.permissions import IsAdminRole
+
+
+class UserListCreateView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def get(self, request):
+        users = User.objects.filter(tenant=request.tenant).order_by('date_joined')
+        return Response(UserListSerializer(users, many=True).data)
+
+    def post(self, request):
+        from .services import send_password_reset_email
+        serializer = UserCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from accounts.models import User as _User
+        user = _User(tenant=request.tenant, **serializer.validated_data)
+        user.set_unusable_password()
+        user.is_active = True
+        user.save()
+        token_str = secrets.token_urlsafe(48)[:64]
+        PasswordResetToken.objects.create(user=user, token=token_str)
+        send_password_reset_email(user, token_str)
+        return Response(UserListSerializer(user).data, status=201)
+
+
+class UserDetailView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def _get_user(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        from accounts.models import User as _User
+        return get_object_or_404(_User, pk=pk, tenant=request.tenant)
+
+    def patch(self, request, pk):
+        user = self._get_user(request, pk)
+        serializer = UserUpdateSerializer(user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserListSerializer(user).data)
+
+    def delete(self, request, pk):
+        user = self._get_user(request, pk)
+        user.delete()
+        return Response(status=204)
+
+
+class UserResetPasswordView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def post(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        from accounts.models import User as _User
+        from .services import send_password_reset_email
+        user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
+        token_str = secrets.token_urlsafe(48)[:64]
+        PasswordResetToken.objects.create(user=user, token=token_str)
+        send_password_reset_email(user, token_str)
+        return Response({'detail': f'Enlace enviado a {user.email}.'})
+
+
+class MeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(MeSerializer(request.user).data)
+
+    def patch(self, request):
+        serializer = MeSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(MeSerializer(request.user).data)
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        current = request.data.get('current_password', '')
+        new_pw  = request.data.get('new_password', '')
+        if not request.user.check_password(current):
+            return Response({'detail': 'Contraseña actual incorrecta.'}, status=400)
+        if len(new_pw) < 8:
+            return Response({'detail': 'La contraseña debe tener al menos 8 caracteres.'}, status=400)
+        request.user.set_password(new_pw)
+        request.user.save()
+        return Response({'detail': 'Contraseña actualizada correctamente.'})

@@ -41,6 +41,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.READONLY)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
+    phone = models.CharField(max_length=50, blank=True, default='')
+    date_joined = models.DateTimeField(default=timezone.now)
+    code = models.CharField(max_length=20, blank=True, default='')
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
@@ -49,6 +52,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     class Meta:
         db_table = "users"
+
+    def save(self, *args, **kwargs):
+        if not self.code and self.tenant_id:
+            count = User.objects.filter(tenant_id=self.tenant_id).count() + 1
+            self.code = f"USR-{count:03d}"
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.email
