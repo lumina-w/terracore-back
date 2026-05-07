@@ -10,6 +10,7 @@ class SupplySerializer(serializers.ModelSerializer):
         model = Supply
         fields = [
             "id",
+            "code",
             "name",
             "category",
             "quantity",

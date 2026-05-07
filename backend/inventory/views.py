@@ -3,7 +3,8 @@ from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
-from rest_framework.exceptions import PermissionDenied
+from django.db import IntegrityError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Supply, Tool
@@ -43,7 +44,12 @@ class SupplyViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        instance = serializer.save(tenant=tenant)
+        try:
+            instance = serializer.save(tenant=tenant)
+        except IntegrityError:
+            raise ValidationError(
+                {"code": "Ya existe un insumo con este código."}
+            )
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
 
     def perform_destroy(self, instance):

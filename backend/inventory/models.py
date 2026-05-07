@@ -13,12 +13,17 @@ class Supply(models.Model):
         FERTILIZANTE = "fertilizante", "Fertilizante"
         PESTICIDA = "pesticida", "Pesticida"
         COMBUSTIBLE = "combustible", "Combustible"
+        FORRAJE = "forraje", "Forraje"
+        SEMILLAS = "semillas", "Semillas"
+        LIMPIEZA = "limpieza", "Limpieza"
+        SUPLEMENTOS = "suplementos", "Suplementos"
         OTRO = "otro", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="supplies"
     )
+    code = models.CharField(max_length=50, blank=True, default='')
     name = models.CharField(max_length=255)
     category = models.CharField(max_length=20, choices=Category.choices)
     quantity = models.DecimalField(max_digits=10, decimal_places=2, default=0)
