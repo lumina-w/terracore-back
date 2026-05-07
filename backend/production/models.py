@@ -5,23 +5,33 @@ from core.querysets import TenantManager
 from django.db import models, transaction
 
 TYPE_PREFIX = {
-    "leche": "LCH",
-    "carne": "CRN",
-    "huevo": "HVO",
-    "miel": "MIL",
-    "lana": "LNA",
-    "otro": "OTR",
+    "leche":      "LCH",
+    "huevo":      "HVO",
+    "cultivo":    "CTL",
+    "carne":      "CRN",
+    "queso":      "QSO",
+    "miel":       "MIL",
+    "lana":       "LNA",
+    "frutas":     "FRU",
+    "hortalizas": "HRT",
+    "cafe":       "CFE",
+    "otro":       "OTR",
 }
 
 
 class ProductionBatch(models.Model):
     class ProductType(models.TextChoices):
-        LECHE = "leche", "Leche"
-        CARNE = "carne", "Carne"
-        HUEVO = "huevo", "Huevo"
-        MIEL = "miel", "Miel"
-        LANA = "lana", "Lana"
-        OTRO = "otro", "Otro"
+        LECHE      = "leche",      "Leche"
+        HUEVO      = "huevo",      "Huevo"
+        CULTIVO    = "cultivo",    "Cultivo"
+        CARNE      = "carne",      "Carne"
+        QUESO      = "queso",      "Queso"
+        MIEL       = "miel",       "Miel"
+        LANA       = "lana",       "Lana"
+        FRUTAS     = "frutas",     "Frutas"
+        HORTALIZAS = "hortalizas", "Hortalizas"
+        CAFE       = "cafe",       "Café"
+        OTRO       = "otro",       "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
@@ -37,6 +47,10 @@ class ProductionBatch(models.Model):
     hours_worked = models.DecimalField(
         max_digits=5, decimal_places=2, null=True, blank=True
     )
+    cost = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    notes = models.TextField(blank=True)
 
     objects = TenantManager()
 

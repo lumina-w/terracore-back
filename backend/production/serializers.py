@@ -16,8 +16,10 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "supplies_used",
             "responsible",
             "hours_worked",
+            "cost",
+            "notes",
         ]
-        read_only_fields = ["id", "batch_code"]
+        read_only_fields = ["id"]
 
     def validate_supplies_used(self, value):
         if not isinstance(value, list):

@@ -40,6 +40,22 @@ HOW MUCH there is → Ajustar stock.
 
 ---
 
+## Módulo Producción — integraciones pendientes
+
+### Selector de insumos en LoteForm
+
+El campo `supplies_used` actualmente acepta texto libre. Debe reemplazarse por un selector que consulte
+`GET /api/v1/inventory/supplies/` y devuelva los insumos disponibles del tenant. El usuario selecciona
+el insumo, la cantidad y la unidad se pre-llenan desde el registro de inventario.
+
+### Selector de responsable en LoteForm
+
+El campo `responsible` actualmente acepta texto libre. Debe reemplazarse por un selector que consulte
+un endpoint de usuarios del tenant (pendiente de implementar: `GET /api/v1/users/` con filtro por rol
+`operator` y `admin`). Requiere implementar el ViewSet de usuarios en el backend.
+
+---
+
 ## Salud Animal
 
 ### Backend gaps — VaccineRecord & Animal
