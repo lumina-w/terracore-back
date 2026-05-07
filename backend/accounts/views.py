@@ -163,6 +163,11 @@ from core.permissions import IsAdminRole
 class UserListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminRole()]
+
     def get(self, request):
         users = User.objects.filter(tenant=request.tenant).order_by('date_joined')
         return Response(UserListSerializer(users, many=True).data)
