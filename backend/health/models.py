@@ -25,6 +25,9 @@ class VaccineRecord(models.Model):
     applied_at = models.DateField()
     expires_at = models.DateField()
     responsible = models.CharField(max_length=255, blank=True)
+    code = models.CharField(max_length=20, blank=True, default='')
+    dose = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
+    unit = models.CharField(max_length=20, blank=True)
     result = models.CharField(
         max_length=20, choices=Result.choices, default=Result.PENDIENTE
     )

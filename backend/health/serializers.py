@@ -11,6 +11,9 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         model = VaccineRecord
         fields = [
             "id",
+            "code",
+            "dose",
+            "unit",
             "animal",
             "vaccine_name",
             "applied_at",
