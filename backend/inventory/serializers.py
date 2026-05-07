@@ -26,5 +26,5 @@ class SupplySerializer(serializers.ModelSerializer):
 class ToolSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tool
-        fields = ["id", "name", "condition", "last_maintenance", "notes"]
+        fields = ["id", "code", "name", "condition", "last_maintenance", "notes"]
         read_only_fields = ["id"]

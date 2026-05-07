@@ -83,7 +83,12 @@ class ToolViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        instance = serializer.save(tenant=tenant)
+        try:
+            instance = serializer.save(tenant=tenant)
+        except IntegrityError:
+            raise ValidationError(
+                {"code": "Ya existe una herramienta con este código."}
+            )
         log_action(self.request.user, "CREATE", "Tool", instance.pk)
 
     def perform_destroy(self, instance):

@@ -47,13 +47,14 @@ class Supply(models.Model):
 
 class Tool(models.Model):
     class Condition(models.TextChoices):
-        BUENO = "bueno", "Bueno"
-        REGULAR = "regular", "Regular"
-        MALO = "malo", "Malo"
+        BUENO             = "bueno",             "Bueno"
+        REGULAR           = "regular",           "Regular"
+        EN_MANTENIMIENTO  = "en_mantenimiento",  "En mantenimiento"
         FUERA_DE_SERVICIO = "fuera_de_servicio", "Fuera de servicio"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="tools")
+    code = models.CharField(max_length=50, blank=True, default='')
     name = models.CharField(max_length=255)
     condition = models.CharField(
         max_length=20, choices=Condition.choices, default=Condition.BUENO
