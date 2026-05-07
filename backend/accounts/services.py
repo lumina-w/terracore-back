@@ -23,7 +23,7 @@ def send_password_reset_email(user, token: str) -> None:
         subject="Restablecer tu contraseña — TerraCore",
         message=(
             f"Hola {full_name}, hacé clic en el siguiente link para restablecer tu contraseña: "
-            f"https://terracoreapp.co/reset-password?token={token}\n\n"
+            f"{settings.FRONTEND_URL}/reset-password?token={token}\n\n"
             "El link expira en 1 hora.\n\n"
             "Si no solicitaste este cambio, ignorá este email."
         ),
@@ -41,3 +41,6 @@ def generate_tokens_for_user(user) -> dict:
         "access": str(refresh.access_token),
         "refresh": str(refresh),
     }
+
+
+
