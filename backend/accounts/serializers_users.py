@@ -28,8 +28,13 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 
 
 class MeSerializer(serializers.ModelSerializer):
+    tenant_name = serializers.SerializerMethodField()
+
+    def get_tenant_name(self, obj):
+        return obj.tenant.name if obj.tenant else ''
+
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'is_active', 'date_joined', 'last_login']
+                  'phone', 'is_active', 'date_joined', 'last_login', 'tenant_name']
         read_only_fields = ['id', 'code', 'role', 'is_active', 'date_joined', 'last_login']
