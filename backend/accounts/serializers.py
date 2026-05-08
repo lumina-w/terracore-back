@@ -38,6 +38,7 @@ class RegisterSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
     full_name = serializers.CharField(max_length=255)
+    license_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -64,7 +65,33 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
     def create(self, validated_data):
+        from billing.models import LicenseCode
+        from django.utils import timezone
+        from datetime import timedelta
+
+        code_str = validated_data.pop('license_code', '').strip().upper()
         tenant = Tenant.objects.create(name=validated_data["full_name"])
+
+        if code_str:
+            try:
+                license = LicenseCode.objects.get(code=code_str, is_used=False)
+                tenant.plan = license.plan
+                tenant.trial_ends_at = None
+                tenant.save()
+                license.is_used = True
+                license.used_by = tenant
+                license.used_at = timezone.now()
+                license.save()
+            except LicenseCode.DoesNotExist:
+                tenant.delete()
+                raise serializers.ValidationError(
+                    {'license_code': 'Código de licencia inválido o ya utilizado.'}
+                )
+        else:
+            tenant.plan = 'semilla'
+            tenant.trial_ends_at = timezone.now() + timedelta(days=30)
+            tenant.save()
+
         user = User.objects.create_user(
             email=validated_data["email"],
             password=validated_data["password"],

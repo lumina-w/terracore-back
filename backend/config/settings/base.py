@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "production",
     "health",
     "dashboard",
+    "billing",
     "drf_spectacular",
 "allauth",
 "allauth.account",

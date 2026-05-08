@@ -13,6 +13,7 @@ class Tenant(models.Model):
     name = models.CharField(max_length=255)
     plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.SEMILLA)
     active = models.BooleanField(default=True)
+    trial_ends_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
