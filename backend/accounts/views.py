@@ -169,7 +169,11 @@ class UserListCreateView(APIView):
         return [IsAuthenticated(), IsAdminRole()]
 
     def get(self, request):
-        users = User.objects.filter(tenant=request.tenant).order_by('date_joined')
+        qs = User.objects.filter(tenant=request.tenant).order_by('date_joined')
+        job_title = request.query_params.get('job_title', '').strip().lower()
+        if job_title:
+            qs = qs.filter(job_title__icontains=job_title)
+        users = qs
         return Response(UserListSerializer(users, many=True).data)
 
     def post(self, request):

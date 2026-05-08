@@ -44,6 +44,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     phone = models.CharField(max_length=50, blank=True, default='')
     date_joined = models.DateTimeField(default=timezone.now)
     code = models.CharField(max_length=20, blank=True, default='')
+    job_title = models.CharField(max_length=255, blank=True, default='')
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

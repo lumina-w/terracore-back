@@ -6,14 +6,14 @@ class UserListSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'is_active', 'date_joined', 'last_login']
+                  'phone', 'job_title', 'is_active', 'date_joined', 'last_login']
         read_only_fields = ['id', 'code', 'last_login']
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone']
+        fields = ['full_name', 'email', 'role', 'phone', 'job_title']
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():
@@ -24,7 +24,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'is_active']
+        fields = ['full_name', 'email', 'role', 'phone', 'job_title', 'is_active']
 
 
 class MeSerializer(serializers.ModelSerializer):
@@ -36,5 +36,5 @@ class MeSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'is_active', 'date_joined', 'last_login', 'tenant_name']
+                  'phone', 'job_title', 'is_active', 'date_joined', 'last_login', 'tenant_name']
         read_only_fields = ['id', 'code', 'role', 'is_active', 'date_joined', 'last_login']

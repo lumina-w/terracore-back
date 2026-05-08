@@ -44,5 +44,10 @@ class Animal(models.Model):
         db_table = "animals"
         unique_together = [("tenant", "code")]
 
+    def save(self, *args, **kwargs):
+        if self.type:
+            self.type = self.type.lower()
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.code} — {self.name}"
