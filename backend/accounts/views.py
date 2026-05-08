@@ -200,6 +200,13 @@ class UserDetailView(APIView):
         return get_object_or_404(_User, pk=pk, tenant=request.tenant)
 
     def patch(self, request, pk):
+        if str(pk) == str(request.user.id):
+            restricted = {k for k in request.data if k in ('role', 'is_active')}
+            if restricted:
+                return Response(
+                    {'detail': 'No podés modificar tu propio rol ni estado.'},
+                    status=403
+                )
         user = self._get_user(request, pk)
         serializer = UserUpdateSerializer(user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -207,6 +214,11 @@ class UserDetailView(APIView):
         return Response(UserListSerializer(user).data)
 
     def delete(self, request, pk):
+        if str(pk) == str(request.user.id):
+            return Response(
+                {'detail': 'No podés eliminar tu propia cuenta.'},
+                status=403
+            )
         user = self._get_user(request, pk)
         user.delete()
         return Response(status=204)
@@ -216,6 +228,11 @@ class UserResetPasswordView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
     def post(self, request, pk):
+        if str(pk) == str(request.user.id):
+            return Response(
+                {'detail': 'Usá "Cambiar contraseña" en tu perfil.'},
+                status=403
+            )
         from django.shortcuts import get_object_or_404
         from accounts.models import User as _User
         from .services import send_password_reset_email
@@ -233,9 +250,13 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
     def patch(self, request):
+        farm_name = request.data.get('farm_name', '').strip()
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
+        if farm_name and request.user.role == 'admin' and request.user.tenant:
+            request.user.tenant.name = farm_name
+            request.user.tenant.save()
         return Response(MeSerializer(request.user).data)
 
 

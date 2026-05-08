@@ -1,10 +1,6 @@
-import json
 import re
-import urllib.error
-import urllib.parse
-import urllib.request
 
-from decouple import config
+import requests as http_requests
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -39,6 +35,10 @@ class RegisterSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
     full_name = serializers.CharField(max_length=255)
     license_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    phone     = serializers.CharField(required=False, allow_blank=True, default='')
+    cargo     = serializers.CharField(required=False, allow_blank=True, default='')
+    documento = serializers.CharField(required=False, allow_blank=True, default='')
+    direccion = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -99,6 +99,10 @@ class RegisterSerializer(serializers.Serializer):
             tenant=tenant,
             role=User.Role.ADMIN,
             is_active=False,
+            phone=validated_data.get('phone', ''),
+            cargo=validated_data.get('cargo', ''),
+            documento=validated_data.get('documento', ''),
+            direccion=validated_data.get('direccion', ''),
         )
         token = EmailConfirmationToken.create_for_user(user)
         send_confirmation_email(user.email, token.code)
@@ -162,40 +166,33 @@ class ResetPasswordSerializer(serializers.Serializer):
 
 
 class GoogleOAuthSerializer(serializers.Serializer):
-    id_token = serializers.CharField()
+    access_token = serializers.CharField()
 
-    def validate_id_token(self, value):
-        params = urllib.parse.urlencode({"id_token": value})
-        url = f"https://oauth2.googleapis.com/tokeninfo?{params}"
-        try:
-            with urllib.request.urlopen(url, timeout=5) as response:
-                payload = json.loads(response.read())
-        except urllib.error.HTTPError:
-            raise serializers.ValidationError("Token de Google inválido.")
-        except Exception:
-            raise serializers.ValidationError("No se pudo verificar el token de Google.")
-
-        client_id = config("GOOGLE_CLIENT_ID", default="")
-        if client_id and payload.get("aud") != client_id:
-            raise serializers.ValidationError("Token de Google inválido.")
-
-        if not payload.get("email"):
-            raise serializers.ValidationError("No se pudo obtener el email de Google.")
-        if not payload.get("email_verified"):
-            raise serializers.ValidationError("Email de Google no verificado.")
-
-        self._google_payload = payload
-        return value
+    def validate_access_token(self, value):
+        response = http_requests.get(
+            'https://www.googleapis.com/oauth2/v3/userinfo',
+            headers={'Authorization': f'Bearer {value}'},
+            timeout=5,
+        )
+        if response.status_code != 200:
+            raise serializers.ValidationError('Token de Google inválido.')
+        return response.json()
 
     def create(self, validated_data):
-        payload = self._google_payload
+        payload = validated_data['access_token']
         email = payload["email"]
         full_name = payload.get("name", email.split("@")[0])
 
+        is_new = False
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
+            from django.utils import timezone
+            from datetime import timedelta
             tenant = Tenant.objects.create(name=full_name)
+            tenant.plan = 'semilla'
+            tenant.trial_ends_at = timezone.now() + timedelta(days=30)
+            tenant.save()
             user = User.objects.create_user(
                 email=email,
                 password=None,
@@ -204,6 +201,9 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 role=User.Role.ADMIN,
                 is_active=True,
             )
+            is_new = True
 
-        return generate_tokens_for_user(user)
+        tokens = generate_tokens_for_user(user)
+        tokens['is_new_user'] = is_new
+        return tokens
 

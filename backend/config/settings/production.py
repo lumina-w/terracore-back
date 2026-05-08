@@ -2,6 +2,7 @@ from .base import *
 
 DEBUG = False
 
+ALLOWED_HOSTS = ['app.terracoreapp.co', '2.24.66.223']
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True

@@ -6,7 +6,8 @@ class UserListSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'job_title', 'is_active', 'date_joined', 'last_login']
+                  'phone', 'job_title', 'cargo', 'documento', 'direccion',
+                  'is_active', 'date_joined', 'last_login']
         read_only_fields = ['id', 'code', 'last_login']
 
 
@@ -29,12 +30,17 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 
 class MeSerializer(serializers.ModelSerializer):
     tenant_name = serializers.SerializerMethodField()
+    farm_name = serializers.SerializerMethodField()
 
     def get_tenant_name(self, obj):
+        return obj.tenant.name if obj.tenant else ''
+
+    def get_farm_name(self, obj):
         return obj.tenant.name if obj.tenant else ''
 
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'job_title', 'is_active', 'date_joined', 'last_login', 'tenant_name']
+                  'phone', 'job_title', 'cargo', 'documento', 'direccion',
+                  'is_active', 'date_joined', 'last_login', 'tenant_name', 'farm_name']
         read_only_fields = ['id', 'code', 'role', 'is_active', 'date_joined', 'last_login']
