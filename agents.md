@@ -33,9 +33,9 @@ Formato: `type(scope): descripción corta`
 
 Ejemplos:
 ```
-feat(animals): add health_status filter to list endpoint
-fix(inventory): enforce tenant_id on supply queryset
-chore(db): migration for vaccine_record expires_at field
+feat(billing): add license activation endpoint
+fix(accounts): enforce tenant_id on user queryset
+chore(db): migration for user code and phone fields
 ```
 
 ## Naming de Branches
@@ -48,8 +48,8 @@ chore/<descripción-corta>
 
 Ejemplos:
 ```
-feat/animals-health-filter
-fix/inventory-tenant-leak
+feat/billing-license-activation
+fix/accounts-user-tenant-leak
 chore/docker-env-cleanup
 ```
 
@@ -69,6 +69,21 @@ chore/docker-env-cleanup
 - Usar `pytest` con `pytest-django`
 - Fixtures en `conftest.py` del módulo correspondiente
 - No mockear `tenant_id` — usar usuarios reales de test con tenants distintos
+
+## Contexto de Permisos
+
+- Roles: `admin`, `operator`, `readonly`
+- `IsAdminRole` — solo admin
+- `IsOperatorOrAbove` — admin u operator
+- `IsSafeMethodOnly` — cualquier rol autenticado (GET/HEAD/OPTIONS)
+- `UserListCreateView.get_permissions()` — GET: solo `IsAuthenticated`; POST: `IsAuthenticated + IsAdminRole`
+
+## Contexto de Billing
+
+- Licencias generadas desde Django Admin (`/lw-console/`) → `LicenseCodeAdmin`
+- Sin código en registro → `plan='semilla'`, `trial_ends_at = now() + 30 días`
+- Con código válido → `Tenant.plan` actualizado, `trial_ends_at = null`
+- No crear endpoints que modifiquen `Tenant.plan` sin pasar por `LicenseCode`
 
 ## Reportar Bloqueadores
 

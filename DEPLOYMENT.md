@@ -31,7 +31,8 @@ git clone https://github.com/lumina-w/TerraCore-App-Backend .
 ```bash
 cp backend/.env.example backend/.env
 # Editar backend/.env con valores reales de producción:
-#   SECRET_KEY, DB_NAME, DB_USER, DB_PASSWORD, ALLOWED_HOSTS=terracoreapp.co,app.terracoreapp.co
+#   SECRET_KEY, DB_NAME, DB_USER, DB_PASSWORD
+#   ALLOWED_HOSTS=terracoreapp.co,app.terracoreapp.co
 #   DJANGO_SETTINGS_MODULE=config.settings.production
 #   DEBUG=False
 #
@@ -42,6 +43,16 @@ cp backend/.env.example backend/.env
 #   EMAIL_HOST=smtp.gmail.com          # default
 #   EMAIL_PORT=587                     # default
 #   EMAIL_USE_TLS=True                 # default
+#
+# OAuth Google:
+#   GOOGLE_CLIENT_ID=<client_id>
+#
+# Waitlist:
+#   BREVO_API_KEY=<key>
+#   BREVO_LIST_ID=<numeric_id>
+#
+# Frontend URL (para emails de reset):
+#   FRONTEND_URL=https://app.terracoreapp.co
 ```
 
 ### 3. Obtener certificado SSL
@@ -96,7 +107,7 @@ docker compose -f docker-compose.prod.yml exec web python manage.py migrate
 - SSL via Let's Encrypt (`/etc/letsencrypt/live/terracoreapp.co/` y `/etc/letsencrypt/live/app.terracoreapp.co/`)
 - CORS headers para React frontend (`https://app.terracoreapp.co`) — `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`
 - Rate limiting en `/api/v1/auth/login/` (5 req/min) y `/api/v1/auth/refresh/` (10 req/min)
-- `/admin/` bloqueado (404)
+- `/admin/` bloqueado (404); Django Admin en `/lw-console/`
 - `/tc-internal-ops/` solo desde localhost
 
 ## CI/CD — GitHub Actions

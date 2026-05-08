@@ -17,10 +17,6 @@
 
 **Regla 3 — Aislamiento total:** un tenant nunca puede leer ni escribir datos de otro tenant, independientemente de los parámetros recibidos.
 
-**Regla 4 — branch hereda tenant:** un `Branch` siempre pertenece al tenant del usuario autenticado. No es posible asignar un branch de otro tenant.
-
-**Regla 5 — Validación de branch ownership:** cuando un endpoint recibe `?branch=<uuid>`, el backend debe verificar que `Branch.tenant_id` coincide con el `tenant_id` del JWT antes de filtrar. Si no coincide, retornar `403 Forbidden`. El `branch_id` nunca se acepta como confiable por sí solo — siempre se valida contra el tenant del usuario autenticado.
-
 ---
 
 ## core
@@ -31,26 +27,12 @@
 |---|---|---|
 | `id` | UUID PK | |
 | `name` | CharField(255) | Nombre de la finca/organización |
+| `plan` | CharField(20) | `semilla` / `profesional` / `enterprise`; default `semilla` |
+| `active` | BooleanField | default `True` |
+| `trial_ends_at` | DateTimeField | null/blank; si presente, el tenant está en período de prueba |
 | `created_at` | DateTimeField | auto_now_add |
 
-### Branch *(nuevo)*
-
-Representa una sede o finca individual dentro de un tenant. Permite multitenancy con múltiples ubicaciones bajo el mismo tenant.
-
-| Campo | Tipo | Notas |
-|---|---|---|
-| `id` | UUID PK | |
-| `tenant` | FK → Tenant | CASCADE |
-| `name` | CharField(255) | Nombre de la sede |
-| `location` | CharField(255) | blank; descripción de ubicación geográfica |
-| `active` | BooleanField | default `True`; sedes inactivas no aparecen en listados |
-| `created_at` | DateTimeField | auto_now_add |
-
-**Reglas:**
-- Un tenant puede tener una o más sedes.
-- Tenants en plan no-Enterprise operan con una sola sede (o sin sede explícita — `branch` null).
-- Tenants en plan Enterprise pueden tener múltiples sedes y acceder al dashboard multifinca.
-- El queryset de Branch filtra por `tenant_id` vía `TenantManager`.
+`db_table = "tenants"`
 
 ---
 
@@ -61,22 +43,44 @@ Representa una sede o finca individual dentro de un tenant. Permite multitenancy
 | Campo | Tipo | Notas |
 |---|---|---|
 | `id` | UUID PK | |
-| `tenant` | FK → Tenant | CASCADE |
-| `email` | EmailField | unique, usado como username |
-| `full_name` | CharField(255) | |
-| `role` | CharField | `admin` / `operator` / `viewer` |
-| `is_active` | BooleanField | False hasta confirmar email |
-| `date_joined` | DateTimeField | auto_now_add |
+| `tenant` | FK → Tenant | CASCADE; null/blank (superusuarios sin tenant) |
+| `email` | EmailField | unique; USERNAME_FIELD |
+| `full_name` | CharField(255) | default `""` |
+| `role` | CharField(20) | `admin` / `operator` / `readonly`; default `readonly` |
+| `is_active` | BooleanField | False hasta confirmar email; default `True` |
+| `is_staff` | BooleanField | default `False` |
+| `phone` | CharField(50) | blank; default `""` |
+| `date_joined` | DateTimeField | default `timezone.now` |
+| `code` | CharField(20) | blank; auto-generado `USR-NNN` en `save()` si tenant presente |
+| `last_login` | DateTimeField | actualizado por `simplejwt` (`UPDATE_LAST_LOGIN=True`) |
+
+`db_table = "users"`. Hereda de `AbstractBaseUser`, `PermissionsMixin`.
+
+**`code` — auto-generación:** si `code` está vacío y `tenant_id` presente, `save()` genera `USR-{count:03d}` donde `count = User.objects.filter(tenant_id=tenant_id).count() + 1`.
+
+### PasswordResetToken
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | AutoField PK | |
+| `user` | FK → User | CASCADE |
+| `token` | CharField(64) | unique, db_index; `secrets.token_urlsafe(48)[:64]` |
+| `created_at` | DateTimeField | auto_now_add |
+| `used_at` | DateTimeField | null/blank; si presente, token ya fue usado |
+
+`is_valid()` → `used_at is None AND (now - created_at) ≤ 1 hora`.
 
 ### EmailConfirmationToken
 
 | Campo | Tipo | Notas |
 |---|---|---|
-| `id` | UUID PK | |
-| `user` | FK → User | CASCADE, OneToOne efectivo |
-| `code` | CharField(6) | dígitos aleatorios |
+| `id` | AutoField PK | |
+| `user` | OneToOneField → User | CASCADE |
+| `code` | CharField(6) | unique; 6 dígitos aleatorios |
 | `created_at` | DateTimeField | auto_now_add |
 | `expires_at` | DateTimeField | `created_at + 15 min` |
+
+`db_table = "email_confirmation_tokens"`. `is_valid()` → `expires_at > now`.
 
 ---
 
@@ -88,18 +92,17 @@ Representa una sede o finca individual dentro de un tenant. Permite multitenancy
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; sede a la que pertenece el animal *(nuevo)* |
 | `code` | CharField(50) | unique_together con tenant |
 | `name` | CharField(255) | |
-| `type` | CharField | `bovino` / `porcino` / `ovino` / `caprino` / `equino` / `avicola` / `otro` |
+| `type` | CharField(20) | `bovino` / `porcino` / `ovino` / `caprino` / `equino` / `avicola` / `otro` |
 | `breed` | CharField(100) | blank |
 | `birth_date` | DateField | null/blank |
 | `weight_kg` | DecimalField(7,2) | null/blank |
-| `health_status` | CharField | `sano` / `enfermo` / `en_tratamiento` / `cuarentena` / `fallecido`; default `sano` |
+| `health_status` | CharField(20) | `sano` / `enfermo` / `en_tratamiento` / `cuarentena` / `fallecido`; default `sano` |
 | `location` | CharField(255) | blank |
 | `created_at` | DateTimeField | auto_now_add |
 
-**`health_status` — transición automática:** cuando se registra `VaccineRecord` con `result=exitoso` y el animal está en `en_tratamiento`, el sistema lo actualiza a `sano`. Ver lógica en `health/services.py`.
+`db_table = "animals"`. `unique_together = [("tenant", "code")]`.
 
 ---
 
@@ -111,18 +114,16 @@ Representa una sede o finca individual dentro de un tenant. Permite multitenancy
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; sede a la que pertenece el insumo *(nuevo)* |
+| `code` | CharField(50) | blank; default `""` |
 | `name` | CharField(255) | |
-| `category` | CharField | `alimento` / `medicamento` / `vacuna` / `fertilizante` / `pesticida` / `combustible` / `otro` |
+| `category` | CharField(20) | `alimento` / `medicamento` / `vacuna` / `fertilizante` / `pesticida` / `combustible` / `forraje` / `semillas` / `limpieza` / `suplementos` / `otro` |
 | `quantity` | DecimalField(10,2) | stock actual; default 0 |
 | `min_quantity` | DecimalField(10,2) | umbral de alerta; default 0 |
-| `unit` | CharField(50) | ej. `ml`, `dosis`, `kg` |
+| `unit` | CharField(50) | |
 | `supplier` | CharField(255) | blank |
 | `last_purchase` | DateField | null/blank |
 
-**Propiedad:** `is_low_stock` → `quantity < min_quantity`.
-
-El stock se descuenta automáticamente cuando se registra un `VaccineRecord` que referencia este insumo. Si el resultado del descuento deja `quantity < min_quantity`, el dashboard expone la alerta.
+`db_table = "supplies"`. Propiedad: `is_low_stock` → `quantity < min_quantity`.
 
 ### Tool
 
@@ -130,11 +131,13 @@ El stock se descuenta automáticamente cuando se registra un `VaccineRecord` que
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; sede a la que pertenece la herramienta *(nuevo)* |
+| `code` | CharField(50) | blank; default `""` |
 | `name` | CharField(255) | |
-| `condition` | CharField | `bueno` / `regular` / `malo` / `fuera_de_servicio`; default `bueno` |
+| `condition` | CharField(20) | `bueno` / `regular` / `en_mantenimiento` / `fuera_de_servicio`; default `bueno` |
 | `last_maintenance` | DateField | null/blank |
 | `notes` | TextField | blank |
+
+`db_table = "tools"`.
 
 ---
 
@@ -146,43 +149,23 @@ El stock se descuenta automáticamente cuando se registra un `VaccineRecord` que
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; heredado de Animal al crear *(nuevo)* |
 | `animal` | FK → Animal | CASCADE |
-| `supply_used` | FK → Supply | null/blank; insumo (frasco/dosis) utilizado *(nuevo)* |
-| `dose_quantity` | DecimalField(10,2) | null/blank; cantidad descontada del insumo *(nuevo)* |
+| `code` | CharField(20) | blank; default `""` |
 | `vaccine_name` | CharField(255) | |
 | `applied_at` | DateField | |
-| `expires_at` | DateField | si presente, genera VaccineSchedule automático |
+| `expires_at` | DateField | requerido |
 | `responsible` | CharField(255) | blank |
-| `result` | CharField | `exitoso` / `reaccion` / `pendiente`; default `pendiente` |
+| `dose` | DecimalField(7,2) | null/blank |
+| `unit` | CharField(20) | blank |
+| `result` | CharField(20) | `exitoso` / `reaccion` / `pendiente`; default `pendiente` |
 
-**Propiedades:** `is_expired` → `expires_at < hoy`; `is_due_soon` → vence en ≤ 30 días.
+`db_table = "vaccine_records"`. `ordering = ["-applied_at"]`.
 
-**Efectos al crear (transacción atómica en `health/services.py`):**
-1. Si `supply_used` presente: descuenta `dose_quantity` de `Supply.quantity`.
-2. Si `expires_at` presente: crea `VaccineSchedule` con `scheduled_date = expires_at`.
-3. Si `result=exitoso` y `animal.health_status=en_tratamiento`: actualiza animal a `sano`.
+**Propiedades:**
+- `is_expired` → `expires_at < today`
+- `is_due_soon` → `today ≤ expires_at ≤ today + 30 días`
 
-### VaccineSchedule *(nuevo)*
-
-Representa un próximo refuerzo de vacuna programado automáticamente.
-
-| Campo | Tipo | Notas |
-|---|---|---|
-| `id` | UUID PK | |
-| `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; heredado de Animal al crear *(nuevo)* |
-| `vaccine_record` | FK → VaccineRecord | CASCADE; registro que originó este schedule |
-| `animal` | FK → Animal | CASCADE; desnormalizado para consultas eficientes |
-| `vaccine_name` | CharField(255) | copiado de VaccineRecord al crear |
-| `scheduled_date` | DateField | = `VaccineRecord.expires_at` del registro origen |
-| `status` | CharField | `pendiente` / `completado` / `cancelado`; default `pendiente` |
-| `created_at` | DateTimeField | auto_now_add |
-
-**Reglas:**
-- Se crea automáticamente en `health/services.py` al guardar un `VaccineRecord` con `expires_at`.
-- Al registrar el refuerzo (nuevo `VaccineRecord` para el mismo animal y vacuna), el servicio debe marcar el schedule como `completado`.
-- El dashboard expone el count de schedules con `status=pendiente` y `scheduled_date` en los próximos 30 días.
+**Nota:** no existe descuento automático de insumo ni creación de VaccineSchedule — esos efectos no están implementados.
 
 ---
 
@@ -194,44 +177,38 @@ Representa un próximo refuerzo de vacuna programado automáticamente.
 |---|---|---|
 | `id` | UUID PK | |
 | `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; sede donde se generó el lote *(nuevo)* |
 | `batch_code` | CharField(30) | auto-generado; unique_together con tenant |
 | `date` | DateField | |
-| `product_type` | CharField | `leche` / `carne` / `huevo` / `miel` / `lana` / `otro` |
+| `product_type` | CharField(20) | `leche` / `huevo` / `cultivo` / `carne` / `queso` / `miel` / `lana` / `frutas` / `hortalizas` / `cafe` / `otro` |
 | `quantity` | DecimalField(10,2) | |
 | `unit` | CharField(50) | |
-| `supplies_used` | JSONField | lista de insumos usados (referencia libre, no FK) |
+| `supplies_used` | JSONField | lista libre; default `[]` |
 | `responsible` | CharField(255) | blank |
 | `hours_worked` | DecimalField(5,2) | null/blank |
+| `cost` | DecimalField(12,2) | null/blank |
+| `notes` | TextField | blank |
 
-**`batch_code` — formato:** `{PREFIX}-{YYYY-MM-DD}-{NNN}`. Prefijos: `LCH` leche, `CRN` carne, `HVO` huevo, `MIL` miel, `LNA` lana, `OTR` otro.
+`db_table = "production_batches"`. `unique_together = [("tenant", "batch_code")]`.
+
+**`batch_code` — formato:** `{PREFIX}-{YYYY-MM-DD}-{NNN}`. Prefijos: `LCH` leche, `HVO` huevo, `CTL` cultivo, `CRN` carne, `QSO` queso, `MIL` miel, `LNA` lana, `FRU` frutas, `HRT` hortalizas, `CFE` café, `OTR` otro. Generado en `save()` con `select_for_update`.
 
 ---
 
-## imports
+## billing
 
-### ImportLog
-
-Registro de cada importación masiva ejecutada por el tenant.
+### LicenseCode
 
 | Campo | Tipo | Notas |
 |---|---|---|
 | `id` | UUID PK | |
-| `tenant` | FK → Tenant | CASCADE |
-| `branch` | FK → Branch | null/blank; sede destino de la importación si aplica |
-| `module` | CharField | `animals` / `supplies` / `tools` |
-| `filename` | CharField(255) | nombre del archivo subido |
-| `total_rows` | PositiveIntegerField | filas procesadas (excluye encabezado) |
-| `created_count` | PositiveIntegerField | registros creados exitosamente |
-| `error_count` | PositiveIntegerField | filas con error |
-| `errors` | JSONField | array de `{ "row": int, "field": str, "message": str }` |
+| `code` | CharField(32) | unique; generado con `secrets.token_urlsafe(18).upper()[:24]` |
+| `plan` | CharField(20) | `semilla` / `profesional` / `enterprise` |
+| `is_used` | BooleanField | default `False` |
+| `used_by` | FK → Tenant | null/blank; SET_NULL |
 | `created_at` | DateTimeField | auto_now_add |
-| `created_by` | FK → User | SET_NULL null/blank; usuario que ejecutó la importación |
+| `used_at` | DateTimeField | null/blank |
 
-**Reglas:**
-- Se crea un `ImportLog` por cada `POST /api/v1/import/{module}/` ejecutado.
-- `errors` almacena detalle de filas inválidas — puede ser array vacío si no hubo errores.
-- `total_rows = created_count + error_count`.
+`db_table = "license_codes"`. `LicenseCode.generate(plan)` crea un código nuevo.
 
 ---
 
@@ -239,46 +216,15 @@ Registro de cada importación masiva ejecutada por el tenant.
 
 ```
 Tenant ──< User
-Tenant ──< Branch
 Tenant ──< Animal
 Tenant ──< Supply
 Tenant ──< Tool
 Tenant ──< VaccineRecord
-Tenant ──< VaccineSchedule
 Tenant ──< ProductionBatch
-Tenant ──< ImportLog
-
-Branch ──< Animal           (nullable)
-Branch ──< Supply           (nullable)
-Branch ──< Tool             (nullable)
-Branch ──< VaccineRecord    (nullable, heredado de Animal)
-Branch ──< VaccineSchedule  (nullable, heredado de Animal)
-Branch ──< ProductionBatch  (nullable)
-Branch ──< ImportLog        (nullable)
+Tenant ──< LicenseCode      (used_by, nullable)
 
 Animal ──< VaccineRecord
-Animal ──< VaccineSchedule
 
-Supply ──< VaccineRecord    (supply_used, nullable)
-VaccineRecord ──< VaccineSchedule
-
-User ──< ImportLog          (created_by, nullable)
+User ──< PasswordResetToken
+User ── EmailConfirmationToken  (OneToOne)
 ```
-
----
-
----
-
-## Migraciones pendientes
-
-Las siguientes migraciones deben crearse para implementar las nuevas funcionalidades:
-
-| App | Cambio | Nombre sugerido |
-|---|---|---|
-| `core` | Crear modelo `Branch` | `0002_branch` |
-| `animals` | Agregar `branch` FK nullable a `Animal` | `0002_animal_branch` |
-| `inventory` | Agregar `branch` FK nullable a `Supply` y `Tool` | `0002_supply_tool_branch` |
-| `production` | Agregar `branch` FK nullable a `ProductionBatch` | `0002_productionbatch_branch` |
-| `health` | Agregar `supply_used` FK + `dose_quantity` a `VaccineRecord` | `0002_vaccinerecord_supply_integration` |
-| `health` | Crear modelo `VaccineSchedule` + agregar `branch` FK a `VaccineRecord` y `VaccineSchedule` | `0003_vaccineschedule_branch` |
-| `imports` | Crear app + modelo `ImportLog` | `0001_initial` |

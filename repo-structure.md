@@ -5,18 +5,23 @@
 ```
 backend/
   config/
-    api_router.py          # DefaultRouter central con todos los ViewSets
+    api_router.py          # DefaultRouter central: animals, inventory/supplies, inventory/tools, production/batches, health/vaccines
+    urls.py                # includes: accounts, billing, dashboard, router, waitlist, health-check
     settings/
       base.py              # configuración común
       local.py             # override dev (DEBUG=True, sin HTTPS)
       production.py        # override prod (HTTPS, cookies seguras, DEBUG=False)
-  core/                    # TenantMiddleware, TenantQuerySet, TenantManager
-  accounts/                # User, UserManager, JWT login/refresh
+      test.py              # SQLite in-memory
+  core/                    # TenantMiddleware, TenantQuerySet, TenantManager, Tenant model, permissions, audit
+  accounts/                # User, PasswordResetToken, EmailConfirmationToken
+                           # auth views + user management views
+                           # serializers.py (auth), serializers_users.py (CRUD usuarios)
   animals/                 # Animal, AnimalViewSet
   inventory/               # Supply, Tool, SupplyViewSet, ToolViewSet
   production/              # ProductionBatch, batch_code auto-generado
   health/                  # VaccineRecord, alertas de vencimiento
   dashboard/               # DashboardView, métricas agregadas (solo lectura)
+  billing/                 # LicenseCode, TenantStatusView, ActivateLicenseView, LicenseCodeAdmin
   nginx/
     nginx.conf             # dev
     nginx.prod.conf        # prod — SSL Let's Encrypt, rate limiting, HSTS
@@ -45,6 +50,10 @@ backend/
   README.md
   DEPLOYMENT.md
   CURRENT_STATE.md
+  DATA_MODEL.md
+  MODULES.md
+  BUSINESS_MODEL.md
+  SYSTEM_OVERVIEW.md
   agents.md
   design.md
   repo-structure.md
@@ -63,6 +72,8 @@ backend/
   migrations/
 ```
 
+`accounts/` tiene además `serializers_users.py` (serializers para CRUD de usuarios) y `permissions.py`.
+
 Tests centralizados en `backend/tests/`:
 ```
 tests/
@@ -74,6 +85,18 @@ tests/
 ```
 
 Permisos en `core/permissions.py`: `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly`.
+
+## Migraciones actuales
+
+| App | Última migración |
+|---|---|
+| `core` | `0002_tenant_trial_ends_at` |
+| `accounts` | `0006_user_code_user_date_joined_user_phone` |
+| `animals` | `0002_animal_created_at` |
+| `inventory` | `0001_initial` |
+| `production` | `0001_initial` |
+| `health` | `0002_vaccinerecord_code_vaccinerecord_dose_and_more` |
+| `billing` | `0001_initial` |
 
 ## Reglas de Organización
 

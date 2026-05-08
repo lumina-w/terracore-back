@@ -7,7 +7,8 @@
 | Backend | Python 3.12, Django, Django REST Framework |
 | Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto) |
 | Auth | JWT stateless — `djangorestframework-simplejwt` |
-| Email | SMTP Gmail (confirmación de cuenta) |
+| Email | SMTP Gmail (confirmación de cuenta, reset de contraseña) |
+| OAuth | Google OAuth vía `allauth` + `allauth.socialaccount` |
 | Proxy | Nginx (SSL, CORS, rate limiting) |
 | Containers | Docker + Docker Compose (`docker-compose.prod.yml`) |
 | CI/CD | GitHub Actions (pytest + deploy SSH a Hostinger) |
@@ -20,10 +21,13 @@
 
 ```
 POST /api/v1/auth/register/
-Body: { email, password, full_name, tenant_name }
+Body: { email, password, full_name, license_code? }
 ```
 
-- `RegisterSerializer` valida campos, crea `Tenant` + `User` con `is_active=False`
+- `RegisterSerializer` valida campos
+- Crea `Tenant` + `User` con `is_active=False`
+- Si `license_code` presente: valida `LicenseCode`, aplica `plan`, `trial_ends_at=null`
+- Si sin código: `plan='semilla'`, `trial_ends_at = now() + 30 días`
 - `EmailConfirmationToken.create_for_user(user)` genera código 6 dígitos, expira en 15 min
 - `send_confirmation_email(email, code)` envía el código vía SMTP Gmail
 - Respuesta: `201` con mensaje de confirmación (sin tokens todavía)
@@ -32,10 +36,10 @@ Body: { email, password, full_name, tenant_name }
 
 ```
 POST /api/v1/auth/confirm-email/
-Body: { email, code }
+Body: { code }
 ```
 
-- `ConfirmEmailSerializer` busca usuario por email, valida token con `EmailConfirmationToken.is_valid()`
+- `ConfirmEmailSerializer` busca token por código, valida con `is_valid()`
 - Si válido: activa usuario (`is_active=True`), elimina token, llama `generate_tokens_for_user()`
 - Respuesta: `200` con `{ access, refresh }`
 - Si expirado o incorrecto: `400`
@@ -52,26 +56,36 @@ Body: { email, password }
 - Requiere `is_active=True` — rechaza usuarios no confirmados
 - Respuesta: `200` con `{ access, refresh }`
 
-### 4. Refresh
+### 4. OAuth Google
 
 ```
-POST /api/v1/auth/refresh/
-Body: { refresh }
+POST /api/v1/auth/google/
+Body: { id_token }
 ```
 
-- Estándar `simplejwt` — emite nuevo `access` token
-- Respuesta: `200` con `{ access }`
+- Valida `id_token` contra `https://oauth2.googleapis.com/tokeninfo`
+- Si usuario no existe: crea `Tenant` + `User` con `is_active=True` (sin email confirmation)
+- Si existe: login directo
+- Respuesta: `200` con `{ access, refresh }`
 
-### 5. Logout
+### 5. Reset de contraseña
 
 ```
-POST /api/v1/auth/logout/
-Headers: Authorization: Bearer <access>
-Body: { refresh }
+POST /api/v1/auth/forgot-password/
+Body: { email }
+→ Crea PasswordResetToken + envía email (silencioso si email no existe)
+
+POST /api/v1/auth/reset-password/
+Body: { token, new_password }
+→ Valida token (expira 1 hora), actualiza contraseña, invalida todos los tokens pendientes del usuario
 ```
 
-- Blacklistea el refresh token via `blacklist_refresh_token(token_str)`
-- Respuesta: `205 Reset Content`
+### 6. Refresh / Logout
+
+```
+POST /api/v1/auth/refresh/  Body: { refresh }  → devuelve nuevo access
+POST /api/v1/auth/logout/   Body: { refresh }  → blacklistea refresh token → 205
+```
 
 ---
 
@@ -80,19 +94,37 @@ Body: { refresh }
 - Cada `User` tiene FK a `Tenant`
 - `tenant_id` se embebe en el JWT al hacer login/confirm
 - El middleware extrae `tenant_id` del token en cada request — nunca del body ni URL
-- Todo queryset base filtra por `tenant_id` antes de responder
+- Todo queryset base filtra por `tenant_id` antes de responder (`TenantManager`)
 
 ---
 
-## Endpoints de auth — resumen
+## Endpoints — resumen completo
 
-| Método | URL | Auth requerida | Descripción |
+| Método | URL | Auth | Descripción |
 |---|---|---|---|
-| POST | `/api/v1/auth/register/` | No | Crea usuario, envía código email |
+| POST | `/api/v1/auth/register/` | No | Crea tenant + usuario, envía código email |
 | POST | `/api/v1/auth/confirm-email/` | No | Activa usuario, devuelve JWT |
 | POST | `/api/v1/auth/login/` | No | Login, devuelve JWT |
 | POST | `/api/v1/auth/refresh/` | No | Refresca access token |
-| POST | `/api/v1/auth/logout/` | Sí (Bearer) | Blacklistea refresh token |
+| POST | `/api/v1/auth/google/` | No | OAuth Google |
+| POST | `/api/v1/auth/forgot-password/` | No | Inicia reset de contraseña |
+| POST | `/api/v1/auth/reset-password/` | No | Completa reset de contraseña |
+| POST | `/api/v1/auth/logout/` | Sí | Blacklistea refresh token |
+| GET/POST | `/api/v1/auth/users/` | Sí | Lista/crea usuarios del tenant |
+| GET/PATCH | `/api/v1/auth/users/me/` | Sí | Perfil propio |
+| POST | `/api/v1/auth/users/me/change-password/` | Sí | Cambio de contraseña |
+| PATCH/DELETE | `/api/v1/auth/users/<uuid>/` | Admin | Edita/elimina usuario |
+| POST | `/api/v1/auth/users/<uuid>/reset-password/` | Admin | Reenvía reset a usuario |
+| GET | `/api/v1/billing/status/` | Sí | Estado del plan/trial |
+| POST | `/api/v1/billing/activate/` | Sí (admin check) | Activa licencia |
+| GET/POST/PUT/PATCH/DELETE | `/api/v1/animals/` | Sí | CRUD animales |
+| GET/POST/PUT/PATCH/DELETE | `/api/v1/inventory/supplies/` | Sí | CRUD insumos |
+| GET/POST/PUT/PATCH/DELETE | `/api/v1/inventory/tools/` | Sí | CRUD herramientas |
+| GET/POST/PUT/PATCH/DELETE | `/api/v1/health/vaccines/` | Sí | CRUD registros vacuna |
+| GET/POST/PUT/PATCH/DELETE | `/api/v1/production/batches/` | Sí | CRUD lotes producción |
+| GET | `/api/v1/dashboard/` | Sí | Métricas agregadas |
+| POST | `/api/v1/waitlist/` | No | Agrega email a Brevo |
+| GET | `/api/v1/health/` | No | Health check DB |
 
 ---
 
@@ -106,13 +138,13 @@ Definidos en `core/permissions.py`:
 | `IsOperatorOrAbove` | `admin` u `operator` |
 | `IsSafeMethodOnly` | Solo métodos GET/HEAD/OPTIONS (cualquier rol) |
 
-Aplicados en ViewSets de `animals`, `inventory`, `production`, `health`, `dashboard`.
+Roles disponibles: `admin`, `operator`, `readonly`.
 
 ---
 
 ## SMTP — Configuración
 
-Variables de entorno leídas en `config/settings/base.py`:
+Variables de entorno en `config/settings/base.py`:
 
 | Variable | Default | Descripción |
 |---|---|---|
@@ -122,6 +154,18 @@ Variables de entorno leídas en `config/settings/base.py`:
 | `EMAIL_HOST_USER` | — | Cuenta Gmail remitente |
 | `EMAIL_HOST_PASSWORD` | — | App Password de Google (16 chars) |
 | `DEFAULT_FROM_EMAIL` | — | Nombre + dirección en el From |
+
+---
+
+## JWT — Configuración
+
+| Setting | Valor |
+|---|---|
+| `ACCESS_TOKEN_LIFETIME` | 15 minutos |
+| `REFRESH_TOKEN_LIFETIME` | 7 días |
+| `ROTATE_REFRESH_TOKENS` | True |
+| `BLACKLIST_AFTER_ROTATION` | True |
+| `UPDATE_LAST_LOGIN` | True |
 
 ---
 
@@ -135,20 +179,14 @@ backend/
       production.py  # CORS solo terracore.app, DEBUG=False
       local.py       # CORS localhost:5173, DEBUG=True
       test.py        # SQLite in-memory, sin email real
-  core/              # Middleware, base querysets, Tenant model, permissions
-  accounts/          # User, EmailConfirmationToken, auth views/services
+    api_router.py    # DefaultRouter central: animals, inventory/supplies, inventory/tools, production/batches, health/vaccines
+    urls.py          # includes: accounts, billing, dashboard, router, waitlist, health-check
+  core/              # Middleware, TenantQuerySet, TenantManager, Tenant model, permissions, audit
+  accounts/          # User, PasswordResetToken, EmailConfirmationToken, auth + user management views/services
   animals/
   inventory/
   production/
   health/
   dashboard/
+  billing/           # LicenseCode, TenantStatusView, ActivateLicenseView
 ```
-
----
-
-## Estado OAuth / Reset password
-
-| Feature | Estado |
-|---|---|
-| OAuth (Google/social) | ❌ pendiente |
-| Reset de contraseña | ❌ pendiente |
