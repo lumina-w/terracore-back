@@ -22,14 +22,23 @@ class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        all_flag = request.query_params.get('all', 'false').lower() == 'true'
+
         qs = Notification.objects.filter(
             recipient=request.user,
             tenant=request.tenant,
-        ).select_related('actor')[:50]
+        ).select_related('actor').order_by('-created_at')
+
         unread_count = qs.filter(read=False).count()
+
+        if all_flag:
+            notifications = qs
+        else:
+            notifications = qs[:15]
+
         return Response({
             'count':         unread_count,
-            'notifications': [NotificationSerializer.to_dict(n) for n in qs],
+            'notifications': [NotificationSerializer.to_dict(n) for n in notifications],
         })
 
 
