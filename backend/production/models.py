@@ -50,6 +50,10 @@ class ProductionBatch(models.Model):
     cost = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
     )
+    sale_price = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text='Precio de venta por unidad (COP)'
+    )
     notes = models.TextField(blank=True)
 
     objects = TenantManager()

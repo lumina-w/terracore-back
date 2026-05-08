@@ -28,6 +28,10 @@ class VaccineRecord(models.Model):
     code = models.CharField(max_length=20, blank=True, default='')
     dose = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     unit = models.CharField(max_length=20, blank=True)
+    treatment_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text='Costo de la vacunación o tratamiento (COP)'
+    )
     result = models.CharField(
         max_length=20, choices=Result.choices, default=Result.PENDIENTE
     )
