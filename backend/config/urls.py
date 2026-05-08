@@ -81,6 +81,7 @@ urlpatterns = [
     path("api/v1/waitlist/", waitlist, name="waitlist"),
     path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/billing/", include("billing.urls")),
+    path("api/v1/notifications/", include("notifications.urls")),
     path("api/v1/dashboard/", include("dashboard.urls")),
     path("api/v1/", include(router.urls)),
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
