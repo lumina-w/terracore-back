@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "production",
     "health",
     "dashboard",
+    "finance",
     "billing",
     "notifications",
     "drf_spectacular",

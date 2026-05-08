@@ -79,6 +79,7 @@ def waitlist(request):
 
 urlpatterns = [
     path("lw-console/", admin.site.urls),
+    path('api/v1/finance/', include('finance.urls')),
     path("api/v1/health/", health, name="health"),
     path("api/v1/waitlist/", waitlist, name="waitlist"),
     path("api/v1/auth/", include("accounts.urls")),
