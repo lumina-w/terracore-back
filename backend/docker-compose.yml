@@ -28,6 +28,7 @@ services:
     env_file: .env
     environment:
       DB_HOST: db
+      DB_PORT: 5432
       DJANGO_SETTINGS_MODULE: config.settings.local
     depends_on:
       db:
