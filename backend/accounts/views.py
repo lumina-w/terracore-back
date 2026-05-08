@@ -243,8 +243,18 @@ class ChangePasswordView(APIView):
         new_pw  = request.data.get('new_password', '')
         if not request.user.check_password(current):
             return Response({'detail': 'Contraseña actual incorrecta.'}, status=400)
-        if len(new_pw) < 8:
-            return Response({'detail': 'La contraseña debe tener al menos 8 caracteres.'}, status=400)
+        import re
+        errors = []
+        if len(new_pw) < 10:
+            errors.append("Mínimo 10 caracteres.")
+        if not re.search(r'[A-Z]', new_pw):
+            errors.append("Al menos una mayúscula.")
+        if not re.search(r'[a-z]', new_pw):
+            errors.append("Al menos una minúscula.")
+        if not re.search(r'[^A-Za-z0-9]', new_pw):
+            errors.append("Al menos un carácter especial.")
+        if errors:
+            return Response({'detail': ' '.join(errors)}, status=400)
         request.user.set_password(new_pw)
         request.user.save()
         return Response({'detail': 'Contraseña actualizada correctamente.'})

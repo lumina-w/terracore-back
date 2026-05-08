@@ -40,12 +40,22 @@ class RegisterSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=255)
 
     def validate_password(self, value):
-        if len(value) < 8:
-            raise serializers.ValidationError("La contraseña debe tener al menos 8 caracteres.")
-        if not re.search(r"[A-Za-z]", value):
-            raise serializers.ValidationError("La contraseña debe contener al menos una letra.")
-        if not re.search(r"\d", value):
-            raise serializers.ValidationError("La contraseña debe contener al menos un número.")
+        if len(value) < 10:
+            raise serializers.ValidationError(
+                "La contraseña debe tener al menos 10 caracteres."
+            )
+        if not re.search(r'[A-Z]', value):
+            raise serializers.ValidationError(
+                "La contraseña debe contener al menos una mayúscula."
+            )
+        if not re.search(r'[a-z]', value):
+            raise serializers.ValidationError(
+                "La contraseña debe contener al menos una minúscula."
+            )
+        if not re.search(r'[^A-Za-z0-9]', value):
+            raise serializers.ValidationError(
+                "La contraseña debe contener al menos un carácter especial."
+            )
         return value
 
     def validate_email(self, value):
