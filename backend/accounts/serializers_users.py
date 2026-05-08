@@ -31,6 +31,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 class MeSerializer(serializers.ModelSerializer):
     tenant_name = serializers.SerializerMethodField()
     farm_name = serializers.SerializerMethodField()
+    avatar = serializers.ImageField(required=False, allow_null=True)
 
     def get_tenant_name(self, obj):
         return obj.tenant.name if obj.tenant else ''
@@ -42,5 +43,5 @@ class MeSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
                   'phone', 'job_title', 'cargo', 'documento', 'direccion',
-                  'is_active', 'date_joined', 'last_login', 'tenant_name', 'farm_name']
+                  'avatar', 'is_active', 'date_joined', 'last_login', 'tenant_name', 'farm_name']
         read_only_fields = ['id', 'code', 'role', 'is_active', 'date_joined', 'last_login']
