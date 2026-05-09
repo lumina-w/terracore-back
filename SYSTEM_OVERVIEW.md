@@ -60,13 +60,13 @@ Body: { email, password }
 
 ```
 POST /api/v1/auth/google/
-Body: { id_token }
+Body: { access_token }
 ```
 
-- Valida `id_token` contra `https://oauth2.googleapis.com/tokeninfo`
+- Valida `access_token` contra `https://www.googleapis.com/oauth2/v1/userinfo`
 - Si usuario no existe: crea `Tenant` + `User` con `is_active=True` (sin email confirmation)
 - Si existe: login directo
-- Respuesta: `200` con `{ access, refresh }`
+- Respuesta: `200` con `{ access, refresh, is_new_user }`
 
 ### 5. Reset de contraseña
 
@@ -122,7 +122,11 @@ POST /api/v1/auth/logout/   Body: { refresh }  → blacklistea refresh token →
 | GET/POST/PUT/PATCH/DELETE | `/api/v1/inventory/tools/` | Sí | CRUD herramientas |
 | GET/POST/PUT/PATCH/DELETE | `/api/v1/health/vaccines/` | Sí | CRUD registros vacuna |
 | GET/POST/PUT/PATCH/DELETE | `/api/v1/production/batches/` | Sí | CRUD lotes producción |
-| GET | `/api/v1/dashboard/` | Sí | Métricas agregadas |
+| GET | `/api/v1/dashboard/` | Sí | Métricas agregadas del tenant |
+| GET | `/api/v1/finance/summary/` | Sí | Resumen financiero del mes |
+| GET | `/api/v1/notifications/` | Sí | Lista notificaciones del usuario |
+| POST | `/api/v1/notifications/read/` | Sí | Marca notificaciones como leídas |
+| POST | `/api/v1/{module}/import/` | `IsOperatorOrAbove` | Importación masiva (animals, inventory/supplies, inventory/tools, health/vaccines, production/batches) |
 | POST | `/api/v1/waitlist/` | No | Agrega email a Brevo |
 | GET | `/api/v1/health/` | No | Health check DB |
 
@@ -176,17 +180,20 @@ backend/
   config/
     settings/
       base.py        # Email, JWT, CORS, apps instaladas
-      production.py  # CORS solo terracore.app, DEBUG=False
+      production.py  # CORS solo terracore.app, DEBUG=False, HSTS, SSL redirect
       local.py       # CORS localhost:5173, DEBUG=True
+      staging.py     # staging DB
       test.py        # SQLite in-memory, sin email real
     api_router.py    # DefaultRouter central: animals, inventory/supplies, inventory/tools, production/batches, health/vaccines
-    urls.py          # includes: accounts, billing, dashboard, router, waitlist, health-check
-  core/              # Middleware, TenantQuerySet, TenantManager, Tenant model, permissions, audit
-  accounts/          # User, PasswordResetToken, EmailConfirmationToken, auth + user management views/services
+    urls.py          # includes: accounts, billing, dashboard, finance, notifications, router, waitlist, health-check
+  core/              # Tenant model, TenantMiddleware, TenantQuerySet, TenantManager, permissions, audit, validators
+  accounts/          # User, PasswordResetToken, EmailConfirmationToken; auth + user management views/services
   animals/
   inventory/
   production/
   health/
-  dashboard/
+  dashboard/         # métricas agregadas (solo lectura, sin modelos propios)
+  finance/           # resumen financiero (solo lectura, sin modelos propios)
   billing/           # LicenseCode, TenantStatusView, ActivateLicenseView
+  notifications/     # Notification model; señales post_save/post_delete; thread-local actor tracking
 ```

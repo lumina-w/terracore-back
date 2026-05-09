@@ -60,13 +60,7 @@ un endpoint de usuarios del tenant (pendiente de implementar: `GET /api/v1/users
 
 ### Backend gaps — VaccineRecord & Animal
 
-**MODEL (requires migrations):**
-- Add `dosis` (DecimalField) to `VaccineRecord`
-- Add `unidad` (CharField, choices: ml / cc / ui / g) to `VaccineRecord`
-- Add `vacunacion_pendiente` and `recien_nacido` to `Animal.HealthStatus` enum
-
 **SERIALIZER:**
-- Add `dosis`, `unidad` to `VaccineRecordSerializer`
 - Add nested animal info (`name`, `code`, `type`) to `VaccineRecordSerializer`
   (required for historial and alertas tabs)
 - Decide: `result` field not shown in design — keep hidden or drop
@@ -88,3 +82,13 @@ un endpoint de usuarios del tenant (pendiente de implementar: `GET /api/v1/users
 - `cuarentena` → En cuarentena
 - `en_tratamiento` → En tratamiento
 - `fallecido` → backend-only, not shown in design (keep but exclude from frontend)
+
+---
+
+## Implementado (ya no pendiente)
+
+- ✅ Importación masiva — `POST /{resource}/import/` implementado en animals, supplies, tools, production, health
+- ✅ `VaccineRecord.dose`, `VaccineRecord.unit` — campos en modelo y serializer (migración `0002`)
+- ✅ `VaccineRecord.treatment_cost` — campo en modelo (migración `0003`); consumido por finance summary
+- ✅ `Animal.purchase_price`, `Supply.unit_cost`, `Tool.purchase_cost/maintenance_cost`, `ProductionBatch.sale_price` — campos en modelos; consumidos por finance summary
+- ✅ Filtros `new_month` y `exclude_dead` en `AnimalViewSet`

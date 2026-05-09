@@ -6,22 +6,25 @@
 backend/
   config/
     api_router.py          # DefaultRouter central: animals, inventory/supplies, inventory/tools, production/batches, health/vaccines
-    urls.py                # includes: accounts, billing, dashboard, router, waitlist, health-check
+    urls.py                # includes: accounts, billing, dashboard, finance, notifications, router, waitlist, health-check
     settings/
-      base.py              # configuración común
-      local.py             # override dev (DEBUG=True, sin HTTPS)
-      production.py        # override prod (HTTPS, cookies seguras, DEBUG=False)
+      base.py              # configuración común (JWT, CORS, email, apps)
+      local.py             # override dev (DEBUG=True, CORS localhost)
+      production.py        # override prod (HTTPS, HSTS, SSL redirect, DEBUG=False)
+      staging.py           # override staging
       test.py              # SQLite in-memory
-  core/                    # TenantMiddleware, TenantQuerySet, TenantManager, Tenant model, permissions, audit
+  core/                    # Tenant model, TenantMiddleware, TenantQuerySet, TenantManager, permissions, audit, validators
   accounts/                # User, PasswordResetToken, EmailConfirmationToken
                            # auth views + user management views
                            # serializers.py (auth), serializers_users.py (CRUD usuarios)
-  animals/                 # Animal, AnimalViewSet
-  inventory/               # Supply, Tool, SupplyViewSet, ToolViewSet
-  production/              # ProductionBatch, batch_code auto-generado
-  health/                  # VaccineRecord, alertas de vencimiento
-  dashboard/               # DashboardView, métricas agregadas (solo lectura)
+  animals/                 # Animal, AnimalViewSet; filtros: type, health_status, new_month, exclude_dead
+  inventory/               # Supply, Tool, SupplyViewSet, ToolViewSet; filtro low_stock
+  production/              # ProductionBatch, batch_code auto-generado; filtros: product_type, date range
+  health/                  # VaccineRecord; filtros: expired, due_soon, animal_id
+  dashboard/               # DashboardView, métricas agregadas (solo lectura, sin modelos)
+  finance/                 # FinanceSummaryView, resumen financiero (solo lectura, sin modelos)
   billing/                 # LicenseCode, TenantStatusView, ActivateLicenseView, LicenseCodeAdmin
+  notifications/           # Notification model; señales post_save/post_delete; thread-local actor tracking
   nginx/
     nginx.conf             # dev
     nginx.prod.conf        # prod — SSL Let's Encrypt, rate limiting, HSTS
@@ -91,12 +94,13 @@ Permisos en `core/permissions.py`: `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMe
 | App | Última migración |
 |---|---|
 | `core` | `0002_tenant_trial_ends_at` |
-| `accounts` | `0006_user_code_user_date_joined_user_phone` |
-| `animals` | `0002_animal_created_at` |
-| `inventory` | `0001_initial` |
-| `production` | `0001_initial` |
-| `health` | `0002_vaccinerecord_code_vaccinerecord_dose_and_more` |
+| `accounts` | `0009_user_avatar` |
+| `animals` | `0003_animal_purchase_price` |
+| `inventory` | `0004_supply_unit_cost_tool_maintenance_cost_and_more` |
+| `production` | `0003_productionbatch_sale_price` |
+| `health` | `0003_vaccinerecord_treatment_cost` |
 | `billing` | `0001_initial` |
+| `notifications` | `0001_initial` |
 
 ## Reglas de Organización
 

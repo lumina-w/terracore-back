@@ -66,11 +66,12 @@ Generación de códigos: desde Django Admin (`/lw-console/`) → `LicenseCodeAdm
 
 | Método | Ruta | Permisos | Descripción |
 |---|---|---|---|
-| GET | `/api/v1/animals/` | Cualquier rol | Lista animales del tenant; filtros: `?type=`, `?health_status=` |
+| GET | `/api/v1/animals/` | Cualquier rol | Lista animales del tenant; filtros: `?type=`, `?health_status=`, `?new_month=true`, `?exclude_dead=true` |
 | POST | `/api/v1/animals/` | `IsOperatorOrAbove` | Registra animal nuevo |
 | GET | `/api/v1/animals/{id}/` | Cualquier rol | Detalle de animal |
 | PUT/PATCH | `/api/v1/animals/{id}/` | `IsOperatorOrAbove` | Actualiza animal |
 | DELETE | `/api/v1/animals/{id}/` | `IsAdminRole` | Elimina animal |
+| POST | `/api/v1/animals/import/` | `IsOperatorOrAbove` | Importación masiva; body: `{records: [...]}` |
 
 **`health_status` — solo actualización manual.** No hay transiciones automáticas implementadas actualmente.
 
@@ -87,11 +88,13 @@ Generación de códigos: desde Django Admin (`/lw-console/`) → `LicenseCodeAdm
 | GET | `/api/v1/inventory/supplies/{id}/` | Cualquier rol | Detalle |
 | PUT/PATCH | `/api/v1/inventory/supplies/{id}/` | `IsOperatorOrAbove` | Actualiza |
 | DELETE | `/api/v1/inventory/supplies/{id}/` | `IsAdminRole` | Elimina |
+| POST | `/api/v1/inventory/supplies/import/` | `IsOperatorOrAbove` | Importación masiva |
 | GET | `/api/v1/inventory/tools/` | Cualquier rol | Lista herramientas |
 | POST | `/api/v1/inventory/tools/` | `IsOperatorOrAbove` | Crea herramienta |
 | GET | `/api/v1/inventory/tools/{id}/` | Cualquier rol | Detalle |
 | PUT/PATCH | `/api/v1/inventory/tools/{id}/` | `IsOperatorOrAbove` | Actualiza |
 | DELETE | `/api/v1/inventory/tools/{id}/` | `IsAdminRole` | Elimina |
+| POST | `/api/v1/inventory/tools/import/` | `IsOperatorOrAbove` | Importación masiva |
 
 **Alerta de stock bajo:** `Supply.is_low_stock` → `quantity < min_quantity`. El dashboard expone el conteo `supplies_low_stock`.
 
@@ -108,6 +111,7 @@ Generación de códigos: desde Django Admin (`/lw-console/`) → `LicenseCodeAdm
 | GET | `/api/v1/health/vaccines/{id}/` | Cualquier rol | Detalle |
 | PUT/PATCH | `/api/v1/health/vaccines/{id}/` | `IsOperatorOrAbove` | Actualiza |
 | DELETE | `/api/v1/health/vaccines/{id}/` | `IsAdminRole` | Elimina |
+| POST | `/api/v1/health/vaccines/import/` | `IsOperatorOrAbove` | Importación masiva |
 
 El serializer valida que `animal.tenant_id` coincida con el tenant autenticado.
 
@@ -124,8 +128,53 @@ El serializer valida que `animal.tenant_id` coincida con el tenant autenticado.
 | GET | `/api/v1/production/batches/{id}/` | Cualquier rol | Detalle |
 | PUT/PATCH | `/api/v1/production/batches/{id}/` | `IsOperatorOrAbove` | Actualiza |
 | DELETE | `/api/v1/production/batches/{id}/` | `IsAdminRole` | Elimina |
+| POST | `/api/v1/production/batches/import/` | `IsOperatorOrAbove` | Importación masiva |
 
 `batch_code` — formato `{PREFIX}-{YYYY-MM-DD}-{NNN}`.
+
+---
+
+## Módulo: Finance (`finance`)
+
+Endpoint de solo lectura. Agrega datos financieros del tenant sin modelos propios.
+
+| Método | Ruta | Permisos | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/finance/summary/` | Autenticado | Resumen financiero del mes actual |
+
+**Campos de respuesta:**
+
+```json
+{
+  "mes": "mayo 2026",
+  "ingresos_mes": "0.00",
+  "ingresos_detalle": {},
+  "gastos_salud_mes": "0.00",
+  "utilidad_estimada": "0.00",
+  "valor_inventario": "0.00",
+  "valor_herramientas": "0.00",
+  "valor_hato": "0.00"
+}
+```
+
+- `ingresos_mes`: suma de `batch.quantity × batch.sale_price` para lotes del mes
+- `gastos_salud_mes`: suma de `vaccine.treatment_cost` del mes
+- `valor_inventario`: suma de `supply.quantity × supply.unit_cost` (todo el inventario)
+- `valor_herramientas`: suma de `tool.purchase_cost`
+- `valor_hato`: suma de `animal.purchase_price`
+
+---
+
+## Módulo: Notifications (`notifications`)
+
+| Método | Ruta | Permisos | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/notifications/` | Autenticado | Lista notificaciones del usuario; `{count (unread), notifications}`; por defecto últimas 15; `?all=true` devuelve todas |
+| POST | `/api/v1/notifications/read/` | Autenticado | Marca como leídas; body `{ids: [...]}` o vacío (marca todas las no leídas) |
+
+**Generación automática:** señales `post_save`/`post_delete` en Animal, Supply, Tool, ProductionBatch, VaccineRecord crean notificaciones para todos los `admin` del tenant. La señal `post_save` de Supply también dispara `stock_low` si `quantity <= min_quantity`.
+
+**Tipos de notificación:** `animal_created`, `animal_updated`, `animal_deleted`, `supply_created`, `supply_updated`, `supply_deleted`, `tool_created`, `tool_updated`, `tool_deleted`, `batch_created`, `batch_updated`, `batch_deleted`, `vaccine_created`, `vaccine_updated`, `vaccine_deleted`, `stock_low`, `csv_import_request`, `csv_import_approved`, `csv_import_rejected`.
 
 ---
 
@@ -167,10 +216,12 @@ Request: `{ "email": "..." }`. Variables requeridas: `BREVO_API_KEY`, `BREVO_LIS
 
 Los siguientes features están documentados como objetivo pero **no existen en el código actual**:
 
-- Importación masiva (Excel/CSV) — no hay app `imports`, no hay endpoints
+- Stock movement system (`InsumoMovimiento`) — entradas/salidas con historial, no implementado
 - Dashboard diferenciado por plan — el endpoint es idéntico para todos los planes
 - Dashboard multifinca — no existe endpoint
 - Trazabilidad `/timeline/` y `/trace/` — no existen en ningún ViewSet
+- Endpoint "por animal" con resumen de vacunas
+- Filtros de texto libre en vacunas (`vaccine_name`, `responsible`, animal `name`/`code`)
 - VaccineSchedule — modelo no creado
 - Descuento automático de insumo al registrar vacuna — no implementado
 - API externa con API key — no implementada

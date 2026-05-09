@@ -50,6 +50,11 @@
 | `is_active` | BooleanField | False hasta confirmar email; default `True` |
 | `is_staff` | BooleanField | default `False` |
 | `phone` | CharField(50) | blank; default `""` |
+| `job_title` | CharField(255) | blank |
+| `cargo` | CharField(100) | blank |
+| `documento` | CharField(50) | blank |
+| `direccion` | CharField(255) | blank |
+| `avatar` | ImageField | upload_to `avatars/`; null/blank |
 | `date_joined` | DateTimeField | default `timezone.now` |
 | `code` | CharField(20) | blank; auto-generado `USR-NNN` en `save()` si tenant presente |
 | `last_login` | DateTimeField | actualizado por `simplejwt` (`UPDATE_LAST_LOGIN=True`) |
@@ -100,6 +105,7 @@
 | `weight_kg` | DecimalField(7,2) | null/blank |
 | `health_status` | CharField(20) | `sano` / `enfermo` / `en_tratamiento` / `cuarentena` / `fallecido`; default `sano` |
 | `location` | CharField(255) | blank |
+| `purchase_price` | DecimalField(12,2) | null/blank; COP |
 | `created_at` | DateTimeField | auto_now_add |
 
 `db_table = "animals"`. `unique_together = [("tenant", "code")]`.
@@ -122,6 +128,7 @@
 | `unit` | CharField(50) | |
 | `supplier` | CharField(255) | blank |
 | `last_purchase` | DateField | null/blank |
+| `unit_cost` | DecimalField(12,2) | null/blank; COP |
 
 `db_table = "supplies"`. Propiedad: `is_low_stock` → `quantity < min_quantity`.
 
@@ -136,6 +143,8 @@
 | `condition` | CharField(20) | `bueno` / `regular` / `en_mantenimiento` / `fuera_de_servicio`; default `bueno` |
 | `last_maintenance` | DateField | null/blank |
 | `notes` | TextField | blank |
+| `purchase_cost` | DecimalField(12,2) | null/blank; COP |
+| `maintenance_cost` | DecimalField(12,2) | null/blank; COP |
 
 `db_table = "tools"`.
 
@@ -158,6 +167,7 @@
 | `dose` | DecimalField(7,2) | null/blank |
 | `unit` | CharField(20) | blank |
 | `result` | CharField(20) | `exitoso` / `reaccion` / `pendiente`; default `pendiente` |
+| `treatment_cost` | DecimalField(12,2) | null/blank; COP |
 
 `db_table = "vaccine_records"`. `ordering = ["-applied_at"]`.
 
@@ -186,11 +196,37 @@
 | `responsible` | CharField(255) | blank |
 | `hours_worked` | DecimalField(5,2) | null/blank |
 | `cost` | DecimalField(12,2) | null/blank |
+| `sale_price` | DecimalField(12,2) | null/blank; COP, precio por unidad |
 | `notes` | TextField | blank |
 
 `db_table = "production_batches"`. `unique_together = [("tenant", "batch_code")]`.
 
 **`batch_code` — formato:** `{PREFIX}-{YYYY-MM-DD}-{NNN}`. Prefijos: `LCH` leche, `HVO` huevo, `CTL` cultivo, `CRN` carne, `QSO` queso, `MIL` miel, `LNA` lana, `FRU` frutas, `HRT` hortalizas, `CFE` café, `OTR` otro. Generado en `save()` con `select_for_update`.
+
+---
+
+## notifications
+
+### Notification
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `id` | UUID PK | |
+| `tenant` | FK → Tenant | CASCADE |
+| `recipient` | FK → User | CASCADE |
+| `actor` | FK → User | null/blank; SET_NULL |
+| `type` | CharField(50) | ver tipos abajo |
+| `message` | TextField | |
+| `read` | BooleanField | default `False` |
+| `created_at` | DateTimeField | auto_now_add |
+| `metadata` | JSONField | default `{}` |
+
+`db_table = "notifications"`. `ordering = ["-created_at"]`.
+
+**Tipos** (`type` choices):
+`animal_created`, `animal_updated`, `animal_deleted`, `supply_created`, `supply_updated`, `supply_deleted`, `tool_created`, `tool_updated`, `tool_deleted`, `batch_created`, `batch_updated`, `batch_deleted`, `vaccine_created`, `vaccine_updated`, `vaccine_deleted`, `stock_low`, `csv_import_request`, `csv_import_approved`, `csv_import_rejected`
+
+Generadas automáticamente vía señales Django (`post_save`/`post_delete`) en todos los modelos operativos. Se notifica a todos los usuarios `admin` del tenant, excluyendo al actor. `stock_low` se dispara cuando `supply.quantity <= supply.min_quantity`.
 
 ---
 
@@ -222,9 +258,16 @@ Tenant ──< Tool
 Tenant ──< VaccineRecord
 Tenant ──< ProductionBatch
 Tenant ──< LicenseCode      (used_by, nullable)
+Tenant ──< Notification
 
 Animal ──< VaccineRecord
 
 User ──< PasswordResetToken
 User ── EmailConfirmationToken  (OneToOne)
+User ──< Notification           (recipient)
+User ──< Notification           (actor, nullable)
 ```
+
+### Nota — campos financieros
+
+Los campos `purchase_price` (Animal), `unit_cost` (Supply), `purchase_cost`/`maintenance_cost` (Tool), `sale_price` (ProductionBatch) y `treatment_cost` (VaccineRecord) se almacenan en DB pero **no se exponen en sus serializers CRUD**. Son consumidos directamente por `finance/views.py` para el resumen financiero.

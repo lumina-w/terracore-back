@@ -8,11 +8,14 @@
 
 | Capa | Tecnología |
 |---|---|
-| Backend | Python 3.11+, Django, Django REST Framework |
-| Base de datos | PostgreSQL (schema único) |
-| Auth | JWT stateless (access + refresh token) |
-| Proxy | Nginx |
+| Backend | Python 3.12, Django 6.0, Django REST Framework 3.17 |
+| Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto en prod) |
+| Auth | JWT stateless (access + refresh token) — `djangorestframework-simplejwt` |
+| Email | SMTP Gmail |
+| OAuth | Google OAuth (access_token → userinfo endpoint) |
+| Proxy | Nginx (SSL, CORS, rate limiting) |
 | Containers | Docker, Docker Compose |
+| CI/CD | GitHub Actions (pytest + deploy SSH a Hostinger) |
 
 ## Multitenancy
 
@@ -24,13 +27,16 @@ Todo queryset base filtra por `tenant_id` antes de responder.
 
 ```
 backend/
-  core/        # config base, middleware, base querysets
-  accounts/    # usuarios, roles, JWT
-  animals/     # registro de animales
-  inventory/   # insumos y herramientas
-  production/  # lotes de producción
-  health/      # vacunas y salud animal
-  dashboard/   # métricas agregadas (solo lectura)
+  core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
+  accounts/      # User, PasswordResetToken, EmailConfirmationToken; auth + user management
+  animals/       # Animal
+  inventory/     # Supply, Tool
+  production/    # ProductionBatch
+  health/        # VaccineRecord
+  dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
+  finance/       # resumen financiero (solo lectura, sin modelos propios)
+  billing/       # LicenseCode, activación de planes
+  notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
 ```
 
 ## Convenciones de Código
@@ -45,7 +51,7 @@ backend/
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-2. JWT requerido en todos los endpoints salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/` (tienen `AllowAny`)
+2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`
 3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción

@@ -7,7 +7,7 @@ Django REST Framework backend for TerraCore. **Production: [https://terracoreapp
 | Component | State |
 |---|---|
 | Backend API | ✅ Live on Hostinger VPS (`2.24.66.223`) |
-| Frontend | ❌ Not built |
+| Frontend | ✅ Live — served via Nginx on same VPS |
 | Mobile | ❌ Not built |
 
 ## Quick Start
