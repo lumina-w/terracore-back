@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from core.validators import validate_not_future
 from .models import Animal
 
 
@@ -18,3 +19,6 @@ class AnimalSerializer(serializers.ModelSerializer):
             "location",
         ]
         read_only_fields = ["id"]
+
+    def validate_birth_date(self, value):
+        return validate_not_future(value, 'La fecha de nacimiento')

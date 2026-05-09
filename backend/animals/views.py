@@ -1,3 +1,4 @@
+from django.utils import timezone
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -42,7 +43,19 @@ class AnimalViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_animals(tenant, self.request.query_params)
+        queryset = get_filtered_animals(tenant, self.request.query_params)
+
+        if self.request.query_params.get('new_month') == 'true':
+            now = timezone.now()
+            queryset = queryset.filter(
+                created_at__year=now.year,
+                created_at__month=now.month,
+            )
+
+        if self.request.query_params.get('exclude_dead') == 'true':
+            queryset = queryset.exclude(health_status='fallecido')
+
+        return queryset
 
     def perform_create(self, serializer):
         tenant = self.request.tenant

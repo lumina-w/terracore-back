@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from core.validators import validate_not_future
 from .models import Supply, Tool
 
 
@@ -21,6 +22,9 @@ class SupplySerializer(serializers.ModelSerializer):
             "is_low_stock",
         ]
         read_only_fields = ["id"]
+
+    def validate_last_purchase(self, value):
+        return validate_not_future(value, 'La fecha de última compra')
 
 
 class ToolSerializer(serializers.ModelSerializer):

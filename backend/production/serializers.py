@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from core.validators import validate_not_future
 from .models import ProductionBatch
 
 
@@ -20,6 +21,9 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "notes",
         ]
         read_only_fields = ["id"]
+
+    def validate_date(self, value):
+        return validate_not_future(value, 'La fecha del lote')
 
     def validate_supplies_used(self, value):
         if not isinstance(value, list):

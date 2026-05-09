@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from core.validators import validate_not_future
 from .models import VaccineRecord
 
 
@@ -24,6 +25,9 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "is_due_soon",
         ]
         read_only_fields = ["id"]
+
+    def validate_applied_at(self, value):
+        return validate_not_future(value, 'La fecha de aplicación')
 
     def validate_animal(self, animal):
         tenant = self.context["request"].tenant

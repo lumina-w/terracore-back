@@ -1,4 +1,6 @@
 from rest_framework import serializers
+
+from core.validators import validate_not_future
 from .models import User
 
 
@@ -9,6 +11,9 @@ class UserListSerializer(serializers.ModelSerializer):
                   'phone', 'job_title', 'cargo', 'documento', 'direccion',
                   'is_active', 'date_joined', 'last_login']
         read_only_fields = ['id', 'code', 'last_login']
+
+    def validate_date_joined(self, value):
+        return validate_not_future(value, 'La fecha de ingreso')
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
