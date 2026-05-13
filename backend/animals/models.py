@@ -1,11 +1,11 @@
 import uuid
 
-from core.models import Tenant
+from core.models import SyncFieldsMixin, Tenant
 from core.querysets import TenantManager
 from django.db import models
 
 
-class Animal(models.Model):
+class Animal(SyncFieldsMixin, models.Model):
     class Type(models.TextChoices):
         BOVINO = "bovino", "Bovino"
         PORCINO = "porcino", "Porcino"
@@ -46,7 +46,13 @@ class Animal(models.Model):
 
     class Meta:
         db_table = "animals"
-        unique_together = [("tenant", "code")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uniq_animal_tenant_code_alive",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         if self.type:

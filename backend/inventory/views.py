@@ -6,6 +6,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
@@ -56,7 +57,8 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
-        super().perform_destroy(instance)
+        instance.deleted_at = timezone.now()
+        instance.save()
 
     @action(detail=False, methods=['post'], url_path='import')
     def bulk_import(self, request):
@@ -129,7 +131,8 @@ class ToolViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Tool", instance.pk)
-        super().perform_destroy(instance)
+        instance.deleted_at = timezone.now()
+        instance.save()
 
     @action(detail=False, methods=['post'], url_path='import')
     def bulk_import(self, request):

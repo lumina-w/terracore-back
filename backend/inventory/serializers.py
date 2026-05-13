@@ -20,8 +20,10 @@ class SupplySerializer(serializers.ModelSerializer):
             "supplier",
             "last_purchase",
             "is_low_stock",
+            "updated_at",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "updated_at", "version"]
 
     def validate_last_purchase(self, value):
         return validate_not_future(value, 'La fecha de última compra')
@@ -30,5 +32,8 @@ class SupplySerializer(serializers.ModelSerializer):
 class ToolSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tool
-        fields = ["id", "code", "name", "condition", "last_maintenance", "notes"]
-        read_only_fields = ["id"]
+        fields = [
+            "id", "code", "name", "condition", "last_maintenance", "notes",
+            "updated_at", "version",
+        ]
+        read_only_fields = ["id", "updated_at", "version"]

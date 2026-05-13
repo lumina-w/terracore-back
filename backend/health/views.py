@@ -3,6 +3,7 @@ from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -58,7 +59,8 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)
-        super().perform_destroy(instance)
+        instance.deleted_at = timezone.now()
+        instance.save()
 
     @action(detail=False, methods=['post'], url_path='import')
     def bulk_import(self, request):

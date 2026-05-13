@@ -160,14 +160,18 @@ class TestWriteIsolationDelete:
         )
         resp = _client(user).delete(f"{SUPPLIES_URL}{supply.pk}/")
         assert resp.status_code == 204
-        assert not Supply.objects.filter(pk=supply.pk).exists()
+        supply.refresh_from_db()
+        assert supply.deleted_at is not None
+        assert _client(user).get(f"{SUPPLIES_URL}{supply.pk}/").status_code == 404
 
     def test_delete_own_tool_returns_204(self, tenant_admin):
         tenant, user = tenant_admin
         tool = Tool.objects.create(tenant=tenant, name="ToDelete")
         resp = _client(user).delete(f"{TOOLS_URL}{tool.pk}/")
         assert resp.status_code == 204
-        assert not Tool.objects.filter(pk=tool.pk).exists()
+        tool.refresh_from_db()
+        assert tool.deleted_at is not None
+        assert _client(user).get(f"{TOOLS_URL}{tool.pk}/").status_code == 404
 
 
 # ── is_low_stock field ─────────────────────────────────────────────────────────

@@ -199,7 +199,7 @@
 | `sale_price` | DecimalField(12,2) | null/blank; COP, precio por unidad |
 | `notes` | TextField | blank |
 
-`db_table = "production_batches"`. `unique_together = [("tenant", "batch_code")]`.
+`db_table = "production_batches"`. `UniqueConstraint(fields=["tenant","batch_code"], condition=Q(deleted_at__isnull=True))` — partial index para soft-delete (ver sección final).
 
 **`batch_code` — formato:** `{PREFIX}-{YYYY-MM-DD}-{NNN}`. Prefijos: `LCH` leche, `HVO` huevo, `CTL` cultivo, `CRN` carne, `QSO` queso, `MIL` miel, `LNA` lana, `FRU` frutas, `HRT` hortalizas, `CFE` café, `OTR` otro. Generado en `save()` con `select_for_update`.
 
@@ -271,3 +271,45 @@ User ──< Notification           (actor, nullable)
 ### Nota — campos financieros
 
 Los campos `purchase_price` (Animal), `unit_cost` (Supply), `purchase_cost`/`maintenance_cost` (Tool), `sale_price` (ProductionBatch) y `treatment_cost` (VaccineRecord) se almacenan en DB pero **no se exponen en sus serializers CRUD**. Son consumidos directamente por `finance/views.py` para el resumen financiero.
+
+---
+
+## Campos de sincronización (offline-first)
+
+Los cinco modelos operativos (`Animal`, `Supply`, `Tool`, `ProductionBatch`, `VaccineRecord`) heredan `core.models.SyncFieldsMixin` y por ende ganan tres columnas comunes:
+
+| Campo | Tipo | Notas |
+|---|---|---|
+| `updated_at` | DateTimeField | `auto_now=True`, indexado. Se refresca en cada `save()`. |
+| `deleted_at` | DateTimeField | nullable + indexado. NULL = activo; valor = soft-deleted. Los endpoints CRUD filtran `deleted_at__isnull=True`. |
+| `version` | PositiveIntegerField | default `1`. Incremento atómico vía `Model.objects.filter(pk=...).update(version=F('version')+1)` en cada UPDATE. INSERT mantiene `version=1`. |
+
+Estos campos están expuestos como `read_only` en los serializers CRUD (`updated_at`, `version`) y son consumidos completos (incluyendo `deleted_at`) por el endpoint `/api/v1/sync/`.
+
+### Unique constraint parcial
+
+`Animal.unique_together = [("tenant","code")]` y `ProductionBatch.unique_together = [("tenant","batch_code")]` fueron reemplazados por `Meta.constraints` con `UniqueConstraint(condition=Q(deleted_at__isnull=True))`. Esto evita que un soft-delete bloquee la re-creación de un `code` / `batch_code` previamente usado.
+
+```python
+# Animal.Meta
+constraints = [
+    models.UniqueConstraint(
+        fields=["tenant", "code"],
+        condition=models.Q(deleted_at__isnull=True),
+        name="uniq_animal_tenant_code_alive",
+    ),
+]
+```
+
+Soportado tanto en PostgreSQL (producción) como en SQLite (tests) vía partial index.
+
+### Soft-delete
+
+`perform_destroy()` en los cinco ViewSets ahora hace:
+
+```python
+instance.deleted_at = timezone.now()
+instance.save()  # bump version automático
+```
+
+El borrado físico (`DELETE FROM`) ya no ocurre vía API. Los handlers `post_delete` de notificaciones siguen registrados como defensa, pero el camino oficial es el `pre_save` que detecta la transición `None → deleted_at` y emite la notificación `*_DELETED` desde `post_save`.

@@ -23,8 +23,10 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "result",
             "is_expired",
             "is_due_soon",
+            "updated_at",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "updated_at", "version"]
 
     def validate_applied_at(self, value):
         return validate_not_future(value, 'La fecha de aplicación')

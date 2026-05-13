@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "finance",
     "billing",
     "notifications",
+    "sync",
     "drf_spectacular",
 "allauth",
 "allauth.account",

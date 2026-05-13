@@ -4,7 +4,7 @@ from .models import Animal
 
 
 def get_filtered_animals(tenant, params) -> object:
-    qs = Animal.objects.for_tenant(tenant)
+    qs = Animal.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
     type_filter = params.get("type")
     if type_filter:

@@ -36,8 +36,54 @@ backend/
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # resumen financiero (solo lectura, sin modelos propios)
   billing/       # LicenseCode, activación de planes
-  notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
+  notifications/ # Notification; señales pre_save/post_save/post_delete en todos los modelos operativos
+  sync/          # POST /api/v1/sync/ — endpoint offline-first (push + pull bidireccional)
 ```
+
+## Sync Offline-First
+
+Los cinco modelos operativos (`Animal`, `Supply`, `Tool`, `ProductionBatch`, `VaccineRecord`)
+heredan `core.models.SyncFieldsMixin` y exponen:
+
+- `updated_at` (auto_now, indexado)
+- `deleted_at` (soft-delete, indexado, NULL si activo)
+- `version` (PositiveInteger, default 1, incrementado atómicamente con `F('version')+1` en cada `save()` que no sea un INSERT)
+
+**Soft-delete**: `perform_destroy` ya no borra físicamente — setea `deleted_at = now()` y guarda.
+Los querysets de los ViewSets aplican `.filter(deleted_at__isnull=True)` para ocultar registros borrados.
+`Animal.code` y `ProductionBatch.batch_code` usan `UniqueConstraint` parcial con
+`condition=Q(deleted_at__isnull=True)` para no bloquear re-creación tras un soft-delete.
+
+**Endpoint** `POST /api/v1/sync/`:
+
+```json
+// Request
+{
+  "last_sync_at": "2026-05-01T10:00:00Z",
+  "changes": [
+    {"table": "animals", "operation": "INSERT|UPDATE|DELETE",
+     "id": "<uuid>", "payload": {...}, "client_updated_at": "..."}
+  ]
+}
+
+// Response
+{
+  "applied":         [{"table","id","operation","version","server_updated_at"}],
+  "conflicts":       [{"table","id","reason","server_version"}],
+  "server_changes":  [{"table","operation","id","payload","server_updated_at","version"}],
+  "synced_at":       "...",
+  "has_more":        false,
+  "next_cursor":     "..."
+}
+```
+
+Reglas:
+
+- **Tenant**: siempre del JWT. Si un cambio apunta a una fila de otro tenant → **403** y se aborta el request completo.
+- **Permisos por operación**: `INSERT`/`UPDATE` → `admin` u `operator`; `DELETE` → solo `admin`. Violaciones se reportan en `conflicts[]` con `reason="forbidden_role"`.
+- **Last-write-wins**: si `client_updated_at < server.updated_at` → conflicto `server_wins_timestamp`, sin cambios; de lo contrario el cliente gana.
+- **Pull**: devuelve hasta 500 filas con `updated_at > last_sync_at`. Soft-deleted aparece con `operation=DELETE`. `has_more=true` + `next_cursor` indican paginación.
+- **Atomicidad**: outer `transaction.atomic()` con savepoint por fila (mirror de `bulk_import`). Una fila inválida no aborta el resto.
 
 ## Convenciones de Código
 

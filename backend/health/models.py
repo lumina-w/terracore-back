@@ -2,13 +2,13 @@ import uuid
 from datetime import timedelta
 
 from animals.models import Animal
-from core.models import Tenant
+from core.models import SyncFieldsMixin, Tenant
 from core.querysets import TenantManager
 from django.db import models
 from django.utils import timezone
 
 
-class VaccineRecord(models.Model):
+class VaccineRecord(SyncFieldsMixin, models.Model):
     class Result(models.TextChoices):
         EXITOSO = "exitoso", "Exitoso"
         REACCION = "reaccion", "Reacción adversa"

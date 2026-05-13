@@ -8,7 +8,7 @@ from .models import VaccineRecord
 
 
 def get_filtered_vaccine_records(tenant, params) -> object:
-    qs = VaccineRecord.objects.for_tenant(tenant)
+    qs = VaccineRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
     today = timezone.localdate()
 
     if params.get("expired") == "true":

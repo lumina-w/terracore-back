@@ -195,5 +195,79 @@ backend/
   dashboard/         # métricas agregadas (solo lectura, sin modelos propios)
   finance/           # resumen financiero (solo lectura, sin modelos propios)
   billing/           # LicenseCode, TenantStatusView, ActivateLicenseView
-  notifications/     # Notification model; señales post_save/post_delete; thread-local actor tracking
+  notifications/     # Notification model; señales pre_save/post_save/post_delete; thread-local actor tracking
+  sync/              # Endpoint /api/v1/sync/; SyncService apply_changes + pull_changes; offline-first
 ```
+
+---
+
+## Sincronización offline-first
+
+Los clientes web/móvil acumulan cambios mientras están offline y los reconcilian
+al recuperar conectividad llamando a `POST /api/v1/sync/`. La sincronización es
+**bidireccional en una sola request**: push de los cambios locales + pull de los
+cambios del servidor.
+
+### Modelo de datos
+
+Cada uno de los cinco modelos operativos (`Animal`, `Supply`, `Tool`,
+`ProductionBatch`, `VaccineRecord`) hereda `core.models.SyncFieldsMixin`, que
+agrega:
+
+| Campo | Tipo | Semántica |
+|---|---|---|
+| `updated_at` | `DateTimeField(auto_now=True, db_index=True)` | Última modificación lógica |
+| `deleted_at` | `DateTimeField(null=True, db_index=True)` | Soft-delete; NULL si activo |
+| `version` | `PositiveIntegerField(default=1)` | Incremento atómico `F('version')+1` en cada `save()` que no sea un INSERT |
+
+`Animal.code` y `ProductionBatch.batch_code` usan `UniqueConstraint` parcial con
+`condition=Q(deleted_at__isnull=True)` — el constraint se aplica solo a filas
+activas, permitiendo re-crear un código tras un soft-delete.
+
+### Diagrama del flujo
+
+```
+                    OFFLINE                                ONLINE
+              ┌──────────────────┐                  ┌─────────────────────┐
+              │ Cliente (cache)  │                  │   Backend Django    │
+              │                  │                  │                     │
+              │  CREATE animal   │                  │   Estado canónico   │
+              │  UPDATE supply   │                  │                     │
+              │  DELETE tool     │                  │                     │
+              └────────┬─────────┘                  └─────────┬───────────┘
+                       │                                      │
+                       │   POST /api/v1/sync/                 │
+                       │   { last_sync_at, changes:[...] }    │
+                       ├────────────────────────────────────► │
+                       │                                      │
+                       │   apply_changes (push)               │
+                       │   • valida tenant (403 si cross)     │
+                       │   • valida permisos (admin vs op.)   │
+                       │   • last-write-wins por updated_at   │
+                       │   • bump version atómico             │
+                       │   • soft-delete si DELETE            │
+                       │                                      │
+                       │   pull_changes (pull)                │
+                       │   • todos los rows con               │
+                       │     updated_at > last_sync_at        │
+                       │   • soft-deleted → operation=DELETE  │
+                       │   • cap 500 + has_more + cursor      │
+                       │                                      │
+                       │ ◄────────────────────────────────────┤
+                       │   { applied, conflicts,              │
+                       │     server_changes, synced_at,       │
+                       │     has_more, next_cursor }          │
+                       │                                      │
+              ┌────────┴─────────┐                  ┌─────────┴───────────┐
+              │ Reconcilia local │                  │ Notificaciones      │
+              │ con server_changes│                  │ (signals post_save) │
+              └──────────────────┘                  └─────────────────────┘
+```
+
+### Reglas de negocio
+
+1. **Tenant del JWT**: `request.tenant` extraído por `TenantMiddleware`. Un cambio que apunte a una fila de otro tenant aborta el request completo con HTTP 403.
+2. **Permisos por operación**: `INSERT`/`UPDATE` permiten `admin` u `operator`. `DELETE` solo permite `admin`. Violaciones aparecen en `conflicts[]` con `reason="forbidden_role"` (no abortan el resto).
+3. **Last-write-wins**: si `client_updated_at < server.updated_at` → la fila no se modifica y se reporta `conflict.reason="server_wins_timestamp"`.
+4. **Atomicidad por fila**: `transaction.atomic()` global con `savepoint` por cambio. Una fila inválida revierte solo su savepoint.
+5. **Notificaciones**: los signals `pre_save` detectan la transición `None → deleted_at` y `post_save` emite `*_DELETED` correctamente aunque sea un soft-delete.

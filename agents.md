@@ -85,6 +85,16 @@ chore/docker-env-cleanup
 - Con código válido → `Tenant.plan` actualizado, `trial_ends_at = null`
 - No crear endpoints que modifiquen `Tenant.plan` sin pasar por `LicenseCode`
 
+## Contexto de Sync Offline-First
+
+- App: `backend/sync/` — `services.py` (`apply_changes`, `pull_changes`, `MODEL_REGISTRY`), `views.py` (`SyncView`), `serializers.py`, `urls.py`
+- Endpoint: `POST /api/v1/sync/` — request `{last_sync_at, changes:[...]}`, response `{applied, conflicts, server_changes, synced_at, has_more, next_cursor}`
+- Modelos afectados: los cinco operativos (`Animal`, `Supply`, `Tool`, `ProductionBatch`, `VaccineRecord`) heredan `core.models.SyncFieldsMixin`
+- Soft-delete: `perform_destroy` setea `deleted_at = now()` + `save()`; los services filtran `deleted_at__isnull=True`
+- Permisos por operación en sync: `INSERT/UPDATE` → admin u operator; `DELETE` → solo admin
+- Cross-tenant push → 403 que aborta el request completo (no per-row conflict)
+- Si tocás los signals de `notifications/`: el `pre_save` flag `_was_just_soft_deleted` y el `post_save` ramifica a `*_DELETED`. No quitar `post_delete` aunque no se use en flujo normal — defensa por si alguien hace `.delete()` físico
+
 ## Reportar Bloqueadores
 
 Formato:

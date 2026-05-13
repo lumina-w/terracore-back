@@ -19,8 +19,10 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "hours_worked",
             "cost",
             "notes",
+            "updated_at",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "updated_at", "version"]
 
     def validate_date(self, value):
         return validate_not_future(value, 'La fecha del lote')

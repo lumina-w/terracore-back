@@ -1,11 +1,11 @@
 import uuid
 
-from core.models import Tenant
+from core.models import SyncFieldsMixin, Tenant
 from core.querysets import TenantManager
 from django.db import models
 
 
-class Supply(models.Model):
+class Supply(SyncFieldsMixin, models.Model):
     class Category(models.TextChoices):
         ALIMENTO = "alimento", "Alimento"
         MEDICAMENTO = "medicamento", "Medicamento"
@@ -49,7 +49,7 @@ class Supply(models.Model):
         return self.name
 
 
-class Tool(models.Model):
+class Tool(SyncFieldsMixin, models.Model):
     class Condition(models.TextChoices):
         BUENO             = "bueno",             "Bueno"
         REGULAR           = "regular",           "Regular"

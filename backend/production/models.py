@@ -1,6 +1,6 @@
 import uuid
 
-from core.models import Tenant
+from core.models import SyncFieldsMixin, Tenant
 from core.querysets import TenantManager
 from django.db import models, transaction
 
@@ -19,7 +19,7 @@ TYPE_PREFIX = {
 }
 
 
-class ProductionBatch(models.Model):
+class ProductionBatch(SyncFieldsMixin, models.Model):
     class ProductType(models.TextChoices):
         LECHE      = "leche",      "Leche"
         HUEVO      = "huevo",      "Huevo"
@@ -60,7 +60,13 @@ class ProductionBatch(models.Model):
 
     class Meta:
         db_table = "production_batches"
-        unique_together = [("tenant", "batch_code")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "batch_code"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uniq_batch_tenant_code_alive",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.batch_code:

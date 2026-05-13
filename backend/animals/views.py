@@ -71,7 +71,8 @@ class AnimalViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
-        super().perform_destroy(instance)
+        instance.deleted_at = timezone.now()
+        instance.save()
 
     @action(detail=False, methods=['post'], url_path='import')
     def bulk_import(self, request):
