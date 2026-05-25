@@ -39,6 +39,7 @@ class RegisterSerializer(serializers.Serializer):
     cargo     = serializers.CharField(required=False, allow_blank=True, default='')
     documento = serializers.CharField(required=False, allow_blank=True, default='')
     direccion = serializers.CharField(required=False, allow_blank=True, default='')
+    nit       = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -64,13 +65,38 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError("Ya existe un usuario con ese email.")
         return value
 
+    def validate_documento(self, value):
+        if not value:
+            return value
+        existing = User.objects.filter(documento=value).select_related('tenant').first()
+        if existing:
+            raise serializers.ValidationError({
+                "code": "document_already_exists",
+                "empresa": existing.tenant.name if existing.tenant else "",
+                "documento": value,
+                "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
+            })
+        return value
+
+    def validate_nit(self, value):
+        if not value:
+            return value
+        if Tenant.objects.filter(nit=value).exists():
+            raise serializers.ValidationError({
+                "code": "nit_already_exists",
+                "nit": value,
+                "mensaje": "Ya existe una empresa registrada con este NIT.",
+            })
+        return value
+
     def create(self, validated_data):
         from billing.models import LicenseCode
         from django.utils import timezone
         from datetime import timedelta
 
         code_str = validated_data.pop('license_code', '').strip().upper()
-        tenant = Tenant.objects.create(name=validated_data["full_name"])
+        nit_str = validated_data.pop('nit', '').strip() or None
+        tenant = Tenant.objects.create(name=validated_data["full_name"], nit=nit_str)
 
         if code_str:
             try:
