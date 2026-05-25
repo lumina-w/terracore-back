@@ -2,20 +2,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .models import Notification
-
-
-class NotificationSerializer:
-    @staticmethod
-    def to_dict(n):
-        return {
-            'id':         str(n.id),
-            'type':       n.type,
-            'message':    n.message,
-            'read':       n.read,
-            'created_at': n.created_at.isoformat(),
-            'actor':      n.actor.full_name if n.actor else None,
-            'metadata':   n.metadata,
-        }
+from .serializers import NotificationSerializer
 
 
 class NotificationListView(APIView):
@@ -38,8 +25,20 @@ class NotificationListView(APIView):
 
         return Response({
             'count':         unread_count,
-            'notifications': [NotificationSerializer.to_dict(n) for n in notifications],
+            'notifications': NotificationSerializer(notifications, many=True).data,
         })
+
+
+class NotificationRecentView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        qs = Notification.objects.filter(
+            recipient=request.user,
+            tenant=request.tenant,
+        ).select_related('actor').order_by('-created_at')[:10]
+        data = NotificationSerializer(qs, many=True).data
+        return Response({'results': data, 'count': len(data)})
 
 
 class MarkReadView(APIView):

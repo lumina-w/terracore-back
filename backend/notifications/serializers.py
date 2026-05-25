@@ -1,0 +1,13 @@
+from rest_framework import serializers
+from .models import Notification
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    actor = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Notification
+        fields = ['id', 'type', 'message', 'read', 'created_at', 'actor', 'metadata']
+
+    def get_actor(self, obj):
+        return obj.actor.full_name if obj.actor else None
