@@ -17,5 +17,5 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
-CORS_ALLOWED_ORIGINS = ["https://terracore.app"]
+CORS_ALLOWED_ORIGINS = ["https://app.terracoreapp.co"]
 CORS_ALLOW_CREDENTIALS = True

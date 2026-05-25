@@ -11,6 +11,7 @@ class Tenant(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
+    nit = models.CharField(max_length=50, null=True, blank=True, unique=True, default=None)
     plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.SEMILLA)
     active = models.BooleanField(default=True)
     trial_ends_at = models.DateTimeField(null=True, blank=True)
