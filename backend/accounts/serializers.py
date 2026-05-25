@@ -48,10 +48,9 @@ class RegisterSerializer(serializers.Serializer):
     documento = serializers.CharField(required=False, allow_blank=True, default='')
     direccion = serializers.CharField(required=False, allow_blank=True, default='')
     # Company fields
-    company_nit             = serializers.CharField(max_length=30)
-    company_nombre_legal    = serializers.CharField(max_length=255)
-    company_direccion       = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
-    company_codigo_licencia = serializers.CharField(required=False, allow_blank=True, default='', max_length=100)
+    farm_name    = serializers.CharField(max_length=255)
+    nit          = serializers.CharField(required=False, allow_blank=True, default='', max_length=30)
+    nombre_legal = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -84,11 +83,10 @@ class RegisterSerializer(serializers.Serializer):
         from django.db import transaction
         from django.utils import timezone
 
-        code_str = validated_data.pop('license_code', '').strip().upper()
-        company_nit             = validated_data.pop('company_nit')
-        company_nombre_legal    = validated_data.pop('company_nombre_legal')
-        company_direccion       = validated_data.pop('company_direccion', '')
-        company_codigo_licencia = validated_data.pop('company_codigo_licencia', '')
+        code_str     = validated_data.pop('license_code', '').strip().upper()
+        farm_name    = validated_data.pop('farm_name')
+        nit          = validated_data.pop('nit', '')
+        nombre_legal = validated_data.pop('nombre_legal', '') or farm_name
 
         with transaction.atomic():
             tenant = Tenant.objects.create(name=validated_data["full_name"])
@@ -128,10 +126,8 @@ class RegisterSerializer(serializers.Serializer):
             Company.objects.create(
                 tenant=tenant,
                 owner=user,
-                nit=company_nit,
-                nombre_legal=company_nombre_legal,
-                direccion=company_direccion,
-                codigo_licencia=company_codigo_licencia,
+                nit=nit,
+                nombre_legal=nombre_legal,
             )
 
             token = EmailConfirmationToken.create_for_user(user)
