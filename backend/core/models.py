@@ -21,3 +21,23 @@ class Tenant(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Company(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='companies')
+    owner = models.ForeignKey(
+        'accounts.User', on_delete=models.CASCADE, related_name='companies'
+    )
+    nit = models.CharField(max_length=30)
+    nombre_legal = models.CharField(max_length=255)
+    direccion = models.CharField(max_length=255, blank=True, default='')
+    codigo_licencia = models.CharField(max_length=100, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'companies'
+        unique_together = ('nit', 'tenant')
+
+    def __str__(self):
+        return self.nombre_legal
