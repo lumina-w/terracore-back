@@ -5,7 +5,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from core.models import Tenant
+from core.models import Company, Tenant
 
 from .models import EmailConfirmationToken, PasswordResetToken, User
 from .services import generate_tokens_for_user, send_confirmation_email
@@ -30,7 +30,15 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             raise serializers.ValidationError(_GENERIC_AUTH_ERROR)
 
 
+class CompanySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Company
+        fields = ['id', 'nit', 'nombre_legal', 'direccion', 'codigo_licencia', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+
 class RegisterSerializer(serializers.Serializer):
+    # User fields
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
     full_name = serializers.CharField(max_length=255)
@@ -39,7 +47,11 @@ class RegisterSerializer(serializers.Serializer):
     cargo     = serializers.CharField(required=False, allow_blank=True, default='')
     documento = serializers.CharField(required=False, allow_blank=True, default='')
     direccion = serializers.CharField(required=False, allow_blank=True, default='')
-    nit       = serializers.CharField(required=False, allow_blank=True, default='')
+    # Company fields
+    company_nit             = serializers.CharField(max_length=30)
+    company_nombre_legal    = serializers.CharField(max_length=255)
+    company_direccion       = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
+    company_codigo_licencia = serializers.CharField(required=False, allow_blank=True, default='', max_length=100)
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -91,47 +103,64 @@ class RegisterSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         from billing.models import LicenseCode
-        from django.utils import timezone
         from datetime import timedelta
 
+        from django.db import transaction
+        from django.utils import timezone
+
         code_str = validated_data.pop('license_code', '').strip().upper()
-        nit_str = validated_data.pop('nit', '').strip() or None
-        tenant = Tenant.objects.create(name=validated_data["full_name"], nit=nit_str)
+        company_nit             = validated_data.pop('company_nit')
+        company_nombre_legal    = validated_data.pop('company_nombre_legal')
+        company_direccion       = validated_data.pop('company_direccion', '')
+        company_codigo_licencia = validated_data.pop('company_codigo_licencia', '')
 
-        if code_str:
-            try:
-                license = LicenseCode.objects.get(code=code_str, is_used=False)
-                tenant.plan = license.plan
-                tenant.trial_ends_at = None
+        with transaction.atomic():
+            tenant = Tenant.objects.create(name=validated_data["full_name"])
+
+            if code_str:
+                try:
+                    license = LicenseCode.objects.get(code=code_str, is_used=False)
+                    tenant.plan = license.plan
+                    tenant.trial_ends_at = None
+                    tenant.save()
+                    license.is_used = True
+                    license.used_by = tenant
+                    license.used_at = timezone.now()
+                    license.save()
+                except LicenseCode.DoesNotExist:
+                    raise serializers.ValidationError(
+                        {'license_code': 'Código de licencia inválido o ya utilizado.'}
+                    )
+            else:
+                tenant.plan = 'semilla'
+                tenant.trial_ends_at = timezone.now() + timedelta(days=30)
                 tenant.save()
-                license.is_used = True
-                license.used_by = tenant
-                license.used_at = timezone.now()
-                license.save()
-            except LicenseCode.DoesNotExist:
-                tenant.delete()
-                raise serializers.ValidationError(
-                    {'license_code': 'Código de licencia inválido o ya utilizado.'}
-                )
-        else:
-            tenant.plan = 'semilla'
-            tenant.trial_ends_at = timezone.now() + timedelta(days=30)
-            tenant.save()
 
-        user = User.objects.create_user(
-            email=validated_data["email"],
-            password=validated_data["password"],
-            full_name=validated_data["full_name"],
-            tenant=tenant,
-            role=User.Role.ADMIN,
-            is_active=False,
-            phone=validated_data.get('phone', ''),
-            cargo=validated_data.get('cargo', ''),
-            documento=validated_data.get('documento', ''),
-            direccion=validated_data.get('direccion', ''),
-        )
-        token = EmailConfirmationToken.create_for_user(user)
-        send_confirmation_email(user.email, token.code)
+            user = User.objects.create_user(
+                email=validated_data["email"],
+                password=validated_data["password"],
+                full_name=validated_data["full_name"],
+                tenant=tenant,
+                role=User.Role.ADMIN,
+                is_active=False,
+                phone=validated_data.get('phone', ''),
+                cargo=validated_data.get('cargo', ''),
+                documento=validated_data.get('documento', ''),
+                direccion=validated_data.get('direccion', ''),
+            )
+
+            Company.objects.create(
+                tenant=tenant,
+                owner=user,
+                nit=company_nit,
+                nombre_legal=company_nombre_legal,
+                direccion=company_direccion,
+                codigo_licencia=company_codigo_licencia,
+            )
+
+            token = EmailConfirmationToken.create_for_user(user)
+            send_confirmation_email(user.email, token.code)
+
         return {"detail": "Cuenta creada. Revisa tu email para confirmar."}
 
 
