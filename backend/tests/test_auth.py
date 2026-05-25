@@ -123,3 +123,85 @@ class TestResendConfirmation:
         resp = APIClient().post(RESEND_URL, {"email": user.email}, format="json")
         assert resp.status_code == 400
         assert "confirmado" in resp.data["detail"].lower()
+
+
+# ── Register Validations ───────────────────────────────────────────────────────
+
+REGISTER_URL = "/api/v1/auth/register/"
+
+_REGISTER_BASE = {
+    "email": "new@test.com",
+    "password": "ValidPass1!",
+    "full_name": "Test User",
+}
+
+
+@pytest.mark.django_db
+class TestDocumentoUnique:
+    def _existing_user_with_doc(self, doc="12345678"):
+        tenant = Tenant.objects.create(name="Empresa Existente")
+        return User.objects.create_user(
+            email="existing@t.com", password="pass1234",
+            tenant=tenant, documento=doc,
+        )
+
+    def test_duplicate_documento_rejected(self, mailoutbox):
+        self._existing_user_with_doc("99887766")
+        payload = {**_REGISTER_BASE, "documento": "99887766"}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert "documento" in resp.data
+        error = resp.data["documento"]
+        assert error["code"] == "document_already_exists"
+        assert error["empresa"] == "Empresa Existente"
+
+    def test_unique_documento_accepted(self, mailoutbox):
+        self._existing_user_with_doc("11111111")
+        payload = {**_REGISTER_BASE, "email": "new2@test.com", "documento": "22222222"}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 201
+
+    def test_empty_documento_skips_validation(self, mailoutbox):
+        self._existing_user_with_doc("33333333")
+        payload = {**_REGISTER_BASE, "email": "new3@test.com", "documento": ""}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 201
+
+
+@pytest.mark.django_db
+class TestNitUnique:
+    def _tenant_with_nit(self, nit="900123456"):
+        return Tenant.objects.create(name="Empresa NIT", nit=nit)
+
+    def test_duplicate_nit_rejected(self):
+        self._tenant_with_nit("900123456")
+        payload = {**_REGISTER_BASE, "nit": "900123456"}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert "nit" in resp.data
+        error = resp.data["nit"]
+        assert error["code"] == "nit_already_exists"
+
+    def test_unique_nit_accepted(self, mailoutbox):
+        self._tenant_with_nit("900000001")
+        payload = {**_REGISTER_BASE, "email": "nit2@test.com", "nit": "900000002"}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 201
+
+    def test_empty_nit_accepted(self, mailoutbox):
+        payload = {**_REGISTER_BASE, "email": "nonit@test.com", "nit": ""}
+        resp = APIClient().post(REGISTER_URL, payload, format="json")
+        assert resp.status_code == 201
+
+
+@pytest.mark.django_db
+class TestMeIncludesCargo:
+    def test_cargo_in_me_response(self, auth_client):
+        tenant = Tenant.objects.create(name="T-Cargo")
+        user = User.objects.create_user(
+            email="cargo@t.com", password="pass1234",
+            tenant=tenant, cargo="Gerente de Operaciones",
+        )
+        resp = auth_client(user).get("/api/v1/auth/users/me/")
+        assert resp.status_code == 200
+        assert resp.data["cargo"] == "Gerente de Operaciones"
