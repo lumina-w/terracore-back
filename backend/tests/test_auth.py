@@ -1,6 +1,7 @@
 import pytest
 from accounts.models import User
 from core.models import Tenant
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 LOGIN_URL = "/api/v1/auth/login/"
@@ -76,3 +77,49 @@ class TestLogout:
         client.post(LOGOUT_URL, {"refresh": refresh_token})
         resp = client.post(LOGOUT_URL, {"refresh": refresh_token})
         assert resp.status_code == 400
+
+
+# ── Resend Confirmation ────────────────────────────────────────────────────────
+
+RESEND_URL = "/api/v1/auth/resend-confirmation/"
+
+
+@pytest.fixture(autouse=False)
+def clear_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.django_db
+class TestResendConfirmation:
+    def _unconfirmed_user(self, email="unconfirmed@t.com"):
+        tenant = Tenant.objects.create(name="TResend")
+        return User.objects.create_user(
+            email=email, password="pass1234", tenant=tenant, is_active=False
+        )
+
+    def test_resend_confirmation_email_sent(self, clear_cache, mailoutbox):
+        user = self._unconfirmed_user()
+        resp = APIClient().post(RESEND_URL, {"email": user.email}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["detail"] == "Email enviado."
+        assert len(mailoutbox) == 1
+        assert user.email in mailoutbox[0].to
+
+    def test_resend_confirmation_rate_limit(self, clear_cache):
+        user = self._unconfirmed_user("ratelimit@t.com")
+        client = APIClient()
+        for _ in range(3):
+            client.post(RESEND_URL, {"email": user.email}, format="json")
+        resp = client.post(RESEND_URL, {"email": user.email}, format="json")
+        assert resp.status_code == 429
+
+    def test_resend_confirmation_already_confirmed_error(self, clear_cache):
+        tenant = Tenant.objects.create(name="TConfirmed")
+        user = User.objects.create_user(
+            email="confirmed@t.com", password="pass1234", tenant=tenant, is_active=True
+        )
+        resp = APIClient().post(RESEND_URL, {"email": user.email}, format="json")
+        assert resp.status_code == 400
+        assert "confirmado" in resp.data["detail"].lower()

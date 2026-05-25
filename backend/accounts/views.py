@@ -134,6 +134,41 @@ class ResetPasswordView(APIView):
         return Response({"detail": "Password reset successful."}, status=status.HTTP_200_OK)
 
 
+class ResendConfirmationView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from django.core.cache import cache
+        from .models import EmailConfirmationToken
+        from .services import send_confirmation_email
+
+        email = request.data.get("email", "").strip().lower()
+        if not email:
+            return Response({"detail": "Email requerido."}, status=status.HTTP_400_BAD_REQUEST)
+
+        cache_key = f"resend_confirmation:{email}"
+        attempts = cache.get(cache_key, 0)
+        if attempts >= 3:
+            return Response(
+                {"detail": "Demasiados intentos. Espera 1 hora antes de volver a intentarlo."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return Response({"detail": "No existe usuario con ese email."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if user.is_active:
+            return Response({"detail": "Email ya confirmado."}, status=status.HTTP_400_BAD_REQUEST)
+
+        token = EmailConfirmationToken.create_for_user(user)
+        send_confirmation_email(user.email, token.code)
+        cache.set(cache_key, attempts + 1, timeout=3600)
+
+        return Response({"detail": "Email enviado."}, status=status.HTTP_200_OK)
+
+
 class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
 
