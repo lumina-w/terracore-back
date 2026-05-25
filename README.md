@@ -1,45 +1,341 @@
-# TerraCore — Backend API
+# TerraCore • API
 
-Django REST Framework backend for TerraCore. **Production: [https://terracoreapp.co](https://terracoreapp.co)**
+> Production-grade Django REST API for agricultural management in Colombia.
+> Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
+> JWT authentication, Google OAuth, email confirmation, password reset,
+> animal / inventory / production / health management, notifications, analytics,
+> and 200 automated tests. Deploys to Hostinger VPS via Docker + Nginx.
 
-## Status
+[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
+[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
+[![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/TerraCore-App-Frontend)
 
-| Component | State |
-|---|---|
-| Backend API | ✅ Live on Hostinger VPS (`2.24.66.223`) |
-| Frontend | ✅ Live — served via Nginx on same VPS |
-| Mobile | ❌ Not built |
+## Table of Contents
+
+- [Tech Stack](#tech-stack)
+- [Features](#features)
+- [Quick Start](#quick-start)
+- [Environment Variables](#environment-variables)
+- [API Reference](#api-reference)
+- [Project Structure](#project-structure)
+- [Testing](#testing)
+- [Deployment](#deployment)
+- [Security](#security)
+- [License](#license)
+- [Contact](#contact)
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| **Language** | Python 3.12 |
+| **Framework** | Django 6.0 + Django REST Framework 3.17 |
+| **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
+| **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
+| **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
+| **OAuth** | Google OAuth via `google-auth` + `django-allauth` |
+| **Email** | SMTP (Gmail / SendGrid) — confirmation + password reset |
+| **API Docs** | OpenAPI 3 + Swagger UI + ReDoc via `drf-spectacular` |
+| **Static Files** | WhiteNoise |
+| **WSGI Server** | Gunicorn |
+| **Containers** | Docker + Docker Compose |
+| **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
+| **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
+| **Testing** | pytest + pytest-django + model-bakery — 200 tests |
+
+## Features
+
+- **Authentication & Accounts**
+  - Email-only custom user model (no username)
+  - Registration with email confirmation (token-based)
+  - JWT login with token refresh (rotation + blacklist)
+  - Password reset via email
+  - Google OAuth integration
+  - Profile management
+
+- **Multi-tenancy**
+  - Tenant isolation via `tenant_id` FK on every operational model
+  - All querysets scoped to authenticated tenant — `TenantMiddleware` + DRF filter
+  - `tenant_id` extracted from JWT only — never from body or URL
+
+- **Animals Management** — CRUD per tenant, types, codes, health status
+- **Inventory Management** — Supplies & Tools, stock levels, category stats
+- **Production Management** — Batch/lot tracking, input/output ratios, cost tracking
+- **Health Management** — Vaccine schedules, expired/upcoming alerts
+- **Notifications** — Event-driven activity feed (post_save signals)
+- **Dashboard & Finance** — Aggregated read-only metrics
+- **Billing** — License code activation
+
+- **API Documentation**
+  - Swagger UI at `/api/v1/docs/`
+  - ReDoc at `/api/v1/redoc/`
+  - OpenAPI 3 schema at `/api/v1/schema/`
 
 ## Quick Start
 
+### Prerequisites
+
+- Python 3.12+
+- PostgreSQL 16 (or use Docker Compose to spin it up locally)
+- Docker & Docker Compose
+
+### 1. Clone and install
+
 ```bash
-git clone https://github.com/lumina-w/TerraCore-App-Backend
+git clone https://github.com/lumina-w/TerraCore-App-Backend.git
 cd TerraCore-App-Backend/backend
-cp .env.example .env
-# Fill in .env — see comments inside for each var
+
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements/base.txt
 ```
 
-**Dev (local DB only):**
+### 2. Configure environment
+
 ```bash
-cd ..                                   # repo root
-docker compose up -d                    # starts PostgreSQL on :5432
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements/local.txt
+cp ../.env.example ../.env
+# Edit .env — see comments for each variable
+```
+
+### 3. Start the local database (Docker)
+
+```bash
+# From repo root:
+docker compose up -d db
+```
+
+### 4. Migrate and run
+
+```bash
 python manage.py migrate
+python manage.py createsuperuser   # optional
 python manage.py runserver
 ```
 
-**Prod (full stack):**
+API: **http://localhost:8000/api/v1/**  
+Swagger UI: **http://localhost:8000/api/v1/docs/**  
+Admin: **http://localhost:8000/lw-console/**
+
+### Try it with curl
+
+```bash
+# Register
+curl -X POST http://localhost:8000/api/v1/auth/register/ \
+  -H "Content-Type: application/json" \
+  -d '{"email":"you@example.com","password":"StrongPass123!"}'
+
+# Login
+ACCESS=$(curl -s -X POST http://localhost:8000/api/v1/auth/login/ \
+  -H "Content-Type: application/json" \
+  -d '{"email":"you@example.com","password":"StrongPass123!"}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['access'])")
+
+# List animals
+curl http://localhost:8000/api/v1/animals/ \
+  -H "Authorization: Bearer $ACCESS"
+```
+
+## Environment Variables
+
+All variables load from `.env` (via `python-decouple`). `.env.example` documents every variable.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `SECRET_KEY` | Yes | Django secret key (50+ random chars) |
+| `DEBUG` | Yes | `True` local, `False` production |
+| `ALLOWED_HOSTS` | Yes | Comma-separated host headers |
+| `DJANGO_SETTINGS_MODULE` | Yes | e.g. `config.settings.local` |
+| `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_HOST` / `DB_PORT` | Yes | PostgreSQL credentials |
+| `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | Prod | SMTP credentials |
+| `DEFAULT_FROM_EMAIL` / `FRONTEND_URL` | Prod | Sender address + frontend URL for reset links |
+| `BREVO_API_KEY` / `BREVO_LIST_ID` | Prod | Waitlist integration |
+| `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth | Google Cloud Console credentials |
+
+## API Reference
+
+All endpoints prefixed with `/api/v1/`. Authenticated endpoints require:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Tokens: 15 min access / 7 day refresh (rotation + blacklist enabled).
+
+Response envelope:
+- Success: `{"data": {...}, "message": "..."}`
+- Error: `{"error": "...", "detail": "..."}`
+
+Full contract in [docs/API.md](docs/API.md) and Swagger at `/api/v1/docs/`.
+
+### Auth — `/api/v1/auth/`
+
+| Method | Path | Auth | Description |
+|--------|------|:----:|-------------|
+| `POST` | `/register/` | No | Register + send confirmation email |
+| `POST` | `/login/` | No | Login — returns access + refresh |
+| `POST` | `/refresh/` | No | Rotate refresh token |
+| `POST` | `/logout/` | Yes | Blacklist refresh token |
+| `POST` | `/forgot-password/` | No | Send password reset email |
+| `POST` | `/reset-password/` | No | Confirm password reset |
+| `POST` | `/confirm-email/` | No | Verify email from link |
+| `GET/PATCH` | `/me/` | Yes | Authenticated user profile |
+| `POST` | `/google/` | No | Google OAuth |
+| `POST` | `/resend-confirmation/` | No | Re-send confirmation email |
+
+### Animals — `/api/v1/animals/`
+
+Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
+
+### Inventory — `/api/v1/inventory/`
+
+- Supplies: `GET/POST /supplies/`, `GET/PATCH/DELETE /supplies/{id}/`, `GET /supplies/stats/`
+- Tools: `GET/POST /tools/`, `GET/PATCH/DELETE /tools/{id}/`
+
+### Production — `/api/v1/production/`
+
+Standard CRUD on batches.
+
+### Health — `/api/v1/health/`
+
+Vaccines: `GET/POST /vaccines/`, `GET/PATCH/DELETE /vaccines/{id}/`
+
+### Other
+
+| Path | Auth | Description |
+|------|:----:|-------------|
+| `GET /notifications/recent/` | Yes | Last 10 activity events |
+| `GET /dashboard/` | Yes | Aggregated metrics |
+| `GET /finance/` | Yes | Financial summary |
+| `POST /billing/activate/` | Yes | Activate license code |
+| `GET /health/` | No | DB health check |
+| `POST /waitlist/` | No | Waitlist signup (Brevo) |
+
+## Project Structure
+
+```
+TerraCore-App-Backend/
+├── backend/                    # Django project root
+│   ├── accounts/               # Custom user, JWT auth, OAuth, profile
+│   ├── animals/                # Animal management
+│   ├── billing/                # License code activation
+│   ├── config/
+│   │   ├── settings/
+│   │   │   ├── base.py         # Shared settings
+│   │   │   ├── local.py        # DEBUG=True, local PostgreSQL
+│   │   │   ├── production.py   # HSTS, secure cookies, proxy SSL
+│   │   │   ├── staging.py      # Staging environment
+│   │   │   └── test.py         # SQLite in-memory, logging disabled
+│   │   ├── urls.py
+│   │   ├── api_router.py       # DRF router
+│   │   └── wsgi.py
+│   ├── core/                   # Tenant model, middleware, permissions, audit
+│   ├── dashboard/              # Aggregated metrics (read-only)
+│   ├── finance/                # Financial summary (read-only)
+│   ├── health/                 # Vaccine schedules + alerts
+│   ├── inventory/              # Supplies + tools
+│   ├── notifications/          # Activity feed (post_save signals)
+│   ├── production/             # Batch/lot tracking
+│   ├── tests/                  # Integration test suite
+│   ├── requirements/
+│   │   ├── base.txt
+│   │   └── local.txt
+│   ├── docker-compose.yml      # Local dev
+│   ├── docker-compose.prod.yml # Production (db + web + nginx)
+│   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
+│   └── manage.py
+├── docs/
+│   ├── API.md
+│   ├── DEPLOYMENT.md
+│   └── openapi.yaml
+├── ops/
+│   ├── backup-pg.sh
+│   └── restore-pg.sh
+├── .env.example
+├── .github/workflows/
+│   ├── ci.yml                  # Test + check on push/PR
+│   └── deploy.yml              # SSH deploy to Hostinger on push to main
+└── README.md
+```
+
+### Per-app layout (mandatory)
+
+- `models.py` — DB schema
+- `serializers.py` — validation + serialization (no business logic)
+- `views.py` — orchestration only (calls services)
+- `services.py` — all business logic
+- `urls.py` — routes
+- `admin.py` — admin registration
+
+**Rule:** Views → Services → Models. No logic in views or serializers.
+
+## Testing
+
 ```bash
 cd backend
+pytest --tb=short -q          # run all tests
+pytest tests/test_roles.py -v # single file
+```
+
+### Test breakdown (200 total)
+
+| File | Tests | Coverage |
+|------|-------|----------|
+| `test_roles.py` | 45 | Role-based permissions, tenant isolation |
+| `test_health.py` | 31 | Vaccine CRUD, alerts |
+| `test_inventory.py` | 30 | Supplies/tools CRUD, stats |
+| `test_dashboard.py` | 28 | Aggregated metrics |
+| `test_production.py` | 23 | Batch CRUD, metrics |
+| `test_tenant_isolation.py` | 15 | Cross-tenant access blocked |
+| `test_password_reset.py` | 10 | Reset flow, token expiry |
+| `test_auth.py` | 9 | Login, refresh, OAuth |
+| `test_notifications.py` | 4 | Event signals, feed |
+
+## Deployment
+
+| Component | State |
+|-----------|-------|
+| Backend API | Live on Hostinger VPS (`2.24.66.223`) |
+| Frontend | Live — served via Nginx on same VPS |
+| SSL | Let's Encrypt (auto-renewed) |
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full guide.
+
+**Health check:** `curl https://terracoreapp.co/api/v1/health/`
+
+**Quick deploy (from VPS):**
+
+```bash
+cd /home/terracore/backend
+git pull origin main
+docker compose -f docker-compose.prod.yml down
 docker compose -f docker-compose.prod.yml up -d --build
 docker compose -f docker-compose.prod.yml exec web python manage.py migrate
 ```
 
-## Links
+## Security
 
-- [DEPLOYMENT.md](DEPLOYMENT.md) — reproducible deploy steps for Hostinger VPS
-- [CURRENT_STATE.md](CURRENT_STATE.md) — what exists, what's pending
-- [repo-structure.md](repo-structure.md) — directory layout
-- [CLAUDE.md](CLAUDE.md) — agent constraints and architecture rules
+- **Auth:** JWT access + refresh + blacklist
+- **Multi-tenancy:** `TenantMiddleware` + DRF filter — all queries tenant-scoped
+- **Rate limiting:** DRF throttling
+- **CORS:** Whitelist per environment
+- **Headers:** HSTS + `X-Content-Type-Options` + XSS filter (production)
+- **SSL/TLS:** Let's Encrypt (auto-renewed)
+- **Secrets:** Environment variables only — never committed
+- **Email confirmation:** Token-based with expiry
+- **Password reset:** Token-based with expiry + email ownership check
+
+## License
+
+**Proprietary © 2026 Lúmina W S.A.S. All rights reserved.**
+
+TerraCore is proprietary software owned by Lúmina W S.A.S and is licensed on a
+subscription basis. No permission is granted to copy, modify, redistribute,
+sublicense, or contribute without explicit written authorization.
+See [LICENSE](./LICENSE) for details.
+
+## Contact
+
+**Lúmina W S.A.S**
+
+- Email: contact@luminaw.co
+- Website: [luminaw.co](https://luminaw.co)
