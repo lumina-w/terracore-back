@@ -319,3 +319,42 @@ class TestToolCRUD:
         )
         assert resp.status_code == 200
         assert resp.data["condition"] == "malo"
+
+
+# ── Supply Stats ───────────────────────────────────────────────────────────────
+
+STATS_URL = "/api/v1/inventory/supplies/stats/"
+
+
+@pytest.mark.django_db
+class TestSupplyStats:
+    def test_supplies_stats_endpoint_returns_categories_and_quantities(self, tenant_admin):
+        tenant, user = tenant_admin
+        Supply.objects.create(tenant=tenant, name="S1", category="alimento", quantity=100, unit="kg")
+        Supply.objects.create(tenant=tenant, name="S2", category="medicamento", quantity=50, unit="unidad")
+        resp = _client(user).get(STATS_URL)
+        assert resp.status_code == 200
+        assert "categories" in resp.data
+        assert "data" in resp.data
+
+    def test_supplies_stats_grouped_by_category(self, tenant_admin):
+        tenant, user = tenant_admin
+        Supply.objects.create(tenant=tenant, name="A1", category="alimento", quantity=60, unit="kg")
+        Supply.objects.create(tenant=tenant, name="A2", category="alimento", quantity=40, unit="kg")
+        Supply.objects.create(tenant=tenant, name="M1", category="medicamento", quantity=25, unit="unidad")
+        resp = _client(user).get(STATS_URL)
+        assert resp.status_code == 200
+        idx = resp.data["categories"].index("alimento")
+        assert resp.data["data"][idx] == 100.0
+        idx_med = resp.data["categories"].index("medicamento")
+        assert resp.data["data"][idx_med] == 25.0
+
+    def test_supplies_stats_filtered_by_tenant(self, tenant_admin, other_tenant_admin):
+        tenant_a, user_a = tenant_admin
+        tenant_b, _ = other_tenant_admin
+        Supply.objects.create(tenant=tenant_a, name="OwnSupply", category="alimento", quantity=120, unit="kg")
+        Supply.objects.create(tenant=tenant_b, name="OtherSupply", category="alimento", quantity=999, unit="kg")
+        resp = _client(user_a).get(STATS_URL)
+        assert resp.status_code == 200
+        idx = resp.data["categories"].index("alimento")
+        assert resp.data["data"][idx] == 120.0

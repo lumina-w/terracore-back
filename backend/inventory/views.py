@@ -11,7 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 
 from .models import Supply, Tool
 from .serializers import SupplySerializer, ToolSerializer
-from .services import get_supply_queryset, get_tool_queryset
+from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
 
 
 @extend_schema_view(
@@ -91,6 +91,14 @@ class SupplyViewSet(viewsets.ModelViewSet):
             'errors':  errors,
             'total':   len(records),
         }, status=201 if created > 0 else 400)
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=False, methods=['get'], url_path='stats')
+    def stats(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return Response(get_supply_stats(tenant))
 
 
 @extend_schema_view(
