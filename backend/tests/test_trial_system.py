@@ -98,19 +98,19 @@ class TestTrialUserLimit:
         resp = client.post(USERS_URL, {
             "full_name": "Sixth User",
             "email": "sixth@trial.com",
-            "role": "readonly",
+            "role": "operator",
         })
         assert resp.status_code == 400
-        assert "Máx 5 usuarios" in resp.data["detail"]
+        assert "Máximo 5 usuarios" in resp.data["errors"]["detail"]
 
     def test_paid_plan_can_exceed_5_users(self):
-        tenant, admin = _make_tenant_and_admin(plan="semilla")
-        admin.plan = "semilla"
+        tenant, admin = _make_tenant_and_admin(plan="profesional")
+        admin.plan = "profesional"
         admin.save()
         client = _auth_client(admin)
         for i in range(1, 5):
             User.objects.create_user(
-                email=f"paid{i}@semilla.com",
+                email=f"paid{i}@profesional.com",
                 password="Pass1234!",
                 tenant=tenant,
                 role=User.Role.READONLY,
@@ -118,7 +118,7 @@ class TestTrialUserLimit:
             )
         resp = client.post(USERS_URL, {
             "full_name": "Sixth User",
-            "email": "sixth@semilla.com",
+            "email": "sixth@profesional.com",
             "role": "readonly",
         })
         assert resp.status_code == 201
@@ -282,3 +282,73 @@ class TestPlanRecommendation:
         cmd = Command()
         rec = cmd._recommend_plan(user)
         assert rec == "PROFESIONAL"
+
+
+@pytest.mark.django_db
+class TestSemillaLimits:
+    def test_semilla_max_5_users(self):
+        tenant, admin = _make_tenant_and_admin(plan="semilla")
+        client = _auth_client(admin)
+        for i in range(1, 5):
+            User.objects.create_user(
+                email=f"semilla{i}@farm.com",
+                password="Pass1234!",
+                tenant=tenant,
+                role=User.Role.OPERATOR,
+                is_active=True,
+            )
+        assert User.objects.filter(tenant=tenant).count() == 5
+        resp = client.post(USERS_URL, {
+            "full_name": "Sixth User",
+            "email": "sixth@semilla.com",
+            "role": "operator",
+        })
+        assert resp.status_code == 400
+        assert resp.data["errors"]["detail"].startswith("Máximo 5 usuarios")
+        assert resp.data["errors"]["current_count"] == 5
+        assert resp.data["errors"]["limit"] == 5
+        assert resp.data["errors"]["plan"] == "SEMILLA"
+        assert "upgrade_url" in resp.data["errors"]
+
+    def test_semilla_only_admin_operario_allowed(self):
+        tenant, admin = _make_tenant_and_admin(plan="semilla")
+        client = _auth_client(admin)
+        resp_ok = client.post(USERS_URL, {
+            "full_name": "Op User",
+            "email": "op@semilla.com",
+            "role": "operator",
+        })
+        assert resp_ok.status_code == 201
+        resp_bad = client.post(USERS_URL, {
+            "full_name": "RO User",
+            "email": "ro@semilla.com",
+            "role": "readonly",
+        })
+        assert resp_bad.status_code == 400
+        assert "Solo roles Admin y Operario" in str(resp_bad.data)
+
+    def test_trial_same_limits(self):
+        tenant, admin = _make_tenant_and_admin(plan="trial")
+        client = _auth_client(admin)
+        resp_role = client.post(USERS_URL, {
+            "full_name": "RO User",
+            "email": "ro@trial.com",
+            "role": "readonly",
+        })
+        assert resp_role.status_code == 400
+        assert "Solo roles Admin y Operario" in str(resp_role.data)
+        for i in range(1, 5):
+            User.objects.create_user(
+                email=f"trial{i}@farm.com",
+                password="Pass1234!",
+                tenant=tenant,
+                role=User.Role.OPERATOR,
+                is_active=True,
+            )
+        resp_limit = client.post(USERS_URL, {
+            "full_name": "Sixth User",
+            "email": "sixth@trial.com",
+            "role": "operator",
+        })
+        assert resp_limit.status_code == 400
+        assert resp_limit.data["errors"]["plan"] == "TRIAL"

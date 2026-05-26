@@ -213,14 +213,22 @@ class UserListCreateView(APIView):
 
     def post(self, request):
         from .services import send_password_reset_email
-        if request.user.plan == 'trial':
+        if request.user.plan in ('trial', 'semilla'):
             count = User.objects.filter(tenant=request.tenant).count()
             if count >= 5:
                 return Response(
-                    {'detail': 'Máx 5 usuarios en trial. Adquiere un plan para agregar más.'},
+                    {
+                        'errors': {
+                            'detail': 'Máximo 5 usuarios en trial/Semilla. Mejora a Profesional para agregar más.',
+                            'current_count': count,
+                            'limit': 5,
+                            'plan': request.user.plan.upper(),
+                            'upgrade_url': 'https://terracoreapp.co/#precios',
+                        }
+                    },
                     status=400,
                 )
-        serializer = UserCreateSerializer(data=request.data)
+        serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
         user = _User(tenant=request.tenant, **serializer.validated_data)

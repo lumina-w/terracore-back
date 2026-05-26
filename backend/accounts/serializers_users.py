@@ -26,6 +26,16 @@ class UserCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Ya existe un usuario con este correo.")
         return value
 
+    def validate_role(self, value):
+        request = self.context.get('request')
+        if request and request.user.plan in ('trial', 'semilla'):
+            allowed = {User.Role.ADMIN, User.Role.OPERATOR}
+            if value not in allowed:
+                raise serializers.ValidationError(
+                    "Solo roles Admin y Operario permitidos en Semilla."
+                )
+        return value
+
 
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
