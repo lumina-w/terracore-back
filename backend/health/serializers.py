@@ -1,12 +1,28 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from core.validators import validate_not_future
+from inventory.models import Supply
 from .models import VaccineRecord
 
 
 class VaccineRecordSerializer(serializers.ModelSerializer):
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
+    supply_used = serializers.PrimaryKeyRelatedField(
+        queryset=Supply.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    quantity_used = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        write_only=True,
+        required=False,
+        allow_null=True,
+        min_value=Decimal('0.01'),
+    )
 
     class Meta:
         model = VaccineRecord
@@ -21,6 +37,8 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "expires_at",
             "responsible",
             "result",
+            "supply_used",
+            "quantity_used",
             "is_expired",
             "is_due_soon",
         ]
@@ -36,3 +54,24 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
                 "Animal no pertenece al tenant autenticado."
             )
         return animal
+
+    def validate_supply_used(self, supply):
+        if supply is None:
+            return supply
+        tenant = self.context["request"].tenant
+        if supply.tenant_id != tenant.id:
+            raise serializers.ValidationError("Insumo no pertenece al tenant autenticado.")
+        return supply
+
+    def validate(self, data):
+        supply_used = data.get('supply_used')
+        quantity_used = data.get('quantity_used')
+        if supply_used and not quantity_used:
+            raise serializers.ValidationError(
+                {"quantity_used": "Requerido cuando se especifica supply_used."}
+            )
+        if quantity_used and not supply_used:
+            raise serializers.ValidationError(
+                {"supply_used": "Requerido cuando se especifica quantity_used."}
+            )
+        return data

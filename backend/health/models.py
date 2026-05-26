@@ -8,6 +8,7 @@ from django.db import models
 from django.utils import timezone
 
 
+
 class VaccineRecord(models.Model):
     class Result(models.TextChoices):
         EXITOSO = "exitoso", "Exitoso"
@@ -34,6 +35,13 @@ class VaccineRecord(models.Model):
     )
     result = models.CharField(
         max_length=20, choices=Result.choices, default=Result.PENDIENTE
+    )
+    supply_used = models.ForeignKey(
+        'inventory.Supply',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='vaccine_records',
     )
 
     objects = TenantManager()

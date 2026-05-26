@@ -2,13 +2,15 @@ from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
+from inventory.models import Supply
+from inventory.services import decrease_supply_stock
 from .models import ProductionBatch
 from .serializers import ProductionBatchSerializer
 from .services import get_filtered_batches
@@ -46,17 +48,65 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return get_filtered_batches(tenant, self.request.query_params)
 
-    def perform_create(self, serializer):
-        tenant = self.request.tenant
+    def create(self, request, *args, **kwargs):
+        tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        try:
-            instance = serializer.save(tenant=tenant)
-        except IntegrityError:
-            raise ValidationError(
-                {"batch_code": "Ya existe un lote con este código."}
-            )
-        log_action(self.request.user, "CREATE", "ProductionBatch", instance.pk)
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        supplies_used = serializer.validated_data.get('supplies_used', [])
+
+        # Collect supply instances for items that specify a supply_id
+        supply_items = []
+        for item in supplies_used:
+            supply_id = item.get('supply_id')
+            if supply_id:
+                try:
+                    supply = Supply.objects.for_tenant(tenant).get(pk=supply_id)
+                except Supply.DoesNotExist:
+                    raise ValidationError({"error": f"Insumo {supply_id} no encontrado."})
+                supply_items.append((supply, float(item['quantity'])))
+
+        # Pre-validate all stocks before entering the transaction
+        if supply_items:
+            insufficient = []
+            for supply, qty in supply_items:
+                if float(supply.quantity) < qty:
+                    insufficient.append({
+                        "supply_id": str(supply.id),
+                        "supply_name": supply.name,
+                        "available": float(supply.quantity),
+                        "requested": qty,
+                    })
+            if insufficient:
+                raise ValidationError({
+                    "error": "Stock insuficiente",
+                    "insufficient_supplies": insufficient,
+                })
+
+        with transaction.atomic():
+            try:
+                instance = serializer.save(tenant=tenant)
+            except IntegrityError:
+                raise ValidationError(
+                    {"batch_code": "Ya existe un lote con este código."}
+                )
+            log_action(request.user, "CREATE", "ProductionBatch", instance.pk)
+
+            supply_decreases = []
+            for supply, qty in supply_items:
+                info = decrease_supply_stock(
+                    tenant, supply, qty, 'produccion_registrada', request.user
+                )
+                supply_decreases.append(info)
+
+        response_data = dict(serializer.data)
+        if supply_decreases:
+            response_data['insumos_descuentos'] = supply_decreases
+
+        return Response(response_data, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)

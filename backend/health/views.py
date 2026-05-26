@@ -3,7 +3,7 @@ from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -46,15 +46,36 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return get_filtered_vaccine_records(tenant, self.request.query_params)
 
-    def perform_create(self, serializer):
-        tenant = self.request.tenant
+    def create(self, request, *args, **kwargs):
+        tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        try:
-            instance = serializer.save(tenant=tenant)
-        except IntegrityError:
-            raise ValidationError({"code": "Ya existe un registro con este código."})
-        log_action(self.request.user, "CREATE", "VaccineRecord", instance.pk)
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        quantity_used = serializer.validated_data.pop('quantity_used', None)
+        supply_used = serializer.validated_data.get('supply_used')
+
+        with transaction.atomic():
+            try:
+                instance = serializer.save(tenant=tenant)
+            except IntegrityError:
+                raise ValidationError({"code": "Ya existe un registro con este código."})
+            log_action(request.user, "CREATE", "VaccineRecord", instance.pk)
+
+            supply_info = None
+            if supply_used and quantity_used:
+                from inventory.services import decrease_supply_stock
+                supply_info = decrease_supply_stock(
+                    tenant, supply_used, quantity_used, 'vacuna_registrada', request.user
+                )
+
+        response_data = dict(serializer.data)
+        if supply_info:
+            response_data['supply_decreased'] = supply_info
+
+        return Response(response_data, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)

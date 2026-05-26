@@ -1,3 +1,5 @@
+import uuid
+
 from rest_framework import serializers
 
 from core.validators import validate_not_future
@@ -20,7 +22,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "cost",
             "notes",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "batch_code"]
 
     def validate_date(self, value):
         return validate_not_future(value, 'La fecha del lote')
@@ -56,4 +58,12 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f'El elemento {i} debe tener "unit" como texto no vacío.'
                 )
+            supply_id = item.get("supply_id")
+            if supply_id is not None:
+                try:
+                    uuid.UUID(str(supply_id))
+                except ValueError:
+                    raise serializers.ValidationError(
+                        f'El elemento {i}: "supply_id" debe ser un UUID válido.'
+                    )
         return value

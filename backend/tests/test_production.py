@@ -6,6 +6,7 @@ import pytest
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
+from inventory.models import Supply
 from production.models import ProductionBatch
 from rest_framework.test import APIClient
 
@@ -261,3 +262,124 @@ class TestSuppliesUsedValidation:
         payload["supplies_used"] = [{"name": "Pasto", "quantity": 50, "unit": "kg"}]
         resp = _client(user).post(BATCHES_URL, payload, format="json")
         assert resp.status_code == 201
+
+    def test_invalid_supply_id_uuid_returns_400(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [{"name": "Pasto", "quantity": 10, "unit": "kg", "supply_id": "not-a-uuid"}]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+
+# ── Supply stock decrease ──────────────────────────────────────────────────────
+
+
+def _make_supply(tenant, name, qty, category="alimento"):
+    return Supply.objects.create(
+        tenant=tenant,
+        name=name,
+        category=category,
+        quantity=qty,
+        min_quantity=0,
+        unit="kg",
+    )
+
+
+@pytest.mark.django_db
+class TestBatchSupplyDecrease:
+    def test_batch_with_supply_ids_decreases_all_stocks(self, tenant_user):
+        tenant, user = tenant_user
+        s1 = _make_supply(tenant, "Concentrado", 100)
+        s2 = _make_supply(tenant, "Agua", 50)
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Concentrado", "quantity": 12, "unit": "kg", "supply_id": str(s1.id)},
+            {"name": "Agua", "quantity": 5, "unit": "L", "supply_id": str(s2.id)},
+        ]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 201
+        s1.refresh_from_db()
+        s2.refresh_from_db()
+        assert float(s1.quantity) == 88.0
+        assert float(s2.quantity) == 45.0
+        assert "insumos_descuentos" in resp.data
+        assert len(resp.data["insumos_descuentos"]) == 2
+
+    def test_batch_one_insufficient_stock_rejects_all(self, tenant_user):
+        tenant, user = tenant_user
+        s1 = _make_supply(tenant, "Concentrado", 100)
+        s2 = _make_supply(tenant, "Agua", 3)
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Concentrado", "quantity": 12, "unit": "kg", "supply_id": str(s1.id)},
+            {"name": "Agua", "quantity": 5, "unit": "L", "supply_id": str(s2.id)},
+        ]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+        s1.refresh_from_db()
+        s2.refresh_from_db()
+        assert float(s1.quantity) == 100.0
+        assert float(s2.quantity) == 3.0
+        assert ProductionBatch.objects.count() == 0
+        assert "insufficient_supplies" in resp.data
+
+    def test_batch_atomic_rollback_preserves_all_stocks(self, tenant_user):
+        tenant, user = tenant_user
+        s1 = _make_supply(tenant, "Concentrado", 100)
+        s2 = _make_supply(tenant, "Agua", 1)
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Concentrado", "quantity": 10, "unit": "kg", "supply_id": str(s1.id)},
+            {"name": "Agua", "quantity": 5, "unit": "L", "supply_id": str(s2.id)},
+        ]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+        s1.refresh_from_db()
+        assert float(s1.quantity) == 100.0
+        assert ProductionBatch.objects.count() == 0
+
+    def test_batch_without_supply_ids_works_as_before(self, tenant_user):
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [{"name": "Pasto", "quantity": 50, "unit": "kg"}]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert "insumos_descuentos" not in resp.data
+
+    def test_batch_nonexistent_supply_id_returns_400(self, tenant_user):
+        import uuid
+        _, user = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Ghost", "quantity": 1, "unit": "kg", "supply_id": str(uuid.uuid4())}
+        ]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+
+    def test_batch_supply_from_other_tenant_returns_400(self, tenant_user, other_tenant_user):
+        tenant_b, _ = other_tenant_user
+        supply = _make_supply(tenant_b, "Foraneo", 100)
+        _, user_a = tenant_user
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Foraneo", "quantity": 10, "unit": "kg", "supply_id": str(supply.id)}
+        ]
+        resp = _client(user_a).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 400
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 100.0
+        assert ProductionBatch.objects.count() == 0
+
+    def test_batch_mixed_with_and_without_supply_id(self, tenant_user):
+        tenant, user = tenant_user
+        s1 = _make_supply(tenant, "Concentrado", 50)
+        payload = _batch_payload()
+        payload["supplies_used"] = [
+            {"name": "Concentrado", "quantity": 10, "unit": "kg", "supply_id": str(s1.id)},
+            {"name": "Pasto", "quantity": 20, "unit": "kg"},
+        ]
+        resp = _client(user).post(BATCHES_URL, payload, format="json")
+        assert resp.status_code == 201
+        s1.refresh_from_db()
+        assert float(s1.quantity) == 40.0
+        assert len(resp.data["insumos_descuentos"]) == 1
