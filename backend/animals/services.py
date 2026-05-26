@@ -24,12 +24,7 @@ def get_filtered_animals(tenant, params) -> object:
 
     location_filter = params.get("location")
     if location_filter:
-        valid_locations = Animal.Location.values
-        if location_filter not in valid_locations:
-            raise ValidationError(
-                {"location": f"Valor inválido. Opciones: {valid_locations}."}
-            )
-        qs = qs.filter(location=location_filter)
+        qs = qs.filter(location__icontains=location_filter)
 
     weight_min = params.get("weight_min")
     if weight_min:

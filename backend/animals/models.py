@@ -22,14 +22,6 @@ class Animal(models.Model):
         CUARENTENA = "cuarentena", "Cuarentena"
         FALLECIDO = "fallecido", "Fallecido"
 
-    class Location(models.TextChoices):
-        PORQUERIZA = "porqueriza", "Porqueriza"
-        CABALLERIZA = "caballeriza", "Caballeriza"
-        ESTABLO_NORTE = "establo_norte", "Establo Norte"
-        ESTABLO_SUR = "establo_sur", "Establo Sur"
-        APRISCO = "aprisco", "Aprisco"
-        GALLINERO = "gallinero", "Gallinero"
-
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="animals")
     code = models.CharField(max_length=50)
@@ -41,7 +33,7 @@ class Animal(models.Model):
     health_status = models.CharField(
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
     )
-    location = models.CharField(max_length=20, choices=Location.choices)
+    location = models.CharField(max_length=255, blank=False, null=False)
     purchase_price = models.DecimalField(
         max_digits=12, decimal_places=2,
         help_text='Precio de adquisición del animal (COP)'
