@@ -1,3 +1,5 @@
+from collections import Counter
+
 from django.utils import timezone
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -30,11 +32,13 @@ _TYPE_DISPLAY = [label for _, label in Animal.Type.choices]
 _HEALTH_DISPLAY = [label for _, label in Animal.HealthStatus.choices]
 
 
-def _format_import_errors(serializer_errors, row, record):
-    result = []
+def _format_import_errors(serializer_errors, record):
+    """Return {field: [detail_message, ...]} for serializer validation errors."""
+    fields = {}
     for field, field_errors in serializer_errors.items():
         label = _FIELD_LABELS.get(field, field)
         value = record.get(field, '')
+        messages = []
         for error in field_errors:
             code = getattr(error, 'code', 'invalid')
             if code in ('required', 'null', 'blank'):
@@ -62,8 +66,9 @@ def _format_import_errors(serializer_errors, row, record):
                     detail = f"Campo '{label}': tipo de dato incorrecto"
             else:
                 detail = f"Campo '{label}': {str(error)}"
-            result.append({'row': row, 'field': field, 'detail': detail})
-    return result
+            messages.append(detail)
+        fields[field] = messages
+    return fields
 
 
 @extend_schema_view(
@@ -135,38 +140,65 @@ class AnimalViewSet(viewsets.ModelViewSet):
         if not isinstance(records, list) or not records:
             return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
 
-        created = 0
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        # Pre-compute duplicate codes within the CSV
+        csv_codes = [r.get('code', '') for r in records if r.get('code', '')]
+        code_counts = Counter(csv_codes)
+        csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
+
+        # Pre-compute codes already in DB for this tenant
+        existing_codes = set(
+            Animal.objects.filter(tenant=tenant, code__in=csv_codes)
+            .values_list('code', flat=True)
+        )
+
+        # Phase 1: validate ALL rows without creating anything
         errors = []
+        for i, record in enumerate(records):
+            row = i + 1
+            row_fields = {}
 
+            serializer = self.get_serializer(data=record)
+            if not serializer.is_valid():
+                row_fields = _format_import_errors(serializer.errors, record)
+
+            code = record.get('code', '')
+            if 'code' not in row_fields:
+                if code in existing_codes:
+                    row_fields['code'] = [f"Campo 'Código': '{code}' ya existe"]
+                elif code in csv_code_duplicates:
+                    row_fields['code'] = [f"Campo 'Código': '{code}' está duplicado en el archivo"]
+
+            if row_fields:
+                errors.append({'row': row, 'fields': row_fields})
+
+        # Phase 2: reject entire import if any row has errors
+        if errors:
+            return Response({
+                'status': 'VALIDATION_FAILED',
+                'total_rows': len(records),
+                'error_count': len(errors),
+                'error_rows': [e['row'] for e in errors],
+                'errors': errors,
+                'message': (
+                    f"Archivo contiene errores en {len(errors)} filas. "
+                    "Por favor corrige y vuelve a intentar."
+                ),
+            }, status=400)
+
+        # Phase 3: all rows valid — create everything atomically
         with transaction.atomic():
-            savepoint = transaction.savepoint()
-            for i, record in enumerate(records):
-                row = i + 1
+            created = []
+            for record in records:
                 serializer = self.get_serializer(data=record)
-                if serializer.is_valid():
-                    try:
-                        with transaction.atomic():
-                            serializer.save(tenant=request.tenant)
-                        created += 1
-                    except IntegrityError:
-                        value = record.get('code', '')
-                        errors.append({
-                            'row': row,
-                            'field': 'code',
-                            'detail': f"Campo 'Código': '{value}' ya existe",
-                        })
-                    except Exception as e:
-                        errors.append({'row': row, 'field': None, 'detail': str(e)})
-                else:
-                    errors.extend(_format_import_errors(serializer.errors, row, record))
-
-            if errors and created == 0:
-                transaction.savepoint_rollback(savepoint)
-            else:
-                transaction.savepoint_commit(savepoint)
+                serializer.is_valid(raise_exception=True)
+                created.append(serializer.save(tenant=tenant))
 
         return Response({
-            'created': created,
-            'errors': errors,
-            'total': len(records),
-        }, status=201 if created > 0 else 400)
+            'status': 'SUCCESS',
+            'created': len(created),
+            'message': f"{len(created)} animales importados exitosamente",
+        }, status=201)

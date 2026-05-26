@@ -281,53 +281,61 @@ class TestBulkImportErrors:
         assert resp.status_code == 400
         assert len(resp.data["errors"]) >= 1
         error = resp.data["errors"][0]
-        assert "field" in error
-        assert error["field"] == "weight_kg"
+        assert "fields" in error
+        assert "weight_kg" in error["fields"]
 
     def test_csv_error_message_clarity_required(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload(purchase_price="")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        error = next(e for e in resp.data["errors"] if e["field"] == "purchase_price")
-        assert "Precio" in error["detail"]
-        assert "requerido" in error["detail"]
+        error = resp.data["errors"][0]
+        assert "purchase_price" in error["fields"]
+        detail = error["fields"]["purchase_price"][0]
+        assert "Precio" in detail
+        assert "requerido" in detail
 
     def test_csv_error_message_clarity_invalid_choice(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload(type="perro")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        error = next(e for e in resp.data["errors"] if e["field"] == "type")
-        assert "perro" in error["detail"]
-        assert "Bovino" in error["detail"]
+        error = resp.data["errors"][0]
+        assert "type" in error["fields"]
+        detail = error["fields"]["type"][0]
+        assert "perro" in detail
+        assert "Bovino" in detail
 
     def test_csv_error_message_clarity_invalid_decimal(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload(weight_kg="abc")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        error = next(e for e in resp.data["errors"] if e["field"] == "weight_kg")
-        assert "Peso" in error["detail"]
-        assert "decimal" in error["detail"]
+        error = resp.data["errors"][0]
+        assert "weight_kg" in error["fields"]
+        detail = error["fields"]["weight_kg"][0]
+        assert "Peso" in detail
+        assert "decimal" in detail
 
     def test_csv_error_message_clarity_invalid_date(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload(birth_date="32-13-2020")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        error = next(e for e in resp.data["errors"] if e["field"] == "birth_date")
-        assert "fecha" in error["detail"].lower()
-        assert "YYYY-MM-DD" in error["detail"]
+        error = resp.data["errors"][0]
+        assert "birth_date" in error["fields"]
+        detail = error["fields"]["birth_date"][0]
+        assert "fecha" in detail.lower()
+        assert "YYYY-MM-DD" in detail
 
     def test_csv_multiple_errors_per_row(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload(weight_kg="abc", purchase_price="")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        fields = {e["field"] for e in resp.data["errors"]}
-        assert "weight_kg" in fields
-        assert "purchase_price" in fields
+        error = resp.data["errors"][0]
+        assert "weight_kg" in error["fields"]
+        assert "purchase_price" in error["fields"]
 
     def test_csv_duplicate_code_error_includes_field(self, tenant_admin):
         tenant, user = tenant_admin
@@ -335,12 +343,89 @@ class TestBulkImportErrors:
         records = [_import_payload(code="IMP1")]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 400
-        assert any(e["field"] == "code" for e in resp.data["errors"])
+        assert any("code" in e["fields"] for e in resp.data["errors"])
 
     def test_csv_valid_record_succeeds(self, tenant_admin):
         _, user = tenant_admin
         records = [_import_payload()]
         resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
         assert resp.status_code == 201
+        assert resp.data["status"] == "SUCCESS"
         assert resp.data["created"] == 1
-        assert resp.data["errors"] == []
+
+
+# ── Atomic bulk import ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAtomicBulkImport:
+    def test_atomic_import_all_valid(self, tenant_admin):
+        tenant, user = tenant_admin
+        records = [_import_payload(code=f"A{i}") for i in range(10)]
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 201
+        assert resp.data["status"] == "SUCCESS"
+        assert resp.data["created"] == 10
+        assert Animal.objects.filter(tenant=tenant).count() == 10
+
+    def test_atomic_import_one_invalid_creates_nothing(self, tenant_admin):
+        tenant, user = tenant_admin
+        records = [_import_payload(code=f"B{i}") for i in range(5)]
+        records.append(_import_payload(code="BAD", weight_kg="not-a-number"))
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["status"] == "VALIDATION_FAILED"
+        assert Animal.objects.filter(tenant=tenant).count() == 0
+
+    def test_response_lists_exact_error_rows(self, tenant_admin):
+        _, user = tenant_admin
+        records = [
+            _import_payload(code="R1", weight_kg="bad"),
+            _import_payload(code="R2"),
+            _import_payload(code="R3"),
+            _import_payload(code="R4"),
+            _import_payload(code="R5", type="perro"),
+            _import_payload(code="R6"),
+            _import_payload(code="R7"),
+            _import_payload(code="R8"),
+            _import_payload(code="R9"),
+            _import_payload(code="R10", birth_date="99-99-9999"),
+        ]
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["error_rows"] == [1, 5, 10]
+        assert resp.data["error_count"] == 3
+        assert resp.data["total_rows"] == 10
+
+    def test_response_includes_field_level_details(self, tenant_admin):
+        _, user = tenant_admin
+        records = [_import_payload(code="FD1", weight_kg="bad", purchase_price="")]
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 400
+        error = resp.data["errors"][0]
+        assert error["row"] == 1
+        assert "weight_kg" in error["fields"]
+        assert "purchase_price" in error["fields"]
+        assert isinstance(error["fields"]["weight_kg"], list)
+
+    def test_no_partial_records_on_validation_fail(self, tenant_admin):
+        tenant, user = tenant_admin
+        records = [
+            _import_payload(code="P1"),
+            _import_payload(code="P2"),
+            _import_payload(code="P3", weight_kg="invalid"),
+        ]
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 400
+        assert Animal.objects.filter(tenant=tenant).count() == 0
+
+    def test_csv_internal_duplicate_code_detected(self, tenant_admin):
+        _, user = tenant_admin
+        records = [
+            _import_payload(code="DUP1"),
+            _import_payload(code="DUP1"),
+        ]
+        resp = _client(user).post(IMPORT_URL, {"records": records}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["status"] == "VALIDATION_FAILED"
+        assert any("code" in e["fields"] for e in resp.data["errors"])
