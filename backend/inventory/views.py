@@ -1,5 +1,6 @@
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from core.permissions import IsProfessionalOrEnterprise
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
@@ -228,6 +229,7 @@ class ToolViewSet(viewsets.ModelViewSet):
     serializer_class = ToolSerializer
     permission_classes = [
         IsAuthenticated,
+        IsProfessionalOrEnterprise,
         IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly,
     ]
     queryset = Tool.objects.none()

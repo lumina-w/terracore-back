@@ -35,7 +35,7 @@ def tenant_admin(db):
     tenant = Tenant.objects.create(name="FarmA")
     user = User.objects.create_user(
         email="admin@farma.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 
@@ -45,7 +45,7 @@ def other_tenant_admin(db):
     tenant = Tenant.objects.create(name="FarmB")
     user = User.objects.create_user(
         email="admin@farmb.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 
