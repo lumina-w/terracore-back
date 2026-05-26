@@ -49,8 +49,18 @@ def other_tenant_admin(db):
 
 
 def _animal(tenant, code, health_status=Animal.HealthStatus.SANO):
+    from datetime import date
+    from decimal import Decimal
     return Animal.objects.create(
-        tenant=tenant, code=code, name=f"Animal {code}", type="bovino",
+        tenant=tenant,
+        code=code,
+        name=f"Animal {code}",
+        type="bovino",
+        breed="Holstein",
+        birth_date=date(2020, 1, 15),
+        weight_kg=Decimal("500.00"),
+        location="establo_norte",
+        purchase_price=Decimal("2000000.00"),
         health_status=health_status,
     )
 

@@ -17,6 +17,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "weight_kg",
             "health_status",
             "location",
+            "purchase_price",
         ]
         read_only_fields = ["id"]
 

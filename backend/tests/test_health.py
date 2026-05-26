@@ -1,6 +1,7 @@
 """Health module: auth, is_expired, is_due_soon, cross-tenant animal, tenant isolation, CRUD, filters."""
 
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from accounts.models import User
@@ -57,16 +58,29 @@ def other_tenant_user(db):
     return tenant, user
 
 
+def _make_animal(tenant, code, name, **kwargs):
+    defaults = {
+        "type": "bovino",
+        "breed": "Holstein",
+        "birth_date": date(2020, 1, 15),
+        "weight_kg": Decimal("500.00"),
+        "location": "establo_norte",
+        "purchase_price": Decimal("2000000.00"),
+    }
+    defaults.update(kwargs)
+    return Animal.objects.create(tenant=tenant, code=code, name=name, **defaults)
+
+
 @pytest.fixture
 def animal(tenant_user):
     tenant, _ = tenant_user
-    return Animal.objects.create(tenant=tenant, code="A001", name="Vaca1", type="bovino")
+    return _make_animal(tenant, "A001", "Vaca1")
 
 
 @pytest.fixture
 def other_animal(other_tenant_user):
     tenant, _ = other_tenant_user
-    return Animal.objects.create(tenant=tenant, code="B001", name="Vaca2", type="bovino")
+    return _make_animal(tenant, "B001", "Vaca2")
 
 
 def _make_record(tenant, animal, expires_at):
@@ -282,7 +296,7 @@ class TestFilters:
     def test_filter_by_animal_id(self, tenant_user, animal):
         _, user = tenant_user
         tenant, _ = tenant_user
-        animal2 = Animal.objects.create(tenant=tenant, code="A002", name="Vaca2", type="bovino")
+        animal2 = _make_animal(tenant, "A002", "Vaca2")
         c = _client(user)
         c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
         c.post(VACCINES_URL, _vaccine_payload(animal2.id), format="json")

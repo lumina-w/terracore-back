@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+
 import pytest
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
@@ -45,7 +48,12 @@ def test_notification_created_on_animal_post_save(farm):
     tenant, admin, operator = farm
     set_current_user(operator)
     try:
-        Animal.objects.create(tenant=tenant, code="N001", name="TestAnimal", type="bovino")
+        Animal.objects.create(
+            tenant=tenant, code="N001", name="TestAnimal", type="bovino",
+            breed="Holstein", birth_date=date(2020, 1, 15),
+            weight_kg=Decimal("500.00"), location="establo_norte",
+            purchase_price=Decimal("2000000.00"),
+        )
     finally:
         set_current_user(None)
     assert Notification.objects.filter(tenant=tenant, recipient=admin).count() == 1

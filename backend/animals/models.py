@@ -12,32 +12,38 @@ class Animal(models.Model):
         OVINO = "ovino", "Ovino"
         CAPRINO = "caprino", "Caprino"
         EQUINO = "equino", "Equino"
-        AVICOLA = "avicola", "Avícola"
+        AVICOLA = "avicola", "Aves"
         OTRO = "otro", "Otro"
 
     class HealthStatus(models.TextChoices):
-        SANO = "sano", "Sano"
+        SANO = "sano", "Saludable"
         ENFERMO = "enfermo", "Enfermo"
         EN_TRATAMIENTO = "en_tratamiento", "En tratamiento"
         CUARENTENA = "cuarentena", "Cuarentena"
         FALLECIDO = "fallecido", "Fallecido"
+
+    class Location(models.TextChoices):
+        PORQUERIZA = "porqueriza", "Porqueriza"
+        CABALLERIZA = "caballeriza", "Caballeriza"
+        ESTABLO_NORTE = "establo_norte", "Establo Norte"
+        ESTABLO_SUR = "establo_sur", "Establo Sur"
+        APRISCO = "aprisco", "Aprisco"
+        GALLINERO = "gallinero", "Gallinero"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="animals")
     code = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
     type = models.CharField(max_length=20, choices=Type.choices)
-    breed = models.CharField(max_length=100, blank=True)
-    birth_date = models.DateField(null=True, blank=True)
-    weight_kg = models.DecimalField(
-        max_digits=7, decimal_places=2, null=True, blank=True
-    )
+    breed = models.CharField(max_length=100)
+    birth_date = models.DateField()
+    weight_kg = models.DecimalField(max_digits=7, decimal_places=2)
     health_status = models.CharField(
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
     )
-    location = models.CharField(max_length=255, blank=True)
+    location = models.CharField(max_length=20, choices=Location.choices)
     purchase_price = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
+        max_digits=12, decimal_places=2,
         help_text='Precio de adquisición del animal (COP)'
     )
     created_at = models.DateTimeField(auto_now_add=True)

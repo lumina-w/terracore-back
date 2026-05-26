@@ -1,6 +1,7 @@
 """Role permissions: readonly can read, operator can write but not delete, admin has full access."""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from accounts.serializers import CustomTokenObtainPairSerializer
@@ -24,8 +25,31 @@ def _client(user):
     return c
 
 
+def _make_animal(tenant, code, name=None, **kwargs):
+    defaults = {
+        "name": name or code,
+        "type": "bovino",
+        "breed": "Holstein",
+        "birth_date": date(2020, 1, 15),
+        "weight_kg": Decimal("500.00"),
+        "location": "establo_norte",
+        "purchase_price": Decimal("2000000.00"),
+    }
+    defaults.update(kwargs)
+    return Animal.objects.create(tenant=tenant, code=code, **defaults)
+
+
 def _animal_payload(code="X1"):
-    return {"code": code, "name": "Test Animal", "type": "bovino"}
+    return {
+        "code": code,
+        "name": "Test Animal",
+        "type": "bovino",
+        "breed": "Holstein",
+        "birth_date": "2020-01-15",
+        "weight_kg": "500.00",
+        "location": "establo_norte",
+        "purchase_price": "2000000.00",
+    }
 
 
 def _supply_payload(name="Sup1"):
@@ -70,7 +94,7 @@ class TestAnimalReadonlyRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code="RD1", name="Del", type="bovino")
+        animal = _make_animal(ta, "RD1", name="Del")
         assert _client(ro).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 403
 
 
@@ -87,7 +111,7 @@ class TestAnimalOperatorRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code="OD1", name="Del", type="bovino")
+        animal = _make_animal(ta, "OD1", name="Del")
         assert _client(op).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 403
 
 
@@ -106,7 +130,7 @@ class TestAnimalAdminRole:
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code="AD1", name="Del", type="bovino")
+        animal = _make_animal(ta, "AD1", name="Del")
         assert _client(adm).delete(f"{ANIMALS_URL}{animal.pk}/").status_code == 204
 
 
@@ -315,7 +339,7 @@ class TestVaccineReadonlyRole:
     def test_post_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code="VA1", name="VA1", type="bovino")
+        animal = _make_animal(ta, "VA1")
         assert (
             _client(ro).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
             == 403
@@ -324,7 +348,7 @@ class TestVaccineReadonlyRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, _, ro = users
-        animal = Animal.objects.create(tenant=ta, code="VD1", name="VD1", type="bovino")
+        animal = _make_animal(ta, "VD1")
         vac = VaccineRecord.objects.create(
             tenant=ta,
             animal=animal,
@@ -344,7 +368,7 @@ class TestVaccineOperatorRole:
     def test_post_201(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code="VA2", name="VA2", type="bovino")
+        animal = _make_animal(ta, "VA2")
         assert (
             _client(op).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
             == 201
@@ -353,7 +377,7 @@ class TestVaccineOperatorRole:
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
         _, op, _ = users
-        animal = Animal.objects.create(tenant=ta, code="VD2", name="VD2", type="bovino")
+        animal = _make_animal(ta, "VD2")
         vac = VaccineRecord.objects.create(
             tenant=ta,
             animal=animal,
@@ -373,7 +397,7 @@ class TestVaccineAdminRole:
     def test_post_201(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code="VA3", name="VA3", type="bovino")
+        animal = _make_animal(ta, "VA3")
         assert (
             _client(adm).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
             == 201
@@ -382,7 +406,7 @@ class TestVaccineAdminRole:
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
         adm, _, _ = users
-        animal = Animal.objects.create(tenant=ta, code="VD3", name="VD3", type="bovino")
+        animal = _make_animal(ta, "VD3")
         vac = VaccineRecord.objects.create(
             tenant=ta,
             animal=animal,
