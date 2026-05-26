@@ -1,15 +1,23 @@
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from core.validators import validate_not_future
 from inventory.models import Supply
 from .models import VaccineRecord
 
+User = get_user_model()
+
 
 class VaccineRecordSerializer(serializers.ModelSerializer):
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
+    responsible = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     supply_used = serializers.PrimaryKeyRelatedField(
         queryset=Supply.objects.all(),
         required=False,
@@ -54,6 +62,16 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
                 "Animal no pertenece al tenant autenticado."
             )
         return animal
+
+    def validate_responsible(self, user):
+        if user is None:
+            return user
+        tenant = self.context["request"].tenant
+        if user.tenant_id != tenant.id:
+            raise serializers.ValidationError(
+                "El usuario no pertenece al tenant autenticado."
+            )
+        return user
 
     def validate_supply_used(self, supply):
         if supply is None:

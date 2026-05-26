@@ -2,6 +2,7 @@ import uuid
 
 from core.models import Tenant
 from core.querysets import TenantManager
+from django.conf import settings
 from django.db import models, transaction
 
 TYPE_PREFIX = {
@@ -43,7 +44,13 @@ class ProductionBatch(models.Model):
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
     unit = models.CharField(max_length=50)
     supplies_used = models.JSONField(default=list, blank=True)
-    responsible = models.CharField(max_length=255, blank=True)
+    responsible = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='production_batches',
+    )
     hours_worked = models.DecimalField(
         max_digits=5, decimal_places=2, null=True, blank=True
     )

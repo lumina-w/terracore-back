@@ -4,6 +4,7 @@ from datetime import timedelta
 from animals.models import Animal
 from core.models import Tenant
 from core.querysets import TenantManager
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -25,7 +26,13 @@ class VaccineRecord(models.Model):
     vaccine_name = models.CharField(max_length=255)
     applied_at = models.DateField()
     expires_at = models.DateField()
-    responsible = models.CharField(max_length=255, blank=True)
+    responsible = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='vaccine_records',
+    )
     code = models.CharField(max_length=20, blank=True, default='')
     dose = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     unit = models.CharField(max_length=20, blank=True)

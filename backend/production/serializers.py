@@ -1,12 +1,21 @@
 import uuid
 
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from core.validators import validate_not_future
 from .models import ProductionBatch
 
+User = get_user_model()
+
 
 class ProductionBatchSerializer(serializers.ModelSerializer):
+    responsible = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
     class Meta:
         model = ProductionBatch
         fields = [
@@ -24,6 +33,16 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "notes",
         ]
         read_only_fields = ["id", "batch_code"]
+
+    def validate_responsible(self, user):
+        if user is None:
+            return user
+        tenant = self.context["request"].tenant
+        if user.tenant_id != tenant.id:
+            raise serializers.ValidationError(
+                "El usuario no pertenece al tenant autenticado."
+            )
+        return user
 
     def validate_date(self, value):
         return validate_not_future(value, 'La fecha del lote')

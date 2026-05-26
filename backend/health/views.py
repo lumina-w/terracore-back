@@ -57,9 +57,13 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
         quantity_used = serializer.validated_data.pop('quantity_used', None)
         supply_used = serializer.validated_data.get('supply_used')
 
+        save_kwargs = {"tenant": tenant}
+        if request.user.role != "admin":
+            save_kwargs["responsible"] = request.user
+
         with transaction.atomic():
             try:
-                instance = serializer.save(tenant=tenant)
+                instance = serializer.save(**save_kwargs)
             except IntegrityError:
                 raise ValidationError({"code": "Ya existe un registro con este código."})
             log_action(request.user, "CREATE", "VaccineRecord", instance.pk)
@@ -76,6 +80,11 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             response_data['supply_decreased'] = supply_info
 
         return Response(response_data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        if request.user.role != "admin" and "responsible" in request.data:
+            raise PermissionDenied("Solo Admin puede cambiar el responsable.")
+        return super().update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)

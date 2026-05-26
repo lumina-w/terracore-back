@@ -86,9 +86,13 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                     "insufficient_supplies": insufficient,
                 })
 
+        save_kwargs = {"tenant": tenant}
+        if request.user.role != "admin":
+            save_kwargs["responsible"] = request.user
+
         with transaction.atomic():
             try:
-                instance = serializer.save(tenant=tenant)
+                instance = serializer.save(**save_kwargs)
             except IntegrityError:
                 raise ValidationError(
                     {"batch_code": "Ya existe un lote con este código."}
@@ -107,6 +111,11 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             response_data['insumos_descuentos'] = supply_decreases
 
         return Response(response_data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        if request.user.role != "admin" and "responsible" in request.data:
+            raise PermissionDenied("Solo Admin puede cambiar el responsable.")
+        return super().update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
