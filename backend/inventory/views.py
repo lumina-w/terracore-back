@@ -262,45 +262,60 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 "reason": f"Razón inválida. Opciones: {sorted(VALID_DECREASE_REASONS)}"
             })
 
-        cantidad_anterior = float(instance.quantity)
-        cantidad_nueva = cantidad_anterior - quantity
+        with transaction.atomic():
+            locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
+            cantidad_anterior = locked.quantity
+            cantidad_nueva = cantidad_anterior - Decimal(str(quantity))
 
-        if cantidad_nueva < 0:
-            raise ValidationError({
-                "errors": {
-                    "detail": "Stock insuficiente",
-                    "available": cantidad_anterior,
-                    "requested": quantity,
-                }
-            })
+            if cantidad_nueva < 0:
+                raise ValidationError({
+                    "errors": {
+                        "detail": "Stock insuficiente",
+                        "available": float(cantidad_anterior),
+                        "requested": quantity,
+                    }
+                })
 
-        instance.quantity = cantidad_nueva
-        instance.save()
-        log_action(request.user, "UPDATE", "Supply", instance.pk)
+            locked.quantity = cantidad_nueva
+            locked.save(update_fields=['quantity'])
 
-        if instance.quantity <= instance.min_quantity:
-            Notification.objects.create(
+            movement = StockMovement.objects.create(
                 tenant=tenant,
-                recipient=request.user,
-                actor=request.user,
-                type=Notification.Type.STOCK_LOW,
-                message=(
-                    f'Stock bajo: {instance.name} ({instance.code}) tiene '
-                    f'{instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})'
-                ),
-                metadata={
-                    'model': 'supply',
-                    'id': str(instance.id),
-                    'name': instance.name,
-                    'reason': reason,
-                },
+                supply=locked,
+                user=request.user,
+                tipo='salida',
+                cantidad=Decimal(str(quantity)),
+                cantidad_anterior=cantidad_anterior,
+                cantidad_nueva=cantidad_nueva,
+                nota=reason,
             )
 
+            log_action(request.user, "UPDATE", "Supply", locked.pk)
+
+            if locked.quantity <= locked.min_quantity:
+                Notification.objects.create(
+                    tenant=tenant,
+                    recipient=request.user,
+                    actor=request.user,
+                    type=Notification.Type.STOCK_LOW,
+                    message=(
+                        f'Stock bajo: {locked.name} ({locked.code}) tiene '
+                        f'{locked.quantity} {locked.unit} (mínimo: {locked.min_quantity})'
+                    ),
+                    metadata={
+                        'model': 'supply',
+                        'id': str(locked.id),
+                        'name': locked.name,
+                        'reason': reason,
+                    },
+                )
+
         return Response({
-            "id": str(instance.id),
-            "cantidad_anterior": cantidad_anterior,
-            "cantidad_nueva": float(instance.quantity),
+            "id": str(locked.id),
+            "cantidad_anterior": float(cantidad_anterior),
+            "cantidad_nueva": float(locked.quantity),
             "quantity_decreased": quantity,
+            "movement": StockMovementSerializer(movement).data,
             "message": "Stock descontado exitosamente",
         })
 

@@ -48,18 +48,24 @@ class SupplySerializer(serializers.ModelSerializer):
 
 class StockMovementSerializer(serializers.ModelSerializer):
     user_name = serializers.SerializerMethodField()
+    user_full_name = serializers.SerializerMethodField()
 
     class Meta:
         model = StockMovement
         fields = [
             'id', 'tipo', 'cantidad', 'cantidad_anterior', 'cantidad_nueva',
-            'nota', 'user_name', 'created_at',
+            'nota', 'user_name', 'user_full_name', 'created_at',
         ]
         read_only_fields = fields
 
     def get_user_name(self, obj):
         if obj.user:
             return getattr(obj.user, 'get_full_name', lambda: None)() or obj.user.email
+        return None
+
+    def get_user_full_name(self, obj):
+        if obj.user:
+            return getattr(obj.user, 'full_name', None) or obj.user.email
         return None
 
 
