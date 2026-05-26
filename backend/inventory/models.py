@@ -35,6 +35,7 @@ class Supply(models.Model):
         max_digits=12, decimal_places=2, null=True, blank=True,
         help_text='Costo por unidad (COP)'
     )
+    nota = models.TextField(blank=True, default='')
 
     objects = TenantManager()
 

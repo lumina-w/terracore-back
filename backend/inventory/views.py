@@ -9,9 +9,12 @@ from django.db import IntegrityError, transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
+from notifications.models import Notification
 from .models import Supply, Tool
 from .serializers import SupplySerializer, ToolSerializer
 from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
+
+VALID_DECREASE_REASONS = {"vacuna_registrada", "produccion_registrada", "ajuste_manual"}
 
 
 @extend_schema_view(
@@ -20,6 +23,20 @@ from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
         parameters=[
             OpenApiParameter("low_stock", OpenApiTypes.STR, required=False,
                 enum=["true"], description="Return only supplies below min_quantity."),
+            OpenApiParameter("nombre", OpenApiTypes.STR, required=False),
+            OpenApiParameter("categoria", OpenApiTypes.STR, required=False),
+            OpenApiParameter("estado", OpenApiTypes.STR, required=False,
+                enum=["ok", "bajo", "critico"]),
+            OpenApiParameter("proveedor", OpenApiTypes.STR, required=False),
+            OpenApiParameter("cantidad_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("cantidad_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("minimo_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("minimo_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("costo_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("costo_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("ultima_compra_after", OpenApiTypes.DATE, required=False),
+            OpenApiParameter("ultima_compra_before", OpenApiTypes.DATE, required=False),
+            OpenApiParameter("ordering", OpenApiTypes.STR, required=False),
         ],
     ),
     create=extend_schema(tags=["Inventory"]),
@@ -99,6 +116,104 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
         return Response(get_supply_stats(tenant))
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    def bulk_delete(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        ids = request.data.get('ids', [])
+        if not isinstance(ids, list) or not ids:
+            raise ValidationError({"detail": "Se requiere una lista de ids."})
+
+        with transaction.atomic():
+            qs = Supply.objects.for_tenant(tenant).filter(pk__in=ids)
+            found_ids = set(str(s.pk) for s in qs)
+            requested_ids = set(str(i) for i in ids)
+
+            if found_ids != requested_ids:
+                missing = requested_ids - found_ids
+                raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+            deleted_count, _ = qs.delete()
+
+        return Response({
+            "deleted_count": deleted_count,
+            "message": f"{deleted_count} insumo(s) eliminado(s) exitosamente.",
+        })
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=True, methods=['post'], url_path='decrease-stock')
+    def decrease_stock(self, request, pk=None):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        instance = self.get_object()
+
+        quantity = request.data.get('quantity')
+        reason = request.data.get('reason')
+
+        if quantity is None:
+            raise ValidationError({"quantity": "Este campo es requerido."})
+
+        try:
+            quantity = int(quantity) if isinstance(quantity, str) else quantity
+            quantity = float(quantity)
+        except (TypeError, ValueError):
+            raise ValidationError({"quantity": "Debe ser un número válido."})
+
+        if quantity <= 0:
+            raise ValidationError({"quantity": "Debe ser mayor a 0."})
+
+        if reason not in VALID_DECREASE_REASONS:
+            raise ValidationError({
+                "reason": f"Razón inválida. Opciones: {sorted(VALID_DECREASE_REASONS)}"
+            })
+
+        cantidad_anterior = float(instance.quantity)
+        cantidad_nueva = cantidad_anterior - quantity
+
+        if cantidad_nueva < 0:
+            raise ValidationError({
+                "errors": {
+                    "detail": "Stock insuficiente",
+                    "available": cantidad_anterior,
+                    "requested": quantity,
+                }
+            })
+
+        instance.quantity = cantidad_nueva
+        instance.save()
+        log_action(request.user, "UPDATE", "Supply", instance.pk)
+
+        if instance.quantity <= instance.min_quantity:
+            Notification.objects.create(
+                tenant=tenant,
+                recipient=request.user,
+                actor=request.user,
+                type=Notification.Type.STOCK_LOW,
+                message=(
+                    f'Stock bajo: {instance.name} ({instance.code}) tiene '
+                    f'{instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})'
+                ),
+                metadata={
+                    'model': 'supply',
+                    'id': str(instance.id),
+                    'name': instance.name,
+                    'reason': reason,
+                },
+            )
+
+        return Response({
+            "id": str(instance.id),
+            "cantidad_anterior": cantidad_anterior,
+            "cantidad_nueva": float(instance.quantity),
+            "quantity_decreased": quantity,
+            "message": "Stock descontado exitosamente",
+        })
 
 
 @extend_schema_view(

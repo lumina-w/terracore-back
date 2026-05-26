@@ -2,11 +2,65 @@ from django.db.models import F, Sum
 
 from .models import Supply, Tool
 
+VALID_SUPPLY_ORDER_FIELDS = {
+    'name', '-name',
+    'category', '-category',
+    'quantity', '-quantity',
+    'min_quantity', '-min_quantity',
+    'unit_cost', '-unit_cost',
+    'last_purchase', '-last_purchase',
+    'supplier', '-supplier',
+}
+
 
 def get_supply_queryset(tenant, params):
     qs = Supply.objects.for_tenant(tenant)
+
+    # legacy filter
     if params.get("low_stock") == "true":
         qs = qs.filter(quantity__lt=F("min_quantity"))
+
+    if nombre := params.get("nombre"):
+        qs = qs.filter(name__icontains=nombre)
+
+    if categoria := params.get("categoria"):
+        qs = qs.filter(category=categoria)
+
+    estado = params.get("estado")
+    if estado == "ok":
+        qs = qs.filter(quantity__gt=F("min_quantity"))
+    elif estado == "bajo":
+        qs = qs.filter(quantity__lte=F("min_quantity"), quantity__gt=0)
+    elif estado == "critico":
+        qs = qs.filter(quantity=0)
+
+    if v := params.get("cantidad_min"):
+        qs = qs.filter(quantity__gte=v)
+    if v := params.get("cantidad_max"):
+        qs = qs.filter(quantity__lte=v)
+
+    if v := params.get("minimo_min"):
+        qs = qs.filter(min_quantity__gte=v)
+    if v := params.get("minimo_max"):
+        qs = qs.filter(min_quantity__lte=v)
+
+    if proveedor := params.get("proveedor"):
+        qs = qs.filter(supplier__icontains=proveedor)
+
+    if v := params.get("ultima_compra_after"):
+        qs = qs.filter(last_purchase__gte=v)
+    if v := params.get("ultima_compra_before"):
+        qs = qs.filter(last_purchase__lte=v)
+
+    if v := params.get("costo_min"):
+        qs = qs.filter(unit_cost__gte=v)
+    if v := params.get("costo_max"):
+        qs = qs.filter(unit_cost__lte=v)
+
+    ordering = params.get("ordering")
+    if ordering and ordering in VALID_SUPPLY_ORDER_FIELDS:
+        qs = qs.order_by(ordering)
+
     return qs
 
 
