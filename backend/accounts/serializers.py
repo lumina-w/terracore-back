@@ -198,6 +198,70 @@ class ResetPasswordSerializer(serializers.Serializer):
         return attrs
 
 
+class AcceptInvitationSerializer(serializers.Serializer):
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        import re
+        from django.utils import timezone
+
+        from .models import InvitationToken
+
+        token_str = attrs.get('token', '').strip()
+        try:
+            inv_token = InvitationToken.objects.select_related('user').get(token=token_str)
+        except InvitationToken.DoesNotExist:
+            raise serializers.ValidationError({'token': 'Token inválido o expirado.'})
+
+        if inv_token.is_used:
+            raise serializers.ValidationError({'token': 'Token ya utilizado.'})
+        if timezone.now() > inv_token.expires_at:
+            raise serializers.ValidationError({'token': 'Token inválido o expirado.'})
+
+        pw = attrs['new_password']
+        errors = []
+        if len(pw) < 10:
+            errors.append("Mínimo 10 caracteres.")
+        if not re.search(r'[A-Z]', pw):
+            errors.append("Al menos una mayúscula.")
+        if not re.search(r'[a-z]', pw):
+            errors.append("Al menos una minúscula.")
+        if not re.search(r'[^A-Za-z0-9]', pw):
+            errors.append("Al menos un carácter especial.")
+        if errors:
+            raise serializers.ValidationError({'new_password': errors})
+
+        attrs['_inv_token'] = inv_token
+        return attrs
+
+    def save(self):
+        from django.db import transaction
+
+        inv_token = self.validated_data['_inv_token']
+        user = inv_token.user
+        with transaction.atomic():
+            user.set_password(self.validated_data['new_password'])
+            user.is_active = True
+            user.save(update_fields=['password', 'is_active'])
+            inv_token.is_used = True
+            inv_token.save(update_fields=['is_used'])
+        return generate_tokens_for_user(user)
+
+
+class InviteSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=255)
+    email = serializers.EmailField()
+    role = serializers.ChoiceField(choices=['admin', 'operator', 'readonly'])
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    job_title = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+    def validate_email(self, value):
+        if User.objects.filter(email=value).exists():
+            raise serializers.ValidationError("Email ya existe en TerraCore")
+        return value
+
+
 class GoogleOAuthSerializer(serializers.Serializer):
     access_token = serializers.CharField()
 

@@ -108,6 +108,19 @@ class PasswordResetToken(models.Model):
         return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
 
 
+class InvitationToken(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="invitation_tokens")
+    token = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    is_used = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=["user", "token"])]
+
+
 class EmailConfirmationToken(models.Model):
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name="email_confirmation_token"

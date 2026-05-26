@@ -1,5 +1,6 @@
 """Production module: auth, tenant isolation, batch_code generation, CRUD, filters."""
 
+import uuid
 from datetime import date
 
 import pytest
@@ -11,6 +12,7 @@ from production.models import ProductionBatch
 from rest_framework.test import APIClient
 
 BATCHES_URL = "/api/v1/production/batches/"
+BULK_DELETE_URL = "/api/v1/production/batches/bulk-delete/"
 
 
 def _client(user):
@@ -383,3 +385,196 @@ class TestBatchSupplyDecrease:
         s1.refresh_from_db()
         assert float(s1.quantity) == 40.0
         assert len(resp.data["insumos_descuentos"]) == 1
+
+
+# ── Bulk Delete ────────────────────────────────────────────────────────────────
+
+
+def _create_batch(client, **overrides):
+    resp = client.post(BATCHES_URL, _batch_payload(**overrides), format="json")
+    assert resp.status_code == 201
+    return resp.data["id"]
+
+
+@pytest.mark.django_db
+class TestBulkDelete:
+
+    # ── Auth ───────────────────────────────────────────────────────────────────
+
+    def test_unauthenticated_returns_401(self):
+        resp = APIClient().post(BULK_DELETE_URL, {"ids": []}, format="json")
+        assert resp.status_code == 401
+
+    # ── Happy path ─────────────────────────────────────────────────────────────
+
+    def test_delete_single_batch_returns_200(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        batch_id = _create_batch(c)
+        resp = c.post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
+        assert resp.status_code == 200
+
+    def test_delete_single_batch_returns_correct_count(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        batch_id = _create_batch(c)
+        resp = c.post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
+        assert resp.data["deleted_count"] == 1
+
+    def test_delete_multiple_batches_returns_correct_count(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        ids = [_create_batch(c, date=f"2026-0{i}-01") for i in range(1, 4)]
+        resp = c.post(BULK_DELETE_URL, {"ids": ids}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["deleted_count"] == 3
+
+    def test_response_message_format(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        ids = [_create_batch(c, date=f"2026-0{i}-01") for i in range(1, 3)]
+        resp = c.post(BULK_DELETE_URL, {"ids": ids}, format="json")
+        assert resp.data["message"] == "2 lote(s) eliminado(s) exitosamente."
+
+    def test_response_has_required_keys(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        batch_id = _create_batch(c)
+        resp = c.post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
+        assert "deleted_count" in resp.data
+        assert "message" in resp.data
+
+    def test_batches_removed_from_db(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        ids = [_create_batch(c, date=f"2026-0{i}-01") for i in range(1, 4)]
+        c.post(BULK_DELETE_URL, {"ids": ids}, format="json")
+        assert ProductionBatch.objects.count() == 0
+
+    def test_only_targeted_batches_deleted(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        b1 = _create_batch(c, date="2026-01-01")
+        _create_batch(c, date="2026-02-01")
+        c.post(BULK_DELETE_URL, {"ids": [b1]}, format="json")
+        assert ProductionBatch.objects.count() == 1
+
+    # ── Atomicity — missing IDs ────────────────────────────────────────────────
+
+    def test_one_nonexistent_id_returns_400(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        batch_id = _create_batch(c)
+        resp = c.post(BULK_DELETE_URL, {"ids": [batch_id, str(uuid.uuid4())]}, format="json")
+        assert resp.status_code == 400
+
+    def test_one_nonexistent_id_preserves_all_batches(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        batch_id = _create_batch(c)
+        c.post(BULK_DELETE_URL, {"ids": [batch_id, str(uuid.uuid4())]}, format="json")
+        assert ProductionBatch.objects.count() == 1
+
+    def test_all_nonexistent_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(
+            BULK_DELETE_URL,
+            {"ids": [str(uuid.uuid4()), str(uuid.uuid4())]},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_atomic_rollback_on_missing_preserves_all(self, tenant_user):
+        _, user = tenant_user
+        c = _client(user)
+        b1 = _create_batch(c, date="2026-01-01")
+        b2 = _create_batch(c, date="2026-02-01")
+        c.post(BULK_DELETE_URL, {"ids": [b1, b2, str(uuid.uuid4())]}, format="json")
+        assert ProductionBatch.objects.count() == 2
+
+    # ── Atomicity — cross-tenant IDs ──────────────────────────────────────────
+
+    def test_foreign_tenant_id_mixed_with_own_returns_400(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        c_a, c_b = _client(user_a), _client(user_b)
+        own_id = _create_batch(c_a)
+        foreign_id = _create_batch(c_b)
+        resp = c_a.post(BULK_DELETE_URL, {"ids": [own_id, foreign_id]}, format="json")
+        assert resp.status_code == 400
+
+    def test_foreign_tenant_id_mixed_preserves_all_batches(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        c_a, c_b = _client(user_a), _client(user_b)
+        own_id = _create_batch(c_a)
+        _create_batch(c_b)
+        c_a.post(BULK_DELETE_URL, {"ids": [own_id, str(uuid.uuid4())]}, format="json")
+        assert ProductionBatch.objects.count() == 2
+
+    def test_only_foreign_tenant_id_returns_400(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        foreign_id = _create_batch(_client(user_b))
+        resp = _client(user_a).post(BULK_DELETE_URL, {"ids": [foreign_id]}, format="json")
+        assert resp.status_code == 400
+
+    def test_only_foreign_tenant_id_batch_not_deleted(self, tenant_user, other_tenant_user):
+        _, user_a = tenant_user
+        _, user_b = other_tenant_user
+        foreign_id = _create_batch(_client(user_b))
+        _client(user_a).post(BULK_DELETE_URL, {"ids": [foreign_id]}, format="json")
+        assert ProductionBatch.objects.count() == 1
+
+    # ── Input validation ──────────────────────────────────────────────────────
+
+    def test_empty_ids_list_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": []}, format="json")
+        assert resp.status_code == 400
+
+    def test_ids_not_a_list_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": "not-a-list"}, format="json")
+        assert resp.status_code == 400
+
+    def test_ids_as_dict_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": {"key": "val"}}, format="json")
+        assert resp.status_code == 400
+
+    def test_missing_ids_key_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BULK_DELETE_URL, {}, format="json")
+        assert resp.status_code == 400
+
+    def test_empty_body_returns_400(self, tenant_user):
+        _, user = tenant_user
+        resp = _client(user).post(BULK_DELETE_URL, format="json")
+        assert resp.status_code == 400
+
+    # ── Role-based access ─────────────────────────────────────────────────────
+
+    def test_operator_can_bulk_delete(self, db):
+        tenant = Tenant.objects.create(name="FarmOp")
+        admin = User.objects.create_user(
+            email="admin@farmop.com", password="pass", tenant=tenant, role=User.Role.ADMIN
+        )
+        operator = User.objects.create_user(
+            email="op@farmop.com", password="pass", tenant=tenant, role=User.Role.OPERATOR
+        )
+        batch_id = _create_batch(_client(admin))
+        resp = _client(operator).post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
+        assert resp.status_code == 200
+
+    def test_readonly_user_cannot_bulk_delete(self, db):
+        tenant = Tenant.objects.create(name="FarmRO")
+        admin = User.objects.create_user(
+            email="admin@farmro.com", password="pass", tenant=tenant, role=User.Role.ADMIN
+        )
+        readonly = User.objects.create_user(
+            email="ro@farmro.com", password="pass", tenant=tenant, role=User.Role.READONLY
+        )
+        batch_id = _create_batch(_client(admin))
+        resp = _client(readonly).post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
+        assert resp.status_code == 403

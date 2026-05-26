@@ -112,6 +112,33 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
         super().perform_destroy(instance)
 
+    @extend_schema(tags=["Production"])
+    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    def bulk_delete(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        ids = request.data.get('ids', [])
+        if not isinstance(ids, list) or not ids:
+            raise ValidationError({"detail": "Se requiere una lista de ids."})
+
+        with transaction.atomic():
+            qs = ProductionBatch.objects.filter(tenant=tenant, pk__in=ids)
+            found_ids = set(str(b.pk) for b in qs)
+            requested_ids = set(str(i) for i in ids)
+
+            if found_ids != requested_ids:
+                missing = requested_ids - found_ids
+                raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+            deleted_count, _ = qs.delete()
+
+        return Response({
+            "deleted_count": deleted_count,
+            "message": f"{deleted_count} lote(s) eliminado(s) exitosamente.",
+        })
+
     @action(detail=False, methods=['post'], url_path='import')
     def bulk_import(self, request):
         records = request.data.get('records', [])

@@ -20,6 +20,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "responsible",
             "hours_worked",
             "cost",
+            "sale_price",
             "notes",
         ]
         read_only_fields = ["id", "batch_code"]

@@ -7,7 +7,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .models import User
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
+from .serializers import AcceptInvitationSerializer, ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
 
@@ -339,6 +339,54 @@ class CompanyListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         company = serializer.save(tenant=request.tenant, owner=request.user)
         return Response(CompanySerializer(company).data, status=201)
+
+
+class AcceptInvitationView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = AcceptInvitationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens = serializer.save()
+        return Response(tokens, status=status.HTTP_200_OK)
+
+
+class InviteUserView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import secrets
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import InvitationToken
+        from .serializers import InviteSerializer
+        from .services import send_invitation_email
+
+        if request.user.role != 'admin':
+            return Response({'detail': 'Solo admins pueden invitar'}, status=403)
+
+        serializer = InviteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User(
+            tenant=request.tenant,
+            **serializer.validated_data
+        )
+        user.set_unusable_password()
+        user.save()
+
+        token_str = secrets.token_urlsafe(48)[:64]
+        InvitationToken.objects.create(
+            user=user,
+            token=token_str,
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+
+        send_invitation_email(user, token_str, request.tenant.name)
+
+        return Response({'detail': 'Usuario invitado. Email enviado.'}, status=201)
 
 
 class ChangePasswordView(APIView):
