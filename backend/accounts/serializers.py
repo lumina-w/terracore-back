@@ -110,6 +110,7 @@ class RegisterSerializer(serializers.Serializer):
                 tenant.trial_ends_at = timezone.now() + timedelta(days=30)
                 tenant.save()
 
+            now = timezone.now()
             user = User.objects.create_user(
                 email=validated_data["email"],
                 password=validated_data["password"],
@@ -121,6 +122,11 @@ class RegisterSerializer(serializers.Serializer):
                 cargo=validated_data.get('cargo', ''),
                 documento=validated_data.get('documento', ''),
                 direccion=validated_data.get('direccion', ''),
+                trial_start_date=now,
+                trial_end_date=now + timedelta(days=30),
+                plan=User.Plan.TRIAL,
+                trial_status=User.TrialStatus.ACTIVE,
+                subscription_status=User.SubscriptionStatus.ACTIVE,
             )
 
             Company.objects.create(
@@ -220,6 +226,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
             tenant.plan = 'semilla'
             tenant.trial_ends_at = timezone.now() + timedelta(days=30)
             tenant.save()
+            now = timezone.now()
             user = User.objects.create_user(
                 email=email,
                 password=None,
@@ -227,6 +234,11 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 tenant=tenant,
                 role=User.Role.ADMIN,
                 is_active=True,
+                trial_start_date=now,
+                trial_end_date=now + timedelta(days=30),
+                plan=User.Plan.TRIAL,
+                trial_status=User.TrialStatus.ACTIVE,
+                subscription_status=User.SubscriptionStatus.ACTIVE,
             )
             is_new = True
 

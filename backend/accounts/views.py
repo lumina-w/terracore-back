@@ -213,6 +213,13 @@ class UserListCreateView(APIView):
 
     def post(self, request):
         from .services import send_password_reset_email
+        if request.user.plan == 'trial':
+            count = User.objects.filter(tenant=request.tenant).count()
+            if count >= 5:
+                return Response(
+                    {'detail': 'Máx 5 usuarios en trial. Adquiere un plan para agregar más.'},
+                    status=400,
+                )
         serializer = UserCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
@@ -293,6 +300,37 @@ class MeView(APIView):
             request.user.tenant.name = farm_name
             request.user.tenant.save()
         return Response(MeSerializer(request.user).data)
+
+
+class CompanyListCreateView(APIView):
+    """List companies for tenant or create a new one (trial limited to 1)."""
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminRole()]
+
+    def get(self, request):
+        from core.models import Company
+        from .serializers import CompanySerializer
+        companies = Company.objects.filter(tenant=request.tenant).order_by('created_at')
+        return Response(CompanySerializer(companies, many=True).data)
+
+    def post(self, request):
+        from core.models import Company
+        from .serializers import CompanySerializer
+        if request.user.plan == 'trial':
+            count = Company.objects.filter(tenant=request.tenant).count()
+            if count >= 1:
+                return Response(
+                    {'detail': 'Máx 1 sede en trial. Adquiere un plan para agregar más.'},
+                    status=400,
+                )
+        serializer = CompanySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        company = serializer.save(tenant=request.tenant, owner=request.user)
+        return Response(CompanySerializer(company).data, status=201)
 
 
 class ChangePasswordView(APIView):

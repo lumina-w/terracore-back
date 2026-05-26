@@ -1,9 +1,9 @@
 from django.urls import path
 from .views import (
-    ConfirmEmailView, ForgotPasswordView, GoogleOAuthView, LoginView,
-    LogoutView, RefreshView, RegisterView, ResendConfirmationView, ResetPasswordView,
-    UserListCreateView, UserDetailView,
-    UserResetPasswordView, MeView, ChangePasswordView,
+    ChangePasswordView, CompanyListCreateView, ConfirmEmailView,
+    ForgotPasswordView, GoogleOAuthView, LoginView, LogoutView, MeView,
+    RefreshView, RegisterView, ResendConfirmationView, ResetPasswordView,
+    UserDetailView, UserListCreateView, UserResetPasswordView,
 )
 
 urlpatterns = [
@@ -21,4 +21,5 @@ urlpatterns = [
     path('users/me/change-password/', ChangePasswordView.as_view(), name='user-change-password'),
     path('users/<uuid:pk>/', UserDetailView.as_view(), name='user-detail'),
     path('users/<uuid:pk>/reset-password/', UserResetPasswordView.as_view(), name='user-reset-password'),
+    path('companies/', CompanyListCreateView.as_view(), name='company-list-create'),
 ]

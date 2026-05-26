@@ -1,0 +1,97 @@
+from datetime import timedelta
+
+from django.core.management.base import BaseCommand
+from django.utils import timezone
+
+
+class Command(BaseCommand):
+    help = "Check trial expiry and create trial notifications. Run daily via cron."
+
+    def handle(self, *args, **options):
+        self._notify_expiring(10)
+        self._notify_expiring(5)
+        self._expire_trials()
+        self.stdout.write(self.style.SUCCESS("Trial notifications processed."))
+
+    def _notify_expiring(self, days: int) -> None:
+        from accounts.models import User
+        from notifications.models import Notification
+
+        ntype = (
+            Notification.Type.TRIAL_10_DAYS
+            if days == 10
+            else Notification.Type.TRIAL_5_DAYS
+        )
+        now = timezone.now()
+        window_center = now + timedelta(days=days)
+        users = User.objects.filter(
+            plan="trial",
+            trial_status="active",
+            trial_end_date__gte=window_center - timedelta(hours=12),
+            trial_end_date__lt=window_center + timedelta(hours=12),
+        ).select_related("tenant")
+
+        for user in users:
+            if user.tenant is None:
+                continue
+            already_notified = Notification.objects.filter(
+                recipient=user, type=ntype
+            ).exists()
+            if already_notified:
+                continue
+            Notification.objects.create(
+                tenant=user.tenant,
+                recipient=user,
+                type=ntype,
+                message=f"Tu trial vence en {days} días. Considera adquirir un plan.",
+                metadata={"days_remaining": days, "recommend_plan": "SEMILLA"},
+            )
+
+    def _expire_trials(self) -> None:
+        from accounts.models import User
+        from notifications.models import Notification
+
+        expired_users = User.objects.filter(
+            plan="trial",
+            trial_status="active",
+            trial_end_date__lt=timezone.now(),
+        ).select_related("tenant")
+
+        for user in expired_users:
+            user.trial_status = "expired"
+            user.subscription_status = "inactive"
+            user.save(update_fields=["trial_status", "subscription_status"])
+
+            if user.tenant is None:
+                continue
+
+            already_notified = Notification.objects.filter(
+                recipient=user, type=Notification.Type.TRIAL_EXPIRED
+            ).exists()
+            if already_notified:
+                continue
+
+            plan_rec = self._recommend_plan(user)
+            Notification.objects.create(
+                tenant=user.tenant,
+                recipient=user,
+                type=Notification.Type.TRIAL_EXPIRED,
+                message="Tu trial ha expirado. Adquiere un plan para seguir gestionando tu finca.",
+                metadata={"recommend_plan": plan_rec},
+            )
+            Notification.objects.create(
+                tenant=user.tenant,
+                recipient=user,
+                type=Notification.Type.PLAN_RECOMMENDED,
+                message=f"Basado en tu uso, te recomendamos el plan {plan_rec}.",
+                metadata={"recommend_plan": plan_rec, "redirect": "https://terracoreapp.co/#precios"},
+            )
+
+    def _recommend_plan(self, user) -> str:
+        from accounts.models import User as _User
+
+        user_count = _User.objects.filter(tenant=user.tenant).count()
+        company_count = user.companies.count()
+        if user_count > 5 or company_count > 1:
+            return "PROFESIONAL"
+        return "SEMILLA"

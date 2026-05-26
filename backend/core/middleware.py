@@ -1,3 +1,4 @@
+from django.http import JsonResponse
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
@@ -9,6 +10,7 @@ class TenantMiddleware:
 
     def __call__(self, request):
         request.tenant = None
+        request.authenticated_user = None
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         if auth_header.startswith("Bearer "):
             try:
@@ -26,6 +28,7 @@ class TenantMiddleware:
                             pk=user_id, tenant_id=tenant_id, is_active=True
                         ).first()
                         if user is not None:
+                            request.authenticated_user = user
                             request.tenant = Tenant.objects.filter(
                                 id=tenant_id, active=True
                             ).first()
@@ -33,4 +36,46 @@ class TenantMiddleware:
                         pass
             except (InvalidToken, TokenError):
                 pass
+        return self.get_response(request)
+
+
+class TrialExpiredMiddleware:
+    """Blocks write requests for users whose trial has expired with no active subscription."""
+
+    WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    EXEMPT_PATHS = frozenset({
+        "/api/v1/auth/login/",
+        "/api/v1/auth/register/",
+        "/api/v1/auth/refresh/",
+        "/api/v1/auth/confirm-email/",
+        "/api/v1/auth/resend-confirmation/",
+        "/api/v1/auth/google/",
+        "/api/v1/auth/forgot-password/",
+        "/api/v1/auth/reset-password/",
+        "/api/v1/auth/logout/",
+        "/api/v1/auth/users/me/change-password/",
+        "/api/v1/billing/activate/",
+        "/api/v1/health/",
+        "/api/v1/waitlist/",
+    })
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.method in self.WRITE_METHODS and request.path not in self.EXEMPT_PATHS:
+            user = getattr(request, "authenticated_user", None)
+            if (
+                user is not None
+                and user.is_trial_expired
+                and user.subscription_status != "active"
+            ):
+                return JsonResponse(
+                    {
+                        "detail": "Tu trial ha expirado. Adquiere un plan para continuar.",
+                        "recommend_plan": "SEMILLA",
+                        "redirect": "https://terracoreapp.co/#precios",
+                    },
+                    status=403,
+                )
         return self.get_response(request)
