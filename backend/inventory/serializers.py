@@ -54,7 +54,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
         model = StockMovement
         fields = [
             'id', 'tipo', 'cantidad', 'cantidad_anterior', 'cantidad_nueva',
-            'nota', 'user_name', 'user_full_name', 'created_at',
+            'reason', 'nota', 'user_name', 'user_full_name', 'created_at',
         ]
         read_only_fields = fields
 

@@ -55,6 +55,12 @@ class StockMovement(models.Model):
         ENTRADA = 'entrada', 'Entrada'
         SALIDA  = 'salida',  'Salida'
 
+    class StockReason(models.TextChoices):
+        INVENTARIO_INICIAL    = "Inventario inicial"
+        AJUSTE_MANUAL         = "Ajuste manual"
+        VACUNA_REGISTRADA     = "Vacuna registrada"
+        PRODUCCION_REGISTRADA = "Producción registrada"
+
     id               = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant           = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='stock_movements')
     supply           = models.ForeignKey(Supply, on_delete=models.CASCADE, related_name='movements')
@@ -63,6 +69,7 @@ class StockMovement(models.Model):
     cantidad         = models.DecimalField(max_digits=12, decimal_places=2)
     cantidad_anterior = models.DecimalField(max_digits=12, decimal_places=2)
     cantidad_nueva   = models.DecimalField(max_digits=12, decimal_places=2)
+    reason           = models.CharField(max_length=30, choices=StockReason.choices, blank=True, default='')
     nota             = models.TextField(blank=True, default='')
     created_at       = models.DateTimeField(auto_now_add=True)
 

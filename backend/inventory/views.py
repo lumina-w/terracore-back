@@ -67,7 +67,19 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
         try:
-            instance = serializer.save(tenant=tenant)
+            with transaction.atomic():
+                instance = serializer.save(tenant=tenant)
+                if instance.quantity > 0:
+                    StockMovement.objects.create(
+                        tenant=tenant,
+                        supply=instance,
+                        user=self.request.user,
+                        tipo=StockMovement.Tipo.ENTRADA,
+                        cantidad=instance.quantity,
+                        cantidad_anterior=0,
+                        cantidad_nueva=instance.quantity,
+                        reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+                    )
         except IntegrityError:
             raise ValidationError(
                 {"code": "Ya existe un insumo con este código."}
@@ -161,6 +173,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 cantidad=cantidad,
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
+                reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=nota,
             )
 
@@ -180,7 +193,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                         'model': 'supply',
                         'id': str(locked.id),
                         'name': locked.name,
-                        'reason': 'ajuste_manual',
+                        'reason': StockMovement.StockReason.AJUSTE_MANUAL,
                     },
                 )
 
