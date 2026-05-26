@@ -11,8 +11,10 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
 from notifications.models import Notification
-from .models import Supply, Tool
-from .serializers import SupplySerializer, ToolSerializer
+from decimal import Decimal, InvalidOperation
+
+from .models import Supply, StockMovement, Tool
+from .serializers import SupplySerializer, StockMovementSerializer, ToolSerializer
 from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
 
 VALID_DECREASE_REASONS = {"vacuna_registrada", "produccion_registrada", "ajuste_manual"}
@@ -109,6 +111,92 @@ class SupplyViewSet(viewsets.ModelViewSet):
             'errors':  errors,
             'total':   len(records),
         }, status=201 if created > 0 else 400)
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=True, methods=['post'], url_path='adjust-stock')
+    def adjust_stock(self, request, pk=None):
+        instance = self.get_object()
+        tenant = request.tenant
+
+        tipo = request.data.get('tipo')
+        if tipo not in ('entrada', 'salida'):
+            raise ValidationError({'tipo': 'Debe ser entrada o salida.'})
+
+        try:
+            cantidad = Decimal(str(request.data.get('cantidad', '')))
+        except (InvalidOperation, ValueError):
+            raise ValidationError({'cantidad': 'Debe ser un número válido.'})
+
+        if cantidad <= 0:
+            raise ValidationError({'cantidad': 'Debe ser mayor a 0.'})
+
+        nota = request.data.get('nota', '') or ''
+
+        with transaction.atomic():
+            locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
+            cantidad_anterior = locked.quantity
+
+            if tipo == 'entrada':
+                cantidad_nueva = cantidad_anterior + cantidad
+            else:
+                cantidad_nueva = cantidad_anterior - cantidad
+                if cantidad_nueva < 0:
+                    raise ValidationError({
+                        'cantidad': f'Stock insuficiente. Disponible: {float(cantidad_anterior)}.'
+                    })
+
+            locked.quantity = cantidad_nueva
+            update_fields = ['quantity']
+            if tipo == 'entrada':
+                from django.utils import timezone
+                locked.last_purchase = timezone.now().date()
+                update_fields.append('last_purchase')
+            locked.save(update_fields=update_fields)
+
+            movement = StockMovement.objects.create(
+                tenant=tenant,
+                supply=locked,
+                user=request.user,
+                tipo=tipo,
+                cantidad=cantidad,
+                cantidad_anterior=cantidad_anterior,
+                cantidad_nueva=cantidad_nueva,
+                nota=nota,
+            )
+
+            log_action(request.user, 'UPDATE', 'Supply', locked.pk)
+
+            if locked.quantity <= locked.min_quantity:
+                Notification.objects.create(
+                    tenant=tenant,
+                    recipient=request.user,
+                    actor=request.user,
+                    type=Notification.Type.STOCK_LOW,
+                    message=(
+                        f'Stock bajo: {locked.name} ({locked.code}) tiene '
+                        f'{locked.quantity} {locked.unit} (mínimo: {locked.min_quantity})'
+                    ),
+                    metadata={
+                        'model': 'supply',
+                        'id': str(locked.id),
+                        'name': locked.name,
+                        'reason': 'ajuste_manual',
+                    },
+                )
+
+        return Response({
+            'supply': SupplySerializer(locked, context={'request': request}).data,
+            'movement': StockMovementSerializer(movement).data,
+        })
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=True, methods=['get'], url_path='movements')
+    def movements(self, request, pk=None):
+        instance = self.get_object()
+        qs = StockMovement.objects.filter(
+            supply=instance, tenant=request.tenant
+        ).select_related('user')
+        return Response(StockMovementSerializer(qs, many=True).data)
 
     @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=['get'], url_path='stats')

@@ -50,6 +50,32 @@ class Supply(models.Model):
         return self.name
 
 
+class StockMovement(models.Model):
+    class Tipo(models.TextChoices):
+        ENTRADA = 'entrada', 'Entrada'
+        SALIDA  = 'salida',  'Salida'
+
+    id               = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant           = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='stock_movements')
+    supply           = models.ForeignKey(Supply, on_delete=models.CASCADE, related_name='movements')
+    user             = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True)
+    tipo             = models.CharField(max_length=10, choices=Tipo.choices)
+    cantidad         = models.DecimalField(max_digits=12, decimal_places=2)
+    cantidad_anterior = models.DecimalField(max_digits=12, decimal_places=2)
+    cantidad_nueva   = models.DecimalField(max_digits=12, decimal_places=2)
+    nota             = models.TextField(blank=True, default='')
+    created_at       = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = 'stock_movements'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.tipo} {self.cantidad} — {self.supply.name}'
+
+
 class Tool(models.Model):
     class Condition(models.TextChoices):
         BUENO             = "bueno",             "Bueno"
