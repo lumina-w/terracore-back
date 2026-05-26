@@ -1,6 +1,6 @@
-"""Animal CRUD, required fields validation, purchase_price, filters, and free-form location."""
+"""Animal CRUD, required fields validation, purchase_price, filters, free-form location, note, health, bulk-delete."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -8,6 +8,8 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
+from health.models import VaccineRecord
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 ANIMALS_URL = "/api/v1/animals/"
@@ -429,3 +431,131 @@ class TestAtomicBulkImport:
         assert resp.status_code == 400
         assert resp.data["status"] == "VALIDATION_FAILED"
         assert any("code" in e["fields"] for e in resp.data["errors"])
+
+
+BULK_DELETE_URL = "/api/v1/animals/bulk-delete/"
+
+
+# ── Note field ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAnimalNote:
+    def test_animal_note_field(self, tenant_admin):
+        tenant, user = tenant_admin
+        payload = _full_payload(note="Observación de prueba")
+        resp = _client(user).post(ANIMALS_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert resp.data["note"] == "Observación de prueba"
+
+    def test_animal_note_persisted_and_retrieved(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "N1", note="Nota guardada")
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/")
+        assert resp.status_code == 200
+        assert resp.data["note"] == "Nota guardada"
+
+    def test_animal_note_optional(self, tenant_admin):
+        _, user = tenant_admin
+        resp = _client(user).post(ANIMALS_URL, _full_payload(), format="json")
+        assert resp.status_code == 201
+        assert resp.data.get("note", "") in ("", None)
+
+
+# ── Health endpoint ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAnimalHealthEndpoint:
+    def _make_vaccine(self, tenant, animal, vaccine_name, days_applied=-30, days_expires=5):
+        today = timezone.localdate()
+        return VaccineRecord.objects.create(
+            tenant=tenant,
+            animal=animal,
+            vaccine_name=vaccine_name,
+            applied_at=today + timedelta(days=days_applied),
+            expires_at=today + timedelta(days=days_expires),
+            responsible="Dr. Ramírez",
+        )
+
+    def test_animal_health_endpoint_returns_vaccinations(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "H1")
+        self._make_vaccine(tenant, animal, "Triple Bovina")
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 200
+        assert resp.data["animal_id"] == animal.code
+        assert resp.data["name"] == animal.name
+        assert len(resp.data["vaccinations"]) == 1
+        vac = resp.data["vaccinations"][0]
+        assert vac["vaccine"] == "Triple Bovina"
+        assert vac["veterinarian"] == "Dr. Ramírez"
+
+    def test_animal_health_upcoming_boosters(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "H2")
+        self._make_vaccine(tenant, animal, "Triple Bovina", days_expires=5)
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 200
+        boosters = resp.data["upcoming_boosters"]
+        assert len(boosters) == 1
+        assert boosters[0]["vaccine"] == "Triple Bovina"
+        assert boosters[0]["days_until"] == 5
+
+    def test_animal_health_no_upcoming_when_far(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "H3")
+        self._make_vaccine(tenant, animal, "Triple Bovina", days_expires=60)
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 200
+        assert resp.data["upcoming_boosters"] == []
+
+    def test_animal_health_404_other_tenant(self, tenant_admin):
+        tenant, user = tenant_admin
+        other_tenant = Tenant.objects.create(name="OtroFarm")
+        animal = _make_animal(other_tenant, "H4")
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 404
+
+
+# ── Bulk delete ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestBulkDeleteAnimals:
+    def test_bulk_delete_success(self, tenant_admin):
+        tenant, user = tenant_admin
+        animals = [_make_animal(tenant, f"BD{i}") for i in range(3)]
+        ids = [str(a.pk) for a in animals]
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": ids}, format="json")
+        assert resp.status_code == 200
+        assert resp.data["deleted_count"] == 3
+        assert "3 animales eliminados" in resp.data["message"]
+        assert Animal.objects.filter(tenant=tenant).count() == 0
+
+    def test_bulk_delete_validation_empty_ids(self, tenant_admin):
+        _, user = tenant_admin
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": []}, format="json")
+        assert resp.status_code == 400
+
+    def test_bulk_delete_validation_missing_ids(self, tenant_admin):
+        _, user = tenant_admin
+        resp = _client(user).post(BULK_DELETE_URL, {}, format="json")
+        assert resp.status_code == 400
+
+    def test_bulk_delete_atomic_invalid_id_rejects_all(self, tenant_admin):
+        tenant, user = tenant_admin
+        animals = [_make_animal(tenant, f"BA{i}") for i in range(3)]
+        ids = [str(a.pk) for a in animals]
+        ids.append("00000000-0000-0000-0000-000000000000")
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": ids}, format="json")
+        assert resp.status_code == 400
+        assert Animal.objects.filter(tenant=tenant).count() == 3
+
+    def test_bulk_delete_cross_tenant_rejected(self, tenant_admin):
+        tenant, user = tenant_admin
+        other_tenant = Tenant.objects.create(name="OtroFarmBD")
+        other_animal = _make_animal(other_tenant, "OBD1")
+        resp = _client(user).post(BULK_DELETE_URL, {"ids": [str(other_animal.pk)]}, format="json")
+        assert resp.status_code == 400
+        assert Animal.objects.filter(tenant=other_tenant).count() == 1

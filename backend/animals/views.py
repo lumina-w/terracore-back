@@ -8,8 +8,9 @@ from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 from django.db import IntegrityError, transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError, NotFound
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Animal
@@ -202,3 +203,71 @@ class AnimalViewSet(viewsets.ModelViewSet):
             'created': len(created),
             'message': f"{len(created)} animales importados exitosamente",
         }, status=201)
+
+
+@extend_schema(tags=["Animals"])
+class AnimalHealthView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        try:
+            animal = Animal.objects.get(pk=pk, tenant=tenant)
+        except Animal.DoesNotExist:
+            raise NotFound("Animal no encontrado.")
+
+        today = timezone.localdate()
+        vaccinations = []
+        upcoming_boosters = []
+
+        for vr in animal.vaccine_records.all():
+            vaccinations.append({
+                "vaccine": vr.vaccine_name,
+                "date_applied": vr.applied_at,
+                "veterinarian": vr.responsible,
+                "next_booster_date": vr.expires_at,
+            })
+            days_until = (vr.expires_at - today).days
+            if 0 <= days_until <= 30:
+                upcoming_boosters.append({
+                    "vaccine": vr.vaccine_name,
+                    "days_until": days_until,
+                })
+
+        return Response({
+            "animal_id": animal.code,
+            "name": animal.name,
+            "vaccinations": vaccinations,
+            "upcoming_boosters": upcoming_boosters,
+        })
+
+
+@extend_schema(tags=["Animals"])
+class BulkDeleteAnimalView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove]
+
+    def post(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        ids = request.data.get("ids")
+        if not ids or not isinstance(ids, list):
+            raise ValidationError({"ids": "Se requiere una lista de IDs no vacía."})
+
+        qs = Animal.objects.filter(tenant=tenant, pk__in=ids)
+        found_ids = set(str(a.pk) for a in qs)
+        requested_ids = set(str(i) for i in ids)
+        missing = requested_ids - found_ids
+        if missing:
+            raise ValidationError({"ids": f"IDs no encontrados o no pertenecen al tenant: {sorted(missing)}"})
+
+        with transaction.atomic():
+            deleted_count, _ = qs.delete()
+
+        return Response({
+            "deleted_count": deleted_count,
+            "message": f"{deleted_count} animales eliminados",
+        })

@@ -5,6 +5,8 @@ from .models import Animal
 
 
 class AnimalSerializer(serializers.ModelSerializer):
+    note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
     class Meta:
         model = Animal
         fields = [
@@ -18,6 +20,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "health_status",
             "location",
             "purchase_price",
+            "note",
         ]
         read_only_fields = ["id"]
 

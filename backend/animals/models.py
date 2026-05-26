@@ -38,6 +38,7 @@ class Animal(models.Model):
         max_digits=12, decimal_places=2,
         help_text='Precio de adquisición del animal (COP)'
     )
+    note = models.TextField(blank=True, null=True, default='', help_text='Observaciones del animal')
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
