@@ -5,9 +5,61 @@ from rest_framework import serializers
 
 from core.validators import validate_not_future
 from inventory.models import Supply
-from .models import VaccineRecord
+from .models import DosisVacunacion, RegistroVacunacion, Vacuna, VaccineRecord
 
 User = get_user_model()
+
+
+class VacunaSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Vacuna
+        fields = ["id", "nombre", "descripcion", "created_at"]
+        read_only_fields = ["id", "created_at"]
+
+
+class RegistroVacunacionSerializer(serializers.ModelSerializer):
+    vacuna_nombre = serializers.CharField(source="vacuna.nombre", read_only=True)
+
+    class Meta:
+        model = RegistroVacunacion
+        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_aplicacion", "lote", "observaciones", "created_at"]
+        read_only_fields = ["id", "vacuna_nombre", "created_at"]
+
+    def validate_fecha_aplicacion(self, value):
+        return validate_not_future(value, 'La fecha de aplicación')
+
+    def validate_animal(self, animal):
+        tenant = self.context["request"].tenant
+        if animal.tenant_id != tenant.id:
+            raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
+        return animal
+
+    def validate_vacuna(self, vacuna):
+        tenant = self.context["request"].tenant
+        if vacuna.tenant_id != tenant.id:
+            raise serializers.ValidationError("Vacuna no pertenece al tenant autenticado.")
+        return vacuna
+
+
+class DosisVacunacionSerializer(serializers.ModelSerializer):
+    vacuna_nombre = serializers.CharField(source="vacuna.nombre", read_only=True)
+
+    class Meta:
+        model = DosisVacunacion
+        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_programada", "tipo_dosis", "estado", "created_at"]
+        read_only_fields = ["id", "vacuna_nombre", "created_at"]
+
+    def validate_animal(self, animal):
+        tenant = self.context["request"].tenant
+        if animal.tenant_id != tenant.id:
+            raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
+        return animal
+
+    def validate_vacuna(self, vacuna):
+        tenant = self.context["request"].tenant
+        if vacuna.tenant_id != tenant.id:
+            raise serializers.ValidationError("Vacuna no pertenece al tenant autenticado.")
+        return vacuna
 
 
 class VaccineRecordSerializer(serializers.ModelSerializer):

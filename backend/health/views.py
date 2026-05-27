@@ -1,17 +1,29 @@
+from datetime import timedelta
+
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
-from .models import VaccineRecord
-from .serializers import VaccineRecordSerializer
-from .services import get_filtered_vaccine_records
+from .models import DosisVacunacion, RegistroVacunacion, Vacuna, VaccineRecord
+from .serializers import (
+    DosisVacunacionSerializer,
+    RegistroVacunacionSerializer,
+    VacunaSerializer,
+    VaccineRecordSerializer,
+)
+from .services import (
+    get_filtered_dosis_vacunacion,
+    get_filtered_registros_vacunacion,
+    get_filtered_vaccine_records,
+)
 
 
 @extend_schema_view(
@@ -123,3 +135,148 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             'errors':  errors,
             'total':   len(records),
         }, status=201 if created > 0 else 400)
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["Salud Animal"]),
+    create=extend_schema(tags=["Salud Animal"]),
+    retrieve=extend_schema(tags=["Salud Animal"]),
+    update=extend_schema(tags=["Salud Animal"]),
+    partial_update=extend_schema(tags=["Salud Animal"]),
+    destroy=extend_schema(tags=["Salud Animal"]),
+)
+class VacunaViewSet(viewsets.ModelViewSet):
+    serializer_class = VacunaSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+    queryset = Vacuna.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return Vacuna.objects.for_tenant(tenant)
+
+    def perform_create(self, serializer):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        serializer.save(tenant=tenant)
+
+    def perform_update(self, serializer):
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, "DELETE", "Vacuna", instance.pk)
+        instance.delete()
+
+
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Salud Animal"],
+        parameters=[
+            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
+                description="Filtrar por UUID de animal."),
+        ],
+    ),
+    create=extend_schema(tags=["Salud Animal"]),
+    retrieve=extend_schema(tags=["Salud Animal"]),
+    partial_update=extend_schema(tags=["Salud Animal"]),
+    destroy=extend_schema(tags=["Salud Animal"]),
+)
+class RegistroVacunacionViewSet(viewsets.ModelViewSet):
+    serializer_class = RegistroVacunacionSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+    queryset = RegistroVacunacion.objects.none()
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return get_filtered_registros_vacunacion(tenant, self.request.query_params)
+
+    def _check_window(self, instance):
+        if timezone.now() - instance.created_at > timedelta(minutes=5):
+            raise ValidationError({"detail": "Solo se puede modificar un registro dentro de los primeros 5 minutos."})
+
+    def create(self, request, *args, **kwargs):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save(tenant=tenant)
+        log_action(request.user, "CREATE", "RegistroVacunacion", instance.pk)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self._check_window(instance)
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        log_action(request.user, "UPDATE", "RegistroVacunacion", instance.pk)
+        return Response(serializer.data)
+
+    def perform_destroy(self, instance):
+        self._check_window(instance)
+        log_action(self.request.user, "DELETE", "RegistroVacunacion", instance.pk)
+        instance.delete()
+
+
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Salud Animal"],
+        parameters=[
+            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
+                description="Filtrar por UUID de animal."),
+            OpenApiParameter("fecha_desde", OpenApiTypes.DATE, required=False,
+                description="Fecha programada desde (YYYY-MM-DD)."),
+            OpenApiParameter("fecha_hasta", OpenApiTypes.DATE, required=False,
+                description="Fecha programada hasta (YYYY-MM-DD)."),
+            OpenApiParameter("estado", OpenApiTypes.STR, required=False,
+                enum=["programada", "aplicada", "cancelada"],
+                description="Filtrar por estado."),
+        ],
+    ),
+    create=extend_schema(tags=["Salud Animal"]),
+    retrieve=extend_schema(tags=["Salud Animal"]),
+    partial_update=extend_schema(tags=["Salud Animal"]),
+    destroy=extend_schema(tags=["Salud Animal"]),
+)
+class DosisVacunacionViewSet(viewsets.ModelViewSet):
+    serializer_class = DosisVacunacionSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+    queryset = DosisVacunacion.objects.none()
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return get_filtered_dosis_vacunacion(tenant, self.request.query_params)
+
+    def create(self, request, *args, **kwargs):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save(tenant=tenant)
+        log_action(request.user, "CREATE", "DosisVacunacion", instance.pk)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        kwargs["partial"] = True
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        log_action(request.user, "UPDATE", "DosisVacunacion", instance.pk)
+        return Response(serializer.data)
+
+    def perform_destroy(self, instance):
+        if instance.estado == DosisVacunacion.Estado.APLICADA:
+            raise ValidationError({"detail": "No se puede eliminar una dosis ya aplicada."})
+        log_action(self.request.user, "DELETE", "DosisVacunacion", instance.pk)
+        instance.delete()
