@@ -88,7 +88,7 @@ class ForgotPasswordView(APIView):
         from .models import User as _User
         try:
             user = _User.objects.get(email=email, is_active=True)
-            token_str = secrets.token_urlsafe(32)
+            token_str = secrets.token_hex(32)
             PasswordResetToken.objects.create(user=user, token=token_str)
             try:
                 send_password_reset_email(user, token_str)

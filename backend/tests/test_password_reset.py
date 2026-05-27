@@ -81,7 +81,7 @@ def test_forgot_password_inactive_user_returns_200_no_token_created(client, inac
 
 @pytest.mark.django_db
 def test_reset_password_valid_token_changes_password_and_marks_token_used(client, active_user):
-    token_str = secrets.token_urlsafe(48)[:64]
+    token_str = secrets.token_hex(32)
     reset_token = PasswordResetToken.objects.create(user=active_user, token=token_str)
 
     resp = client.post(
@@ -112,7 +112,7 @@ def test_reset_password_invalid_token_returns_400(client):
 
 @pytest.mark.django_db
 def test_reset_password_expired_token_returns_400(client, active_user):
-    token_str = secrets.token_urlsafe(48)[:64]
+    token_str = secrets.token_hex(32)
     reset_token = PasswordResetToken.objects.create(user=active_user, token=token_str)
     PasswordResetToken.objects.filter(pk=reset_token.pk).update(
         created_at=timezone.now() - timezone.timedelta(hours=2)
@@ -129,7 +129,7 @@ def test_reset_password_expired_token_returns_400(client, active_user):
 
 @pytest.mark.django_db
 def test_reset_password_used_token_returns_400(client, active_user):
-    token_str = secrets.token_urlsafe(48)[:64]
+    token_str = secrets.token_hex(32)
     PasswordResetToken.objects.create(user=active_user, token=token_str, used_at=timezone.now())
 
     resp = client.post(
@@ -142,7 +142,7 @@ def test_reset_password_used_token_returns_400(client, active_user):
 
 @pytest.mark.django_db
 def test_reset_password_weak_password_returns_400(client, active_user):
-    token_str = secrets.token_urlsafe(48)[:64]
+    token_str = secrets.token_hex(32)
     PasswordResetToken.objects.create(user=active_user, token=token_str)
 
     resp = client.post(
@@ -155,8 +155,8 @@ def test_reset_password_weak_password_returns_400(client, active_user):
 
 @pytest.mark.django_db
 def test_reset_password_invalidates_other_active_tokens_of_same_user(client, active_user):
-    token1 = secrets.token_urlsafe(48)[:64]
-    token2 = secrets.token_urlsafe(48)[:64]
+    token1 = secrets.token_hex(32)
+    token2 = secrets.token_hex(32)
     PasswordResetToken.objects.create(user=active_user, token=token1)
     rt2 = PasswordResetToken.objects.create(user=active_user, token=token2)
 
@@ -181,8 +181,8 @@ def test_reset_password_does_not_invalidate_tokens_of_other_users(client, active
         role=User.Role.READONLY,
         is_active=True,
     )
-    token1 = secrets.token_urlsafe(48)[:64]
-    token_other = secrets.token_urlsafe(48)[:64]
+    token1 = secrets.token_hex(32)
+    token_other = secrets.token_hex(32)
     PasswordResetToken.objects.create(user=active_user, token=token1)
     rt_other = PasswordResetToken.objects.create(user=other_user, token=token_other)
 
