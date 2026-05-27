@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    AcceptInvitationView, ChangePasswordView, CompanyListCreateView, ConfirmEmailView,
+    ChangePasswordView, CompanyListCreateView, ConfirmEmailView,
     ForgotPasswordView, GoogleOAuthView, InviteUserView, LoginView, LogoutView, MeView,
     RefreshView, RegisterView, ResendConfirmationView, ResetPasswordView,
     UserDetailView, UserListCreateView, UserResetPasswordView,
@@ -23,5 +23,4 @@ urlpatterns = [
     path('users/<uuid:pk>/reset-password/', UserResetPasswordView.as_view(), name='user-reset-password'),
     path('companies/', CompanyListCreateView.as_view(), name='company-list-create'),
     path('invite/', InviteUserView.as_view(), name='invite-user'),
-    path('accept-invitation/', AcceptInvitationView.as_view(), name='accept-invitation'),
 ]

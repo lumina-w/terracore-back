@@ -33,23 +33,6 @@ def send_password_reset_email(user, token: str) -> None:
     )
 
 
-def send_invitation_email(user, token: str, tenant_name: str) -> None:
-    full_name = user.full_name or user.email
-    send_mail(
-        subject=f"Te invitaron a TerraCore — {tenant_name}",
-        message=(
-            f"Hola {full_name},\n\n"
-            f"Fuiste invitado a unirte a {tenant_name} en TerraCore.\n\n"
-            f"Establecé tu contraseña y activá tu cuenta en:\n"
-            f"{settings.FRONTEND_URL}/accept-invitation?token={token}\n\n"
-            "El link expira en 7 días.\n\n"
-            "Si recibiste este email por error, podés ignorarlo."
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[user.email],
-        fail_silently=False,
-    )
-
 
 def generate_tokens_for_user(user) -> dict:
     refresh = RefreshToken.for_user(user)

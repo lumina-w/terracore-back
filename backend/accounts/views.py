@@ -7,7 +7,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .models import User
-from .serializers import AcceptInvitationSerializer, ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
 
@@ -205,14 +205,13 @@ class UserListCreateView(APIView):
 
     def get(self, request):
         qs = User.objects.filter(tenant=request.tenant).order_by('date_joined')
-        job_title = request.query_params.get('job_title', '').strip().lower()
-        if job_title:
-            qs = qs.filter(job_title__icontains=job_title)
+        cargo = request.query_params.get('cargo', '').strip().lower()
+        if cargo:
+            qs = qs.filter(cargo__icontains=cargo)
         users = qs
         return Response(UserListSerializer(users, many=True).data)
 
     def post(self, request):
-        from .services import send_password_reset_email
         if request.user.plan in ('trial', 'semilla'):
             count = User.objects.filter(tenant=request.tenant).count()
             if count >= 5:
@@ -232,13 +231,15 @@ class UserListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
         user = _User(tenant=request.tenant, **serializer.validated_data)
-        user.set_unusable_password()
+        temp_password = secrets.token_urlsafe(12)
+        user.set_password(temp_password)
         user.is_active = True
+        user.must_change_password = True
         user.save()
-        token_str = secrets.token_urlsafe(48)[:64]
-        PasswordResetToken.objects.create(user=user, token=token_str)
-        send_password_reset_email(user, token_str)
-        return Response(UserListSerializer(user).data, status=201)
+        return Response(
+            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
+            status=201,
+        )
 
 
 class UserDetailView(APIView):
@@ -287,7 +288,7 @@ class UserResetPasswordView(APIView):
         from accounts.models import User as _User
         from .services import send_password_reset_email
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
-        token_str = secrets.token_urlsafe(48)[:64]
+        token_str = secrets.token_hex(24)
         PasswordResetToken.objects.create(user=user, token=token_str)
         send_password_reset_email(user, token_str)
         return Response({'detail': f'Enlace enviado a {user.email}.'})
@@ -341,28 +342,12 @@ class CompanyListCreateView(APIView):
         return Response(CompanySerializer(company).data, status=201)
 
 
-class AcceptInvitationView(APIView):
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        serializer = AcceptInvitationSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        tokens = serializer.save()
-        return Response(tokens, status=status.HTTP_200_OK)
-
 
 class InviteUserView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        import secrets
-        from datetime import timedelta
-
-        from django.utils import timezone
-
-        from .models import InvitationToken
         from .serializers import InviteSerializer
-        from .services import send_invitation_email
 
         if request.user.role != 'admin':
             return Response({'detail': 'Solo admins pueden invitar'}, status=403)
@@ -370,23 +355,16 @@ class InviteUserView(APIView):
         serializer = InviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        user = User(
-            tenant=request.tenant,
-            **serializer.validated_data
-        )
-        user.set_unusable_password()
+        user = User(tenant=request.tenant, **serializer.validated_data)
+        temp_password = secrets.token_urlsafe(12)
+        user.set_password(temp_password)
+        user.must_change_password = True
         user.save()
 
-        token_str = secrets.token_urlsafe(48)[:64]
-        InvitationToken.objects.create(
-            user=user,
-            token=token_str,
-            expires_at=timezone.now() + timedelta(days=7),
+        return Response(
+            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
+            status=201,
         )
-
-        send_invitation_email(user, token_str, request.tenant.name)
-
-        return Response({'detail': 'Usuario invitado. Email enviado.'}, status=201)
 
 
 class ChangePasswordView(APIView):
@@ -410,5 +388,6 @@ class ChangePasswordView(APIView):
         if errors:
             return Response({'detail': ' '.join(errors)}, status=400)
         request.user.set_password(new_pw)
+        request.user.must_change_password = False
         request.user.save()
         return Response({'detail': 'Contraseña actualizada correctamente.'})
