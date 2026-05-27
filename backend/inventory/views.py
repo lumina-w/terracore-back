@@ -1,9 +1,15 @@
+import logging
+from datetime import timedelta
+
 from core.audit import log_action
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from core.permissions import IsProfessionalOrEnterprise
+
+logger = logging.getLogger(__name__)
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
-from rest_framework import viewsets
+from django.utils import timezone
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db import IntegrityError, transaction
@@ -107,7 +113,10 @@ class SupplyViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
+                    except IntegrityError as e:
+                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
                     except Exception as e:
+                        logger.exception("Supply bulk import error at row %d", i + 1)
                         errors.append({'row': i + 1, 'detail': str(e)})
                 else:
                     first_error = next(iter(serializer.errors.values()), ['Error'])[0]
@@ -281,13 +290,18 @@ class SupplyViewSet(viewsets.ModelViewSet):
             cantidad_nueva = cantidad_anterior - Decimal(str(quantity))
 
             if cantidad_nueva < 0:
-                raise ValidationError({
-                    "errors": {
-                        "detail": "Stock insuficiente",
+                return Response(
+                    {
+                        "detail": (
+                            f"Stock insuficiente para descontar {quantity} {locked.unit} de "
+                            f"'{locked.name}'. Disponible: {float(cantidad_anterior)} {locked.unit}."
+                        ),
                         "available": float(cantidad_anterior),
                         "requested": quantity,
-                    }
-                })
+                        "unit": locked.unit,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
             locked.quantity = cantidad_nueva
             locked.save(update_fields=['quantity'])
@@ -389,7 +403,10 @@ class ToolViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
+                    except IntegrityError as e:
+                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
                     except Exception as e:
+                        logger.exception("Tool bulk import error at row %d", i + 1)
                         errors.append({'row': i + 1, 'detail': str(e)})
                 else:
                     first_error = next(iter(serializer.errors.values()), ['Error'])[0]
@@ -405,3 +422,72 @@ class ToolViewSet(viewsets.ModelViewSet):
             'errors':  errors,
             'total':   len(records),
         }, status=201 if created > 0 else 400)
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["Inventory"]),
+    retrieve=extend_schema(tags=["Inventory"]),
+    partial_update=extend_schema(tags=["Inventory"]),
+    destroy=extend_schema(tags=["Inventory"]),
+)
+class StockMovementViewSet(viewsets.ModelViewSet):
+    """
+    PATCH: update nota/reason only (non-financial fields).
+    DELETE: reverses the stock delta and removes the record.
+    Operators: 10-minute edit window. Admins: unrestricted.
+    """
+    serializer_class = StockMovementSerializer
+    permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+    queryset = StockMovement.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return (
+            StockMovement.objects
+            .filter(tenant=tenant)
+            .select_related("user", "supply")
+            .order_by("-created_at")
+        )
+
+    def _check_edit_window(self, instance):
+        if self.request.user.role == "admin":
+            return
+        if timezone.now() - instance.created_at > timedelta(minutes=10):
+            raise PermissionDenied("Ventana de edición cerrada")
+
+    def partial_update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self._check_edit_window(instance)
+        allowed = {"nota", "reason"}
+        update_fields = []
+        for field in allowed:
+            if field in request.data:
+                setattr(instance, field, request.data[field])
+                update_fields.append(field)
+        if update_fields:
+            instance.save(update_fields=update_fields)
+            log_action(request.user, "UPDATE", "StockMovement", instance.pk)
+        return Response(self.get_serializer(instance).data)
+
+    def perform_destroy(self, instance):
+        self._check_edit_window(instance)
+        with transaction.atomic():
+            supply = Supply.objects.select_for_update().get(pk=instance.supply_id)
+            if instance.tipo == StockMovement.Tipo.ENTRADA:
+                nueva_cantidad = supply.quantity - instance.cantidad
+                if nueva_cantidad < 0:
+                    raise ValidationError({
+                        "detail": (
+                            f"No se puede eliminar: el stock resultante sería negativo "
+                            f"({nueva_cantidad} {supply.unit})."
+                        )
+                    })
+            else:
+                nueva_cantidad = supply.quantity + instance.cantidad
+            supply.quantity = nueva_cantidad
+            supply.save(update_fields=["quantity"])
+            log_action(self.request.user, "DELETE", "StockMovement", instance.pk)
+            instance.delete()

@@ -1,3 +1,4 @@
+import logging
 import re
 
 import requests as http_requests
@@ -9,6 +10,8 @@ from core.models import Company, Tenant
 
 from .models import EmailConfirmationToken, PasswordResetToken, User
 from .services import generate_tokens_for_user, send_confirmation_email
+
+logger = logging.getLogger(__name__)
 
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
@@ -218,11 +221,25 @@ class GoogleOAuthSerializer(serializers.Serializer):
     access_token = serializers.CharField()
 
     def validate_access_token(self, value):
-        response = http_requests.get(
-            'https://www.googleapis.com/oauth2/v3/userinfo',
-            headers={'Authorization': f'Bearer {value}'},
-            timeout=5,
-        )
+        try:
+            response = http_requests.get(
+                'https://www.googleapis.com/oauth2/v3/userinfo',
+                headers={'Authorization': f'Bearer {value}'},
+                timeout=5,
+            )
+        except http_requests.exceptions.Timeout:
+            raise serializers.ValidationError(
+                'Tiempo de espera agotado al contactar Google. Intenta de nuevo.'
+            )
+        except http_requests.exceptions.ConnectionError:
+            raise serializers.ValidationError(
+                'Error de conexión al contactar Google. Verifica tu red.'
+            )
+        except http_requests.exceptions.RequestException:
+            logger.exception("Google OAuth userinfo request failed")
+            raise serializers.ValidationError(
+                'Error al contactar Google. Intenta de nuevo.'
+            )
         if response.status_code != 200:
             raise serializers.ValidationError('Token de Google inválido.')
         return response.json()

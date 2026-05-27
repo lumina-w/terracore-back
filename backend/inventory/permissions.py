@@ -1,3 +1,3 @@
-from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from core.permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
-__all__ = ["IsAdminRole", "IsOperatorOrAbove", "IsSafeMethodOnly"]
+__all__ = ["IsAdminOrOperator", "IsAdminRole", "IsOperatorOrAbove", "IsSafeMethodOnly"]

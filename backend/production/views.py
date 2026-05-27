@@ -1,5 +1,9 @@
+import logging
+
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+
+logger = logging.getLogger(__name__)
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import status, viewsets
@@ -66,7 +70,9 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                 try:
                     supply = Supply.objects.for_tenant(tenant).get(pk=supply_id)
                 except Supply.DoesNotExist:
-                    raise ValidationError({"error": f"Insumo {supply_id} no encontrado."})
+                    raise ValidationError(
+                        {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
+                    )
                 supply_items.append((supply, float(item['quantity'])))
 
         # Pre-validate all stocks before entering the transaction
@@ -81,10 +87,16 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                         "requested": qty,
                     })
             if insufficient:
-                raise ValidationError({
-                    "error": "Stock insuficiente",
-                    "insufficient_supplies": insufficient,
-                })
+                return Response(
+                    {
+                        "detail": (
+                            "Stock insuficiente para uno o más insumos requeridos en el lote. "
+                            "Revisá las cantidades disponibles antes de registrar la producción."
+                        ),
+                        "insumos_insuficientes": insufficient,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         save_kwargs = {"tenant": tenant}
         if request.user.role != "admin":
@@ -165,7 +177,10 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
+                    except IntegrityError:
+                        errors.append({'row': i + 1, 'detail': 'Código de lote duplicado o restricción de unicidad.'})
                     except Exception as e:
+                        logger.exception("Production bulk import error at row %d", i + 1)
                         errors.append({'row': i + 1, 'detail': str(e)})
                 else:
                     first_error = next(iter(serializer.errors.values()), ['Error'])[0]

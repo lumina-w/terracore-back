@@ -57,6 +57,13 @@ class IsOperatorOrAbove(BasePermission):
         )
 
 
+class IsAdminOrOperator(BasePermission):
+    """Admin and operator can use all HTTP methods. Time-window checks are done in the view."""
+
+    def has_permission(self, request, view):
+        return getattr(request.user, "role", None) in ("admin", "operator")
+
+
 class IsSafeMethodOnly(BasePermission):
     def has_permission(self, request, view):
         return request.method in SAFE_METHODS

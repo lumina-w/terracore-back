@@ -272,3 +272,214 @@ class TestDecreaseStock:
             tenant=tenant,
             type=Notification.Type.STOCK_LOW,
         ).exists()
+
+
+# ── Edit window: StockMovement ────────────────────────────────────────────────
+
+MOVEMENTS_URL = "/api/v1/inventory/movements/"
+
+
+def _make_operator(tenant, email="op@farmx.com"):
+    return User.objects.create_user(
+        email=email, password="pass1234",
+        tenant=tenant, role=User.Role.OPERATOR,
+    )
+
+
+@pytest.fixture
+def farm_with_movement(db):
+    from decimal import Decimal
+    from inventory.models import StockMovement
+    tenant = Tenant.objects.create(name="FarmMov")
+    admin = User.objects.create_user(
+        email="admin@farmmov.com", password="pass1234",
+        tenant=tenant, role=User.Role.ADMIN,
+    )
+    operator = User.objects.create_user(
+        email="op@farmmov.com", password="pass1234",
+        tenant=tenant, role=User.Role.OPERATOR,
+    )
+    supply = Supply.objects.create(
+        tenant=tenant, name="Sal Mineralizada", category="suplementos",
+        quantity=Decimal("100"), min_quantity=Decimal("10"), unit="kg",
+    )
+    movement = StockMovement.objects.create(
+        tenant=tenant, supply=supply, user=admin,
+        tipo=StockMovement.Tipo.ENTRADA,
+        cantidad=Decimal("50"),
+        cantidad_anterior=Decimal("50"),
+        cantidad_nueva=Decimal("100"),
+        reason="ajuste_manual",
+    )
+    return tenant, admin, operator, supply, movement
+
+
+@pytest.mark.django_db
+def test_operator_can_patch_movement_within_window(farm_with_movement):
+    _, _, operator, _, movement = farm_with_movement
+    resp = _client(operator).patch(f"{MOVEMENTS_URL}{movement.id}/", {"nota": "Corrección"}, format="json")
+    assert resp.status_code == 200
+    movement.refresh_from_db()
+    assert movement.nota == "Corrección"
+
+
+@pytest.mark.django_db
+def test_operator_cannot_patch_movement_after_window(farm_with_movement):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, _, operator, _, movement = farm_with_movement
+    future = timezone.now() + timedelta(minutes=11)
+    with mock_patch("inventory.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(operator).patch(
+            f"{MOVEMENTS_URL}{movement.id}/", {"nota": "Tarde"}, format="json"
+        )
+    assert resp.status_code == 403
+    assert "Ventana de edición cerrada" in str(resp.data)
+
+
+@pytest.mark.django_db
+def test_admin_can_patch_movement_anytime(farm_with_movement):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, admin, _, _, movement = farm_with_movement
+    future = timezone.now() + timedelta(hours=2)
+    with mock_patch("inventory.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(admin).patch(
+            f"{MOVEMENTS_URL}{movement.id}/", {"nota": "Admin sin límite"}, format="json"
+        )
+    assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_operator_can_delete_movement_within_window(farm_with_movement):
+    from decimal import Decimal
+    _, _, operator, supply, movement = farm_with_movement
+    cantidad_antes = supply.quantity
+    resp = _client(operator).delete(f"{MOVEMENTS_URL}{movement.id}/")
+    assert resp.status_code == 204
+    supply.refresh_from_db()
+    assert supply.quantity == cantidad_antes - movement.cantidad
+
+
+@pytest.mark.django_db
+def test_operator_cannot_delete_movement_after_window(farm_with_movement):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, _, operator, _, movement = farm_with_movement
+    future = timezone.now() + timedelta(minutes=11)
+    with mock_patch("inventory.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(operator).delete(f"{MOVEMENTS_URL}{movement.id}/")
+    assert resp.status_code == 403
+
+
+@pytest.mark.django_db
+def test_admin_can_delete_movement_anytime(farm_with_movement):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, admin, _, supply, movement = farm_with_movement
+    future = timezone.now() + timedelta(hours=5)
+    with mock_patch("inventory.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(admin).delete(f"{MOVEMENTS_URL}{movement.id}/")
+    assert resp.status_code == 204
+
+
+# ── Edit window: RegistroVacunacion ───────────────────────────────────────────
+
+REGISTROS_URL = "/api/v1/salud-animal/vacunaciones/"
+
+
+@pytest.fixture
+def farm_with_registro(db):
+    from datetime import date
+    from health.models import RegistroVacunacion, Vacuna
+    from animals.models import Animal
+    from decimal import Decimal
+    tenant = Tenant.objects.create(name="FarmReg")
+    admin = User.objects.create_user(
+        email="admin@farmreg.com", password="pass1234",
+        tenant=tenant, role=User.Role.ADMIN,
+    )
+    operator = User.objects.create_user(
+        email="op@farmreg.com", password="pass1234",
+        tenant=tenant, role=User.Role.OPERATOR,
+    )
+    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa Test")
+    animal = Animal.objects.create(
+        tenant=tenant, code="R001", name="RegAnimal", type="bovino",
+        breed="Holstein", birth_date=date(2020, 1, 1),
+        weight_kg=Decimal("400"), location="potrero",
+        purchase_price=Decimal("2000000"),
+    )
+    registro = RegistroVacunacion.objects.create(
+        tenant=tenant, animal=animal, vacuna=vacuna,
+        fecha_aplicacion=date(2026, 5, 27),
+    )
+    return tenant, admin, operator, registro
+
+
+@pytest.mark.django_db
+def test_operator_can_patch_registro_within_window(farm_with_registro):
+    _, _, operator, registro = farm_with_registro
+    resp = _client(operator).patch(
+        f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Actualizado"}, format="json"
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_operator_cannot_patch_registro_after_window(farm_with_registro):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, _, operator, registro = farm_with_registro
+    future = timezone.now() + timedelta(minutes=11)
+    with mock_patch("health.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(operator).patch(
+            f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Tarde"}, format="json"
+        )
+    assert resp.status_code == 403
+    assert "Ventana de edición cerrada" in str(resp.data)
+
+
+@pytest.mark.django_db
+def test_admin_can_patch_registro_anytime(farm_with_registro):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, admin, _, registro = farm_with_registro
+    future = timezone.now() + timedelta(hours=3)
+    with mock_patch("health.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(admin).patch(
+            f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Admin OK"}, format="json"
+        )
+    assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_operator_can_delete_registro_within_window(farm_with_registro):
+    _, _, operator, registro = farm_with_registro
+    resp = _client(operator).delete(f"{REGISTROS_URL}{registro.id}/")
+    assert resp.status_code == 204
+
+
+@pytest.mark.django_db
+def test_operator_cannot_delete_registro_after_window(farm_with_registro):
+    from django.utils import timezone
+    from datetime import timedelta
+    from unittest.mock import patch as mock_patch
+    _, _, operator, registro = farm_with_registro
+    future = timezone.now() + timedelta(minutes=11)
+    with mock_patch("health.views.timezone") as mock_tz:
+        mock_tz.now.return_value = future
+        resp = _client(operator).delete(f"{REGISTROS_URL}{registro.id}/")
+    assert resp.status_code == 403

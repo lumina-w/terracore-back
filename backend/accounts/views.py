@@ -1,3 +1,5 @@
+import logging
+
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -5,6 +7,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+logger = logging.getLogger(__name__)
 
 from .models import User
 from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
@@ -88,7 +92,10 @@ class ForgotPasswordView(APIView):
             user = _User.objects.get(email=email, is_active=True)
             token_str = secrets.token_urlsafe(32)
             PasswordResetToken.objects.create(user=user, token=token_str)
-            send_password_reset_email(user, token_str)
+            try:
+                send_password_reset_email(user, token_str)
+            except Exception:
+                logger.exception("Failed to send password reset email to %s", email)
         except _User.DoesNotExist:
             pass
 
@@ -115,7 +122,10 @@ class ResetPasswordView(APIView):
             if token_errors:
                 return Response({"detail": token_errors[0]}, status=status.HTTP_400_BAD_REQUEST)
             if pw_errors:
-                return Response({"detail": pw_errors}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(
+                    {"detail": " ".join(str(e) for e in pw_errors)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         reset_token = serializer.validated_data["_reset_token"]
@@ -180,6 +190,7 @@ class GoogleOAuthView(APIView):
                 return Response(tokens, status=status.HTTP_200_OK)
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         except Exception:
+            logger.exception("Unhandled error in Google OAuth flow")
             return Response(
                 {"detail": "Error interno al procesar la autenticación con Google."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -217,13 +228,14 @@ class UserListCreateView(APIView):
             if count >= 5:
                 return Response(
                     {
-                        'errors': {
-                            'detail': 'Máximo 5 usuarios en trial/Semilla. Mejora a Profesional para agregar más.',
-                            'current_count': count,
-                            'limit': 5,
-                            'plan': request.user.plan.upper(),
-                            'upgrade_url': 'https://terracoreapp.co/#precios',
-                        }
+                        'detail': (
+                            f'Alcanzaste el límite de 5 usuarios en tu plan {request.user.plan.upper()}. '
+                            'Mejorá a Profesional para agregar más miembros a tu equipo.'
+                        ),
+                        'current_count': count,
+                        'limit': 5,
+                        'plan': request.user.plan.upper(),
+                        'upgrade_url': 'https://terracoreapp.co/#precios',
                     },
                     status=400,
                 )

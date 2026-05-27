@@ -224,24 +224,29 @@ class TestRegistroVacunacion:
         assert resp.status_code == 200
         assert resp.data["lote"] == "L999"
 
-    def test_patch_after_5_min_returns_400(self):
-        from unittest.mock import patch as mock_patch
+    def test_patch_after_10_min_returns_403_for_operator(self):
         from datetime import timedelta
         from django.utils import timezone
 
-        tenant, user = _make_tenant_user("rv7", "FarmRV7")
+        tenant, _ = _make_tenant_user("rv7", "FarmRV7")
+        operator = User.objects.create_user(
+            email="op_rv7@test.com", password="pass1234",
+            tenant=tenant, role=User.Role.OPERATOR,
+        )
         animal = _make_animal(tenant)
         vacuna = _make_vacuna(tenant)
-        c = _client(user)
-        create = c.post(VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id), format="json")
+        # Admin creates the record (operators can create)
+        c_op = _client(operator)
+        create = c_op.post(VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id), format="json")
         assert create.status_code == 201
 
-        record = RegistroVacunacion.objects.get(pk=create.data["id"])
-        record.created_at = timezone.now() - timedelta(minutes=6)
-        record.save()
+        RegistroVacunacion.objects.filter(pk=create.data["id"]).update(
+            created_at=timezone.now() - timedelta(minutes=11)
+        )
 
-        resp = c.patch(f"{VACUNACIONES_URL}{create.data['id']}/", {"lote": "L999"}, format="json")
-        assert resp.status_code == 400
+        resp = c_op.patch(f"{VACUNACIONES_URL}{create.data['id']}/", {"lote": "L999"}, format="json")
+        assert resp.status_code == 403
+        assert "Ventana de edición cerrada" in str(resp.data)
 
     def test_unauthenticated_returns_401(self):
         assert APIClient().get(VACUNACIONES_URL).status_code == 401

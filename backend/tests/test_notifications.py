@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -6,11 +6,20 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
+from health.models import DosisVacunacion, Vacuna
+from inventory.models import Supply
 from notifications.middleware import set_current_user
 from notifications.models import Notification
+from notifications.services import (
+    _notificar_dosis_proximas,
+    _notificar_stock_critico,
+    _notificar_vacunas_vencidas,
+    _limpiar_notificaciones_antiguas,
+)
 from rest_framework.test import APIClient
 
 RECENT_URL = "/api/v1/notifications/recent/"
+LIST_URL   = "/api/v1/notifications/"
 
 
 def _client(user):
@@ -42,6 +51,8 @@ def farm(db):
     )
     return tenant, admin, operator
 
+
+# ── Existing tests ──
 
 @pytest.mark.django_db
 def test_notification_created_on_animal_post_save(farm):
@@ -98,3 +109,192 @@ def test_notification_timestamp_ordering(farm):
     assert resp.status_code == 200
     timestamps = [n["created_at"] for n in resp.data["results"]]
     assert timestamps == sorted(timestamps, reverse=True)
+
+
+# ── New tests: scheduled generation ──
+
+@pytest.mark.django_db
+def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
+    """_notificar_dosis_proximas creates vacuna_hoy for tomorrow's programmed doses."""
+    tenant, admin, _ = farm
+    from django.utils import timezone
+    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Antiparasitario")
+    animal = Animal.objects.create(
+        tenant=tenant, code="A001", name="Vaca1", type="bovino",
+        breed="Holstein", birth_date=date(2020, 1, 1),
+        weight_kg=Decimal("450.00"), location="potrero",
+        purchase_price=Decimal("1500000.00"),
+    )
+    manana = timezone.localdate() + timedelta(days=1)
+    dosis = DosisVacunacion.objects.create(
+        tenant=tenant, animal=animal, vacuna=vacuna,
+        fecha_programada=manana, estado=DosisVacunacion.Estado.PROGRAMADA,
+    )
+
+    _notificar_dosis_proximas()
+
+    notifs = Notification.objects.filter(
+        tenant=tenant, recipient=admin, type=Notification.Type.VACUNA_HOY,
+    )
+    assert notifs.count() == 1
+    assert notifs.first().referencia_id == dosis.id
+
+
+@pytest.mark.django_db
+def test_notificar_vacunas_vencidas_creates_notification(farm):
+    """_notificar_vacunas_vencidas creates vacuna_vencida for overdue doses."""
+    tenant, admin, _ = farm
+    from django.utils import timezone
+    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa")
+    animal = Animal.objects.create(
+        tenant=tenant, code="A002", name="Toro1", type="bovino",
+        breed="Angus", birth_date=date(2019, 6, 1),
+        weight_kg=Decimal("600.00"), location="potrero",
+        purchase_price=Decimal("3000000.00"),
+    )
+    ayer = timezone.localdate() - timedelta(days=1)
+    dosis = DosisVacunacion.objects.create(
+        tenant=tenant, animal=animal, vacuna=vacuna,
+        fecha_programada=ayer, estado=DosisVacunacion.Estado.PROGRAMADA,
+    )
+
+    _notificar_vacunas_vencidas()
+
+    notifs = Notification.objects.filter(
+        tenant=tenant, recipient=admin, type=Notification.Type.VACUNA_VENCIDA,
+    )
+    assert notifs.count() == 1
+    assert notifs.first().referencia_id == dosis.id
+
+
+@pytest.mark.django_db
+def test_notificar_stock_critico_creates_notification(farm):
+    """_notificar_stock_critico creates stock_critico when quantity < min_quantity."""
+    tenant, admin, _ = farm
+    supply = Supply.objects.create(
+        tenant=tenant, name="Vitamina E", category="medicamento",
+        quantity=Decimal("2.00"), min_quantity=Decimal("10.00"),
+        unit="litros",
+    )
+
+    _notificar_stock_critico()
+
+    notifs = Notification.objects.filter(
+        tenant=tenant, recipient=admin, type=Notification.Type.STOCK_CRITICO,
+    )
+    assert notifs.count() == 1
+    assert notifs.first().referencia_id == supply.id
+
+
+@pytest.mark.django_db
+def test_animal_enfermo_signal(farm):
+    """animal_enfermo notification fires when health_status transitions to 'enfermo'."""
+    tenant, admin, operator = farm
+    set_current_user(operator)
+    try:
+        animal = Animal.objects.create(
+            tenant=tenant, code="E001", name="EnfermoTest", type="bovino",
+            breed="Criollo", birth_date=date(2021, 3, 1),
+            weight_kg=Decimal("300.00"), location="establo",
+            purchase_price=Decimal("1000000.00"),
+        )
+        Notification.objects.all().delete()
+
+        animal.health_status = Animal.HealthStatus.ENFERMO
+        animal.save()
+    finally:
+        set_current_user(None)
+
+    notifs = Notification.objects.filter(
+        tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_ENFERMO,
+    )
+    assert notifs.count() == 1
+    assert notifs.first().referencia_id == animal.id
+
+
+@pytest.mark.django_db
+def test_dosis_completada_signal(farm):
+    """dosis_completada notification fires when DosisVacunacion.estado → aplicada."""
+    tenant, admin, operator = farm
+    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Brucelosis")
+    animal = Animal.objects.create(
+        tenant=tenant, code="D001", name="DosisTester", type="bovino",
+        breed="Holstein", birth_date=date(2020, 5, 1),
+        weight_kg=Decimal("400.00"), location="potrero",
+        purchase_price=Decimal("2000000.00"),
+    )
+    dosis = DosisVacunacion.objects.create(
+        tenant=tenant, animal=animal, vacuna=vacuna,
+        fecha_programada=date(2026, 6, 1),
+        estado=DosisVacunacion.Estado.PROGRAMADA,
+    )
+
+    set_current_user(operator)
+    try:
+        dosis.estado = DosisVacunacion.Estado.APLICADA
+        dosis.save()
+    finally:
+        set_current_user(None)
+
+    notifs = Notification.objects.filter(
+        tenant=tenant, recipient=admin, type=Notification.Type.DOSIS_COMPLETADA,
+    )
+    assert notifs.count() == 1
+    assert notifs.first().referencia_id == dosis.id
+
+
+@pytest.mark.django_db
+def test_scheduled_generation_no_duplicates(farm):
+    """Running _notificar_stock_critico twice does not duplicate notifications."""
+    tenant, admin, _ = farm
+    Supply.objects.create(
+        tenant=tenant, name="Calcio", category="suplementos",
+        quantity=Decimal("1.00"), min_quantity=Decimal("5.00"),
+        unit="kg",
+    )
+
+    _notificar_stock_critico()
+    _notificar_stock_critico()
+
+    assert Notification.objects.filter(
+        tenant=tenant, type=Notification.Type.STOCK_CRITICO,
+    ).count() == 1
+
+
+# ── New tests: endpoints ──
+
+@pytest.mark.django_db
+def test_patch_marcar_leida(farm):
+    tenant, admin, _ = farm
+    n = _make_notification(tenant, admin)
+    url = f"/api/v1/notifications/{n.id}/marcar-leida/"
+    resp = _client(admin).patch(url)
+    assert resp.status_code == 200
+    n.refresh_from_db()
+    assert n.read is True
+    assert n.leida_at is not None
+
+
+@pytest.mark.django_db
+def test_delete_notification(farm):
+    tenant, admin, _ = farm
+    n = _make_notification(tenant, admin)
+    url = f"/api/v1/notifications/{n.id}/"
+    resp = _client(admin).delete(url)
+    assert resp.status_code == 204
+    assert not Notification.objects.filter(pk=n.id).exists()
+
+
+@pytest.mark.django_db
+def test_list_unread_first(farm):
+    """GET /notifications/ returns unread notifications before read ones."""
+    tenant, admin, _ = farm
+    read_n = _make_notification(tenant, admin, message="Ya leída")
+    read_n.read = True
+    read_n.save()
+    unread_n = _make_notification(tenant, admin, message="Sin leer")
+
+    resp = _client(admin).get(LIST_URL)
+    assert resp.status_code == 200
+    msgs = [n["message"] for n in resp.data["notifications"]]
+    assert msgs.index("Sin leer") < msgs.index("Ya leída")

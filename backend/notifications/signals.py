@@ -1,4 +1,4 @@
-from django.db.models.signals import post_save, post_delete
+from django.db.models.signals import post_save, post_delete, pre_save
 from django.dispatch import receiver
 from .models import Notification, notify_admins
 from .middleware import get_current_user
@@ -11,11 +11,36 @@ def _actor():
 # ── Animals ──
 from animals.models import Animal
 
+@receiver(pre_save, sender=Animal)
+def animal_pre_save(sender, instance, **kwargs):
+    if not instance.pk:
+        instance._old_health_status = None
+        return
+    try:
+        instance._old_health_status = (
+            Animal.objects.values_list('health_status', flat=True).get(pk=instance.pk)
+        )
+    except Animal.DoesNotExist:
+        instance._old_health_status = None
+
 @receiver(post_save, sender=Animal)
 def animal_saved(sender, instance, created, **kwargs):
     actor = _actor()
     if not actor:
         return
+
+    if not created and instance.health_status == Animal.HealthStatus.ENFERMO:
+        old = getattr(instance, '_old_health_status', None)
+        if old != Animal.HealthStatus.ENFERMO:
+            notify_admins(
+                tenant=instance.tenant, actor=actor,
+                ntype=Notification.Type.ANIMAL_ENFERMO,
+                titulo=f'Animal enfermo: {instance.name}',
+                message=f'{actor.full_name} marcó al animal {instance.name} ({instance.code}) como enfermo',
+                metadata={'model': 'animal', 'id': str(instance.id), 'name': instance.name},
+                referencia_id=instance.id,
+            )
+
     ntype = Notification.Type.ANIMAL_CREATED if created else Notification.Type.ANIMAL_UPDATED
     verb  = 'registró' if created else 'actualizó'
     notify_admins(
@@ -158,4 +183,45 @@ def vaccine_deleted(sender, instance, **kwargs):
         ntype=Notification.Type.VACCINE_DELETED,
         message=f'{actor.full_name} eliminó la vacunación {instance.vaccine_name}',
         metadata={'model': 'vaccine', 'name': instance.vaccine_name},
+    )
+
+
+# ── Dosis Vacunacion ──
+from health.models import DosisVacunacion
+
+@receiver(pre_save, sender=DosisVacunacion)
+def dosis_pre_save(sender, instance, **kwargs):
+    if not instance.pk:
+        instance._old_estado = None
+        return
+    try:
+        instance._old_estado = (
+            DosisVacunacion.objects.values_list('estado', flat=True).get(pk=instance.pk)
+        )
+    except DosisVacunacion.DoesNotExist:
+        instance._old_estado = None
+
+@receiver(post_save, sender=DosisVacunacion)
+def dosis_saved(sender, instance, created, **kwargs):
+    if created or instance.estado != DosisVacunacion.Estado.APLICADA:
+        return
+    if getattr(instance, '_old_estado', None) == DosisVacunacion.Estado.APLICADA:
+        return
+    actor = _actor()
+    notify_admins(
+        tenant=instance.tenant, actor=actor,
+        ntype=Notification.Type.DOSIS_COMPLETADA,
+        titulo=f'Dosis aplicada: {instance.vacuna.nombre}',
+        message=(
+            f'Se aplicó {instance.vacuna.nombre} ({instance.tipo_dosis}) '
+            f'a {instance.animal.name} ({instance.animal.code})'
+        ),
+        metadata={
+            'dosis_id': str(instance.id),
+            'animal': instance.animal.name,
+            'animal_code': instance.animal.code,
+            'vacuna': instance.vacuna.nombre,
+            'tipo_dosis': instance.tipo_dosis,
+        },
+        referencia_id=instance.id,
     )

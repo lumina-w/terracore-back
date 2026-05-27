@@ -7,7 +7,10 @@ class NotificationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Notification
-        fields = ['id', 'type', 'message', 'read', 'created_at', 'actor', 'metadata']
+        fields = [
+            'id', 'type', 'titulo', 'message', 'read', 'leida_at',
+            'referencia_id', 'created_at', 'actor', 'metadata',
+        ]
 
     def get_actor(self, obj):
         return obj.actor.full_name if obj.actor else None

@@ -1,7 +1,10 @@
+import logging
 from datetime import timedelta
 
 from core.audit import log_action
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+
+logger = logging.getLogger(__name__)
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
@@ -119,7 +122,10 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
+                    except IntegrityError:
+                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
                     except Exception as e:
+                        logger.exception("VaccineRecord bulk import error at row %d", i + 1)
                         errors.append({'row': i + 1, 'detail': str(e)})
                 else:
                     first_error = next(iter(serializer.errors.values()), ['Error'])[0]
@@ -185,7 +191,7 @@ class VacunaViewSet(viewsets.ModelViewSet):
 )
 class RegistroVacunacionViewSet(viewsets.ModelViewSet):
     serializer_class = RegistroVacunacionSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+    permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
     queryset = RegistroVacunacion.objects.none()
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
 
@@ -195,9 +201,11 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return get_filtered_registros_vacunacion(tenant, self.request.query_params)
 
-    def _check_window(self, instance):
-        if timezone.now() - instance.created_at > timedelta(minutes=5):
-            raise ValidationError({"detail": "Solo se puede modificar un registro dentro de los primeros 5 minutos."})
+    def _check_edit_window(self, instance):
+        if self.request.user.role == "admin":
+            return
+        if timezone.now() - instance.created_at > timedelta(minutes=10):
+            raise PermissionDenied("Ventana de edición cerrada")
 
     def create(self, request, *args, **kwargs):
         tenant = request.tenant
@@ -211,7 +219,7 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
 
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
-        self._check_window(instance)
+        self._check_edit_window(instance)
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -219,7 +227,7 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def perform_destroy(self, instance):
-        self._check_window(instance)
+        self._check_edit_window(instance)
         log_action(self.request.user, "DELETE", "RegistroVacunacion", instance.pk)
         instance.delete()
 

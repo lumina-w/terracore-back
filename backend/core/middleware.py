@@ -1,6 +1,10 @@
+import logging
+
 from django.http import JsonResponse
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+
+logger = logging.getLogger(__name__)
 
 
 class TenantMiddleware:
@@ -33,9 +37,13 @@ class TenantMiddleware:
                                 id=tenant_id, active=True
                             ).first()
                     except (ValueError, TypeError):
-                        pass
+                        logger.warning(
+                            "Malformed tenant_id or user_id in JWT payload",
+                            exc_info=True,
+                        )
             except (InvalidToken, TokenError):
-                pass
+                # Expected for expired/invalid tokens — not an error
+                logger.debug("JWT validation failed in TenantMiddleware", exc_info=True)
         return self.get_response(request)
 
 
