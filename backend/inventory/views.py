@@ -438,7 +438,7 @@ class StockMovementViewSet(viewsets.ModelViewSet):
     """
     serializer_class = StockMovementSerializer
     permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
-    http_method_names = ["get", "patch", "delete", "head", "options"]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = StockMovement.objects.none()
 
     def get_queryset(self):
@@ -491,3 +491,61 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             supply.save(update_fields=["quantity"])
             log_action(self.request.user, "DELETE", "StockMovement", instance.pk)
             instance.delete()
+
+    @extend_schema(tags=["Inventory"])
+    @action(detail=True, methods=["post"], url_path="invertir")
+    def invertir(self, request, pk=None):
+        """
+        Crea movimiento opuesto al indicado.
+        Entrada → Salida / Salida → Entrada.
+        Valida stock suficiente si el movimiento inverso es una salida.
+        """
+        original = self.get_object()
+        tenant = request.tenant
+        tipo_inverso = (
+            StockMovement.Tipo.SALIDA
+            if original.tipo == StockMovement.Tipo.ENTRADA
+            else StockMovement.Tipo.ENTRADA
+        )
+
+        with transaction.atomic():
+            supply = Supply.objects.select_for_update().get(
+                pk=original.supply_id, tenant=tenant
+            )
+            cantidad_anterior = supply.quantity
+
+            if tipo_inverso == StockMovement.Tipo.SALIDA:
+                cantidad_nueva = cantidad_anterior - original.cantidad
+                if cantidad_nueva < 0:
+                    raise ValidationError({
+                        "detail": (
+                            f"Stock insuficiente para invertir: disponible "
+                            f"{float(cantidad_anterior)} {supply.unit}, "
+                            f"se requieren {float(original.cantidad)} {supply.unit}."
+                        ),
+                        "available": float(cantidad_anterior),
+                        "requested": float(original.cantidad),
+                    })
+            else:
+                cantidad_nueva = cantidad_anterior + original.cantidad
+
+            supply.quantity = cantidad_nueva
+            supply.save(update_fields=["quantity"])
+
+            nuevo = StockMovement.objects.create(
+                tenant=tenant,
+                supply=supply,
+                user=request.user,
+                tipo=tipo_inverso,
+                cantidad=original.cantidad,
+                cantidad_anterior=cantidad_anterior,
+                cantidad_nueva=cantidad_nueva,
+                reason=StockMovement.StockReason.AJUSTE_MANUAL,
+                nota=f"Inversión de movimiento {original.pk}",
+            )
+            log_action(request.user, "CREATE", "StockMovement", nuevo.pk)
+
+        return Response(
+            StockMovementSerializer(nuevo).data,
+            status=status.HTTP_201_CREATED,
+        )

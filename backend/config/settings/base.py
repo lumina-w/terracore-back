@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     "billing",
     "notifications",
     "drf_spectacular",
+    "django_apscheduler",
 "allauth",
 "allauth.account",
 "allauth.socialaccount",

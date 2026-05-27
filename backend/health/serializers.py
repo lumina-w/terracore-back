@@ -1,6 +1,8 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 
 from core.validators import validate_not_future
@@ -19,11 +21,18 @@ class VacunaSerializer(serializers.ModelSerializer):
 
 class RegistroVacunacionSerializer(serializers.ModelSerializer):
     vacuna_nombre = serializers.CharField(source="vacuna.nombre", read_only=True)
+    can_edit = serializers.SerializerMethodField()
 
     class Meta:
         model = RegistroVacunacion
-        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_aplicacion", "lote", "observaciones", "created_at"]
-        read_only_fields = ["id", "vacuna_nombre", "created_at"]
+        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_aplicacion", "lote", "observaciones", "created_at", "can_edit"]
+        read_only_fields = ["id", "vacuna_nombre", "created_at", "can_edit"]
+
+    def get_can_edit(self, obj):
+        request = self.context.get("request")
+        if request and request.user.role == "admin":
+            return True
+        return timezone.now() - obj.created_at <= timedelta(minutes=10)
 
     def validate_fecha_aplicacion(self, value):
         return validate_not_future(value, 'La fecha de aplicación')

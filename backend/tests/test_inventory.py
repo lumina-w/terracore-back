@@ -4,7 +4,7 @@ import pytest
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from inventory.models import Supply, Tool
+from inventory.models import Supply, StockMovement, Tool
 from rest_framework.test import APIClient
 
 SUPPLIES_URL = "/api/v1/inventory/supplies/"
@@ -358,3 +358,137 @@ class TestSupplyStats:
         assert resp.status_code == 200
         idx = resp.data["categories"].index("alimento")
         assert resp.data["data"][idx] == 120.0
+
+
+# ── StockMovement: invertir + delete role window ───────────────────────────────
+
+MOVEMENTS_URL = "/api/v1/inventory/movements/"
+
+
+def _make_supply(tenant, quantity=100):
+    return Supply.objects.create(
+        tenant=tenant, name="Insumo", category="alimento",
+        quantity=quantity, unit="kg",
+    )
+
+
+def _make_movement(tenant, user, supply, tipo="entrada", cantidad=20):
+    ant = supply.quantity
+    if tipo == "entrada":
+        nueva = ant + cantidad
+    else:
+        nueva = ant - cantidad
+    supply.quantity = nueva
+    supply.save(update_fields=["quantity"])
+    return StockMovement.objects.create(
+        tenant=tenant, supply=supply, user=user,
+        tipo=tipo, cantidad=cantidad,
+        cantidad_anterior=ant, cantidad_nueva=nueva,
+        reason=StockMovement.StockReason.AJUSTE_MANUAL,
+    )
+
+
+@pytest.mark.django_db
+class TestStockMovementInvertir:
+    def test_invertir_entrada_crea_salida_y_descuenta_stock(self, tenant_admin):
+        tenant, user = tenant_admin
+        supply = _make_supply(tenant, quantity=50)
+        mov = _make_movement(tenant, user, supply, tipo="entrada", cantidad=20)
+        supply.refresh_from_db()
+        stock_antes = supply.quantity  # 70
+
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        assert resp.status_code == 201
+        assert resp.data["tipo"] == "salida"
+        assert resp.data["cantidad"] == "20.00"
+
+        supply.refresh_from_db()
+        assert supply.quantity == stock_antes - 20
+
+    def test_invertir_salida_crea_entrada_y_suma_stock(self, tenant_admin):
+        tenant, user = tenant_admin
+        supply = _make_supply(tenant, quantity=80)
+        mov = _make_movement(tenant, user, supply, tipo="salida", cantidad=15)
+        supply.refresh_from_db()
+        stock_antes = supply.quantity  # 65
+
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        assert resp.status_code == 201
+        assert resp.data["tipo"] == "entrada"
+        assert resp.data["cantidad"] == "15.00"
+
+        supply.refresh_from_db()
+        assert supply.quantity == stock_antes + 15
+
+    def test_invertir_entrada_con_stock_insuficiente_retorna_400(self, tenant_admin):
+        """
+        Si el movimiento original fue una entrada de X y el stock actual < X,
+        la inversión (salida de X) dejaría stock negativo → 400.
+        """
+        tenant, user = tenant_admin
+        supply = _make_supply(tenant, quantity=5)
+        # Registramos movimiento de entrada de 20 directamente (sin afectar stock de nuevo)
+        mov = StockMovement.objects.create(
+            tenant=tenant, supply=supply, user=user,
+            tipo="entrada", cantidad=20,
+            cantidad_anterior=0, cantidad_nueva=5,
+            reason=StockMovement.StockReason.AJUSTE_MANUAL,
+        )
+        # Stock actual es 5, invertir requeriría sacar 20 → negativo
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        assert resp.status_code == 400
+        assert "Stock insuficiente" in resp.data["detail"]
+
+    def test_invertir_otro_tenant_retorna_404(self, tenant_admin, other_tenant_admin):
+        tenant_b, user_b = other_tenant_admin
+        supply_b = _make_supply(tenant_b, quantity=50)
+        mov_b = _make_movement(tenant_b, user_b, supply_b, tipo="entrada", cantidad=10)
+
+        _, user_a = tenant_admin
+        resp = _client(user_a).post(f"{MOVEMENTS_URL}{mov_b.pk}/invertir/")
+        assert resp.status_code == 404
+
+
+@pytest.mark.django_db
+class TestStockMovementDeleteRoleWindow:
+    def test_admin_puede_borrar_movimiento_viejo(self, tenant_admin):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        tenant, user = tenant_admin
+        supply = _make_supply(tenant, quantity=50)
+        mov = _make_movement(tenant, user, supply, tipo="entrada", cantidad=10)
+        StockMovement.objects.filter(pk=mov.pk).update(
+            created_at=timezone.now() - timedelta(minutes=30)
+        )
+        resp = _client(user).delete(f"{MOVEMENTS_URL}{mov.pk}/")
+        assert resp.status_code == 204
+
+    def test_operador_puede_borrar_movimiento_reciente(self, tenant_admin):
+        tenant, _ = tenant_admin
+        operator = User.objects.create_user(
+            email="op_del@test.com", password="pass1234",
+            tenant=tenant, role=User.Role.OPERATOR,
+        )
+        supply = _make_supply(tenant, quantity=50)
+        mov = _make_movement(tenant, operator, supply, tipo="entrada", cantidad=10)
+        resp = _client(operator).delete(f"{MOVEMENTS_URL}{mov.pk}/")
+        assert resp.status_code == 204
+
+    def test_operador_no_puede_borrar_movimiento_mayor_10min(self, tenant_admin):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        tenant, admin_user = tenant_admin
+        operator = User.objects.create_user(
+            email="op_del2@test.com", password="pass1234",
+            tenant=tenant, role=User.Role.OPERATOR,
+        )
+        supply = _make_supply(tenant, quantity=50)
+        mov = _make_movement(tenant, operator, supply, tipo="entrada", cantidad=10)
+        StockMovement.objects.filter(pk=mov.pk).update(
+            created_at=timezone.now() - timedelta(minutes=11)
+        )
+        resp = _client(operator).delete(f"{MOVEMENTS_URL}{mov.pk}/")
+        assert resp.status_code == 403
+        assert "Ventana de edición cerrada" in str(resp.data)
