@@ -245,8 +245,8 @@ def test_dosis_completada_signal(farm):
 
 @pytest.mark.django_db
 def test_scheduled_generation_no_duplicates(farm):
-    """Running _notificar_stock_critico twice does not duplicate notifications."""
-    tenant, admin, _ = farm
+    """Running _notificar_stock_critico twice does not duplicate notifications per user."""
+    tenant, admin, operator = farm
     Supply.objects.create(
         tenant=tenant, name="Calcio", category="suplementos",
         quantity=Decimal("1.00"), min_quantity=Decimal("5.00"),
@@ -254,11 +254,16 @@ def test_scheduled_generation_no_duplicates(farm):
     )
 
     _notificar_stock_critico()
-    _notificar_stock_critico()
-
-    assert Notification.objects.filter(
+    count_after_first = Notification.objects.filter(
         tenant=tenant, type=Notification.Type.STOCK_CRITICO,
-    ).count() == 1
+    ).count()
+
+    _notificar_stock_critico()
+    count_after_second = Notification.objects.filter(
+        tenant=tenant, type=Notification.Type.STOCK_CRITICO,
+    ).count()
+
+    assert count_after_second == count_after_first
 
 
 # ── New tests: endpoints ──

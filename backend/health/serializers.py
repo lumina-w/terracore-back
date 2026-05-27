@@ -65,6 +65,7 @@ class DosisVacunacionSerializer(serializers.ModelSerializer):
 class VaccineRecordSerializer(serializers.ModelSerializer):
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
+    applied_at = serializers.DateTimeField(format="%Y-%m-%dT%H:%M:%SZ")
     responsible = serializers.PrimaryKeyRelatedField(
         queryset=User.objects.all(),
         required=False,

@@ -7,6 +7,92 @@ from .models import Notification
 from .serializers import NotificationSerializer
 
 
+def _enrich_metadata(notification):
+    """
+    For notifications with sparse metadata (old format), fetch live object state.
+    New notifications already carry full snapshots; old ones only had name/id.
+    Returns the best available metadata dict.
+    """
+    meta = notification.metadata or {}
+    # Already rich (new format has 6+ keys)
+    if len(meta) > 5:
+        return meta
+
+    model = meta.get('model', '')
+    obj_id = meta.get('id') or (
+        str(notification.referencia_id) if notification.referencia_id else None
+    )
+
+    if not obj_id or not model:
+        return meta
+
+    tenant = notification.tenant
+
+    try:
+        if model == 'animal':
+            from animals.models import Animal
+            obj = Animal.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'tipo': obj.type,
+                'raza': obj.breed, 'peso_kg': str(obj.weight_kg),
+                'estado_salud': obj.health_status, 'ubicacion': obj.location,
+                'fecha_nacimiento': str(obj.birth_date),
+                'precio_compra': str(obj.purchase_price),
+                'nota': obj.note or '',
+            }
+        elif model == 'supply':
+            from inventory.models import Supply
+            obj = Supply.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'categoria': obj.category,
+                'cantidad': str(obj.quantity), 'cantidad_minima': str(obj.min_quantity),
+                'unidad': obj.unit, 'proveedor': obj.supplier or '',
+                'costo_unitario': str(obj.unit_cost) if obj.unit_cost is not None else None,
+                'ultima_compra': str(obj.last_purchase) if obj.last_purchase else None,
+            }
+        elif model == 'tool':
+            from inventory.models import Tool
+            obj = Tool.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'condicion': obj.condition,
+                'ultimo_mantenimiento': str(obj.last_maintenance) if obj.last_maintenance else None,
+                'costo_adquisicion': str(obj.purchase_cost) if obj.purchase_cost is not None else None,
+                'notas': obj.notes or '',
+            }
+        elif model == 'batch':
+            from production.models import ProductionBatch
+            obj = ProductionBatch.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'codigo_lote': obj.batch_code, 'fecha': str(obj.date),
+                'tipo_producto': obj.product_type,
+                'cantidad': str(obj.quantity), 'unidad': obj.unit,
+                'costo': str(obj.cost) if obj.cost is not None else None,
+                'precio_venta': str(obj.sale_price) if obj.sale_price is not None else None,
+                'notas': obj.notes or '',
+            }
+        elif model in ('vaccine', 'vaccine_record'):
+            from health.models import VaccineRecord
+            obj = VaccineRecord.objects.select_related('animal').get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'vacuna': obj.vaccine_name, 'codigo': obj.code,
+                'animal': obj.animal.name, 'animal_codigo': obj.animal.code,
+                'fecha_aplicacion': str(obj.applied_at),
+                'fecha_vencimiento': str(obj.expires_at),
+                'dosis': str(obj.dose) if obj.dose is not None else None,
+                'unidad': obj.unit, 'resultado': obj.result,
+                'costo_tratamiento': str(obj.treatment_cost) if obj.treatment_cost is not None else None,
+            }
+    except Exception:
+        pass
+
+    return meta
+
+
 class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -74,6 +160,14 @@ class NotificationDetailView(APIView):
             )
         except Notification.DoesNotExist:
             return None
+
+    def get(self, request, pk):
+        n = self._get_notification(request, pk)
+        if n is None:
+            return Response({'detail': 'No encontrado.'}, status=404)
+        data = NotificationSerializer(n).data
+        data['metadata'] = _enrich_metadata(n)
+        return Response(data)
 
     def patch(self, request, pk):
         n = self._get_notification(request, pk)

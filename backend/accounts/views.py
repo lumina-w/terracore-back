@@ -54,13 +54,12 @@ class RegisterView(APIView):
     
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(
-                {"detail": "Usuario registrado. Verifica tu email para confirmar."},
-                status=status.HTTP_201_CREATED,
-            )
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Usuario registrado. Verifica tu email para confirmar."},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ConfirmEmailView(APIView):
@@ -68,10 +67,9 @@ class ConfirmEmailView(APIView):
     
     def post(self, request):
         serializer = ConfirmEmailSerializer(data=request.data)
-        if serializer.is_valid():
-            tokens = serializer.save()
-            return Response(tokens, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
+        tokens = serializer.save()
+        return Response(tokens, status=status.HTTP_200_OK)
 
 
 class ForgotPasswordView(APIView):
@@ -183,18 +181,10 @@ class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        try:
-            serializer = GoogleOAuthSerializer(data=request.data)
-            if serializer.is_valid():
-                tokens = serializer.create(serializer.validated_data)
-                return Response(tokens, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            logger.exception("Unhandled error in Google OAuth flow")
-            return Response(
-                {"detail": "Error interno al procesar la autenticación con Google."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        serializer = GoogleOAuthSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens = serializer.create(serializer.validated_data)
+        return Response(tokens, status=status.HTTP_200_OK)
 
 
 import secrets
@@ -230,7 +220,7 @@ class UserListCreateView(APIView):
                     {
                         'detail': (
                             f'Alcanzaste el límite de 5 usuarios en tu plan {request.user.plan.upper()}. '
-                            'Mejorá a Profesional para agregar más miembros a tu equipo.'
+                            'Mejora a Profesional para agregar más miembros a tu equipo.'
                         ),
                         'current_count': count,
                         'limit': 5,
@@ -267,7 +257,7 @@ class UserDetailView(APIView):
             restricted = {k for k in request.data if k in ('role', 'is_active')}
             if restricted:
                 return Response(
-                    {'detail': 'No podés modificar tu propio rol ni estado.'},
+                    {'detail': 'No puedes modificar tu propio rol ni estado.'},
                     status=403
                 )
         user = self._get_user(request, pk)
@@ -279,7 +269,7 @@ class UserDetailView(APIView):
     def delete(self, request, pk):
         if str(pk) == str(request.user.id):
             return Response(
-                {'detail': 'No podés eliminar tu propia cuenta.'},
+                {'detail': 'No puedes eliminar tu propia cuenta.'},
                 status=403
             )
         user = self._get_user(request, pk)
@@ -293,7 +283,7 @@ class UserResetPasswordView(APIView):
     def post(self, request, pk):
         if str(pk) == str(request.user.id):
             return Response(
-                {'detail': 'Usá "Cambiar contraseña" en tu perfil.'},
+                {'detail': 'Usa "Cambiar contraseña" en tu perfil.'},
                 status=403
             )
         from django.shortcuts import get_object_or_404

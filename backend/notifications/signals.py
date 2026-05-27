@@ -8,6 +8,86 @@ def _actor():
     return get_current_user()
 
 
+def _animal_meta(instance):
+    return {
+        'model': 'animal',
+        'id': str(instance.id),
+        'nombre': instance.name,
+        'codigo': instance.code,
+        'tipo': instance.type,
+        'raza': instance.breed,
+        'peso_kg': str(instance.weight_kg),
+        'estado_salud': instance.health_status,
+        'ubicacion': instance.location,
+        'fecha_nacimiento': str(instance.birth_date),
+        'precio_compra': str(instance.purchase_price),
+        'nota': instance.note or '',
+    }
+
+
+def _supply_meta(instance):
+    return {
+        'model': 'supply',
+        'id': str(instance.id),
+        'nombre': instance.name,
+        'codigo': instance.code,
+        'categoria': instance.category,
+        'cantidad': str(instance.quantity),
+        'cantidad_minima': str(instance.min_quantity),
+        'unidad': instance.unit,
+        'proveedor': instance.supplier or '',
+        'costo_unitario': str(instance.unit_cost) if instance.unit_cost is not None else None,
+        'ultima_compra': str(instance.last_purchase) if instance.last_purchase else None,
+    }
+
+
+def _tool_meta(instance):
+    return {
+        'model': 'tool',
+        'id': str(instance.id),
+        'nombre': instance.name,
+        'codigo': instance.code,
+        'condicion': instance.condition,
+        'ultimo_mantenimiento': str(instance.last_maintenance) if instance.last_maintenance else None,
+        'costo_adquisicion': str(instance.purchase_cost) if instance.purchase_cost is not None else None,
+        'costo_mantenimiento': str(instance.maintenance_cost) if instance.maintenance_cost is not None else None,
+        'notas': instance.notes or '',
+    }
+
+
+def _batch_meta(instance):
+    return {
+        'model': 'batch',
+        'id': str(instance.id),
+        'codigo_lote': instance.batch_code,
+        'fecha': str(instance.date),
+        'tipo_producto': instance.product_type,
+        'cantidad': str(instance.quantity),
+        'unidad': instance.unit,
+        'horas_trabajadas': str(instance.hours_worked) if instance.hours_worked is not None else None,
+        'costo': str(instance.cost) if instance.cost is not None else None,
+        'precio_venta': str(instance.sale_price) if instance.sale_price is not None else None,
+        'notas': instance.notes or '',
+    }
+
+
+def _vaccine_record_meta(instance):
+    return {
+        'model': 'vaccine_record',
+        'id': str(instance.id),
+        'vacuna': instance.vaccine_name,
+        'codigo': instance.code,
+        'animal': instance.animal.name,
+        'animal_codigo': instance.animal.code,
+        'fecha_aplicacion': str(instance.applied_at),
+        'fecha_vencimiento': str(instance.expires_at),
+        'dosis': str(instance.dose) if instance.dose is not None else None,
+        'unidad': instance.unit,
+        'resultado': instance.result,
+        'costo_tratamiento': str(instance.treatment_cost) if instance.treatment_cost is not None else None,
+    }
+
+
 # ── Animals ──
 from animals.models import Animal
 
@@ -37,7 +117,7 @@ def animal_saved(sender, instance, created, **kwargs):
                 ntype=Notification.Type.ANIMAL_ENFERMO,
                 titulo=f'Animal enfermo: {instance.name}',
                 message=f'{actor.full_name} marcó al animal {instance.name} ({instance.code}) como enfermo',
-                metadata={'model': 'animal', 'id': str(instance.id), 'name': instance.name},
+                metadata=_animal_meta(instance),
                 referencia_id=instance.id,
             )
 
@@ -46,7 +126,7 @@ def animal_saved(sender, instance, created, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor, ntype=ntype,
         message=f'{actor.full_name} {verb} el animal {instance.name} ({instance.code})',
-        metadata={'model': 'animal', 'id': str(instance.id), 'name': instance.name},
+        metadata=_animal_meta(instance),
     )
 
 @receiver(post_delete, sender=Animal)
@@ -58,7 +138,7 @@ def animal_deleted(sender, instance, **kwargs):
         tenant=instance.tenant, actor=actor,
         ntype=Notification.Type.ANIMAL_DELETED,
         message=f'{actor.full_name} eliminó el animal {instance.name} ({instance.code})',
-        metadata={'model': 'animal', 'name': instance.name},
+        metadata=_animal_meta(instance),
     )
 
 
@@ -74,8 +154,9 @@ def supply_saved(sender, instance, created, **kwargs):
         notify_admins(
             tenant=instance.tenant, actor=actor,
             ntype=Notification.Type.STOCK_LOW,
+            titulo=f'Stock bajo: {instance.name}',
             message=f'Stock bajo: {instance.name} ({instance.code}) tiene {instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})',
-            metadata={'model': 'supply', 'id': str(instance.id), 'name': instance.name},
+            metadata=_supply_meta(instance),
         )
         return
     ntype = Notification.Type.SUPPLY_CREATED if created else Notification.Type.SUPPLY_UPDATED
@@ -83,7 +164,7 @@ def supply_saved(sender, instance, created, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor, ntype=ntype,
         message=f'{actor.full_name} {verb} el insumo {instance.name} ({instance.code})',
-        metadata={'model': 'supply', 'id': str(instance.id), 'name': instance.name},
+        metadata=_supply_meta(instance),
     )
 
 @receiver(post_delete, sender=Supply)
@@ -94,8 +175,8 @@ def supply_deleted(sender, instance, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor,
         ntype=Notification.Type.SUPPLY_DELETED,
-        message=f'{actor.full_name} eliminó el insumo {instance.name}',
-        metadata={'model': 'supply', 'name': instance.name},
+        message=f'{actor.full_name} eliminó el insumo {instance.name} ({instance.code})',
+        metadata=_supply_meta(instance),
     )
 
 
@@ -112,7 +193,7 @@ def tool_saved(sender, instance, created, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor, ntype=ntype,
         message=f'{actor.full_name} {verb} la herramienta {instance.name} ({instance.code})',
-        metadata={'model': 'tool', 'id': str(instance.id), 'name': instance.name},
+        metadata=_tool_meta(instance),
     )
 
 @receiver(post_delete, sender=Tool)
@@ -123,8 +204,8 @@ def tool_deleted(sender, instance, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor,
         ntype=Notification.Type.TOOL_DELETED,
-        message=f'{actor.full_name} eliminó la herramienta {instance.name}',
-        metadata={'model': 'tool', 'name': instance.name},
+        message=f'{actor.full_name} eliminó la herramienta {instance.name} ({instance.code})',
+        metadata=_tool_meta(instance),
     )
 
 
@@ -141,7 +222,7 @@ def batch_saved(sender, instance, created, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor, ntype=ntype,
         message=f'{actor.full_name} {verb} el lote {instance.batch_code}',
-        metadata={'model': 'batch', 'id': str(instance.id), 'code': instance.batch_code},
+        metadata=_batch_meta(instance),
     )
 
 @receiver(post_delete, sender=ProductionBatch)
@@ -153,7 +234,7 @@ def batch_deleted(sender, instance, **kwargs):
         tenant=instance.tenant, actor=actor,
         ntype=Notification.Type.BATCH_DELETED,
         message=f'{actor.full_name} eliminó el lote {instance.batch_code}',
-        metadata={'model': 'batch', 'code': instance.batch_code},
+        metadata=_batch_meta(instance),
     )
 
 
@@ -169,8 +250,8 @@ def vaccine_saved(sender, instance, created, **kwargs):
     verb  = 'registró' if created else 'actualizó'
     notify_admins(
         tenant=instance.tenant, actor=actor, ntype=ntype,
-        message=f'{actor.full_name} {verb} la vacunación {instance.vaccine_name} ({instance.code})',
-        metadata={'model': 'vaccine', 'id': str(instance.id), 'name': instance.vaccine_name},
+        message=f'{actor.full_name} {verb} la vacunación {instance.vaccine_name} — {instance.animal.name} ({instance.animal.code})',
+        metadata=_vaccine_record_meta(instance),
     )
 
 @receiver(post_delete, sender=VaccineRecord)
@@ -181,8 +262,8 @@ def vaccine_deleted(sender, instance, **kwargs):
     notify_admins(
         tenant=instance.tenant, actor=actor,
         ntype=Notification.Type.VACCINE_DELETED,
-        message=f'{actor.full_name} eliminó la vacunación {instance.vaccine_name}',
-        metadata={'model': 'vaccine', 'name': instance.vaccine_name},
+        message=f'{actor.full_name} eliminó la vacunación {instance.vaccine_name} — {instance.animal.name}',
+        metadata=_vaccine_record_meta(instance),
     )
 
 
@@ -217,11 +298,14 @@ def dosis_saved(sender, instance, created, **kwargs):
             f'a {instance.animal.name} ({instance.animal.code})'
         ),
         metadata={
-            'dosis_id': str(instance.id),
-            'animal': instance.animal.name,
-            'animal_code': instance.animal.code,
+            'model': 'dosis_vacunacion',
+            'id': str(instance.id),
             'vacuna': instance.vacuna.nombre,
             'tipo_dosis': instance.tipo_dosis,
+            'fecha_programada': str(instance.fecha_programada),
+            'estado': instance.estado,
+            'animal': instance.animal.name,
+            'animal_codigo': instance.animal.code,
         },
         referencia_id=instance.id,
     )

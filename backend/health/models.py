@@ -92,7 +92,7 @@ class VaccineRecord(models.Model):
         Animal, on_delete=models.CASCADE, related_name="vaccine_records"
     )
     vaccine_name = models.CharField(max_length=255)
-    applied_at = models.DateField()
+    applied_at = models.DateTimeField()
     expires_at = models.DateField()
     responsible = models.ForeignKey(
         settings.AUTH_USER_MODEL,

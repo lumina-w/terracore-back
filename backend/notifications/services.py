@@ -11,7 +11,7 @@ from .models import Notification
 
 
 def _notify_tenant_admins(tenant, ntype, message, titulo='', metadata=None, referencia_id=None):
-    admins = User.objects.filter(tenant=tenant, role='admin', is_active=True)
+    admins = User.objects.filter(tenant=tenant, role__in=['admin', 'operator'], is_active=True)
     Notification.objects.bulk_create([
         Notification(
             tenant=tenant,

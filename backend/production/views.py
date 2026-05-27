@@ -91,7 +91,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                     {
                         "detail": (
                             "Stock insuficiente para uno o más insumos requeridos en el lote. "
-                            "Revisá las cantidades disponibles antes de registrar la producción."
+                            "Revisa las cantidades disponibles antes de registrar la producción."
                         ),
                         "insumos_insuficientes": insufficient,
                     },

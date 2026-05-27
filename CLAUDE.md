@@ -48,6 +48,34 @@ backend/
 - UUIDs como PK en todos los modelos
 - Migraciones siempre con nombre descriptivo
 
+## Contrato de Errores — Reglas Críticas
+
+Handler global: `core/exception_handler.py` (registrado en `REST_FRAMEWORK["EXCEPTION_HANDLER"]`).
+Documentación completa del contrato: `docs/API.md § Response Format`.
+
+**Clave raíz siempre `detail` (string):**
+```python
+# ✅
+raise ValidationError({"detail": "El insumo no existe en tu inventario."})
+return Response({"detail": "Mensaje claro."}, status=400)
+# ❌
+raise ValidationError({"error": "..."})           # clave "error"
+return Response({"errors": {"detail": "..."}})    # anidado
+```
+
+**Errores de campo via `raise ValidationError({campo: msg})`** — el handler los convierte a `{"detail": "...", "errors": {campo: [msg]}}` automáticamente.
+
+**Contexto adicional al mismo nivel que `detail`** (no anidado):
+```python
+return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested": 10.0}, status=400)
+```
+
+**Mensajes: español, segunda persona singular (tú):**
+- ✅ "tienes", "debes", "inicia", "revisa"
+- ❌ "tenés", "debés", "iniciá", "revisá"
+
+**`logger.exception` obligatorio** en todo `except` que no re-lance la excepción.
+
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`

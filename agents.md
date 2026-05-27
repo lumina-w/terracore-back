@@ -62,6 +62,8 @@ chore/docker-env-cleanup
 - [ ] El endpoint no devuelve datos de otro tenant
 - [ ] El serializer no expone campos sensibles (`password_hash`, `tenant_id` interno)
 - [ ] No hay `print()` en código commiteado
+- [ ] Todos los errores devueltos usan clave `detail` (no `error` ni `errors` a nivel raíz) — ver `docs/API.md § Response Format`
+- [ ] Mensajes de error en español con segunda persona singular (tú): "tienes", "debes", "revisa"
 
 ## Testing
 

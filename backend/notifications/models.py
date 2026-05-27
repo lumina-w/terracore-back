@@ -57,7 +57,7 @@ class Notification(models.Model):
 
 def notify_admins(tenant, actor, ntype, message, metadata=None, titulo='', referencia_id=None):
     admins = User.objects.filter(
-        tenant=tenant, role='admin', is_active=True
+        tenant=tenant, role__in=['admin', 'operator'], is_active=True
     ).exclude(pk=actor.pk if actor else None)
     Notification.objects.bulk_create([
         Notification(

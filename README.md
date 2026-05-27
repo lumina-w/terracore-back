@@ -161,11 +161,10 @@ Authorization: Bearer <access_token>
 
 Tokens: 15 min access / 7 day refresh (rotation + blacklist enabled).
 
-Response envelope:
-- Success: `{"data": {...}, "message": "..."}`
-- Error: `{"error": "...", "detail": "..."}`
+Error responses always contain `{"detail": "Mensaje en español."}` at minimum.
+Field-level errors add `"errors": {"campo": ["msg"]}`. Business context (stock, plan limits) adds extra keys at the same level.
 
-Full contract in [docs/API.md](docs/API.md) and Swagger at `/api/v1/docs/`.
+Full error contract in [docs/API.md § Response Format](docs/API.md) and Swagger at `/api/v1/docs/`.
 
 ### Auth — `/api/v1/auth/`
 
