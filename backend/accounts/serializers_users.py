@@ -46,6 +46,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 class MeSerializer(serializers.ModelSerializer):
     tenant_name     = serializers.SerializerMethodField()
     farm_name       = serializers.SerializerMethodField()
+    nit             = serializers.SerializerMethodField()
     avatar          = serializers.ImageField(required=False, allow_null=True)
     is_trial_expired = serializers.BooleanField(read_only=True)
     days_remaining  = serializers.SerializerMethodField()
@@ -55,6 +56,12 @@ class MeSerializer(serializers.ModelSerializer):
 
     def get_farm_name(self, obj):
         return obj.tenant.name if obj.tenant else ''
+
+    def get_nit(self, obj):
+        if not obj.tenant:
+            return ''
+        company = obj.tenant.companies.order_by('created_at').first()
+        return company.nit if company else ''
 
     def get_days_remaining(self, obj):
         if obj.trial_end_date is None or obj.is_trial_expired:
@@ -69,7 +76,7 @@ class MeSerializer(serializers.ModelSerializer):
             'id', 'code', 'full_name', 'email', 'role',
             'phone', 'job_title', 'cargo', 'documento', 'direccion',
             'avatar', 'is_active', 'date_joined', 'last_login',
-            'tenant_name', 'farm_name',
+            'tenant_name', 'farm_name', 'nit',
             'plan', 'trial_status', 'subscription_status',
             'trial_start_date', 'trial_end_date',
             'is_trial_expired', 'days_remaining',

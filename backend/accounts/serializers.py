@@ -273,6 +273,11 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
             )
+            Company.objects.create(
+                tenant=tenant,
+                owner=user,
+                nombre_legal=full_name,
+            )
             is_new = True
 
         tokens = generate_tokens_for_user(user)

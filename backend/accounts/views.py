@@ -304,12 +304,24 @@ class MeView(APIView):
 
     def patch(self, request):
         farm_name = request.data.get('farm_name', '').strip()
+        nit = request.data.get('nit', None)
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         if farm_name and request.user.role == 'admin' and request.user.tenant:
             request.user.tenant.name = farm_name
             request.user.tenant.save()
+        if nit is not None and request.user.role == 'admin' and request.user.tenant:
+            from core.models import Company
+            company = request.user.tenant.companies.order_by('created_at').first()
+            if company is None:
+                company = Company.objects.create(
+                    tenant=request.user.tenant,
+                    owner=request.user,
+                    nombre_legal=request.user.tenant.name,
+                )
+            company.nit = nit.strip()
+            company.save(update_fields=['nit'])
         return Response(MeSerializer(request.user).data)
 
 
