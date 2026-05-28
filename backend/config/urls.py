@@ -86,6 +86,7 @@ urlpatterns = [
     path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/billing/", include("billing.urls")),
     path("api/v1/notifications/", include("notifications.urls")),
+    path("api/v1/exports/", include("exports.urls")),
     path("api/v1/dashboard/", include("dashboard.urls")),
     path("api/v1/animals/<uuid:pk>/health/", AnimalHealthView.as_view(), name="animal-health"),
     path("api/v1/animals/bulk-delete/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),

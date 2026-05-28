@@ -1,10 +1,24 @@
+import logging
+
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Notification
+from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
+
+logger = logging.getLogger(__name__)
+
+_MODULE_LABELS = {
+    'animales': 'animales',
+    'insumos': 'insumos',
+    'herramientas': 'herramientas',
+    'produccion': 'producción',
+    'salud': 'registros de salud',
+}
+
+_VALID_ACTIONS = {'exportacion', 'importacion'}
 
 
 def _enrich_metadata(notification):
@@ -97,7 +111,17 @@ class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        global_flag = request.query_params.get('global', 'false').lower() == 'true'
         all_flag = request.query_params.get('all', 'false').lower() == 'true'
+
+        if global_flag:
+            qs = Notification.objects.filter(
+                tenant=request.tenant,
+            ).select_related('actor').order_by('-created_at')
+            return Response({
+                'count':         qs.count(),
+                'notifications': NotificationSerializer(qs, many=True).data,
+            })
 
         qs = Notification.objects.filter(
             recipient=request.user,
@@ -185,3 +209,60 @@ class NotificationDetailView(APIView):
             return Response({'detail': 'No encontrado.'}, status=404)
         n.delete()
         return Response(status=204)
+
+
+class LogCsvActivityView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        action = request.data.get('action', '')
+        module = request.data.get('module', '')
+        row_count = request.data.get('row_count')
+
+        if action not in _VALID_ACTIONS:
+            return Response(
+                {'detail': 'El campo "action" debe ser "exportacion" o "importacion".'},
+                status=400,
+            )
+        if module not in _MODULE_LABELS:
+            return Response(
+                {'detail': f'El campo "module" no es válido. Opciones: {", ".join(_MODULE_LABELS)}.'},
+                status=400,
+            )
+        try:
+            row_count = int(row_count)
+            if row_count < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {'detail': 'El campo "row_count" debe ser un número entero positivo.'},
+                status=400,
+            )
+
+        user = request.user
+        actor_name = user.full_name or user.email
+        label = _MODULE_LABELS[module]
+
+        if action == 'exportacion':
+            ntype = Notification.Type.CSV_EXPORT_COMPLETADO
+            titulo = f'Exportación CSV: {label}'
+            message = f'{actor_name} exportó {row_count} filas de {label}'
+        else:
+            ntype = Notification.Type.CSV_IMPORT_REQUEST
+            titulo = f'Importación CSV: {label}'
+            message = f'{actor_name} importó {row_count} registros en {label}'
+
+        try:
+            notify_admins(
+                tenant=request.tenant,
+                actor=user,
+                ntype=ntype,
+                message=message,
+                titulo=titulo,
+                metadata={'action': action, 'module': module, 'row_count': row_count},
+            )
+        except Exception:
+            logger.exception('Error al registrar actividad CSV para tenant %s', request.tenant_id)
+            return Response({'detail': 'Error interno al registrar la actividad.'}, status=500)
+
+        return Response({'detail': 'Actividad registrada.'}, status=201)

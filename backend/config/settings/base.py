@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "finance",
     "billing",
     "notifications",
+    "exports",
     "drf_spectacular",
     "django_apscheduler",
 "allauth",

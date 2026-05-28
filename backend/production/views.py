@@ -160,7 +160,8 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             "message": f"{deleted_count} lote(s) eliminado(s) exitosamente.",
         })
 
-    @action(detail=False, methods=['post'], url_path='import')
+    @action(detail=False, methods=['post'], url_path='import',
+            permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):
         records = request.data.get('records', [])
         if not isinstance(records, list) or not records:

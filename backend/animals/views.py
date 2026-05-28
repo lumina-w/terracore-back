@@ -135,7 +135,8 @@ class AnimalViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
         super().perform_destroy(instance)
 
-    @action(detail=False, methods=['post'], url_path='import')
+    @action(detail=False, methods=['post'], url_path='import',
+            permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):
         records = request.data.get('records', [])
         if not isinstance(records, list) or not records:

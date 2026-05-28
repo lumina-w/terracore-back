@@ -28,6 +28,7 @@ class Notification(models.Model):
         VACUNA_VENCIDA      = 'vacuna_vencida',      'Vacuna vencida sin aplicar'
         STOCK_LOW           = 'stock_low',           'Stock bajo'
         STOCK_CRITICO       = 'stock_critico',       'Stock crítico'
+        CSV_EXPORT_COMPLETADO = 'csv_export_completado', 'Exportación CSV completada'
         CSV_IMPORT_REQUEST  = 'csv_import_request',  'Solicitud de importación'
         CSV_IMPORT_APPROVED  = 'csv_import_approved',  'Importación aprobada'
         CSV_IMPORT_REJECTED  = 'csv_import_rejected',  'Importación rechazada'
@@ -35,7 +36,10 @@ class Notification(models.Model):
         TRIAL_5_DAYS         = 'trial_5_days',         'Trial: 5 días restantes'
         TRIAL_EXPIRED        = 'trial_expired',        'Trial expirado'
         PLAN_RECOMMENDED     = 'plan_recommended',     'Plan recomendado'
-        WELCOME              = 'welcome',              'Bienvenido'
+        WELCOME                  = 'welcome',                  'Bienvenido'
+        EXPORT_REQUEST_PENDING   = 'export_request_pending',   'Solicitud de exportación pendiente'
+        EXPORT_REQUEST_APPROVED  = 'export_request_approved',  'Exportación aprobada'
+        EXPORT_REQUEST_REJECTED  = 'export_request_rejected',  'Exportación rechazada'
 
     id            = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant        = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='notifications')
