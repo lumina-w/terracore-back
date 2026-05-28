@@ -18,6 +18,8 @@ cd ..
 
 echo "[4/4] Restarting containers..."
 docker-compose -f docker-compose.prod.yml down
+docker-compose -f docker-compose.prod.yml up -d db
+docker-compose -f docker-compose.prod.yml run --rm web python manage.py migrate --no-input
 docker-compose -f docker-compose.prod.yml up -d
 
 echo "Deploy complete."
