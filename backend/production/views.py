@@ -93,7 +93,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                             "Stock insuficiente para uno o más insumos requeridos en el lote. "
                             "Revisa las cantidades disponibles antes de registrar la producción."
                         ),
-                        "insumos_insuficientes": insufficient,
+                        "insufficient_supplies": insufficient,
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )

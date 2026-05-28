@@ -227,7 +227,7 @@ class AnimalHealthView(APIView):
             vaccinations.append({
                 "vaccine": vr.vaccine_name,
                 "date_applied": vr.applied_at,
-                "veterinarian": vr.responsible,
+                "veterinarian": vr.responsible.get_full_name() if vr.responsible else None,
                 "next_booster_date": vr.expires_at,
             })
             days_until = (vr.expires_at - today).days

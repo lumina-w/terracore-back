@@ -59,10 +59,11 @@ def test_semilla_cannot_create_tool(user_semilla):
 def test_semilla_error_includes_upgrade_url(user_semilla):
     response = _client(user_semilla).get(TOOLS_URL)
     assert response.status_code == 403
-    assert "upgrade_url" in response.data
-    assert "terracoreapp.co" in response.data["upgrade_url"]
-    assert response.data["current_plan"] == User.Plan.SEMILLA
-    assert response.data["required_plan"] == "profesional"
+    errors = response.data.get("errors", {})
+    assert "upgrade_url" in errors
+    assert "terracoreapp.co" in errors["upgrade_url"][0]
+    assert errors["current_plan"][0] == User.Plan.SEMILLA
+    assert errors["required_plan"][0] == "profesional"
 
 
 # --- Tools: allowed for profesional ---
@@ -99,9 +100,10 @@ def test_profesional_cannot_access_finance(user_profesional):
 def test_profesional_finance_error_includes_upgrade_url(user_profesional):
     response = _client(user_profesional).get(FINANCE_URL)
     assert response.status_code == 403
-    assert "upgrade_url" in response.data
-    assert response.data["current_plan"] == User.Plan.PROFESIONAL
-    assert response.data["required_plan"] == "enterprise"
+    errors = response.data.get("errors", {})
+    assert "upgrade_url" in errors
+    assert errors["current_plan"][0] == User.Plan.PROFESIONAL
+    assert errors["required_plan"][0] == "enterprise"
 
 
 # --- Finance: allowed for enterprise ---

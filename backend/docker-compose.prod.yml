@@ -30,6 +30,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - media_data:/app/media
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://localhost:8000/api/v1/health/"]
@@ -68,9 +70,11 @@ services:
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - ./frontend/dist:/usr/share/nginx/html:ro
       - /home/terracore/landing/dist:/usr/share/nginx/landing:ro
+      - media_data:/app/media:ro
     depends_on:
       - web
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  media_data:

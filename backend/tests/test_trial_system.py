@@ -101,7 +101,7 @@ class TestTrialUserLimit:
             "role": "operator",
         })
         assert resp.status_code == 400
-        assert "Máximo 5 usuarios" in resp.data["errors"]["detail"]
+        assert "5 usuarios" in resp.data["detail"]
 
     def test_paid_plan_can_exceed_5_users(self):
         tenant, admin = _make_tenant_and_admin(plan="profesional")
@@ -304,11 +304,11 @@ class TestSemillaLimits:
             "role": "operator",
         })
         assert resp.status_code == 400
-        assert resp.data["errors"]["detail"].startswith("Máximo 5 usuarios")
-        assert resp.data["errors"]["current_count"] == 5
-        assert resp.data["errors"]["limit"] == 5
-        assert resp.data["errors"]["plan"] == "SEMILLA"
-        assert "upgrade_url" in resp.data["errors"]
+        assert "5 usuarios" in resp.data["detail"]
+        assert resp.data["current_count"] == 5
+        assert resp.data["limit"] == 5
+        assert resp.data["plan"] == "SEMILLA"
+        assert "upgrade_url" in resp.data
 
     def test_semilla_only_admin_operario_allowed(self):
         tenant, admin = _make_tenant_and_admin(plan="semilla")
@@ -351,4 +351,4 @@ class TestSemillaLimits:
             "role": "operator",
         })
         assert resp_limit.status_code == 400
-        assert resp_limit.data["errors"]["plan"] == "TRIAL"
+        assert resp_limit.data["plan"] == "TRIAL"

@@ -1,11 +1,9 @@
 import logging
 import smtplib
 import unicodedata
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 from django.conf import settings
-from django.core.mail import get_connection, send_mail
+from django.core.mail import send_mail
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
@@ -60,24 +58,14 @@ def send_password_reset_email(user, token: str) -> None:
         f"<p>Si no solicitaste este cambio, ignora este email.</p>"
     )
     try:
-        # us-ascii charset forces 7bit CTE — no quoted-printable, URLs appear literally
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = 'Restablecer contrasena - TerraCore'
-        msg['From'] = settings.DEFAULT_FROM_EMAIL or ''
-        msg['To'] = user.email
-        msg.attach(MIMEText(text_body, 'plain', 'us-ascii'))
-        msg.attach(MIMEText(html_body, 'html', 'us-ascii'))
-
-        connection = get_connection()
-        connection.open()
-        try:
-            connection.connection.sendmail(
-                settings.DEFAULT_FROM_EMAIL or '',
-                [user.email],
-                msg.as_string(),
-            )
-        finally:
-            connection.close()
+        send_mail(
+            subject='Restablecer contrasena - TerraCore',
+            message=text_body,
+            from_email=settings.DEFAULT_FROM_EMAIL or None,
+            recipient_list=[user.email],
+            html_message=html_body,
+            fail_silently=False,
+        )
     except smtplib.SMTPException:
         logger.exception("SMTP error sending password reset email to %s", user.email)
         raise

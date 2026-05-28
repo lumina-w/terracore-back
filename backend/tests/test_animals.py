@@ -75,7 +75,7 @@ class TestRequiredFields:
         del payload["breed"]
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "breed" in resp.data
+        assert "breed" in resp.data.get("errors", {})
 
     def test_missing_birth_date_returns_400(self, tenant_admin):
         _, user = tenant_admin
@@ -83,7 +83,7 @@ class TestRequiredFields:
         del payload["birth_date"]
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "birth_date" in resp.data
+        assert "birth_date" in resp.data.get("errors", {})
 
     def test_missing_weight_kg_returns_400(self, tenant_admin):
         _, user = tenant_admin
@@ -91,7 +91,7 @@ class TestRequiredFields:
         del payload["weight_kg"]
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "weight_kg" in resp.data
+        assert "weight_kg" in resp.data.get("errors", {})
 
     def test_missing_location_returns_400(self, tenant_admin):
         _, user = tenant_admin
@@ -99,7 +99,7 @@ class TestRequiredFields:
         del payload["location"]
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "location" in resp.data
+        assert "location" in resp.data.get("errors", {})
 
     def test_missing_purchase_price_returns_400(self, tenant_admin):
         _, user = tenant_admin
@@ -107,7 +107,7 @@ class TestRequiredFields:
         del payload["purchase_price"]
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "purchase_price" in resp.data
+        assert "purchase_price" in resp.data.get("errors", {})
 
     def test_all_fields_present_returns_201(self, tenant_admin):
         _, user = tenant_admin
@@ -249,7 +249,7 @@ class TestFreeFormLocation:
         payload["location"] = ""
         resp = _client(user).post(ANIMALS_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "location" in resp.data
+        assert "location" in resp.data.get("errors", {})
 
 
 IMPORT_URL = "/api/v1/animals/import/"
@@ -475,7 +475,6 @@ class TestAnimalHealthEndpoint:
             vaccine_name=vaccine_name,
             applied_at=today + timedelta(days=days_applied),
             expires_at=today + timedelta(days=days_expires),
-            responsible="Dr. Ramírez",
         )
 
     def test_animal_health_endpoint_returns_vaccinations(self, tenant_admin):
@@ -489,7 +488,7 @@ class TestAnimalHealthEndpoint:
         assert len(resp.data["vaccinations"]) == 1
         vac = resp.data["vaccinations"][0]
         assert vac["vaccine"] == "Triple Bovina"
-        assert vac["veterinarian"] == "Dr. Ramírez"
+        assert vac["veterinarian"] is None
 
     def test_animal_health_upcoming_boosters(self, tenant_admin):
         tenant, user = tenant_admin

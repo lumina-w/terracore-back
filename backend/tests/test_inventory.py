@@ -315,10 +315,10 @@ class TestToolCRUD:
         tenant, user = tenant_admin
         tool = Tool.objects.create(tenant=tenant, name="T1")
         resp = _client(user).patch(
-            f"{TOOLS_URL}{tool.pk}/", {"condition": "malo"}, format="json"
+            f"{TOOLS_URL}{tool.pk}/", {"condition": "regular"}, format="json"
         )
         assert resp.status_code == 200
-        assert resp.data["condition"] == "malo"
+        assert resp.data["condition"] == "regular"
 
 
 # ── Supply Stats ───────────────────────────────────────────────────────────────
