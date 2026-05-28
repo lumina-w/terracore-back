@@ -1,6 +1,7 @@
 """Health module: auth, is_expired, is_due_soon, cross-tenant animal, tenant isolation, CRUD, filters."""
 
-from datetime import timedelta
+from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from accounts.models import User
@@ -9,6 +10,7 @@ from animals.models import Animal
 from core.models import Tenant
 from django.utils import timezone
 from health.models import VaccineRecord
+from inventory.models import Supply
 from rest_framework.test import APIClient
 
 VACCINES_URL = "/api/v1/health/vaccines/"
@@ -57,16 +59,29 @@ def other_tenant_user(db):
     return tenant, user
 
 
+def _make_animal(tenant, code, name, **kwargs):
+    defaults = {
+        "type": "bovino",
+        "breed": "Holstein",
+        "birth_date": date(2020, 1, 15),
+        "weight_kg": Decimal("500.00"),
+        "location": "establo_norte",
+        "purchase_price": Decimal("2000000.00"),
+    }
+    defaults.update(kwargs)
+    return Animal.objects.create(tenant=tenant, code=code, name=name, **defaults)
+
+
 @pytest.fixture
 def animal(tenant_user):
     tenant, _ = tenant_user
-    return Animal.objects.create(tenant=tenant, code="A001", name="Vaca1", type="bovino")
+    return _make_animal(tenant, "A001", "Vaca1")
 
 
 @pytest.fixture
 def other_animal(other_tenant_user):
     tenant, _ = other_tenant_user
-    return Animal.objects.create(tenant=tenant, code="B001", name="Vaca2", type="bovino")
+    return _make_animal(tenant, "B001", "Vaca2")
 
 
 def _make_record(tenant, animal, expires_at):
@@ -282,7 +297,7 @@ class TestFilters:
     def test_filter_by_animal_id(self, tenant_user, animal):
         _, user = tenant_user
         tenant, _ = tenant_user
-        animal2 = Animal.objects.create(tenant=tenant, code="A002", name="Vaca2", type="bovino")
+        animal2 = _make_animal(tenant, "A002", "Vaca2")
         c = _client(user)
         c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
         c.post(VACCINES_URL, _vaccine_payload(animal2.id), format="json")
@@ -378,3 +393,82 @@ class TestCrossTenantAnimalOnUpdate:
         )
         record = VaccineRecord.objects.get(pk=record_id)
         assert record.animal_id == animal.id
+
+
+# ── Supply stock decrease ──────────────────────────────────────────────────────
+
+
+def _make_supply(tenant, name, qty, category="vacuna"):
+    return Supply.objects.create(
+        tenant=tenant,
+        name=name,
+        category=category,
+        quantity=qty,
+        min_quantity=0,
+        unit="dosis",
+    )
+
+
+@pytest.mark.django_db
+class TestSupplyDecrease:
+    def test_vaccine_with_supply_decreases_stock(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Vacuna Triple", 10)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 201
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 8.0
+        assert "supply_decreased" in resp.data
+        assert resp.data["supply_decreased"]["remaining"] == 8.0
+        assert resp.data["supply_decreased"]["quantity_decreased"] == 2.0
+
+    def test_vaccine_insufficient_stock_returns_400_no_record_created(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Vacuna Triple", 1)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="5")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 1.0
+        assert VaccineRecord.objects.count() == 0
+
+    def test_vaccine_atomic_rollback_on_insufficient_stock(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Vacuna Triple", 0)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="1")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert VaccineRecord.objects.count() == 0
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 0.0
+
+    def test_vaccine_without_supply_works_as_before(self, tenant_user, animal):
+        _, user = tenant_user
+        resp = _client(user).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        assert resp.status_code == 201
+        assert "supply_decreased" not in resp.data
+
+    def test_vaccine_supply_from_other_tenant_returns_400(self, tenant_user, other_tenant_user, animal):
+        tenant_b, _ = other_tenant_user
+        supply = _make_supply(tenant_b, "Vacuna Foranea", 10)
+        _, user_a = tenant_user
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="1")
+        resp = _client(user_a).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert VaccineRecord.objects.count() == 0
+
+    def test_supply_used_stored_on_record(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Vacuna Triple", 5)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="1")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 201
+        record = VaccineRecord.objects.get(pk=resp.data["id"])
+        assert str(record.supply_used_id) == str(supply.id)
+
+    def test_quantity_used_without_supply_returns_400(self, tenant_user, animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(animal.id, quantity_used="2")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400

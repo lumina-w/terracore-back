@@ -1,27 +1,136 @@
+import logging
+
+from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .models import Notification
+
+from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
+
+logger = logging.getLogger(__name__)
+
+_MODULE_LABELS = {
+    'animales': 'animales',
+    'insumos': 'insumos',
+    'herramientas': 'herramientas',
+    'produccion': 'producción',
+    'salud': 'registros de salud',
+}
+
+_VALID_ACTIONS = {'exportacion', 'importacion'}
+
+
+def _enrich_metadata(notification):
+    """
+    For notifications with sparse metadata (old format), fetch live object state.
+    New notifications already carry full snapshots; old ones only had name/id.
+    Returns the best available metadata dict.
+    """
+    meta = notification.metadata or {}
+    # Already rich (new format has 6+ keys)
+    if len(meta) > 5:
+        return meta
+
+    model = meta.get('model', '')
+    obj_id = meta.get('id') or (
+        str(notification.referencia_id) if notification.referencia_id else None
+    )
+
+    if not obj_id or not model:
+        return meta
+
+    tenant = notification.tenant
+
+    try:
+        if model == 'animal':
+            from animals.models import Animal
+            obj = Animal.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'tipo': obj.type,
+                'raza': obj.breed, 'peso_kg': str(obj.weight_kg),
+                'estado_salud': obj.health_status, 'ubicacion': obj.location,
+                'fecha_nacimiento': str(obj.birth_date),
+                'precio_compra': str(obj.purchase_price),
+                'nota': obj.note or '',
+            }
+        elif model == 'supply':
+            from inventory.models import Supply
+            obj = Supply.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'categoria': obj.category,
+                'cantidad': str(obj.quantity), 'cantidad_minima': str(obj.min_quantity),
+                'unidad': obj.unit, 'proveedor': obj.supplier or '',
+                'costo_unitario': str(obj.unit_cost) if obj.unit_cost is not None else None,
+                'ultima_compra': str(obj.last_purchase) if obj.last_purchase else None,
+            }
+        elif model == 'tool':
+            from inventory.models import Tool
+            obj = Tool.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'nombre': obj.name, 'codigo': obj.code, 'condicion': obj.condition,
+                'ultimo_mantenimiento': str(obj.last_maintenance) if obj.last_maintenance else None,
+                'costo_adquisicion': str(obj.purchase_cost) if obj.purchase_cost is not None else None,
+                'notas': obj.notes or '',
+            }
+        elif model == 'batch':
+            from production.models import ProductionBatch
+            obj = ProductionBatch.objects.get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'codigo_lote': obj.batch_code, 'fecha': str(obj.date),
+                'tipo_producto': obj.product_type,
+                'cantidad': str(obj.quantity), 'unidad': obj.unit,
+                'costo': str(obj.cost) if obj.cost is not None else None,
+                'precio_venta': str(obj.sale_price) if obj.sale_price is not None else None,
+                'notas': obj.notes or '',
+            }
+        elif model in ('vaccine', 'vaccine_record'):
+            from health.models import VaccineRecord
+            obj = VaccineRecord.objects.select_related('animal').get(pk=obj_id, tenant=tenant)
+            return {
+                **meta,
+                'vacuna': obj.vaccine_name, 'codigo': obj.code,
+                'animal': obj.animal.name, 'animal_codigo': obj.animal.code,
+                'fecha_aplicacion': str(obj.applied_at),
+                'fecha_vencimiento': str(obj.expires_at),
+                'dosis': str(obj.dose) if obj.dose is not None else None,
+                'unidad': obj.unit, 'resultado': obj.result,
+                'costo_tratamiento': str(obj.treatment_cost) if obj.treatment_cost is not None else None,
+            }
+    except Exception:
+        pass
+
+    return meta
 
 
 class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        global_flag = request.query_params.get('global', 'false').lower() == 'true'
         all_flag = request.query_params.get('all', 'false').lower() == 'true'
+
+        if global_flag:
+            qs = Notification.objects.filter(
+                tenant=request.tenant,
+            ).select_related('actor').order_by('-created_at')
+            return Response({
+                'count':         qs.count(),
+                'notifications': NotificationSerializer(qs, many=True).data,
+            })
 
         qs = Notification.objects.filter(
             recipient=request.user,
             tenant=request.tenant,
-        ).select_related('actor').order_by('-created_at')
+        ).select_related('actor').order_by('read', '-created_at')
 
         unread_count = qs.filter(read=False).count()
 
-        if all_flag:
-            notifications = qs
-        else:
-            notifications = qs[:15]
+        notifications = qs if all_flag else qs[:15]
 
         return Response({
             'count':         unread_count,
@@ -36,7 +145,7 @@ class NotificationRecentView(APIView):
         qs = Notification.objects.filter(
             recipient=request.user,
             tenant=request.tenant,
-        ).select_related('actor').order_by('-created_at')[:10]
+        ).select_related('actor').order_by('read', '-created_at')[:10]
         data = NotificationSerializer(qs, many=True).data
         return Response({'results': data, 'count': len(data)})
 
@@ -46,16 +155,114 @@ class MarkReadView(APIView):
 
     def post(self, request):
         ids = request.data.get('ids', [])
+        now = timezone.now()
         if ids:
             Notification.objects.filter(
                 recipient=request.user,
                 tenant=request.tenant,
                 id__in=ids,
-            ).update(read=True)
+                read=False,
+            ).update(read=True, leida_at=now)
         else:
             Notification.objects.filter(
                 recipient=request.user,
                 tenant=request.tenant,
                 read=False,
-            ).update(read=True)
+            ).update(read=True, leida_at=now)
         return Response({'detail': 'ok'})
+
+
+class NotificationDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _get_notification(self, request, pk):
+        try:
+            return Notification.objects.get(
+                pk=pk,
+                recipient=request.user,
+                tenant=request.tenant,
+            )
+        except Notification.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        n = self._get_notification(request, pk)
+        if n is None:
+            return Response({'detail': 'No encontrado.'}, status=404)
+        data = NotificationSerializer(n).data
+        data['metadata'] = _enrich_metadata(n)
+        return Response(data)
+
+    def patch(self, request, pk):
+        n = self._get_notification(request, pk)
+        if n is None:
+            return Response({'detail': 'No encontrado.'}, status=404)
+        if not n.read:
+            n.read = True
+            n.leida_at = timezone.now()
+            n.save(update_fields=['read', 'leida_at'])
+        return Response(NotificationSerializer(n).data)
+
+    def delete(self, request, pk):
+        n = self._get_notification(request, pk)
+        if n is None:
+            return Response({'detail': 'No encontrado.'}, status=404)
+        n.delete()
+        return Response(status=204)
+
+
+class LogCsvActivityView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        action = request.data.get('action', '')
+        module = request.data.get('module', '')
+        row_count = request.data.get('row_count')
+
+        if action not in _VALID_ACTIONS:
+            return Response(
+                {'detail': 'El campo "action" debe ser "exportacion" o "importacion".'},
+                status=400,
+            )
+        if module not in _MODULE_LABELS:
+            return Response(
+                {'detail': f'El campo "module" no es válido. Opciones: {", ".join(_MODULE_LABELS)}.'},
+                status=400,
+            )
+        try:
+            row_count = int(row_count)
+            if row_count < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {'detail': 'El campo "row_count" debe ser un número entero positivo.'},
+                status=400,
+            )
+
+        user = request.user
+        actor_name = user.full_name or user.email
+        label = _MODULE_LABELS[module]
+
+        if action == 'exportacion':
+            ntype = Notification.Type.CSV_EXPORT_COMPLETADO
+            titulo = f'Exportación CSV: {label}'
+            message = f'{actor_name} exportó {row_count} filas de {label}'
+        else:
+            ntype = Notification.Type.CSV_IMPORT_REQUEST
+            titulo = f'Importación CSV: {label}'
+            message = f'{actor_name} importó {row_count} registros en {label}'
+
+        try:
+            notify_admins(
+                tenant=request.tenant,
+                actor=user,
+                ntype=ntype,
+                message=message,
+                titulo=titulo,
+                metadata={'action': action, 'module': module, 'row_count': row_count},
+            )
+        except Exception:
+            logger.exception('Error al registrar actividad CSV para tenant %s', request.tenant_id)
+            return Response({'detail': 'Error interno al registrar la actividad.'}, status=500)
+
+        return Response({'detail': 'Actividad registrada.'}, status=201)

@@ -30,6 +30,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - media_data:/app/media
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://localhost:8000/api/v1/health/"]
@@ -37,6 +39,23 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  scheduler:
+    container_name: terracore-scheduler
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.production
+    command: python manage.py runscheduler
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    restart: unless-stopped
 
   nginx:
     container_name: terracore-nginx
@@ -51,9 +70,11 @@ services:
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - ./frontend/dist:/usr/share/nginx/html:ro
       - /home/terracore/landing/dist:/usr/share/nginx/landing:ro
+      - media_data:/app/media:ro
     depends_on:
       - web
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  media_data:

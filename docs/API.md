@@ -23,19 +23,123 @@ Authorization: Bearer <access_token>
 
 ## Response Format
 
-**Success (2xx):**
+### Success (2xx)
+
+Each endpoint returns its own shape. Consult the Swagger docs or the specific endpoint section below for the exact fields.
+
+### Error (4xx / 5xx) — Contrato estándar
+
+**Todos** los errores devuelven un objeto con `detail` como clave principal. Nunca hay una clave `error` o `errors` a nivel raíz salvo los casos documentados abajo.
+
+#### Caso 1 — Mensaje simple
+
 ```json
 {
-  "data": {...},
-  "message": "Operation successful"
+  "detail": "Mensaje en español claro para el usuario."
 }
 ```
 
-**Error (4xx / 5xx):**
+Aplica a: auth, permisos, recursos no encontrados, errores de negocio sin contexto adicional.
+
+#### Caso 2 — Errores de campo (validación de formulario)
+
 ```json
 {
-  "error": "ERROR_CODE",
-  "detail": "Human-readable message"
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": {
+    "email": ["El email ya está registrado."],
+    "password": ["Debe tener al menos 10 caracteres.", "Debe contener al menos una mayúscula."]
+  }
+}
+```
+
+`errors` solo aparece cuando hay errores a nivel de campo. Cada campo mapea a un array de strings.
+El frontend puede mostrar `detail` como mensaje global y usar `errors[campo]` para destacar campos individuales.
+
+#### Caso 3 — Error de negocio con contexto
+
+Algunos errores incluyen datos adicionales junto con `detail` para que el frontend pueda mostrar información precisa sin parsear el string.
+
+**Stock insuficiente:**
+```json
+{
+  "detail": "Stock insuficiente para descontar 10 L de 'Vacuna A'. Disponible: 5 L.",
+  "available": 5.0,
+  "requested": 10.0,
+  "unit": "L"
+}
+```
+
+**Insumos insuficientes en lote de producción:**
+```json
+{
+  "detail": "Stock insuficiente para uno o más insumos requeridos en el lote. Revisa las cantidades disponibles antes de registrar la producción.",
+  "insumos_insuficientes": [
+    {
+      "supply_id": "uuid",
+      "supply_name": "Vacuna A",
+      "available": 5.0,
+      "requested": 10.0
+    }
+  ]
+}
+```
+
+**Límite de usuarios del plan:**
+```json
+{
+  "detail": "Alcanzaste el límite de 5 usuarios en tu plan TRIAL. Mejora a Profesional para agregar más miembros a tu equipo.",
+  "current_count": 5,
+  "limit": 5,
+  "plan": "TRIAL",
+  "upgrade_url": "https://terracoreapp.co/#precios"
+}
+```
+
+#### Caso 4 — Restricción de plan (módulo no disponible)
+
+```json
+{
+  "detail": {
+    "message": "Este módulo no está disponible en tu plan actual.",
+    "current_plan": "semilla",
+    "required_plan": "profesional",
+    "upgrade_url": "https://terracoreapp.co/#precios"
+  }
+}
+```
+
+En este caso `detail` es un objeto (no un string). Aplica exclusivamente a endpoints bloqueados por plan.
+
+#### Caso 5 — Trial expirado (middleware)
+
+```json
+{
+  "detail": "Tu trial ha expirado. Adquiere un plan para continuar.",
+  "recommend_plan": "SEMILLA",
+  "redirect": "https://terracoreapp.co/#precios"
+}
+```
+
+#### Resumen para el frontend
+
+```js
+// Cómo consumir cualquier error de la API:
+const err = await res.json();
+
+// Siempre hay un mensaje legible:
+showToast(typeof err.detail === 'string' ? err.detail : err.detail.message);
+
+// Si hay errores de campo:
+if (err.errors) {
+  Object.entries(err.errors).forEach(([field, msgs]) => {
+    highlightField(field, msgs[0]);
+  });
+}
+
+// Si hay contexto de stock:
+if (err.available !== undefined) {
+  showStockInfo(err.available, err.requested, err.unit);
 }
 ```
 
@@ -248,13 +352,17 @@ Read-only financial summary for the authenticated tenant.
 
 ---
 
-## Error Codes
+## Códigos HTTP
 
-| HTTP | Meaning |
-|------|---------|
-| 400 | Validation error — check `detail` for field errors |
-| 401 | Missing or expired token |
-| 403 | Insufficient role permissions |
-| 404 | Resource not found (or not in tenant) |
-| 429 | Rate limit exceeded |
-| 503 | DB or external service unavailable |
+| Código | Cuándo ocurre | `detail` típico |
+|--------|--------------|-----------------|
+| `400` | Validación de campo, regla de negocio inválida, dato faltante | String en español con descripción del error |
+| `401` | Sin token o token expirado | `"Tu sesión expiró. Inicia sesión de nuevo."` |
+| `403` | Sin permiso por rol o plan | `"No tienes permiso para realizar esta acción."` |
+| `404` | Recurso no existe o no pertenece al tenant | `"El recurso solicitado no existe."` |
+| `429` | Rate limit excedido (reenvío de emails, etc.) | `"Demasiados intentos. Espera un momento..."` |
+| `500` | Error interno inesperado | `"Error interno. Intenta de nuevo."` |
+| `502` | Servicio externo caído (Brevo, Google) | `"Error al contactar el servicio externo."` |
+| `503` | Base de datos no disponible | `{"status": "db_error"}` (solo en `/health/`) |
+
+> **Nota:** El código `409 Conflict` no se usa actualmente. Los duplicados de código (animal, insumo, herramienta) devuelven `400` con un mensaje descriptivo.

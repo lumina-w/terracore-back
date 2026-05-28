@@ -30,7 +30,7 @@ class Company(models.Model):
     owner = models.ForeignKey(
         'accounts.User', on_delete=models.CASCADE, related_name='companies'
     )
-    nit = models.CharField(max_length=30)
+    nit = models.CharField(max_length=30, blank=True, default='')
     nombre_legal = models.CharField(max_length=255)
     direccion = models.CharField(max_length=255, blank=True, default='')
     codigo_licencia = models.CharField(max_length=100, blank=True, default='')

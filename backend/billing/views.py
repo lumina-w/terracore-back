@@ -53,6 +53,12 @@ class ActivateLicenseView(APIView):
         license.used_at = timezone.now()
         license.save()
 
+        from accounts.models import User
+        User.objects.filter(tenant=tenant).update(
+            plan=license.plan,
+            subscription_status='active',
+        )
+
         return Response({
             'detail': f'Plan {license.plan} activado correctamente.',
             'plan':   license.plan,

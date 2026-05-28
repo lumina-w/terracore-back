@@ -2,7 +2,13 @@ from .base import *
 
 DEBUG = False
 
-ALLOWED_HOSTS = ['app.terracoreapp.co', '2.24.66.223']
+ALLOWED_HOSTS = ['app.terracoreapp.co', 'terracoreapp.co', '2.24.66.223']
+
+CSRF_TRUSTED_ORIGINS = [
+    'https://app.terracoreapp.co',
+    'https://terracoreapp.co',
+]
+
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
@@ -17,5 +23,12 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
-CORS_ALLOWED_ORIGINS = ["https://app.terracoreapp.co"]
+# Frontend is served at app.terracoreapp.co alongside the API (same origin).
+# CORS is only required for cross-origin callers (e.g. landing page at terracoreapp.co).
+CORS_ALLOWED_ORIGINS = [
+    'https://app.terracoreapp.co',
+    'https://terracoreapp.co',
+]
 CORS_ALLOW_CREDENTIALS = True
+
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'

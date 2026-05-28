@@ -1,6 +1,7 @@
 """Tenant isolation: each module's list/detail/unauth cases."""
 
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from accounts.models import User
@@ -21,7 +22,8 @@ def _client(user):
 
 def _admin(tenant, email):
     return User.objects.create_user(
-        email=email, password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email=email, password="pass1234", tenant=tenant, role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
 
 
@@ -33,8 +35,8 @@ class TestAnimalIsolation:
     def test_list_returns_only_own_tenant(self, two_tenants):
         ta, tb = two_tenants
         ua = _admin(ta, "ua-ani@a.com")
-        Animal.objects.create(tenant=ta, code="A1", name="Alpha", type="bovino")
-        Animal.objects.create(tenant=tb, code="B1", name="Beta", type="bovino")
+        _make_animal(ta, "A1", "Alpha")
+        _make_animal(tb, "B1", "Beta")
         resp = _client(ua).get("/api/v1/animals/")
         assert resp.status_code == 200
         codes = [r["code"] for r in resp.data]
@@ -43,15 +45,26 @@ class TestAnimalIsolation:
     def test_detail_other_tenant_returns_404(self, two_tenants):
         ta, tb = two_tenants
         ua = _admin(ta, "ua-ani2@a.com")
-        animal_b = Animal.objects.create(
-            tenant=tb, code="B2", name="Beta2", type="bovino"
-        )
+        animal_b = _make_animal(tb, "B2", "Beta2")
         resp = _client(ua).get(f"/api/v1/animals/{animal_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
         resp = APIClient().get("/api/v1/animals/")
         assert resp.status_code == 401
+
+
+def _make_animal(tenant, code, name, **kwargs):
+    defaults = {
+        "type": "bovino",
+        "breed": "Holstein",
+        "birth_date": date(2020, 1, 15),
+        "weight_kg": Decimal("500.00"),
+        "location": "establo_norte",
+        "purchase_price": Decimal("2000000.00"),
+    }
+    defaults.update(kwargs)
+    return Animal.objects.create(tenant=tenant, code=code, name=name, **defaults)
 
 
 # ── Supplies ─────────────────────────────────────────────────────────────────
@@ -156,7 +169,7 @@ class TestProductionBatchIsolation:
 @pytest.mark.django_db
 class TestVaccineIsolation:
     def _animal(self, tenant, code):
-        return Animal.objects.create(tenant=tenant, code=code, name=code, type="bovino")
+        return _make_animal(tenant, code, code)
 
     def _vaccine(self, tenant, animal, name):
         return VaccineRecord.objects.create(

@@ -4,8 +4,78 @@ from datetime import timedelta
 from animals.models import Animal
 from core.models import Tenant
 from core.querysets import TenantManager
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+
+class Vacuna(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="vacunas")
+    nombre = models.CharField(max_length=255)
+    descripcion = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "vacunas"
+        ordering = ["nombre"]
+
+    def __str__(self):
+        return self.nombre
+
+
+class RegistroVacunacion(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="registros_vacunacion")
+    animal = models.ForeignKey(Animal, on_delete=models.CASCADE, related_name="registros_vacunacion")
+    vacuna = models.ForeignKey(Vacuna, on_delete=models.PROTECT, related_name="registros_vacunacion")
+    fecha_aplicacion = models.DateField()
+    lote = models.CharField(max_length=100, blank=True, default='')
+    observaciones = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "registros_vacunacion"
+        ordering = ["-fecha_aplicacion"]
+
+    def __str__(self):
+        return f"{self.vacuna} — {self.animal} — {self.fecha_aplicacion}"
+
+
+class DosisVacunacion(models.Model):
+    class TipoDosis(models.TextChoices):
+        PRIMERA = "primera", "Primera dosis"
+        REFUERZO = "refuerzo", "Refuerzo"
+        ANUAL = "anual", "Anual"
+        OTRO = "otro", "Otro"
+
+    class Estado(models.TextChoices):
+        PROGRAMADA = "programada", "Programada"
+        APLICADA = "aplicada", "Aplicada"
+        CANCELADA = "cancelada", "Cancelada"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="dosis_vacunacion")
+    animal = models.ForeignKey(Animal, on_delete=models.CASCADE, related_name="dosis_vacunacion")
+    vacuna = models.ForeignKey(Vacuna, on_delete=models.PROTECT, related_name="dosis_vacunacion")
+    fecha_programada = models.DateField()
+    tipo_dosis = models.CharField(max_length=20, choices=TipoDosis.choices, default=TipoDosis.PRIMERA)
+    estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.PROGRAMADA)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "dosis_vacunacion"
+        ordering = ["fecha_programada"]
+
+    def __str__(self):
+        return f"{self.vacuna} — {self.animal} — {self.fecha_programada}"
+
 
 
 class VaccineRecord(models.Model):
@@ -22,9 +92,15 @@ class VaccineRecord(models.Model):
         Animal, on_delete=models.CASCADE, related_name="vaccine_records"
     )
     vaccine_name = models.CharField(max_length=255)
-    applied_at = models.DateField()
+    applied_at = models.DateTimeField()
     expires_at = models.DateField()
-    responsible = models.CharField(max_length=255, blank=True)
+    responsible = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='vaccine_records',
+    )
     code = models.CharField(max_length=20, blank=True, default='')
     dose = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
     unit = models.CharField(max_length=20, blank=True)
@@ -34,6 +110,13 @@ class VaccineRecord(models.Model):
     )
     result = models.CharField(
         max_length=20, choices=Result.choices, default=Result.PENDIENTE
+    )
+    supply_used = models.ForeignKey(
+        'inventory.Supply',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='vaccine_records',
     )
 
     objects = TenantManager()

@@ -1,46 +1,88 @@
+import logging
+import smtplib
+import unicodedata
+
 from django.conf import settings
 from django.core.mail import send_mail
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
+def _ascii_safe(text: str) -> str:
+    return unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('ascii')
+
+logger = logging.getLogger(__name__)
+
+
 def blacklist_refresh_token(token_str: str) -> None:
-    RefreshToken(token_str).blacklist()
+    try:
+        RefreshToken(token_str).blacklist()
+    except Exception:
+        logger.exception("Error blacklisting refresh token")
+        raise
 
 
 def send_confirmation_email(email: str, code: str) -> None:
-    send_mail(
-        subject="Confirma tu cuenta TerraCore",
-        message=f"Tu código de confirmación: {code}",
-        from_email=None,
-        recipient_list=[email],
-        fail_silently=False,
-    )
+    try:
+        send_mail(
+            subject="Confirma tu cuenta TerraCore",
+            message=f"Tu código de confirmación: {code}",
+            from_email=None,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+    except smtplib.SMTPException:
+        logger.exception("SMTP error sending confirmation email to %s", email)
+        raise
+    except Exception:
+        logger.exception("Unexpected error sending confirmation email to %s", email)
+        raise
 
 
 def send_password_reset_email(user, token: str) -> None:
     full_name = user.full_name or user.email
-    send_mail(
-        subject="Restablecer tu contraseña — TerraCore",
-        message=(
-            f"Hola {full_name}, hacé clic en el siguiente link para restablecer tu contraseña: "
-            f"{settings.FRONTEND_URL}/reset-password?token={token}\n\n"
-            "El link expira en 1 hora.\n\n"
-            "Si no solicitaste este cambio, ignorá este email."
-        ),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[user.email],
-        fail_silently=False,
+    url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
+    name = _ascii_safe(full_name)
+    text_body = (
+        f"Hola {name},\n\n"
+        f"Restablece tu contrasena:\n{url}\n\n"
+        "El link expira en 1 hora.\n\n"
+        "Si no solicitaste este cambio, ignora este email."
     )
+    html_body = (
+        f"<p>Hola {name},</p>"
+        f'<p><a href="{url}" style="background:#16a34a;color:#fff;padding:10px 20px;'
+        f'border-radius:6px;text-decoration:none;font-weight:bold;">Restablecer contrasena</a></p>'
+        f"<p>O copia este enlace:</p>"
+        f"<pre>{url}</pre>"
+        f"<p>El link expira en 1 hora.</p>"
+        f"<p>Si no solicitaste este cambio, ignora este email.</p>"
+    )
+    try:
+        send_mail(
+            subject='Restablecer contrasena - TerraCore',
+            message=text_body,
+            from_email=settings.DEFAULT_FROM_EMAIL or None,
+            recipient_list=[user.email],
+            html_message=html_body,
+            fail_silently=False,
+        )
+    except smtplib.SMTPException:
+        logger.exception("SMTP error sending password reset email to %s", user.email)
+        raise
+    except Exception:
+        logger.exception("Unexpected error sending password reset email to %s", user.email)
+        raise
 
 
 def generate_tokens_for_user(user) -> dict:
-    refresh = RefreshToken.for_user(user)
-    refresh["tenant_id"] = str(user.tenant_id)
-    refresh["role"] = user.role
-    return {
-        "access": str(refresh.access_token),
-        "refresh": str(refresh),
-    }
-
-
-
+    try:
+        refresh = RefreshToken.for_user(user)
+        refresh["tenant_id"] = str(user.tenant_id)
+        refresh["role"] = user.role
+        return {
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+        }
+    except Exception:
+        logger.exception("Error generating tokens for user %s", user.pk)
+        raise

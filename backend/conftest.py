@@ -20,18 +20,21 @@ def users(two_tenants):
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     operator = User.objects.create_user(
         email="operator@a.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.OPERATOR,
+        plan=User.Plan.PROFESIONAL,
     )
     readonly = User.objects.create_user(
         email="readonly@a.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.READONLY,
+        plan=User.Plan.PROFESIONAL,
     )
     return admin, operator, readonly
 

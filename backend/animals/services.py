@@ -22,4 +22,36 @@ def get_filtered_animals(tenant, params) -> object:
             )
         qs = qs.filter(health_status=health_filter)
 
+    location_filter = params.get("location")
+    if location_filter:
+        qs = qs.filter(location__icontains=location_filter)
+
+    weight_min = params.get("weight_min")
+    if weight_min:
+        try:
+            qs = qs.filter(weight_kg__gte=weight_min)
+        except (ValueError, TypeError):
+            raise ValidationError({"weight_min": "Debe ser un número válido."})
+
+    weight_max = params.get("weight_max")
+    if weight_max:
+        try:
+            qs = qs.filter(weight_kg__lte=weight_max)
+        except (ValueError, TypeError):
+            raise ValidationError({"weight_max": "Debe ser un número válido."})
+
+    price_min = params.get("price_min")
+    if price_min:
+        try:
+            qs = qs.filter(purchase_price__gte=price_min)
+        except (ValueError, TypeError):
+            raise ValidationError({"price_min": "Debe ser un número válido."})
+
+    price_max = params.get("price_max")
+    if price_max:
+        try:
+            qs = qs.filter(purchase_price__lte=price_max)
+        except (ValueError, TypeError):
+            raise ValidationError({"price_max": "Debe ser un número válido."})
+
     return qs

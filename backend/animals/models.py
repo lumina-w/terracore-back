@@ -12,11 +12,11 @@ class Animal(models.Model):
         OVINO = "ovino", "Ovino"
         CAPRINO = "caprino", "Caprino"
         EQUINO = "equino", "Equino"
-        AVICOLA = "avicola", "Avícola"
+        AVICOLA = "avicola", "Aves"
         OTRO = "otro", "Otro"
 
     class HealthStatus(models.TextChoices):
-        SANO = "sano", "Sano"
+        SANO = "sano", "Saludable"
         ENFERMO = "enfermo", "Enfermo"
         EN_TRATAMIENTO = "en_tratamiento", "En tratamiento"
         CUARENTENA = "cuarentena", "Cuarentena"
@@ -27,19 +27,18 @@ class Animal(models.Model):
     code = models.CharField(max_length=50)
     name = models.CharField(max_length=255)
     type = models.CharField(max_length=20, choices=Type.choices)
-    breed = models.CharField(max_length=100, blank=True)
-    birth_date = models.DateField(null=True, blank=True)
-    weight_kg = models.DecimalField(
-        max_digits=7, decimal_places=2, null=True, blank=True
-    )
+    breed = models.CharField(max_length=100)
+    birth_date = models.DateField()
+    weight_kg = models.DecimalField(max_digits=7, decimal_places=2)
     health_status = models.CharField(
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
     )
-    location = models.CharField(max_length=255, blank=True)
+    location = models.CharField(max_length=255, blank=False, null=False)
     purchase_price = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
+        max_digits=12, decimal_places=2,
         help_text='Precio de adquisición del animal (COP)'
     )
+    note = models.TextField(blank=True, null=True, default='', help_text='Observaciones del animal')
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()

@@ -11,6 +11,7 @@ from django.urls import include, path
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
+from animals.views import AnimalHealthView, BulkDeleteAnimalView
 from .api_router import router
 
 admin.site.site_header = "Lúmina W — Consola Interna"
@@ -85,7 +86,10 @@ urlpatterns = [
     path("api/v1/auth/", include("accounts.urls")),
     path("api/v1/billing/", include("billing.urls")),
     path("api/v1/notifications/", include("notifications.urls")),
+    path("api/v1/exports/", include("exports.urls")),
     path("api/v1/dashboard/", include("dashboard.urls")),
+    path("api/v1/animals/<uuid:pk>/health/", AnimalHealthView.as_view(), name="animal-health"),
+    path("api/v1/animals/bulk-delete/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),
     path("api/v1/", include(router.urls)),
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/v1/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),

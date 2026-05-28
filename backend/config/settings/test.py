@@ -7,6 +7,12 @@ DATABASES = {
     }
 }
 
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,
+    "DEFAULT_PAGINATION_CLASS": None,
+    "PAGE_SIZE": None,
+}
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": True,

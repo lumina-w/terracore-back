@@ -1,3 +1,5 @@
+from collections import Counter
+
 from django.utils import timezone
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -6,13 +8,68 @@ from drf_spectacular.types import OpenApiTypes
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.views import APIView
 from django.db import IntegrityError, transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError, NotFound
 from rest_framework.permissions import IsAuthenticated
 
 from .models import Animal
 from .serializers import AnimalSerializer
 from .services import get_filtered_animals
+
+_FIELD_LABELS = {
+    'code': 'Código',
+    'name': 'Nombre',
+    'type': 'Tipo',
+    'breed': 'Raza',
+    'birth_date': 'Fecha de nacimiento',
+    'weight_kg': 'Peso',
+    'health_status': 'Estado de salud',
+    'location': 'Ubicación',
+    'purchase_price': 'Precio',
+}
+
+_TYPE_DISPLAY = [label for _, label in Animal.Type.choices]
+_HEALTH_DISPLAY = [label for _, label in Animal.HealthStatus.choices]
+
+
+def _format_import_errors(serializer_errors, record):
+    """Return {field: [detail_message, ...]} for serializer validation errors."""
+    fields = {}
+    for field, field_errors in serializer_errors.items():
+        label = _FIELD_LABELS.get(field, field)
+        value = record.get(field, '')
+        messages = []
+        for error in field_errors:
+            code = getattr(error, 'code', 'invalid')
+            if code in ('required', 'null', 'blank'):
+                detail = f"Campo '{label}' es requerido"
+            elif code == 'invalid_choice':
+                if field == 'type':
+                    accepted = ', '.join(_TYPE_DISPLAY)
+                elif field == 'health_status':
+                    accepted = ', '.join(_HEALTH_DISPLAY)
+                else:
+                    accepted = str(error)
+                detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
+            elif code == 'invalid':
+                if field == 'birth_date':
+                    if value == '':
+                        detail = f"Campo '{label}' es requerido"
+                    else:
+                        detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
+                elif field in ('weight_kg', 'purchase_price'):
+                    if value == '':
+                        detail = f"Campo '{label}' es requerido"
+                    else:
+                        detail = f"Campo '{label}': '{value}' no es un número decimal válido"
+                else:
+                    detail = f"Campo '{label}': tipo de dato incorrecto"
+            else:
+                detail = f"Campo '{label}': {str(error)}"
+            messages.append(detail)
+        fields[field] = messages
+    return fields
 
 
 @extend_schema_view(
@@ -23,6 +80,11 @@ from .services import get_filtered_animals
                 enum=["bovino", "porcino", "ovino", "caprino", "equino", "avicola", "otro"]),
             OpenApiParameter("health_status", OpenApiTypes.STR, required=False,
                 enum=["sano", "enfermo", "en_tratamiento", "cuarentena", "fallecido"]),
+            OpenApiParameter("location", OpenApiTypes.STR, required=False),
+            OpenApiParameter("weight_min", OpenApiTypes.DECIMAL, required=False),
+            OpenApiParameter("weight_max", OpenApiTypes.DECIMAL, required=False),
+            OpenApiParameter("price_min", OpenApiTypes.DECIMAL, required=False),
+            OpenApiParameter("price_max", OpenApiTypes.DECIMAL, required=False),
         ],
     ),
     create=extend_schema(tags=["Animals"]),
@@ -73,36 +135,140 @@ class AnimalViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
         super().perform_destroy(instance)
 
-    @action(detail=False, methods=['post'], url_path='import')
+    @action(detail=False, methods=['post'], url_path='import',
+            permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):
         records = request.data.get('records', [])
         if not isinstance(records, list) or not records:
             return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
 
-        created = 0
-        errors  = []
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
 
+        # Pre-compute duplicate codes within the CSV
+        csv_codes = [r.get('code', '') for r in records if r.get('code', '')]
+        code_counts = Counter(csv_codes)
+        csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
+
+        # Pre-compute codes already in DB for this tenant
+        existing_codes = set(
+            Animal.objects.filter(tenant=tenant, code__in=csv_codes)
+            .values_list('code', flat=True)
+        )
+
+        # Phase 1: validate ALL rows without creating anything
+        errors = []
+        for i, record in enumerate(records):
+            row = i + 1
+            row_fields = {}
+
+            serializer = self.get_serializer(data=record)
+            if not serializer.is_valid():
+                row_fields = _format_import_errors(serializer.errors, record)
+
+            code = record.get('code', '')
+            if 'code' not in row_fields:
+                if code in existing_codes:
+                    row_fields['code'] = [f"Campo 'Código': '{code}' ya existe"]
+                elif code in csv_code_duplicates:
+                    row_fields['code'] = [f"Campo 'Código': '{code}' está duplicado en el archivo"]
+
+            if row_fields:
+                errors.append({'row': row, 'fields': row_fields})
+
+        # Phase 2: reject entire import if any row has errors
+        if errors:
+            return Response({
+                'status': 'VALIDATION_FAILED',
+                'total_rows': len(records),
+                'error_count': len(errors),
+                'error_rows': [e['row'] for e in errors],
+                'errors': errors,
+                'message': (
+                    f"Archivo contiene errores en {len(errors)} filas. "
+                    "Por favor corrige y vuelve a intentar."
+                ),
+            }, status=400)
+
+        # Phase 3: all rows valid — create everything atomically
         with transaction.atomic():
-            savepoint = transaction.savepoint()
-            for i, record in enumerate(records):
+            created = []
+            for record in records:
                 serializer = self.get_serializer(data=record)
-                if serializer.is_valid():
-                    try:
-                        serializer.save(tenant=request.tenant)
-                        created += 1
-                    except Exception as e:
-                        errors.append({'row': i + 1, 'detail': str(e)})
-                else:
-                    first_error = next(iter(serializer.errors.values()), ['Error'])[0]
-                    errors.append({'row': i + 1, 'detail': str(first_error)})
-
-            if errors and created == 0:
-                transaction.savepoint_rollback(savepoint)
-            else:
-                transaction.savepoint_commit(savepoint)
+                serializer.is_valid(raise_exception=True)
+                created.append(serializer.save(tenant=tenant))
 
         return Response({
-            'created': created,
-            'errors':  errors,
-            'total':   len(records),
-        }, status=201 if created > 0 else 400)
+            'status': 'SUCCESS',
+            'created': len(created),
+            'message': f"{len(created)} animales importados exitosamente",
+        }, status=201)
+
+
+@extend_schema(tags=["Animals"])
+class AnimalHealthView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        try:
+            animal = Animal.objects.get(pk=pk, tenant=tenant)
+        except Animal.DoesNotExist:
+            raise NotFound("Animal no encontrado.")
+
+        today = timezone.localdate()
+        vaccinations = []
+        upcoming_boosters = []
+
+        for vr in animal.vaccine_records.all():
+            vaccinations.append({
+                "vaccine": vr.vaccine_name,
+                "date_applied": vr.applied_at,
+                "veterinarian": vr.responsible.get_full_name() if vr.responsible else None,
+                "next_booster_date": vr.expires_at,
+            })
+            days_until = (vr.expires_at - today).days
+            if 0 <= days_until <= 30:
+                upcoming_boosters.append({
+                    "vaccine": vr.vaccine_name,
+                    "days_until": days_until,
+                })
+
+        return Response({
+            "animal_id": animal.code,
+            "name": animal.name,
+            "vaccinations": vaccinations,
+            "upcoming_boosters": upcoming_boosters,
+        })
+
+
+@extend_schema(tags=["Animals"])
+class BulkDeleteAnimalView(APIView):
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove]
+
+    def post(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+
+        ids = request.data.get("ids")
+        if not ids or not isinstance(ids, list):
+            raise ValidationError({"ids": "Se requiere una lista de IDs no vacía."})
+
+        qs = Animal.objects.filter(tenant=tenant, pk__in=ids)
+        found_ids = set(str(a.pk) for a in qs)
+        requested_ids = set(str(i) for i in ids)
+        missing = requested_ids - found_ids
+        if missing:
+            raise ValidationError({"ids": f"IDs no encontrados o no pertenecen al tenant: {sorted(missing)}"})
+
+        with transaction.atomic():
+            deleted_count, _ = qs.delete()
+
+        return Response({
+            "deleted_count": deleted_count,
+            "message": f"{deleted_count} animales eliminados",
+        })

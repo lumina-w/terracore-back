@@ -1,3 +1,5 @@
+import logging
+
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -6,8 +8,10 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+logger = logging.getLogger(__name__)
+
 from .models import User
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
 
@@ -50,13 +54,12 @@ class RegisterView(APIView):
     
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(
-                {"detail": "Usuario registrado. Verifica tu email para confirmar."},
-                status=status.HTTP_201_CREATED,
-            )
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Usuario registrado. Verifica tu email para confirmar."},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ConfirmEmailView(APIView):
@@ -64,10 +67,9 @@ class ConfirmEmailView(APIView):
     
     def post(self, request):
         serializer = ConfirmEmailSerializer(data=request.data)
-        if serializer.is_valid():
-            tokens = serializer.save()
-            return Response(tokens, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.is_valid(raise_exception=True)
+        tokens = serializer.save()
+        return Response(tokens, status=status.HTTP_200_OK)
 
 
 class ForgotPasswordView(APIView):
@@ -86,9 +88,12 @@ class ForgotPasswordView(APIView):
         from .models import User as _User
         try:
             user = _User.objects.get(email=email, is_active=True)
-            token_str = secrets.token_urlsafe(32)
+            token_str = secrets.token_hex(32)
             PasswordResetToken.objects.create(user=user, token=token_str)
-            send_password_reset_email(user, token_str)
+            try:
+                send_password_reset_email(user, token_str)
+            except Exception:
+                logger.exception("Failed to send password reset email to %s", email)
         except _User.DoesNotExist:
             pass
 
@@ -115,7 +120,10 @@ class ResetPasswordView(APIView):
             if token_errors:
                 return Response({"detail": token_errors[0]}, status=status.HTTP_400_BAD_REQUEST)
             if pw_errors:
-                return Response({"detail": pw_errors}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(
+                    {"detail": " ".join(str(e) for e in pw_errors)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         reset_token = serializer.validated_data["_reset_token"]
@@ -173,17 +181,10 @@ class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        try:
-            serializer = GoogleOAuthSerializer(data=request.data)
-            if serializer.is_valid():
-                tokens = serializer.create(serializer.validated_data)
-                return Response(tokens, status=status.HTTP_200_OK)
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        except Exception:
-            return Response(
-                {"detail": "Error interno al procesar la autenticación con Google."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        serializer = GoogleOAuthSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        tokens = serializer.create(serializer.validated_data)
+        return Response(tokens, status=status.HTTP_200_OK)
 
 
 import secrets
@@ -205,25 +206,42 @@ class UserListCreateView(APIView):
 
     def get(self, request):
         qs = User.objects.filter(tenant=request.tenant).order_by('date_joined')
-        job_title = request.query_params.get('job_title', '').strip().lower()
-        if job_title:
-            qs = qs.filter(job_title__icontains=job_title)
+        cargo = request.query_params.get('cargo', '').strip().lower()
+        if cargo:
+            qs = qs.filter(cargo__icontains=cargo)
         users = qs
         return Response(UserListSerializer(users, many=True).data)
 
     def post(self, request):
-        from .services import send_password_reset_email
-        serializer = UserCreateSerializer(data=request.data)
+        if request.user.plan in ('trial', 'semilla'):
+            count = User.objects.filter(tenant=request.tenant).count()
+            if count >= 5:
+                return Response(
+                    {
+                        'detail': (
+                            f'Alcanzaste el límite de 5 usuarios en tu plan {request.user.plan.upper()}. '
+                            'Mejora a Profesional para agregar más miembros a tu equipo.'
+                        ),
+                        'current_count': count,
+                        'limit': 5,
+                        'plan': request.user.plan.upper(),
+                        'upgrade_url': 'https://terracoreapp.co/#precios',
+                    },
+                    status=400,
+                )
+        serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
         user = _User(tenant=request.tenant, **serializer.validated_data)
-        user.set_unusable_password()
+        temp_password = secrets.token_urlsafe(12)
+        user.set_password(temp_password)
         user.is_active = True
+        user.must_change_password = True
         user.save()
-        token_str = secrets.token_urlsafe(48)[:64]
-        PasswordResetToken.objects.create(user=user, token=token_str)
-        send_password_reset_email(user, token_str)
-        return Response(UserListSerializer(user).data, status=201)
+        return Response(
+            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
+            status=201,
+        )
 
 
 class UserDetailView(APIView):
@@ -239,7 +257,7 @@ class UserDetailView(APIView):
             restricted = {k for k in request.data if k in ('role', 'is_active')}
             if restricted:
                 return Response(
-                    {'detail': 'No podés modificar tu propio rol ni estado.'},
+                    {'detail': 'No puedes modificar tu propio rol ni estado.'},
                     status=403
                 )
         user = self._get_user(request, pk)
@@ -251,7 +269,7 @@ class UserDetailView(APIView):
     def delete(self, request, pk):
         if str(pk) == str(request.user.id):
             return Response(
-                {'detail': 'No podés eliminar tu propia cuenta.'},
+                {'detail': 'No puedes eliminar tu propia cuenta.'},
                 status=403
             )
         user = self._get_user(request, pk)
@@ -265,14 +283,14 @@ class UserResetPasswordView(APIView):
     def post(self, request, pk):
         if str(pk) == str(request.user.id):
             return Response(
-                {'detail': 'Usá "Cambiar contraseña" en tu perfil.'},
+                {'detail': 'Usa "Cambiar contraseña" en tu perfil.'},
                 status=403
             )
         from django.shortcuts import get_object_or_404
         from accounts.models import User as _User
         from .services import send_password_reset_email
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
-        token_str = secrets.token_urlsafe(48)[:64]
+        token_str = secrets.token_hex(24)
         PasswordResetToken.objects.create(user=user, token=token_str)
         send_password_reset_email(user, token_str)
         return Response({'detail': f'Enlace enviado a {user.email}.'})
@@ -286,13 +304,81 @@ class MeView(APIView):
 
     def patch(self, request):
         farm_name = request.data.get('farm_name', '').strip()
+        nit = request.data.get('nit', None)
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         if farm_name and request.user.role == 'admin' and request.user.tenant:
             request.user.tenant.name = farm_name
             request.user.tenant.save()
+        if nit is not None and request.user.role == 'admin' and request.user.tenant:
+            from core.models import Company
+            company = request.user.tenant.companies.order_by('created_at').first()
+            if company is None:
+                company = Company.objects.create(
+                    tenant=request.user.tenant,
+                    owner=request.user,
+                    nombre_legal=request.user.tenant.name,
+                )
+            company.nit = nit.strip()
+            company.save(update_fields=['nit'])
         return Response(MeSerializer(request.user).data)
+
+
+class CompanyListCreateView(APIView):
+    """List companies for tenant or create a new one (trial limited to 1)."""
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminRole()]
+
+    def get(self, request):
+        from core.models import Company
+        from .serializers import CompanySerializer
+        companies = Company.objects.filter(tenant=request.tenant).order_by('created_at')
+        return Response(CompanySerializer(companies, many=True).data)
+
+    def post(self, request):
+        from core.models import Company
+        from .serializers import CompanySerializer
+        if request.user.plan == 'trial':
+            count = Company.objects.filter(tenant=request.tenant).count()
+            if count >= 1:
+                return Response(
+                    {'detail': 'Máx 1 sede en trial. Adquiere un plan para agregar más.'},
+                    status=400,
+                )
+        serializer = CompanySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        company = serializer.save(tenant=request.tenant, owner=request.user)
+        return Response(CompanySerializer(company).data, status=201)
+
+
+
+class InviteUserView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .serializers import InviteSerializer
+
+        if request.user.role != 'admin':
+            return Response({'detail': 'Solo admins pueden invitar'}, status=403)
+
+        serializer = InviteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = User(tenant=request.tenant, **serializer.validated_data)
+        temp_password = secrets.token_urlsafe(12)
+        user.set_password(temp_password)
+        user.must_change_password = True
+        user.save()
+
+        return Response(
+            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
+            status=201,
+        )
 
 
 class ChangePasswordView(APIView):
@@ -316,5 +402,6 @@ class ChangePasswordView(APIView):
         if errors:
             return Response({'detail': ' '.join(errors)}, status=400)
         request.user.set_password(new_pw)
+        request.user.must_change_password = False
         request.user.save()
         return Response({'detail': 'Contraseña actualizada correctamente.'})

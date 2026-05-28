@@ -1,11 +1,23 @@
-
 #!/bin/bash
+
+set -e
 
 cd /home/terracore/backend
 
+echo "[1/4] Pulling backend..."
 git pull origin main
 
-docker-compose -f docker-compose.prod.yml down
+echo "[2/4] Updating frontend submodule..."
+git submodule update --init --remote
 
+echo "[3/4] Building frontend..."
+cd frontend
+npm ci --silent
+npm run build
+cd ..
+
+echo "[4/4] Restarting containers..."
+docker-compose -f docker-compose.prod.yml down
 docker-compose -f docker-compose.prod.yml up -d
 
+echo "Deploy complete."

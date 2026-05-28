@@ -32,6 +32,21 @@ class User(AbstractBaseUser, PermissionsMixin):
         OPERATOR = "operator", "Operator"
         READONLY = "readonly", "Solo lectura"
 
+    class TrialStatus(models.TextChoices):
+        ACTIVE  = 'active',  'Activo'
+        EXPIRED = 'expired', 'Expirado'
+
+    class Plan(models.TextChoices):
+        TRIAL       = 'trial',       'Trial'
+        SEMILLA     = 'semilla',     'Semilla'
+        PROFESIONAL = 'profesional', 'Profesional'
+        ENTERPRISE  = 'enterprise',  'Enterprise'
+
+    class SubscriptionStatus(models.TextChoices):
+        ACTIVE    = 'active',    'Activo'
+        INACTIVE  = 'inactive',  'Inactivo'
+        CANCELLED = 'cancelled', 'Cancelado'
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="users", null=True, blank=True
@@ -49,6 +64,12 @@ class User(AbstractBaseUser, PermissionsMixin):
     date_joined = models.DateTimeField(default=timezone.now)
     code = models.CharField(max_length=20, blank=True, default='')
     job_title = models.CharField(max_length=255, blank=True, default='')
+    trial_start_date    = models.DateTimeField(null=True, blank=True)
+    trial_end_date      = models.DateTimeField(null=True, blank=True)
+    trial_status        = models.CharField(max_length=10, choices=TrialStatus.choices, default=TrialStatus.ACTIVE)
+    plan                = models.CharField(max_length=20, choices=Plan.choices, default=Plan.TRIAL)
+    subscription_status = models.CharField(max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE)
+    must_change_password = models.BooleanField(default=False)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
@@ -57,6 +78,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     class Meta:
         db_table = "users"
+
+    @property
+    def is_trial_expired(self) -> bool:
+        if self.trial_end_date is None:
+            return False
+        return timezone.now() > self.trial_end_date
 
     def save(self, *args, **kwargs):
         if not self.code and self.tenant_id:
@@ -80,6 +107,7 @@ class PasswordResetToken(models.Model):
     def is_valid(self) -> bool:
         from datetime import timedelta
         return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
+
 
 
 class EmailConfirmationToken(models.Model):
