@@ -1,6 +1,8 @@
 #!/bin/bash
-
 set -e
+
+echo "TerraCore Deploy from GitHub"
+echo "================================"
 
 cd /home/terracore/backend
 
@@ -20,7 +22,9 @@ cd ..
 echo "[4/4] Restarting containers..."
 docker-compose -f docker-compose.prod.yml down
 docker-compose -f docker-compose.prod.yml up -d db
+sleep 10
 docker-compose -f docker-compose.prod.yml run --rm web python manage.py migrate --no-input
 docker-compose -f docker-compose.prod.yml up -d
 
 echo "Deploy complete."
+echo "https://app.terracoreapp.co"
