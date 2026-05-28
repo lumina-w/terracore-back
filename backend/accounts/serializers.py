@@ -118,7 +118,7 @@ class RegisterSerializer(serializers.Serializer):
         nombre_legal = validated_data.pop('nombre_legal', '') or farm_name
 
         with transaction.atomic():
-            tenant = Tenant.objects.create(name=validated_data["full_name"])
+            tenant = Tenant.objects.create(name=farm_name)
 
             if code_str:
                 try:
