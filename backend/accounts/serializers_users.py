@@ -8,7 +8,7 @@ class UserListSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'job_title', 'cargo', 'documento', 'direccion',
+                  'phone', 'cargo', 'documento', 'direccion',
                   'is_active', 'date_joined', 'last_login']
         read_only_fields = ['id', 'code', 'last_login']
 
@@ -19,7 +19,7 @@ class UserListSerializer(serializers.ModelSerializer):
 class UserCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'job_title']
+        fields = ['full_name', 'email', 'role', 'phone', 'cargo']
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():
@@ -40,7 +40,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'job_title', 'is_active']
+        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'is_active']
 
 
 class MeSerializer(serializers.ModelSerializer):
@@ -74,7 +74,7 @@ class MeSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'code', 'full_name', 'email', 'role',
-            'phone', 'job_title', 'cargo', 'documento', 'direccion',
+            'phone', 'cargo', 'documento', 'direccion',
             'avatar', 'is_active', 'date_joined', 'last_login',
             'tenant_name', 'farm_name', 'nit',
             'plan', 'trial_status', 'subscription_status',
