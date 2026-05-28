@@ -133,6 +133,7 @@ _REGISTER_BASE = {
     "email": "new@test.com",
     "password": "ValidPass1!",
     "full_name": "Test User",
+    "farm_name": "Finca Test",
 }
 
 
@@ -150,8 +151,8 @@ class TestDocumentoUnique:
         payload = {**_REGISTER_BASE, "documento": "99887766"}
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "documento" in resp.data
-        error = resp.data["documento"]
+        assert "documento" in resp.data.get("errors", {})
+        error = resp.data["errors"]["documento"]
         assert error["code"] == "document_already_exists"
         assert error["empresa"] == "Empresa Existente"
 
@@ -178,8 +179,8 @@ class TestNitUnique:
         payload = {**_REGISTER_BASE, "nit": "900123456"}
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 400
-        assert "nit" in resp.data
-        error = resp.data["nit"]
+        assert "nit" in resp.data.get("errors", {})
+        error = resp.data["errors"]["nit"]
         assert error["code"] == "nit_already_exists"
 
     def test_unique_nit_accepted(self, mailoutbox):
