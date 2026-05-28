@@ -233,7 +233,9 @@ class InviteSerializer(serializers.Serializer):
     email = serializers.EmailField()
     role = serializers.ChoiceField(choices=['admin', 'operator', 'readonly'])
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
-    cargo = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    cargo = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    documento = serializers.CharField(max_length=50, required=False, allow_blank=True, default='')
+    direccion = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():

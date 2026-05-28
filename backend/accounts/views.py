@@ -252,6 +252,10 @@ class UserDetailView(APIView):
         from accounts.models import User as _User
         return get_object_or_404(_User, pk=pk, tenant=request.tenant)
 
+    def get(self, request, pk):
+        user = self._get_user(request, pk)
+        return Response(UserListSerializer(user).data)
+
     def patch(self, request, pk):
         if str(pk) == str(request.user.id):
             restricted = {k for k in request.data if k in ('role', 'is_active')}
