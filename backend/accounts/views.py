@@ -11,7 +11,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 logger = logging.getLogger(__name__)
 
 from .models import User
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, InviteSerializer, RegisterSerializer, ResetPasswordSerializer
+from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
 from .services import blacklist_refresh_token
 
 
@@ -361,28 +361,6 @@ class CompanyListCreateView(APIView):
 
 
 
-class InviteUserView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        from .serializers import InviteSerializer
-
-        if request.user.role != 'admin':
-            return Response({'detail': 'Solo admins pueden invitar'}, status=403)
-
-        serializer = InviteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        user = User(tenant=request.tenant, **serializer.validated_data)
-        temp_password = secrets.token_urlsafe(12)
-        user.set_password(temp_password)
-        user.must_change_password = True
-        user.save()
-
-        return Response(
-            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
-            status=201,
-        )
 
 
 class ChangePasswordView(APIView):

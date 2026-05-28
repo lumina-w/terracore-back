@@ -19,12 +19,16 @@ class UserListSerializer(serializers.ModelSerializer):
 class UserCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'cargo']
+        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'documento', 'direccion', 'date_joined']
+        extra_kwargs = {'date_joined': {'required': False}}
 
     def validate_email(self, value):
         if User.objects.filter(email=value).exists():
             raise serializers.ValidationError("Ya existe un usuario con este correo.")
         return value
+
+    def validate_date_joined(self, value):
+        return validate_not_future(value, 'La fecha de ingreso')
 
     def validate_role(self, value):
         request = self.context.get('request')
@@ -40,7 +44,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'is_active']
+        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'documento', 'direccion', 'is_active']
 
 
 class MeSerializer(serializers.ModelSerializer):
