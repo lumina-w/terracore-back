@@ -1,4 +1,4 @@
 [submodule "frontend"]
 	path = frontend
-	url = git@github-frontend:lumina-w/TerraCore-App-Frontend
+	url = git@github.com:lumina-w/TerraCore-App-Frontend
 	branch = main
