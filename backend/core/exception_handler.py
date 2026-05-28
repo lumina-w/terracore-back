@@ -133,7 +133,9 @@ def custom_exception_handler(exc, context):
                 top_msgs.append(msg)
         else:
             # Genuine field error
-            if isinstance(value, list):
+            if isinstance(value, dict):
+                errors[key] = value
+            elif isinstance(value, list):
                 errors[key] = [str(v) for v in value if str(v)]
             else:
                 errors[key] = [str(value)]

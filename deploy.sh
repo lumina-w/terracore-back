@@ -8,6 +8,7 @@ echo "[1/4] Pulling backend..."
 git pull origin main
 
 echo "[2/4] Updating frontend submodule..."
+git submodule sync
 git submodule update --init --remote
 
 echo "[3/4] Building frontend..."
