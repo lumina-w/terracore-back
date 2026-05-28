@@ -81,6 +81,30 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError("Ya existe un usuario con ese email.")
         return value
 
+    def validate_documento(self, value):
+        if not value:
+            return value
+        existing = User.objects.filter(documento=value).select_related('tenant').first()
+        if existing:
+            raise serializers.ValidationError({
+                "code": "document_already_exists",
+                "empresa": existing.tenant.name if existing.tenant else "",
+                "documento": value,
+                "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
+            })
+        return value
+
+    def validate_nit(self, value):
+        if not value:
+            return value
+        if Tenant.objects.filter(nit=value).exists():
+            raise serializers.ValidationError({
+                "code": "nit_already_exists",
+                "nit": value,
+                "mensaje": "Ya existe una empresa registrada con este NIT.",
+            })
+        return value
+
     def create(self, validated_data):
         from billing.models import LicenseCode
         from datetime import timedelta

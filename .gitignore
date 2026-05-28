@@ -41,3 +41,40 @@ htmlcov/
 
 # Generated
 openapi.yaml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Secrets & Certs
+*.pem
+*.key
+*.cert
+
+# DB local (si usas SQLite en dev)
+db.sqlite3
+
+# Compiled/Cache
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# Frontend
+node_modules/
+.next/
+.cache/
+
+# Environment
+.env
+.env.local
