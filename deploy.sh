@@ -15,7 +15,7 @@ git submodule foreach git reset --hard origin/main
 echo "[3/5] Building frontend..."
 cd frontend
 npm ci --silent
-npm run build
+NODE_OPTIONS="--max-old-space-size=1024" npm run build
 cd ..
 
 echo "[4/5] Restarting containers..."
