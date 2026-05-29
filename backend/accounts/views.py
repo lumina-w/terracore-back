@@ -233,6 +233,7 @@ class UserListCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
         user = _User(tenant=request.tenant, **serializer.validated_data)
+        user.direccion = request.user.direccion
         temp_password = secrets.token_urlsafe(12)
         user.set_password(temp_password)
         user.is_active = True
