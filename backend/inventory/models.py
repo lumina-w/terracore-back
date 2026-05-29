@@ -41,7 +41,7 @@ class Supply(models.Model):
 
     class Meta:
         db_table = "supplies"
-        ordering = ["-created_at"]
+        ordering = ["name"]
 
     @property
     def is_low_stock(self):
@@ -113,7 +113,7 @@ class Tool(models.Model):
 
     class Meta:
         db_table = "tools"
-        ordering = ["-created_at"]
+        ordering = ["name"]
 
     def __str__(self):
         return self.name
