@@ -301,5 +301,5 @@ def test_list_unread_first(farm):
 
     resp = _client(admin).get(LIST_URL)
     assert resp.status_code == 200
-    msgs = [n["message"] for n in resp.data["results"]]
+    msgs = [n["message"] for n in resp.data["notifications"]]
     assert msgs.index("Sin leer") < msgs.index("Ya leída")
