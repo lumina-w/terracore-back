@@ -19,5 +19,5 @@ jobs:
           script: |
             cd /home/terracore/backend
             git pull origin main
-            docker compose -f docker-compose.prod.yml build web
+            docker-compose -f docker-compose.prod.yml build web
             /home/terracore/deploy.sh
