@@ -2,7 +2,7 @@ from .base import *
 
 DEBUG = False
 
-ALLOWED_HOSTS = ['app.terracoreapp.co', 'terracoreapp.co', '2.24.66.223']
+ALLOWED_HOSTS = ['app.terracoreapp.co', 'terracoreapp.co', '2.24.66.223', 'localhost', '127.0.0.1']
 
 CSRF_TRUSTED_ORIGINS = [
     'https://app.terracoreapp.co',
