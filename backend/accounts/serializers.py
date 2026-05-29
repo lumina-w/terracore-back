@@ -163,6 +163,7 @@ class RegisterSerializer(serializers.Serializer):
                 owner=user,
                 nit=nit,
                 nombre_legal=nombre_legal,
+                direccion=validated_data.get('direccion', ''),
             )
 
             token = EmailConfirmationToken.create_for_user(user)
