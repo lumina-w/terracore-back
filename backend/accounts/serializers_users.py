@@ -5,6 +5,14 @@ from .models import User
 
 
 class UserListSerializer(serializers.ModelSerializer):
+    direccion = serializers.SerializerMethodField()
+
+    def get_direccion(self, obj):
+        if not obj.tenant:
+            return ''
+        company = obj.tenant.companies.order_by('created_at').first()
+        return company.direccion if company else ''
+
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
@@ -47,13 +55,15 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'documento', 'is_active']
 
 
+
 class MeSerializer(serializers.ModelSerializer):
-    tenant_name     = serializers.SerializerMethodField()
-    farm_name       = serializers.SerializerMethodField()
-    nit             = serializers.SerializerMethodField()
-    avatar          = serializers.ImageField(required=False, allow_null=True)
+    tenant_name      = serializers.SerializerMethodField()
+    farm_name        = serializers.SerializerMethodField()
+    nit              = serializers.SerializerMethodField()
+    direccion        = serializers.SerializerMethodField()
+    avatar           = serializers.ImageField(required=False, allow_null=True)
     is_trial_expired = serializers.BooleanField(read_only=True)
-    days_remaining  = serializers.SerializerMethodField()
+    days_remaining   = serializers.SerializerMethodField()
 
     def get_tenant_name(self, obj):
         return obj.tenant.name if obj.tenant else ''
@@ -66,6 +76,12 @@ class MeSerializer(serializers.ModelSerializer):
             return ''
         company = obj.tenant.companies.order_by('created_at').first()
         return company.nit if company else ''
+
+    def get_direccion(self, obj):
+        if not obj.tenant:
+            return ''
+        company = obj.tenant.companies.order_by('created_at').first()
+        return company.direccion if company else ''
 
     def get_days_remaining(self, obj):
         if obj.trial_end_date is None or obj.is_trial_expired:

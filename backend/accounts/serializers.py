@@ -51,11 +51,11 @@ class RegisterSerializer(serializers.Serializer):
     phone     = serializers.CharField(required=False, allow_blank=True, default='')
     cargo     = serializers.CharField(required=False, allow_blank=True, default='')
     documento = serializers.CharField(required=False, allow_blank=True, default='')
-    direccion = serializers.CharField(required=False, allow_blank=True, default='')
     # Company fields
     farm_name    = serializers.CharField(max_length=255)
     nit          = serializers.CharField(required=False, allow_blank=True, default='', max_length=30)
     nombre_legal = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
+    direccion    = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -150,7 +150,6 @@ class RegisterSerializer(serializers.Serializer):
                 phone=validated_data.get('phone', ''),
                 cargo=validated_data.get('cargo', ''),
                 documento=validated_data.get('documento', ''),
-                direccion=validated_data.get('direccion', ''),
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=30),
                 plan=User.Plan.TRIAL,
