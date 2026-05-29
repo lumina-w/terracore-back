@@ -10,3 +10,5 @@ venv/
 logs/
 .pytest_cache/
 staticfiles/
+frontend/
+node_modules/
