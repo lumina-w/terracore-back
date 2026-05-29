@@ -12,12 +12,12 @@ def get_filtered_vaccine_records(tenant, params) -> object:
     today = timezone.localdate()
 
     if params.get("expired") == "true":
-        qs = qs.filter(expires_at__lt=today)
+        qs = qs.filter(expires_at__lt=today).exclude(result=VaccineRecord.Result.EXITOSO)
 
     if params.get("due_soon") == "true":
         qs = qs.filter(
             expires_at__gte=today, expires_at__lte=today + timedelta(days=30)
-        )
+        ).exclude(result=VaccineRecord.Result.EXITOSO)
 
     if params.get("animal_id"):
         try:

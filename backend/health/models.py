@@ -127,12 +127,12 @@ class VaccineRecord(models.Model):
 
     @property
     def is_expired(self):
-        return self.expires_at < timezone.localdate()
+        return self.result != self.Result.EXITOSO and self.expires_at < timezone.localdate()
 
     @property
     def is_due_soon(self):
         today = timezone.localdate()
-        return today <= self.expires_at <= today + timedelta(days=30)
+        return self.result != self.Result.EXITOSO and today <= self.expires_at <= today + timedelta(days=30)
 
     def __str__(self):
         return f"{self.vaccine_name} — {self.animal}"
