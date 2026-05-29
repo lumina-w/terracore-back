@@ -1,8 +1,19 @@
 import logging
 from datetime import timedelta
 
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from core.audit import log_action
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+
+
+class HealthCheckView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        return Response({"status": "ok"})
 
 logger = logging.getLogger(__name__)
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
