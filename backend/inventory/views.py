@@ -215,11 +215,14 @@ class SupplyViewSet(viewsets.ModelViewSet):
     @extend_schema(tags=["Inventory"])
     @action(detail=True, methods=['get'], url_path='movements')
     def movements(self, request, pk=None):
+        from core.pagination import FlexiblePageNumberPagination
         instance = self.get_object()
         qs = StockMovement.objects.filter(
             supply=instance, tenant=request.tenant
-        ).select_related('user')
-        return Response(StockMovementSerializer(qs, many=True).data)
+        ).select_related('user').order_by('-created_at')
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(qs, request)
+        return paginator.get_paginated_response(StockMovementSerializer(page, many=True).data)
 
     @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=['get'], url_path='stats')

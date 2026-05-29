@@ -205,12 +205,14 @@ class UserListCreateView(APIView):
         return [IsAuthenticated(), IsAdminRole()]
 
     def get(self, request):
+        from core.pagination import FlexiblePageNumberPagination
         qs = User.objects.filter(tenant=request.tenant).order_by('date_joined')
         cargo = request.query_params.get('cargo', '').strip().lower()
         if cargo:
             qs = qs.filter(cargo__icontains=cargo)
-        users = qs
-        return Response(UserListSerializer(users, many=True).data)
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(qs, request)
+        return paginator.get_paginated_response(UserListSerializer(page, many=True).data)
 
     def post(self, request):
         if request.user.plan in ('trial', 'semilla'):
@@ -348,9 +350,12 @@ class CompanyListCreateView(APIView):
 
     def get(self, request):
         from core.models import Company
+        from core.pagination import FlexiblePageNumberPagination
         from .serializers import CompanySerializer
         companies = Company.objects.filter(tenant=request.tenant).order_by('created_at')
-        return Response(CompanySerializer(companies, many=True).data)
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(companies, request)
+        return paginator.get_paginated_response(CompanySerializer(page, many=True).data)
 
     def post(self, request):
         from core.models import Company

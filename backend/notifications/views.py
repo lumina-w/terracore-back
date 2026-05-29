@@ -111,17 +111,16 @@ class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from core.pagination import FlexiblePageNumberPagination
         global_flag = request.query_params.get('global', 'false').lower() == 'true'
-        all_flag = request.query_params.get('all', 'false').lower() == 'true'
 
         if global_flag:
             qs = Notification.objects.filter(
                 tenant=request.tenant,
             ).select_related('actor').order_by('-created_at')
-            return Response({
-                'count':         qs.count(),
-                'notifications': NotificationSerializer(qs, many=True).data,
-            })
+            paginator = FlexiblePageNumberPagination()
+            page = paginator.paginate_queryset(qs, request)
+            return paginator.get_paginated_response(NotificationSerializer(page, many=True).data)
 
         qs = Notification.objects.filter(
             recipient=request.user,
@@ -129,13 +128,11 @@ class NotificationListView(APIView):
         ).select_related('actor').order_by('read', '-created_at')
 
         unread_count = qs.filter(read=False).count()
-
-        notifications = qs if all_flag else qs[:15]
-
-        return Response({
-            'count':         unread_count,
-            'notifications': NotificationSerializer(notifications, many=True).data,
-        })
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(qs, request)
+        response = paginator.get_paginated_response(NotificationSerializer(page, many=True).data)
+        response.data['unread_count'] = unread_count
+        return response
 
 
 class NotificationRecentView(APIView):
