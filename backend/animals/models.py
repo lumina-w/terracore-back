@@ -46,6 +46,7 @@ class Animal(models.Model):
     class Meta:
         db_table = "animals"
         unique_together = [("tenant", "code")]
+        ordering = ["-created_at"]
 
     def save(self, *args, **kwargs):
         if self.type:

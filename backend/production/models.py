@@ -68,6 +68,7 @@ class ProductionBatch(models.Model):
     class Meta:
         db_table = "production_batches"
         unique_together = [("tenant", "batch_code")]
+        ordering = ["-created_at"]
 
     def save(self, *args, **kwargs):
         if not self.batch_code:
