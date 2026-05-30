@@ -11,11 +11,11 @@ from inventory.models import Supply, Tool
 from production.models import ProductionBatch
 from rest_framework.test import APIClient
 
-ANIMALS_URL = "/api/v1/animals/"
-SUPPLIES_URL = "/api/v1/inventory/supplies/"
-TOOLS_URL = "/api/v1/inventory/tools/"
-BATCHES_URL = "/api/v1/production/batches/"
-VACCINES_URL = "/api/v1/health/vaccines/"
+ANIMALS_URL = "/api/v1/animales/"
+SUPPLIES_URL = "/api/v1/inventario/insumos/"
+TOOLS_URL = "/api/v1/inventario/herramientas/"
+BATCHES_URL = "/api/v1/produccion/lotes/"
+VACCINES_URL = "/api/v1/salud/registros-vacunacion/"
 
 
 def _client(user):

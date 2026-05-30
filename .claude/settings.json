@@ -1,7 +1,11 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(TEST_DIR=\"/home/wavival/lumina-w/TerraCore-App-Backend/backend/tests\" *)"
+    ],
     "additionalDirectories": [
-      "/home/wavival/lumina-w/TerraCore-App-Frontend/src/hooks"
+      "/home/wavival/lumina-w/TerraCore-App-Frontend/src/hooks",
+      "/home/wavival/lumina-w/TerraCore-App-Backend/backend/tests"
     ]
   }
 }

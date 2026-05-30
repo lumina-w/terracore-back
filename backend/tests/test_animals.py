@@ -12,7 +12,7 @@ from health.models import VaccineRecord
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-ANIMALS_URL = "/api/v1/animals/"
+ANIMALS_URL = "/api/v1/animales/"
 
 
 def _client(user):
@@ -252,7 +252,7 @@ class TestFreeFormLocation:
         assert "location" in resp.data.get("errors", {})
 
 
-IMPORT_URL = "/api/v1/animals/import/"
+IMPORT_URL = "/api/v1/animales/import/"
 
 
 def _import_payload(**overrides):
@@ -433,7 +433,7 @@ class TestAtomicBulkImport:
         assert any("code" in e["fields"] for e in resp.data["errors"])
 
 
-BULK_DELETE_URL = "/api/v1/animals/bulk-delete/"
+BULK_DELETE_URL = "/api/v1/animales/eliminacion-masiva/"
 
 
 # ── Note field ────────────────────────────────────────────────────────────────

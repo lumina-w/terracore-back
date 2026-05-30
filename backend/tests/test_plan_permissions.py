@@ -7,8 +7,8 @@ from core.models import Tenant
 from inventory.models import Tool
 from rest_framework.test import APIClient
 
-TOOLS_URL = "/api/v1/inventory/tools/"
-FINANCE_URL = "/api/v1/finance/summary/"
+TOOLS_URL = "/api/v1/inventario/herramientas/"
+FINANCE_URL = "/api/v1/finanzas/resumen/"
 
 
 def _client(user):

@@ -50,7 +50,7 @@ def client():
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 def test_forgot_password_existing_email_returns_200_and_creates_token(client, active_user):
     mail.outbox = []
-    resp = client.post(f"{BASE_URL}/forgot-password/", {"email": active_user.email}, format="json")
+    resp = client.post(f"{BASE_URL}/olvide-contrasena/", {"email": active_user.email}, format="json")
     assert resp.status_code == 200
     assert resp.data["detail"] == "If the email exists, a reset link was sent."
     assert PasswordResetToken.objects.filter(user=active_user).count() == 1
@@ -62,7 +62,7 @@ def test_forgot_password_existing_email_returns_200_and_creates_token(client, ac
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
     mail.outbox = []
-    resp = client.post(f"{BASE_URL}/forgot-password/", {"email": "nobody@example.com"}, format="json")
+    resp = client.post(f"{BASE_URL}/olvide-contrasena/", {"email": "nobody@example.com"}, format="json")
     assert resp.status_code == 200
     assert resp.data["detail"] == "If the email exists, a reset link was sent."
     assert PasswordResetToken.objects.count() == 0
@@ -73,7 +73,7 @@ def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 def test_forgot_password_inactive_user_returns_200_no_token_created(client, inactive_user):
     mail.outbox = []
-    resp = client.post(f"{BASE_URL}/forgot-password/", {"email": inactive_user.email}, format="json")
+    resp = client.post(f"{BASE_URL}/olvide-contrasena/", {"email": inactive_user.email}, format="json")
     assert resp.status_code == 200
     assert PasswordResetToken.objects.count() == 0
     assert len(mail.outbox) == 0
@@ -85,7 +85,7 @@ def test_reset_password_valid_token_changes_password_and_marks_token_used(client
     reset_token = PasswordResetToken.objects.create(user=active_user, token=token_str)
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token_str, "new_password": "NewSecure99!"},
         format="json",
     )
@@ -102,7 +102,7 @@ def test_reset_password_valid_token_changes_password_and_marks_token_used(client
 @pytest.mark.django_db
 def test_reset_password_invalid_token_returns_400(client):
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": "doesnotexist", "new_password": "NewSecure99!"},
         format="json",
     )
@@ -119,7 +119,7 @@ def test_reset_password_expired_token_returns_400(client, active_user):
     )
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token_str, "new_password": "NewSecure99!"},
         format="json",
     )
@@ -133,7 +133,7 @@ def test_reset_password_used_token_returns_400(client, active_user):
     PasswordResetToken.objects.create(user=active_user, token=token_str, used_at=timezone.now())
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token_str, "new_password": "NewSecure99!"},
         format="json",
     )
@@ -146,7 +146,7 @@ def test_reset_password_weak_password_returns_400(client, active_user):
     PasswordResetToken.objects.create(user=active_user, token=token_str)
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token_str, "new_password": "123"},
         format="json",
     )
@@ -161,7 +161,7 @@ def test_reset_password_invalidates_other_active_tokens_of_same_user(client, act
     rt2 = PasswordResetToken.objects.create(user=active_user, token=token2)
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token1, "new_password": "NewSecure99!"},
         format="json",
     )
@@ -187,7 +187,7 @@ def test_reset_password_does_not_invalidate_tokens_of_other_users(client, active
     rt_other = PasswordResetToken.objects.create(user=other_user, token=token_other)
 
     resp = client.post(
-        f"{BASE_URL}/reset-password/",
+        f"{BASE_URL}/restablecer-contrasena/",
         {"token": token1, "new_password": "NewSecure99!"},
         format="json",
     )

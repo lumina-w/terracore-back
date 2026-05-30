@@ -8,7 +8,7 @@ from inventory.models import Supply
 from notifications.models import Notification
 from rest_framework.test import APIClient
 
-SUPPLIES_URL = "/api/v1/inventory/supplies/"
+SUPPLIES_URL = "/api/v1/inventario/insumos/"
 BULK_DELETE_URL = f"{SUPPLIES_URL}bulk-delete/"
 
 
@@ -276,7 +276,7 @@ class TestDecreaseStock:
 
 # ── Edit window: StockMovement ────────────────────────────────────────────────
 
-MOVEMENTS_URL = "/api/v1/inventory/movements/"
+MOVEMENTS_URL = "/api/v1/inventario/movimientos/"
 
 
 def _make_operator(tenant, email="op@farmx.com"):
@@ -393,7 +393,7 @@ def test_admin_can_delete_movement_anytime(farm_with_movement):
 
 # ── Edit window: RegistroVacunacion ───────────────────────────────────────────
 
-REGISTROS_URL = "/api/v1/salud-animal/vacunaciones/"
+REGISTROS_URL = "/api/v1/salud/historial-vacunacion/"
 
 
 @pytest.fixture
