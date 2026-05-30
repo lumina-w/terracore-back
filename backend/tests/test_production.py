@@ -11,8 +11,8 @@ from inventory.models import Supply
 from production.models import ProductionBatch
 from rest_framework.test import APIClient
 
-BATCHES_URL = "/api/v1/produccion/lotes/"
-BULK_DELETE_URL = "/api/v1/produccion/lotes/bulk-delete/"
+BATCHES_URL = "/api/v1/production/batches/"
+BULK_DELETE_URL = "/api/v1/production/batches/bulk-delete/"
 
 
 def _client(user):

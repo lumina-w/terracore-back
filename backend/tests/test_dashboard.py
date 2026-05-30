@@ -12,7 +12,7 @@ from inventory.models import Supply
 from production.models import ProductionBatch
 from rest_framework.test import APIClient
 
-DASHBOARD_URL = "/api/v1/panel/"
+DASHBOARD_URL = "/api/v1/dashboard/"
 EXPECTED_KEYS = {
     "animals_active",
     "animals_this_month",

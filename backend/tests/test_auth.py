@@ -4,9 +4,9 @@ from core.models import Tenant
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
-LOGIN_URL = "/api/v1/auth/iniciar-sesion/"
-REFRESH_URL = "/api/v1/auth/renovar-token/"
-LOGOUT_URL = "/api/v1/auth/cerrar-sesion/"
+LOGIN_URL = "/api/v1/auth/login/"
+REFRESH_URL = "/api/v1/auth/refresh/"
+LOGOUT_URL = "/api/v1/auth/logout/"
 
 
 @pytest.mark.django_db
@@ -81,7 +81,7 @@ class TestLogout:
 
 # ── Resend Confirmation ────────────────────────────────────────────────────────
 
-RESEND_URL = "/api/v1/auth/reenviar-confirmacion/"
+RESEND_URL = "/api/v1/auth/resend-confirmation/"
 
 
 @pytest.fixture(autouse=False)
@@ -127,7 +127,7 @@ class TestResendConfirmation:
 
 # ── Register Validations ───────────────────────────────────────────────────────
 
-REGISTER_URL = "/api/v1/auth/registro/"
+REGISTER_URL = "/api/v1/auth/register/"
 
 _REGISTER_BASE = {
     "email": "new@test.com",
@@ -203,6 +203,6 @@ class TestMeIncludesCargo:
             email="cargo@t.com", password="pass1234",
             tenant=tenant, cargo="Gerente de Operaciones",
         )
-        resp = auth_client(user).get("/api/v1/auth/usuarios/perfil/")
+        resp = auth_client(user).get("/api/v1/auth/users/me/")
         assert resp.status_code == 200
         assert resp.data["cargo"] == "Gerente de Operaciones"

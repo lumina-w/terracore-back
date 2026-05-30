@@ -5,10 +5,10 @@ from .views import (
 )
 
 urlpatterns = [
-    path('',                              NotificationListView.as_view(),   name='notifications-list'),
-    path('recientes/',                    NotificationRecentView.as_view(), name='notifications-recent'),
-    path('marcar-leidas/',                MarkReadView.as_view(),            name='notifications-read'),
-    path('registrar-csv/',                LogCsvActivityView.as_view(),      name='notifications-log-csv'),
-    path('<uuid:pk>/marcar-leida/',       NotificationDetailView.as_view(), name='notification-mark-read'),
-    path('<uuid:pk>/',                    NotificationDetailView.as_view(), name='notification-detail'),
+    path('',                            NotificationListView.as_view(),   name='notifications-list'),
+    path('recent/',                     NotificationRecentView.as_view(), name='notifications-recent'),
+    path('read/',                       MarkReadView.as_view(),            name='notifications-read'),
+    path('log-csv/',                    LogCsvActivityView.as_view(),      name='notifications-log-csv'),
+    path('<uuid:pk>/marcar-leida/',     NotificationDetailView.as_view(), name='notification-mark-read'),
+    path('<uuid:pk>/',                  NotificationDetailView.as_view(), name='notification-detail'),
 ]

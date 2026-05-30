@@ -7,8 +7,8 @@ from core.models import Tenant
 from inventory.models import Supply, StockMovement, Tool
 from rest_framework.test import APIClient
 
-SUPPLIES_URL = "/api/v1/inventario/insumos/"
-TOOLS_URL = "/api/v1/inventario/herramientas/"
+SUPPLIES_URL = "/api/v1/inventory/supplies/"
+TOOLS_URL = "/api/v1/inventory/tools/"
 
 
 def _client(user):
@@ -323,7 +323,7 @@ class TestToolCRUD:
 
 # ── Supply Stats ───────────────────────────────────────────────────────────────
 
-STATS_URL = "/api/v1/inventario/insumos/stats/"
+STATS_URL = "/api/v1/inventory/supplies/stats/"
 
 
 @pytest.mark.django_db
@@ -362,7 +362,7 @@ class TestSupplyStats:
 
 # ── StockMovement: invertir + delete role window ───────────────────────────────
 
-MOVEMENTS_URL = "/api/v1/inventario/movimientos/"
+MOVEMENTS_URL = "/api/v1/inventory/movements/"
 
 
 def _make_supply(tenant, quantity=100):

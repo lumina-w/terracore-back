@@ -9,10 +9,10 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Company, Tenant
 from notifications.models import Notification
 
-USERS_URL    = "/api/v1/auth/usuarios/"
-COMPANIES_URL = "/api/v1/auth/empresas/"
-ANIMALS_URL  = "/api/v1/animales/"
-ME_URL       = "/api/v1/auth/usuarios/perfil/"
+USERS_URL    = "/api/v1/auth/users/"
+COMPANIES_URL = "/api/v1/auth/companies/"
+ANIMALS_URL  = "/api/v1/animals/"
+ME_URL       = "/api/v1/auth/users/me/"
 
 
 def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=30):

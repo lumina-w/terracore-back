@@ -18,8 +18,8 @@ from notifications.services import (
 )
 from rest_framework.test import APIClient
 
-RECENT_URL = "/api/v1/notificaciones/recientes/"
-LIST_URL   = "/api/v1/notificaciones/"
+RECENT_URL = "/api/v1/notifications/recent/"
+LIST_URL   = "/api/v1/notifications/"
 
 
 def _client(user):
@@ -272,7 +272,7 @@ def test_scheduled_generation_no_duplicates(farm):
 def test_patch_marcar_leida(farm):
     tenant, admin, _ = farm
     n = _make_notification(tenant, admin)
-    url = f"/api/v1/notificaciones/{n.id}/marcar-leida/"
+    url = f"/api/v1/notifications/{n.id}/marcar-leida/"
     resp = _client(admin).patch(url)
     assert resp.status_code == 200
     n.refresh_from_db()
@@ -284,7 +284,7 @@ def test_patch_marcar_leida(farm):
 def test_delete_notification(farm):
     tenant, admin, _ = farm
     n = _make_notification(tenant, admin)
-    url = f"/api/v1/notificaciones/{n.id}/"
+    url = f"/api/v1/notifications/{n.id}/"
     resp = _client(admin).delete(url)
     assert resp.status_code == 204
     assert not Notification.objects.filter(pk=n.id).exists()

@@ -37,7 +37,7 @@ class TestAnimalIsolation:
         ua = _admin(ta, "ua-ani@a.com")
         _make_animal(ta, "A1", "Alpha")
         _make_animal(tb, "B1", "Beta")
-        resp = _client(ua).get("/api/v1/animales/")
+        resp = _client(ua).get("/api/v1/animals/")
         assert resp.status_code == 200
         codes = [r["code"] for r in resp.data]
         assert codes == ["A1"]
@@ -46,11 +46,11 @@ class TestAnimalIsolation:
         ta, tb = two_tenants
         ua = _admin(ta, "ua-ani2@a.com")
         animal_b = _make_animal(tb, "B2", "Beta2")
-        resp = _client(ua).get(f"/api/v1/animales/{animal_b.pk}/")
+        resp = _client(ua).get(f"/api/v1/animals/{animal_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
-        resp = APIClient().get("/api/v1/animales/")
+        resp = APIClient().get("/api/v1/animals/")
         assert resp.status_code == 401
 
 
@@ -82,7 +82,7 @@ class TestSupplyIsolation:
         ua = _admin(ta, "ua-sup@a.com")
         self._supply(ta, "SupA")
         self._supply(tb, "SupB")
-        resp = _client(ua).get("/api/v1/inventario/insumos/")
+        resp = _client(ua).get("/api/v1/inventory/supplies/")
         assert resp.status_code == 200
         names = [r["name"] for r in resp.data]
         assert names == ["SupA"]
@@ -91,11 +91,11 @@ class TestSupplyIsolation:
         ta, tb = two_tenants
         ua = _admin(ta, "ua-sup2@a.com")
         sup_b = self._supply(tb, "SupB2")
-        resp = _client(ua).get(f"/api/v1/inventario/insumos/{sup_b.pk}/")
+        resp = _client(ua).get(f"/api/v1/inventory/supplies/{sup_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
-        resp = APIClient().get("/api/v1/inventario/insumos/")
+        resp = APIClient().get("/api/v1/inventory/supplies/")
         assert resp.status_code == 401
 
 
@@ -109,7 +109,7 @@ class TestToolIsolation:
         ua = _admin(ta, "ua-tool@a.com")
         Tool.objects.create(tenant=ta, name="ToolA")
         Tool.objects.create(tenant=tb, name="ToolB")
-        resp = _client(ua).get("/api/v1/inventario/herramientas/")
+        resp = _client(ua).get("/api/v1/inventory/tools/")
         assert resp.status_code == 200
         names = [r["name"] for r in resp.data]
         assert names == ["ToolA"]
@@ -118,11 +118,11 @@ class TestToolIsolation:
         ta, tb = two_tenants
         ua = _admin(ta, "ua-tool2@a.com")
         tool_b = Tool.objects.create(tenant=tb, name="ToolB2")
-        resp = _client(ua).get(f"/api/v1/inventario/herramientas/{tool_b.pk}/")
+        resp = _client(ua).get(f"/api/v1/inventory/tools/{tool_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
-        resp = APIClient().get("/api/v1/inventario/herramientas/")
+        resp = APIClient().get("/api/v1/inventory/tools/")
         assert resp.status_code == 401
 
 
@@ -146,7 +146,7 @@ class TestProductionBatchIsolation:
         ua = _admin(ta, "ua-prod@a.com")
         self._batch(ta, "BATCH-A")
         self._batch(tb, "BATCH-B")
-        resp = _client(ua).get("/api/v1/produccion/lotes/")
+        resp = _client(ua).get("/api/v1/production/batches/")
         assert resp.status_code == 200
         codes = [r["batch_code"] for r in resp.data]
         assert codes == ["BATCH-A"]
@@ -155,11 +155,11 @@ class TestProductionBatchIsolation:
         ta, tb = two_tenants
         ua = _admin(ta, "ua-prod2@a.com")
         batch_b = self._batch(tb, "BATCH-B2")
-        resp = _client(ua).get(f"/api/v1/produccion/lotes/{batch_b.pk}/")
+        resp = _client(ua).get(f"/api/v1/production/batches/{batch_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
-        resp = APIClient().get("/api/v1/produccion/lotes/")
+        resp = APIClient().get("/api/v1/production/batches/")
         assert resp.status_code == 401
 
 
@@ -185,7 +185,7 @@ class TestVaccineIsolation:
         ua = _admin(ta, "ua-vac@a.com")
         self._vaccine(ta, self._animal(ta, "VA1"), "VacA")
         self._vaccine(tb, self._animal(tb, "VB1"), "VacB")
-        resp = _client(ua).get("/api/v1/salud/registros-vacunacion/")
+        resp = _client(ua).get("/api/v1/health/vaccines/")
         assert resp.status_code == 200
         names = [r["vaccine_name"] for r in resp.data]
         assert names == ["VacA"]
@@ -194,9 +194,9 @@ class TestVaccineIsolation:
         ta, tb = two_tenants
         ua = _admin(ta, "ua-vac2@a.com")
         vac_b = self._vaccine(tb, self._animal(tb, "VB2"), "VacB2")
-        resp = _client(ua).get(f"/api/v1/salud/registros-vacunacion/{vac_b.pk}/")
+        resp = _client(ua).get(f"/api/v1/health/vaccines/{vac_b.pk}/")
         assert resp.status_code == 404
 
     def test_unauthenticated_returns_401(self):
-        resp = APIClient().get("/api/v1/salud/registros-vacunacion/")
+        resp = APIClient().get("/api/v1/health/vaccines/")
         assert resp.status_code == 401

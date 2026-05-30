@@ -1,7 +1,5 @@
 from collections import Counter
 
-from django.db.models import Count
-
 from django.utils import timezone
 from core.audit import log_action
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -107,29 +105,19 @@ class AnimalViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_animals(tenant, self.request.query_params)
+        queryset = get_filtered_animals(tenant, self.request.query_params)
 
-    @action(detail=False, methods=["get"], url_path="stats")
-    def stats(self, request):
-        tenant = request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        qs = get_filtered_animals(tenant, request.query_params)
+        if self.request.query_params.get('new_month') == 'true':
+            now = timezone.now()
+            queryset = queryset.filter(
+                created_at__year=now.year,
+                created_at__month=now.month,
+            )
 
-        by_type = {
-            row["type"]: row["count"]
-            for row in qs.values("type").annotate(count=Count("id"))
-        }
-        by_health = {
-            row["health_status"]: row["count"]
-            for row in qs.values("health_status").annotate(count=Count("id"))
-        }
+        if self.request.query_params.get('exclude_dead') == 'true':
+            queryset = queryset.exclude(health_status='fallecido')
 
-        return Response({
-            "total": sum(by_type.values()),
-            "by_type": by_type,
-            "by_health": by_health,
-        })
+        return queryset
 
     def perform_create(self, serializer):
         tenant = self.request.tenant

@@ -12,9 +12,9 @@ from django.utils import timezone
 from health.models import DosisVacunacion, RegistroVacunacion, Vacuna
 from rest_framework.test import APIClient
 
-VACUNAS_URL = "/api/v1/salud/vacunas/"
-VACUNACIONES_URL = "/api/v1/salud/historial-vacunacion/"
-DOSIS_URL = "/api/v1/salud/dosis/"
+VACUNAS_URL = "/api/v1/salud-animal/vacunas/"
+VACUNACIONES_URL = "/api/v1/salud-animal/vacunaciones/"
+DOSIS_URL = "/api/v1/salud-animal/dosis/"
 
 
 def _client(user):

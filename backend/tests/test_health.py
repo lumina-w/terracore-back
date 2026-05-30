@@ -13,7 +13,7 @@ from health.models import VaccineRecord
 from inventory.models import Supply
 from rest_framework.test import APIClient
 
-VACCINES_URL = "/api/v1/salud/registros-vacunacion/"
+VACCINES_URL = "/api/v1/health/vaccines/"
 
 
 def _client(user):
