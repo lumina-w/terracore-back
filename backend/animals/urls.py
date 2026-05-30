@@ -7,6 +7,6 @@ router = DefaultRouter()
 router.register(r"animales", AnimalViewSet, basename="animal")
 
 urlpatterns = router.urls + [
-    path("animales/<uuid:pk>/salud/", AnimalHealthView.as_view(), name="animal-health"),
+    path("animales/<uuid:pk>/health/", AnimalHealthView.as_view(), name="animal-health"),
     path("animales/eliminacion-masiva/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),
 ]

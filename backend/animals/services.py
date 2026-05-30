@@ -78,19 +78,19 @@ def get_filtered_animals(tenant, params) -> object:
             raise ValidationError({"detail": "weight_max debe ser un número válido."})
 
     # ── purchase_price ────────────────────────────────────────────────────────
-    price_min = params.get("purchase_price_min")
+    price_min = params.get("price_min")
     if price_min:
         try:
             qs = qs.filter(purchase_price__gte=float(price_min))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "purchase_price_min debe ser un número válido."})
+            raise ValidationError({"detail": "price_min debe ser un número válido."})
 
-    price_max = params.get("purchase_price_max")
+    price_max = params.get("price_max")
     if price_max:
         try:
             qs = qs.filter(purchase_price__lte=float(price_max))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "purchase_price_max debe ser un número válido."})
+            raise ValidationError({"detail": "price_max debe ser un número válido."})
 
     # ── birth_date ────────────────────────────────────────────────────────────
     birth_min = params.get("birth_date_min")

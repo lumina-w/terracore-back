@@ -80,7 +80,7 @@ urlpatterns = [
     path("api/v1/notificaciones/", include("notifications.urls")),
     path("api/v1/exportaciones/", include("exports.urls")),
     path("api/v1/panel/", include("dashboard.urls")),
-    path("api/v1/animales/<uuid:pk>/salud/", AnimalHealthView.as_view(), name="animal-health"),
+    path("api/v1/animales/<uuid:pk>/health/", AnimalHealthView.as_view(), name="animal-health"),
     path("api/v1/animales/eliminacion-masiva/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),
     path("api/v1/", include(router.urls)),
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
