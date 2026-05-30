@@ -2,6 +2,6 @@ from django.urls import path
 from .views import TenantStatusView, ActivateLicenseView
 
 urlpatterns = [
-    path('status/',   TenantStatusView.as_view(),   name='tenant-status'),
-    path('activate/', ActivateLicenseView.as_view(), name='activate-license'),
+    path('estado/',   TenantStatusView.as_view(),   name='tenant-status'),
+    path('activar/',  ActivateLicenseView.as_view(), name='activate-license'),
 ]

@@ -1,57 +1,136 @@
+from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from .models import Animal
+
+ALLOWED_ORDERING = {
+    "name", "-name",
+    "code", "-code",
+    "weight_kg", "-weight_kg",
+    "birth_date", "-birth_date",
+    "purchase_price", "-purchase_price",
+    "created_at", "-created_at",
+    "health_status", "-health_status",
+    "type", "-type",
+}
 
 
 def get_filtered_animals(tenant, params) -> object:
     qs = Animal.objects.for_tenant(tenant)
 
-    type_filter = params.get("type")
-    if type_filter:
+    # ── search ────────────────────────────────────────────────────────────────
+    search = params.get("search", "").strip()
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(code__icontains=search)
+            | Q(breed__icontains=search)
+            | Q(location__icontains=search)
+        )
+
+    # ── type (multi-valor) ────────────────────────────────────────────────────
+    types = params.getlist("type")
+    if types:
         valid_types = Animal.Type.values
-        if type_filter not in valid_types:
-            raise ValidationError({"type": f"Valor inválido. Opciones: {valid_types}."})
-        qs = qs.filter(type=type_filter)
+        invalid = [t for t in types if t not in valid_types]
+        if invalid:
+            raise ValidationError({"detail": f"Tipo inválido: {invalid}. Opciones: {valid_types}."})
+        qs = qs.filter(type__in=types)
 
-    health_filter = params.get("health_status")
-    if health_filter:
+    # ── health_status (multi-valor) ───────────────────────────────────────────
+    statuses = params.getlist("health_status")
+    if statuses:
         valid_statuses = Animal.HealthStatus.values
-        if health_filter not in valid_statuses:
-            raise ValidationError(
-                {"health_status": f"Valor inválido. Opciones: {valid_statuses}."}
-            )
-        qs = qs.filter(health_status=health_filter)
+        invalid = [s for s in statuses if s not in valid_statuses]
+        if invalid:
+            raise ValidationError({"detail": f"Estado de salud inválido: {invalid}. Opciones: {valid_statuses}."})
+        qs = qs.filter(health_status__in=statuses)
 
-    location_filter = params.get("location")
-    if location_filter:
-        qs = qs.filter(location__icontains=location_filter)
+    # ── location (multi-valor, icontains OR) ──────────────────────────────────
+    locations = params.getlist("location")
+    if locations:
+        q = Q()
+        for loc in locations:
+            q |= Q(location__icontains=loc)
+        qs = qs.filter(q)
 
+    # ── breed (multi-valor, icontains OR) ─────────────────────────────────────
+    breeds = params.getlist("breed")
+    if breeds:
+        q = Q()
+        for b in breeds:
+            q |= Q(breed__icontains=b)
+        qs = qs.filter(q)
+
+    # ── weight ────────────────────────────────────────────────────────────────
     weight_min = params.get("weight_min")
     if weight_min:
         try:
-            qs = qs.filter(weight_kg__gte=weight_min)
+            qs = qs.filter(weight_kg__gte=float(weight_min))
         except (ValueError, TypeError):
-            raise ValidationError({"weight_min": "Debe ser un número válido."})
+            raise ValidationError({"detail": "weight_min debe ser un número válido."})
 
     weight_max = params.get("weight_max")
     if weight_max:
         try:
-            qs = qs.filter(weight_kg__lte=weight_max)
+            qs = qs.filter(weight_kg__lte=float(weight_max))
         except (ValueError, TypeError):
-            raise ValidationError({"weight_max": "Debe ser un número válido."})
+            raise ValidationError({"detail": "weight_max debe ser un número válido."})
 
-    price_min = params.get("price_min")
+    # ── purchase_price ────────────────────────────────────────────────────────
+    price_min = params.get("purchase_price_min")
     if price_min:
         try:
-            qs = qs.filter(purchase_price__gte=price_min)
+            qs = qs.filter(purchase_price__gte=float(price_min))
         except (ValueError, TypeError):
-            raise ValidationError({"price_min": "Debe ser un número válido."})
+            raise ValidationError({"detail": "purchase_price_min debe ser un número válido."})
 
-    price_max = params.get("price_max")
+    price_max = params.get("purchase_price_max")
     if price_max:
         try:
-            qs = qs.filter(purchase_price__lte=price_max)
+            qs = qs.filter(purchase_price__lte=float(price_max))
         except (ValueError, TypeError):
-            raise ValidationError({"price_max": "Debe ser un número válido."})
+            raise ValidationError({"detail": "purchase_price_max debe ser un número válido."})
+
+    # ── birth_date ────────────────────────────────────────────────────────────
+    birth_min = params.get("birth_date_min")
+    if birth_min:
+        try:
+            qs = qs.filter(birth_date__gte=birth_min)
+        except (ValueError, TypeError):
+            raise ValidationError({"detail": "birth_date_min debe tener formato YYYY-MM-DD."})
+
+    birth_max = params.get("birth_date_max")
+    if birth_max:
+        try:
+            qs = qs.filter(birth_date__lte=birth_max)
+        except (ValueError, TypeError):
+            raise ValidationError({"detail": "birth_date_max debe tener formato YYYY-MM-DD."})
+
+    # ── created_month (YYYY-MM) ───────────────────────────────────────────────
+    created_month = params.get("created_month")
+    if created_month:
+        try:
+            year, month = created_month.split("-")
+            qs = qs.filter(created_at__year=int(year), created_at__month=int(month))
+        except (ValueError, AttributeError):
+            raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."})
+
+    # ── exclude_dead (alias de health_status!=fallecido) ─────────────────────
+    if params.get("exclude_dead") == "true":
+        qs = qs.exclude(health_status="fallecido")
+
+    # ── new_month alias → created_month del mes actual ────────────────────────
+    if params.get("new_month") == "true" and not created_month:
+        from django.utils import timezone
+        now = timezone.now()
+        qs = qs.filter(created_at__year=now.year, created_at__month=now.month)
+
+    # ── ordering ──────────────────────────────────────────────────────────────
+    ordering = params.get("ordering")
+    if ordering:
+        if ordering not in ALLOWED_ORDERING:
+            raise ValidationError({"detail": f"Ordenamiento inválido. Opciones: {sorted(ALLOWED_ORDERING)}."})
+        qs = qs.order_by(ordering)
 
     return qs

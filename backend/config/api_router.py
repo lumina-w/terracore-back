@@ -10,14 +10,12 @@ from production.views import ProductionBatchViewSet
 from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
-router.register("animals", AnimalViewSet, basename="animal")
-router.register("inventory/supplies", SupplyViewSet, basename="supply")
-router.register("inventory/tools", ToolViewSet, basename="tool")
-router.register("inventory/movements", StockMovementViewSet, basename="stock-movement")
-router.register(
-    "production/batches", ProductionBatchViewSet, basename="production-batch"
-)
-router.register("health/vaccines", VaccineRecordViewSet, basename="vaccine-record")
-router.register("salud-animal/vacunas", VacunaViewSet, basename="vacuna")
-router.register("salud-animal/vacunaciones", RegistroVacunacionViewSet, basename="registro-vacunacion")
-router.register("salud-animal/dosis", DosisVacunacionViewSet, basename="dosis-vacunacion")
+router.register("animales", AnimalViewSet, basename="animal")
+router.register("inventario/insumos", SupplyViewSet, basename="supply")
+router.register("inventario/herramientas", ToolViewSet, basename="tool")
+router.register("inventario/movimientos", StockMovementViewSet, basename="stock-movement")
+router.register("produccion/lotes", ProductionBatchViewSet, basename="production-batch")
+router.register("salud/registros-vacunacion", VaccineRecordViewSet, basename="vaccine-record")
+router.register("salud/vacunas", VacunaViewSet, basename="vaccine-type")
+router.register("salud/historial-vacunacion", RegistroVacunacionViewSet, basename="vaccination-record")
+router.register("salud/dosis", DosisVacunacionViewSet, basename="vaccination-dose")

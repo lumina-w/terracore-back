@@ -4,9 +4,9 @@ from rest_framework.routers import DefaultRouter
 from .views import AnimalViewSet, AnimalHealthView, BulkDeleteAnimalView
 
 router = DefaultRouter()
-router.register(r"animals", AnimalViewSet, basename="animal")
+router.register(r"animales", AnimalViewSet, basename="animal")
 
 urlpatterns = router.urls + [
-    path("animals/<uuid:pk>/health/", AnimalHealthView.as_view(), name="animal-health"),
-    path("animals/bulk-delete/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),
+    path("animales/<uuid:pk>/salud/", AnimalHealthView.as_view(), name="animal-health"),
+    path("animales/eliminacion-masiva/", BulkDeleteAnimalView.as_view(), name="bulk-delete-animal"),
 ]
