@@ -4,20 +4,20 @@ on:
   push:
     branches: [main]
 
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      
+
       - name: Deploy to Hostinger
         uses: appleboy/ssh-action@master
         with:
           host: 2.24.66.223
           username: root
           password: ${{ secrets.HOSTINGER_PASSWORD }}
-          script: |
-            cd /home/terracore/backend
-            git pull origin main
-            docker-compose -f docker-compose.prod.yml build web
-            /home/terracore/deploy.sh
+          script: /home/terracore/deploy.sh

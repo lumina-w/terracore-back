@@ -19,7 +19,9 @@ NODE_OPTIONS="--max-old-space-size=1024" npm run build
 cd ..
 
 echo "[4/5] Restarting containers..."
-docker-compose -f docker-compose.prod.yml down
+docker-compose -f docker-compose.prod.yml down --remove-orphans || true
+docker rm -f terracore-db terracore-web terracore-nginx terracore-scheduler 2>/dev/null || true
+docker network rm backend_default 2>/dev/null || true
 docker-compose -f docker-compose.prod.yml build web
 docker-compose -f docker-compose.prod.yml up -d db
 sleep 10
