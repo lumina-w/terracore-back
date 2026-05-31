@@ -38,7 +38,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
-        fields = ['id', 'nit', 'nombre_legal', 'direccion', 'codigo_licencia', 'created_at']
+        fields = ['id', 'nit', 'nombre_legal', 'direction', 'codigo_licencia', 'created_at']
         read_only_fields = ['id', 'created_at']
 
 
@@ -49,13 +49,13 @@ class RegisterSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=255)
     license_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
     phone     = serializers.CharField(required=False, allow_blank=True, default='')
-    cargo     = serializers.CharField(required=False, allow_blank=True, default='')
+    position  = serializers.CharField(required=False, allow_blank=True, default='')
     documento = serializers.CharField(required=False, allow_blank=True, default='')
     # Company fields
     farm_name    = serializers.CharField(max_length=255)
     nit          = serializers.CharField(required=False, allow_blank=True, default='', max_length=30)
     nombre_legal = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
-    direccion    = serializers.CharField(required=False, allow_blank=True, default='')
+    company_direction = serializers.CharField(required=False, allow_blank=True, default='')
 
     def validate_password(self, value):
         if len(value) < 10:
@@ -148,7 +148,7 @@ class RegisterSerializer(serializers.Serializer):
                 role=User.Role.ADMIN,
                 is_active=False,
                 phone=validated_data.get('phone', ''),
-                cargo=validated_data.get('cargo', ''),
+                position=validated_data.get('position', ''),
                 documento=validated_data.get('documento', ''),
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=30),
@@ -162,7 +162,7 @@ class RegisterSerializer(serializers.Serializer):
                 owner=user,
                 nit=nit,
                 nombre_legal=nombre_legal,
-                direccion=validated_data.get('direccion', ''),
+                direction=validated_data.get('company_direction', ''),
             )
 
             token = EmailConfirmationToken.create_for_user(user)

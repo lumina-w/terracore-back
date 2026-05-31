@@ -207,9 +207,9 @@ class UserListCreateView(APIView):
     def get(self, request):
         from core.pagination import FlexiblePageNumberPagination
         qs = User.objects.filter(tenant=request.tenant).order_by('date_joined')
-        cargo = request.query_params.get('cargo', '').strip().lower()
-        if cargo:
-            qs = qs.filter(cargo__icontains=cargo)
+        position = request.query_params.get('position', '').strip().lower()
+        if position:
+            qs = qs.filter(position__icontains=position)
         paginator = FlexiblePageNumberPagination()
         page = paginator.paginate_queryset(qs, request)
         return paginator.get_paginated_response(UserListSerializer(page, many=True).data)
@@ -311,7 +311,7 @@ class MeView(APIView):
     def patch(self, request):
         farm_name         = request.data.get('farm_name', '').strip()
         nit               = request.data.get('nit', None)
-        company_direccion = request.data.get('company_direccion', None)
+        company_direction = request.data.get('company_direction', None)
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -320,7 +320,7 @@ class MeView(APIView):
             if farm_name:
                 request.user.tenant.name = farm_name
                 request.user.tenant.save()
-            if nit is not None or company_direccion is not None:
+            if nit is not None or company_direction is not None:
                 company = request.user.tenant.companies.order_by('created_at').first()
                 if company is None:
                     company = Company.objects.create(
@@ -332,9 +332,9 @@ class MeView(APIView):
                 if nit is not None:
                     company.nit = nit.strip()
                     update_fields.append('nit')
-                if company_direccion is not None:
-                    company.direccion = company_direccion.strip()
-                    update_fields.append('direccion')
+                if company_direction is not None:
+                    company.direction = company_direction.strip()
+                    update_fields.append('direction')
                 company.save(update_fields=update_fields)
         return Response(MeSerializer(request.user).data)
 

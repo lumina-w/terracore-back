@@ -196,13 +196,13 @@ class TestNitUnique:
 
 
 @pytest.mark.django_db
-class TestMeIncludesCargo:
-    def test_cargo_in_me_response(self, auth_client):
-        tenant = Tenant.objects.create(name="T-Cargo")
+class TestMeIncludesPosition:
+    def test_position_in_me_response(self, auth_client):
+        tenant = Tenant.objects.create(name="T-Position")
         user = User.objects.create_user(
-            email="cargo@t.com", password="pass1234",
-            tenant=tenant, cargo="Gerente de Operaciones",
+            email="position@t.com", password="pass1234",
+            tenant=tenant, position="Gerente de Operaciones",
         )
         resp = auth_client(user).get("/api/v1/auth/users/me/")
         assert resp.status_code == 200
-        assert resp.data["cargo"] == "Gerente de Operaciones"
+        assert resp.data["position"] == "Gerente de Operaciones"

@@ -5,18 +5,18 @@ from .models import User
 
 
 class UserListSerializer(serializers.ModelSerializer):
-    direccion = serializers.SerializerMethodField()
+    company_direction = serializers.SerializerMethodField()
 
-    def get_direccion(self, obj):
+    def get_company_direction(self, obj):
         if not obj.tenant:
             return ''
         company = obj.tenant.companies.order_by('created_at').first()
-        return company.direccion if company else ''
+        return company.direction if company else ''
 
     class Meta:
         model = User
         fields = ['id', 'code', 'full_name', 'email', 'role',
-                  'phone', 'cargo', 'documento', 'direccion',
+                  'phone', 'position', 'documento', 'company_direction',
                   'is_active', 'date_joined', 'last_login']
         read_only_fields = ['id', 'code', 'last_login']
 
@@ -27,7 +27,7 @@ class UserListSerializer(serializers.ModelSerializer):
 class UserCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'documento', 'date_joined']
+        fields = ['full_name', 'email', 'role', 'phone', 'position', 'documento', 'date_joined']
         extra_kwargs = {'date_joined': {'required': False}}
 
     def validate_email(self, value):
@@ -52,7 +52,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
 class UserUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['full_name', 'email', 'role', 'phone', 'cargo', 'documento', 'is_active']
+        fields = ['full_name', 'email', 'role', 'phone', 'position', 'documento', 'is_active']
 
 
 
@@ -60,7 +60,7 @@ class MeSerializer(serializers.ModelSerializer):
     tenant_name      = serializers.SerializerMethodField()
     farm_name        = serializers.SerializerMethodField()
     nit              = serializers.SerializerMethodField()
-    direccion        = serializers.SerializerMethodField()
+    company_direction = serializers.SerializerMethodField()
     avatar           = serializers.ImageField(required=False, allow_null=True)
     is_trial_expired = serializers.BooleanField(read_only=True)
     days_remaining   = serializers.SerializerMethodField()
@@ -77,11 +77,11 @@ class MeSerializer(serializers.ModelSerializer):
         company = obj.tenant.companies.order_by('created_at').first()
         return company.nit if company else ''
 
-    def get_direccion(self, obj):
+    def get_company_direction(self, obj):
         if not obj.tenant:
             return ''
         company = obj.tenant.companies.order_by('created_at').first()
-        return company.direccion if company else ''
+        return company.direction if company else ''
 
     def get_days_remaining(self, obj):
         if obj.trial_end_date is None or obj.is_trial_expired:
@@ -94,7 +94,7 @@ class MeSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'id', 'code', 'full_name', 'email', 'role',
-            'phone', 'cargo', 'documento', 'direccion',
+            'phone', 'position', 'documento', 'company_direction',
             'avatar', 'is_active', 'date_joined', 'last_login',
             'tenant_name', 'farm_name', 'nit',
             'plan', 'trial_status', 'subscription_status',

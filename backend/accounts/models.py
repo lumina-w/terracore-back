@@ -57,7 +57,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     phone = models.CharField(max_length=50, blank=True, default='')
-    cargo     = models.CharField(max_length=100, blank=True, default='')
+    position  = models.CharField(max_length=100, blank=True, default='')
     documento = models.CharField(max_length=50,  blank=True, default='')
     avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
     date_joined = models.DateTimeField(default=timezone.now)

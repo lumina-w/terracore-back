@@ -32,7 +32,7 @@ class Company(models.Model):
     )
     nit = models.CharField(max_length=30, blank=True, default='')
     nombre_legal = models.CharField(max_length=255)
-    direccion = models.CharField(max_length=255, blank=True, default='')
+    direction = models.CharField(max_length=255, blank=True, default='')
     codigo_licencia = models.CharField(max_length=100, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
