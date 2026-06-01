@@ -33,3 +33,49 @@ class LicenseCode(models.Model):
 
     def __str__(self):
         return f'{self.code} · {self.plan} · {"usado" if self.is_used else "disponible"}'
+
+
+class PaymentMethod(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.OneToOneField(
+        Tenant, on_delete=models.CASCADE, related_name='payment_method'
+    )
+    wompi_token = models.CharField(max_length=100)
+    last_four = models.CharField(max_length=4)
+    card_brand = models.CharField(max_length=20)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'payment_methods'
+
+    def __str__(self):
+        return f'{self.card_brand} *{self.last_four} — {self.tenant}'
+
+
+class Payment(models.Model):
+    class Status(models.TextChoices):
+        PENDING  = 'pending',  'Pendiente'
+        APPROVED = 'approved', 'Aprobado'
+        DECLINED = 'declined', 'Declinado'
+        ERROR    = 'error',    'Error'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name='payments'
+    )
+    amount_in_cents = models.IntegerField()
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    wompi_transaction_id = models.CharField(max_length=100, null=True, blank=True)
+    wompi_reference = models.CharField(max_length=100, unique=True)
+    period_start = models.DateField()
+    period_end = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'payments'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.tenant} · {self.status} · {self.amount_in_cents} COP'

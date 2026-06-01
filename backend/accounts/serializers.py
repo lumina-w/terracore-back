@@ -136,7 +136,7 @@ class RegisterSerializer(serializers.Serializer):
                     )
             else:
                 tenant.plan = 'semilla'
-                tenant.trial_ends_at = timezone.now() + timedelta(days=30)
+                tenant.trial_ends_at = timezone.now() + timedelta(days=14)
                 tenant.save()
 
             now = timezone.now()
@@ -269,7 +269,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
             from datetime import timedelta
             tenant = Tenant.objects.create(name=full_name)
             tenant.plan = 'semilla'
-            tenant.trial_ends_at = timezone.now() + timedelta(days=30)
+            tenant.trial_ends_at = timezone.now() + timedelta(days=14)
             tenant.save()
             now = timezone.now()
             user = User.objects.create_user(

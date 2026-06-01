@@ -83,9 +83,44 @@ chore/docker-env-cleanup
 ## Contexto de Billing
 
 - Licencias generadas desde Django Admin (`/lw-console/`) → `LicenseCodeAdmin`
-- Sin código en registro → `plan='semilla'`, `trial_ends_at = now() + 30 días`
+- Sin código en registro → `plan='semilla'`, `trial_ends_at = now() + 14 días`
 - Con código válido → `Tenant.plan` actualizado, `trial_ends_at = null`
 - No crear endpoints que modifiquen `Tenant.plan` sin pasar por `LicenseCode`
+
+## Contexto de Wompi
+
+Variables de entorno requeridas:
+- `WOMPI_PUBLIC_KEY` — clave pública Wompi (prefix: `pub_`)
+- `WOMPI_PRIVATE_KEY` — clave privada Wompi (prefix: `prv_`)
+- `WOMPI_EVENTS_SECRET` — secreto para verificar webhooks
+- `WOMPI_BASE_URL` — URL base API Wompi (`https://sandbox.wompi.co/v1` en dev, `https://production.wompi.co/v1` en prod)
+
+Flujo general de cobro:
+1. `PaymentMethod` almacena el token de tarjeta tokenizada por Wompi (nunca PAN completo)
+2. Tarea Celery mensual llama `billing.wompi_service.charge_card(tenant, payment_method, amount, reference)`
+3. `charge_card` hace `POST /v1/transactions` a Wompi y retorna el objeto `transaction`
+4. Se crea `Payment` con `status='pending'`; webhook de Wompi actualiza el status a `approved/declined`
+5. Webhook verificado con `verify_webhook_signature` usando `WOMPI_EVENTS_SECRET`
+6. Si `status='past_due'` → notificar admin del tenant
+
+Scheduler: Celery Beat con `DatabaseScheduler` (`django_celery_beat`). Redis como broker y result backend.
+Monto por plan (en centavos COP): `semilla=250_000_000`, `profesional=500_000_000`, `enterprise=1_000_000_000`
+
+## Endpoints de Billing (resumen)
+
+| Endpoint | Métodos | Auth |
+|---|---|---|
+| `/api/v1/billing/status/` | GET | JWT |
+| `/api/v1/billing/activate/` | POST | JWT + admin |
+| `/api/v1/billing/payment-method/` | GET, POST, DELETE | JWT (POST/DELETE solo admin) |
+| `/api/v1/billing/payments/` | GET | JWT |
+| `/api/v1/billing/webhook/` | POST | **Sin JWT** — firma Wompi |
+
+**Regla crítica — WompiWebhookView:**
+- `authentication_classes = []` y `permission_classes = []` — no requiere Authorization header
+- SIEMPRE verificar la firma con `wompi_service.verify_webhook_signature` antes de procesar
+- Retornar 200 siempre que la firma sea válida (Wompi reintenta si recibe != 200)
+- Si firma inválida → 400
 
 ## Reportar Bloqueadores
 

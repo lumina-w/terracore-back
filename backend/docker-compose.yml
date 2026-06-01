@@ -34,5 +34,22 @@ services:
       db:
         condition: service_healthy
 
+  redis:
+    image: redis:7-alpine
+
+  celery:
+    build: .
+    volumes:
+      - .:/app
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DJANGO_SETTINGS_MODULE: config.settings.local
+    command: celery -A config worker -l info -Q default
+    depends_on:
+      - web
+      - redis
+
 volumes:
   postgres_data:

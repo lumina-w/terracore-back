@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     "exports",
     "drf_spectacular",
     "django_apscheduler",
+    "django_celery_beat",
+    "django_celery_results",
 "allauth",
 "allauth.account",
 "allauth.socialaccount",
@@ -175,6 +177,30 @@ EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
 DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='noreply@terracoreapp.co')
 FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')
+
+# Celery
+from celery.schedules import crontab  # noqa: E402
+
+CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = config('CELERY_RESULT_BACKEND', default='redis://localhost:6379/0')
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_BEAT_SCHEDULE = {
+    'charge-monthly-subscriptions': {
+        'task': 'billing.tasks.charge_monthly_subscriptions',
+        'schedule': crontab(hour=2, minute=0),
+    },
+    'check-expired-trials': {
+        'task': 'billing.tasks.check_expired_trials',
+        'schedule': crontab(hour=1, minute=0),
+    },
+}
+
+# Wompi
+WOMPI_PUBLIC_KEY = config('WOMPI_PUBLIC_KEY', default='')
+WOMPI_PRIVATE_KEY = config('WOMPI_PRIVATE_KEY', default='')
+WOMPI_EVENTS_SECRET = config('WOMPI_EVENTS_SECRET', default='')
+WOMPI_BASE_URL = config('WOMPI_BASE_URL', default='https://sandbox.wompi.co/v1')
 SOCIALACCOUNT_PROVIDERS = {
     'google': {
         'APP': {

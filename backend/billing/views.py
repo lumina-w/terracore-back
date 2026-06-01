@@ -1,8 +1,19 @@
+import logging
+from datetime import timedelta
+
 from django.utils import timezone
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from .models import LicenseCode
+
+from core.permissions import IsAdminRole
+from .models import LicenseCode, Payment, PaymentMethod
+from .serializers import PaymentMethodSerializer, PaymentSerializer
+from . import services
+from . import wompi_service
+
+logger = logging.getLogger(__name__)
 
 
 class TenantStatusView(APIView):
@@ -16,13 +27,20 @@ class TenantStatusView(APIView):
         expired    = is_trial and now > trial_ends
         days_left  = max(0, (trial_ends - now).days) if is_trial and not expired else None
 
+        has_pm = PaymentMethod.objects.filter(tenant=tenant).exists()
+        recent = Payment.objects.filter(tenant=tenant).order_by('-created_at')[:3]
+
         return Response({
-            'plan':           tenant.plan,
-            'is_trial':       is_trial,
-            'trial_ends_at':  trial_ends,
-            'trial_expired':  expired,
-            'days_remaining': days_left,
-            'active':         tenant.active,
+            'plan':               tenant.plan,
+            'is_trial':           is_trial,
+            'trial_ends_at':      trial_ends,
+            'trial_expired':      expired,
+            'days_remaining':     days_left,
+            'active':             tenant.active,
+            'billing_status':     tenant.billing_status,
+            'next_billing_date':  tenant.next_billing_date,
+            'has_payment_method': has_pm,
+            'recent_payments':    PaymentSerializer(recent, many=True).data,
         })
 
 
@@ -63,3 +81,110 @@ class ActivateLicenseView(APIView):
             'detail': f'Plan {license.plan} activado correctamente.',
             'plan':   license.plan,
         })
+
+
+class PaymentMethodView(APIView):
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminRole()]
+
+    def get(self, request):
+        try:
+            pm = request.tenant.payment_method
+        except PaymentMethod.DoesNotExist:
+            return Response({'detail': 'No tienes método de pago registrado.'}, status=404)
+        return Response(PaymentMethodSerializer(pm).data)
+
+    def post(self, request):
+        wompi_token = request.data.get('wompi_token', '').strip()
+        last_four   = request.data.get('last_four', '').strip()
+        card_brand  = request.data.get('card_brand', '').strip()
+
+        errors = {}
+        if not wompi_token:
+            errors['wompi_token'] = 'Este campo es requerido.'
+        if not last_four or len(last_four) != 4:
+            errors['last_four'] = 'Debe tener exactamente 4 dígitos.'
+        if not card_brand:
+            errors['card_brand'] = 'Este campo es requerido.'
+        if errors:
+            return Response({'detail': 'Datos de tarjeta inválidos.', 'errors': errors}, status=400)
+
+        pm = services.save_payment_method(request.tenant, wompi_token, last_four, card_brand)
+        return Response(PaymentMethodSerializer(pm).data, status=201)
+
+    def delete(self, request):
+        try:
+            pm = request.tenant.payment_method
+        except PaymentMethod.DoesNotExist:
+            return Response({'detail': 'No tienes método de pago registrado.'}, status=404)
+        pm.delete()
+        return Response(status=204)
+
+
+class _PaymentPagination(PageNumberPagination):
+    page_size = 20
+    max_page_size = 20
+
+
+class PaymentListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        qs = Payment.objects.filter(tenant=request.tenant).order_by('-created_at')
+        paginator = _PaymentPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = PaymentSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+
+class WompiWebhookView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        signature = request.headers.get('X-Event-Checksum', '')
+        if not wompi_service.verify_webhook_signature(signature, request.body):
+            logger.warning('Wompi webhook: invalid signature')
+            return Response({'detail': 'Firma inválida.'}, status=400)
+
+        event = request.data
+        if event.get('event') != 'transaction.updated':
+            return Response({'detail': 'Evento ignorado.'}, status=200)
+
+        try:
+            tx = event['data']['transaction']
+            reference = tx['reference']
+            wompi_status = tx['status']
+            wompi_tx_id  = tx.get('id', '')
+        except (KeyError, TypeError):
+            logger.warning('Wompi webhook: malformed payload')
+            return Response({'detail': 'Payload inválido.'}, status=200)
+
+        try:
+            payment = Payment.objects.select_related('tenant').get(wompi_reference=reference)
+        except Payment.DoesNotExist:
+            logger.warning('Wompi webhook: payment not found for reference %s', reference)
+            return Response({'detail': 'Pago no encontrado.'}, status=200)
+
+        tenant = payment.tenant
+        today  = timezone.localdate()
+
+        if wompi_status == 'APPROVED':
+            payment.status = Payment.Status.APPROVED
+            payment.wompi_transaction_id = wompi_tx_id
+            payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
+            tenant.billing_status     = 'active'
+            tenant.next_billing_date  = today + timedelta(days=30)
+            tenant.trial_ends_at      = None
+            tenant.save(update_fields=['billing_status', 'next_billing_date', 'trial_ends_at'])
+
+        elif wompi_status in ('DECLINED', 'VOIDED'):
+            payment.status = Payment.Status.DECLINED
+            payment.wompi_transaction_id = wompi_tx_id
+            payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
+            tenant.billing_status = 'past_due'
+            tenant.save(update_fields=['billing_status'])
+
+        return Response({'detail': 'OK.'}, status=200)

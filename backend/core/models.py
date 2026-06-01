@@ -15,6 +15,17 @@ class Tenant(models.Model):
     plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.SEMILLA)
     active = models.BooleanField(default=True)
     trial_ends_at = models.DateTimeField(null=True, blank=True)
+    next_billing_date = models.DateField(null=True, blank=True)
+    billing_status = models.CharField(
+        max_length=20,
+        choices=[
+            ('trial',      'Trial'),
+            ('active',     'Activo'),
+            ('past_due',   'Vencido'),
+            ('cancelled',  'Cancelado'),
+        ],
+        default='trial',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

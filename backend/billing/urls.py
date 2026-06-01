@@ -1,7 +1,16 @@
 from django.urls import path
-from .views import TenantStatusView, ActivateLicenseView
+from .views import (
+    TenantStatusView,
+    ActivateLicenseView,
+    PaymentMethodView,
+    PaymentListView,
+    WompiWebhookView,
+)
 
 urlpatterns = [
-    path('status/',   TenantStatusView.as_view(),   name='tenant-status'),
-    path('activate/', ActivateLicenseView.as_view(), name='activate-license'),
+    path('status/',          TenantStatusView.as_view(),    name='tenant-status'),
+    path('activate/',        ActivateLicenseView.as_view(), name='activate-license'),
+    path('payment-method/',  PaymentMethodView.as_view(),   name='payment-method'),
+    path('payments/',        PaymentListView.as_view(),     name='payment-list'),
+    path('webhook/',         WompiWebhookView.as_view(),    name='wompi-webhook'),
 ]
