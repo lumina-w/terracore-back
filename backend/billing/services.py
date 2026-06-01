@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 from django.db import transaction
+from django.utils import timezone
 
 from .models import Payment, PaymentMethod
 from . import wompi_service
@@ -11,6 +12,8 @@ logger = logging.getLogger(__name__)
 
 
 def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: str) -> PaymentMethod:
+    is_first_card = not PaymentMethod.objects.filter(tenant=tenant).exists()
+
     pm, _ = PaymentMethod.objects.update_or_create(
         tenant=tenant,
         defaults={
@@ -19,6 +22,11 @@ def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: st
             'card_brand': card_brand.upper(),
         },
     )
+
+    if is_first_card and tenant.billing_status == 'trial' and tenant.trial_ends_at is None:
+        tenant.trial_ends_at = timezone.now() + timedelta(days=14)
+        tenant.save(update_fields=['trial_ends_at'])
+
     return pm
 
 

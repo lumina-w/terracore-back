@@ -26,6 +26,13 @@ class Tenant(models.Model):
         ],
         default='trial',
     )
+    referral_code = models.CharField(
+        max_length=50,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Código del referidor que trajo este cliente",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

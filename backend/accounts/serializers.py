@@ -48,6 +48,9 @@ class RegisterSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True)
     full_name = serializers.CharField(max_length=255)
     license_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    referral_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, write_only=True, default=None
+    )
     phone     = serializers.CharField(required=False, allow_blank=True, default='')
     position  = serializers.CharField(required=False, allow_blank=True, default='')
     documento = serializers.CharField(required=False, allow_blank=True, default='')
@@ -113,6 +116,7 @@ class RegisterSerializer(serializers.Serializer):
         from django.utils import timezone
 
         code_str     = validated_data.pop('license_code', '').strip().upper()
+        ref_code     = validated_data.pop('referral_code', None)
         farm_name    = validated_data.pop('farm_name')
         nit          = validated_data.pop('nit', '')
         nombre_legal = validated_data.pop('nombre_legal', '') or farm_name
@@ -120,11 +124,15 @@ class RegisterSerializer(serializers.Serializer):
         with transaction.atomic():
             tenant = Tenant.objects.create(name=farm_name)
 
+            if ref_code:
+                tenant.referral_code = ref_code.strip().upper()
+                tenant.save(update_fields=['referral_code'])
+
             if code_str:
                 try:
                     license = LicenseCode.objects.get(code=code_str, is_used=False)
                     tenant.plan = license.plan
-                    tenant.trial_ends_at = None
+                    tenant.billing_status = 'active'
                     tenant.save()
                     license.is_used = True
                     license.used_by = tenant
@@ -136,7 +144,6 @@ class RegisterSerializer(serializers.Serializer):
                     )
             else:
                 tenant.plan = 'semilla'
-                tenant.trial_ends_at = timezone.now() + timedelta(days=14)
                 tenant.save()
 
             now = timezone.now()
@@ -269,7 +276,6 @@ class GoogleOAuthSerializer(serializers.Serializer):
             from datetime import timedelta
             tenant = Tenant.objects.create(name=full_name)
             tenant.plan = 'semilla'
-            tenant.trial_ends_at = timezone.now() + timedelta(days=14)
             tenant.save()
             now = timezone.now()
             user = User.objects.create_user(

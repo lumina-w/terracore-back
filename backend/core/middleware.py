@@ -48,7 +48,7 @@ class TenantMiddleware:
 
 
 class TrialExpiredMiddleware:
-    """Blocks write requests for users whose trial has expired with no active subscription."""
+    """Blocks write requests when billing_status is past_due/cancelled or trial has expired."""
 
     WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
     EXEMPT_PATHS = frozenset({
@@ -63,6 +63,8 @@ class TrialExpiredMiddleware:
         "/api/v1/auth/logout/",
         "/api/v1/auth/users/me/change-password/",
         "/api/v1/billing/activate/",
+        "/api/v1/billing/payment-method/",
+        "/api/v1/billing/webhook/",
         "/api/v1/health/",
         "/api/v1/waitlist/",
     })
@@ -72,18 +74,31 @@ class TrialExpiredMiddleware:
 
     def __call__(self, request):
         if request.method in self.WRITE_METHODS and request.path not in self.EXEMPT_PATHS:
+            tenant = getattr(request, "tenant", None)
             user = getattr(request, "authenticated_user", None)
-            if (
-                user is not None
-                and user.is_trial_expired
-                and user.subscription_status != "active"
-            ):
-                return JsonResponse(
-                    {
-                        "detail": "Tu trial ha expirado. Adquiere un plan para continuar.",
-                        "recommend_plan": "SEMILLA",
-                        "redirect": "https://terracoreapp.co/#precios",
-                    },
-                    status=403,
-                )
+            if tenant and user:
+                from django.utils import timezone as tz
+                billing_status = tenant.billing_status
+                trial_ends_at = tenant.trial_ends_at
+
+                blocked = billing_status in ("past_due", "cancelled")
+                if (
+                    not blocked
+                    and billing_status == "trial"
+                    and trial_ends_at is not None
+                    and tz.now() > trial_ends_at
+                ):
+                    blocked = True
+
+                if blocked:
+                    return JsonResponse(
+                        {
+                            "detail": (
+                                "Tu acceso es de solo lectura. "
+                                "Actualiza tu método de pago para continuar."
+                            ),
+                            "billing_status": billing_status,
+                        },
+                        status=403,
+                    )
         return self.get_response(request)
