@@ -20,4 +20,7 @@ jobs:
           host: 2.24.66.223
           username: root
           password: ${{ secrets.HOSTINGER_PASSWORD }}
-          script: /home/terracore/deploy.sh
+          script: |
+            cd /home/terracore/backend
+            git checkout -- deploy.sh
+            bash deploy.sh
