@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.db.models import Count, Max
 
-from .models import Tenant
+from .models import ReferralCode, Tenant
 
 _MRR = {
     "semilla": 10_000_000,
@@ -35,3 +35,27 @@ class TenantAdmin(admin.ModelAdmin):
     @admin.display(description="MRR estimado")
     def estimated_mrr(self, obj):
         return f"${_MRR.get(obj.plan, 0):,} COP"
+
+
+@admin.register(ReferralCode)
+class ReferralCodeAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "usage_count", "is_active", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("code", "name")
+    readonly_fields = ("created_at", "usage_count")
+    ordering = ("-created_at",)
+    actions = ["activate_codes", "deactivate_codes"]
+
+    @admin.display(description="Usos")
+    def usage_count(self, obj):
+        return Tenant.objects.filter(referral_code=obj.code).count()
+
+    @admin.action(description="Activar códigos seleccionados")
+    def activate_codes(self, request, queryset):
+        updated = queryset.update(is_active=True)
+        self.message_user(request, f"{updated} código(s) activado(s).")
+
+    @admin.action(description="Desactivar códigos seleccionados")
+    def deactivate_codes(self, request, queryset):
+        updated = queryset.update(is_active=False)
+        self.message_user(request, f"{updated} código(s) desactivado(s).")

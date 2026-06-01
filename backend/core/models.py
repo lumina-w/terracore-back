@@ -42,6 +42,27 @@ class Tenant(models.Model):
         return self.name
 
 
+class ReferralCode(models.Model):
+    code = models.CharField(max_length=50, unique=True)
+    name = models.CharField(
+        max_length=100,
+        help_text="Persona o canal al que pertenece este código (ej: Dani Pérez, Instagram Bio)",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "referral_codes"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+    def save(self, *args, **kwargs):
+        self.code = self.code.strip().upper()
+        super().save(*args, **kwargs)
+
+
 class Company(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='companies')
