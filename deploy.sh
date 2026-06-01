@@ -5,8 +5,8 @@ echo "🚀 TerraCore Deploy from GitHub"
 cd /home/terracore/backend
 
 echo "[1/5] Pulling backend..."
-git checkout -- .
-git pull origin main
+git fetch origin main
+git reset --hard origin/main
 
 echo "[2/5] Updating frontend submodule..."
 git submodule sync
