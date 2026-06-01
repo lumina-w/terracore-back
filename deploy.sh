@@ -1,8 +1,10 @@
 #!/bin/bash
 set -e
 
+REPO=/home/terracore
+cd "$REPO"
+
 echo "🚀 TerraCore Deploy from GitHub"
-cd /home/terracore/backend
 
 echo "[1/5] Pulling backend..."
 git fetch origin main
@@ -15,14 +17,13 @@ git submodule foreach git reset --hard origin/main
 cd frontend
 git fetch origin
 git reset --hard origin/main
-cd ..
-git add frontend
+cd "$REPO"
 
 echo "[3/5] Building frontend..."
 cd frontend
 npm ci --silent
 NODE_OPTIONS="--max-old-space-size=1024" npm run build
-cd ..
+cd "$REPO"
 
 echo "[4/5] Restarting containers..."
 docker-compose -f docker-compose.prod.yml down --remove-orphans || true
