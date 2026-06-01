@@ -15,7 +15,7 @@ ANIMALS_URL  = "/api/v1/animals/"
 ME_URL       = "/api/v1/auth/users/me/"
 
 
-def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=30):
+def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=14):
     tenant = Tenant.objects.create(name="Trial Farm")
     now = timezone.now()
     user = User.objects.create_user(
@@ -42,10 +42,10 @@ def _auth_client(user):
 
 @pytest.mark.django_db
 class TestTrialDuration:
-    def test_trial_30_days(self):
+    def test_trial_14_days(self):
         _, user = _make_tenant_and_admin()
         delta = user.trial_end_date - user.trial_start_date
-        assert delta.days == 30
+        assert delta.days == 14
 
     def test_is_trial_expired_false_during_trial(self):
         _, user = _make_tenant_and_admin(days_left=10)
@@ -167,6 +167,9 @@ class TestTrialCompanyLimit:
 class TestReadOnlyPostTrial:
     def _expired_admin(self):
         tenant, user = _make_tenant_and_admin(days_left=-1)
+        # New flow: middleware checks Tenant.billing_status, not User.trial_status
+        tenant.billing_status = 'past_due'
+        tenant.save(update_fields=['billing_status'])
         user.trial_status = User.TrialStatus.EXPIRED
         user.subscription_status = User.SubscriptionStatus.INACTIVE
         user.save()
@@ -183,7 +186,7 @@ class TestReadOnlyPostTrial:
         client = _auth_client(user)
         resp = client.post(ANIMALS_URL, {"name": "Vaca 1"})
         assert resp.status_code == 403
-        assert "trial" in resp.json()["detail"].lower()
+        assert "acceso" in resp.json()["detail"].lower()
 
     def test_patch_blocked_after_trial_expires(self):
         _, user = self._expired_admin()
@@ -193,6 +196,9 @@ class TestReadOnlyPostTrial:
 
     def test_active_subscription_not_blocked(self):
         tenant, user = _make_tenant_and_admin(days_left=-1)
+        # New flow: billing_status='active' means subscription is active
+        tenant.billing_status = 'active'
+        tenant.save(update_fields=['billing_status'])
         user.trial_status = User.TrialStatus.EXPIRED
         user.subscription_status = User.SubscriptionStatus.ACTIVE
         user.plan = "semilla"
