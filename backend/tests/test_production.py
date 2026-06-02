@@ -449,7 +449,8 @@ class TestBulkDelete:
         c = _client(user)
         ids = [_create_batch(c, date=f"2026-0{i}-01") for i in range(1, 4)]
         c.post(BULK_DELETE_URL, {"ids": ids}, format="json")
-        assert ProductionBatch.objects.count() == 0
+        assert ProductionBatch.objects.filter(deleted_at__isnull=False).count() == 3
+        assert ProductionBatch.objects.filter(deleted_at__isnull=True).count() == 0
 
     def test_only_targeted_batches_deleted(self, tenant_user):
         _, user = tenant_user
@@ -457,7 +458,8 @@ class TestBulkDelete:
         b1 = _create_batch(c, date="2026-01-01")
         _create_batch(c, date="2026-02-01")
         c.post(BULK_DELETE_URL, {"ids": [b1]}, format="json")
-        assert ProductionBatch.objects.count() == 1
+        assert ProductionBatch.objects.filter(deleted_at__isnull=True).count() == 1
+        assert ProductionBatch.objects.filter(deleted_at__isnull=False).count() == 1
 
     # ── Atomicity — missing IDs ────────────────────────────────────────────────
 

@@ -530,7 +530,8 @@ class TestBulkDeleteAnimals:
         assert resp.status_code == 200
         assert resp.data["deleted_count"] == 3
         assert "3 animales eliminados" in resp.data["message"]
-        assert Animal.objects.filter(tenant=tenant).count() == 0
+        assert Animal.objects.filter(tenant=tenant, deleted_at__isnull=False).count() == 3
+        assert Animal.objects.filter(tenant=tenant, deleted_at__isnull=True).count() == 0
 
     def test_bulk_delete_validation_empty_ids(self, tenant_admin):
         _, user = tenant_admin
