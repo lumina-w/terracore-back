@@ -131,7 +131,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
-        super().perform_destroy(instance)
+        instance.soft_delete()
 
     @extend_schema(tags=["Production"])
     @action(detail=False, methods=['post'], url_path='bulk-delete')
@@ -144,20 +144,22 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         if not isinstance(ids, list) or not ids:
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
+        qs = ProductionBatch.objects.filter(tenant=tenant, pk__in=ids, deleted_at__isnull=True)
+        found_ids = set(str(b.pk) for b in qs)
+        requested_ids = set(str(i) for i in ids)
+
+        if found_ids != requested_ids:
+            missing = requested_ids - found_ids
+            raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+        instances = list(qs)
         with transaction.atomic():
-            qs = ProductionBatch.objects.filter(tenant=tenant, pk__in=ids)
-            found_ids = set(str(b.pk) for b in qs)
-            requested_ids = set(str(i) for i in ids)
-
-            if found_ids != requested_ids:
-                missing = requested_ids - found_ids
-                raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
-
-            deleted_count, _ = qs.delete()
+            for instance in instances:
+                instance.soft_delete()
 
         return Response({
-            "deleted_count": deleted_count,
-            "message": f"{deleted_count} lote(s) eliminado(s) exitosamente.",
+            "deleted_count": len(instances),
+            "message": f"{len(instances)} lote(s) eliminado(s) exitosamente.",
         })
 
     @action(detail=False, methods=['post'], url_path='import',

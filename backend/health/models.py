@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from animals.models import Animal
+from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from django.conf import settings
@@ -78,7 +79,7 @@ class DosisVacunacion(models.Model):
 
 
 
-class VaccineRecord(models.Model):
+class VaccineRecord(SyncFieldsMixin, models.Model):
     class Result(models.TextChoices):
         EXITOSO = "exitoso", "Exitoso"
         REACCION = "reaccion", "Reacción adversa"

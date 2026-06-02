@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     "billing",
     "notifications",
     "exports",
+    "sync",
     "drf_spectacular",
     "django_apscheduler",
     "django_celery_beat",

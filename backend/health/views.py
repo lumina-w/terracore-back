@@ -114,7 +114,7 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)
-        super().perform_destroy(instance)
+        instance.soft_delete()
 
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])

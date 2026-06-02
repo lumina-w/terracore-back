@@ -1,5 +1,6 @@
 import uuid
 
+from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from django.conf import settings
@@ -20,7 +21,7 @@ TYPE_PREFIX = {
 }
 
 
-class ProductionBatch(models.Model):
+class ProductionBatch(SyncFieldsMixin, models.Model):
     class ProductType(models.TextChoices):
         LECHE      = "leche",      "Leche"
         HUEVO      = "huevo",      "Huevo"

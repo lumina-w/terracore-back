@@ -133,7 +133,7 @@ class AnimalViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
-        super().perform_destroy(instance)
+        instance.soft_delete()
 
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])
@@ -258,17 +258,19 @@ class BulkDeleteAnimalView(APIView):
         if not ids or not isinstance(ids, list):
             raise ValidationError({"ids": "Se requiere una lista de IDs no vacía."})
 
-        qs = Animal.objects.filter(tenant=tenant, pk__in=ids)
+        qs = Animal.objects.filter(tenant=tenant, pk__in=ids, deleted_at__isnull=True)
         found_ids = set(str(a.pk) for a in qs)
         requested_ids = set(str(i) for i in ids)
         missing = requested_ids - found_ids
         if missing:
             raise ValidationError({"ids": f"IDs no encontrados o no pertenecen al tenant: {sorted(missing)}"})
 
+        instances = list(qs)
         with transaction.atomic():
-            deleted_count, _ = qs.delete()
+            for instance in instances:
+                instance.soft_delete()
 
         return Response({
-            "deleted_count": deleted_count,
-            "message": f"{deleted_count} animales eliminados",
+            "deleted_count": len(instances),
+            "message": f"{len(instances)} animales eliminados",
         })

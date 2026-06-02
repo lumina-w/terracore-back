@@ -94,7 +94,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
-        super().perform_destroy(instance)
+        instance.soft_delete()
 
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])
@@ -243,20 +243,22 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if not isinstance(ids, list) or not ids:
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
+        qs = Supply.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True)
+        found_ids = set(str(s.pk) for s in qs)
+        requested_ids = set(str(i) for i in ids)
+
+        if found_ids != requested_ids:
+            missing = requested_ids - found_ids
+            raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+        instances = list(qs)
         with transaction.atomic():
-            qs = Supply.objects.for_tenant(tenant).filter(pk__in=ids)
-            found_ids = set(str(s.pk) for s in qs)
-            requested_ids = set(str(i) for i in ids)
-
-            if found_ids != requested_ids:
-                missing = requested_ids - found_ids
-                raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
-
-            deleted_count, _ = qs.delete()
+            for instance in instances:
+                instance.soft_delete()
 
         return Response({
-            "deleted_count": deleted_count,
-            "message": f"{deleted_count} insumo(s) eliminado(s) exitosamente.",
+            "deleted_count": len(instances),
+            "message": f"{len(instances)} insumo(s) eliminado(s) exitosamente.",
         })
 
     @extend_schema(tags=["Inventory"])
@@ -388,7 +390,7 @@ class ToolViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Tool", instance.pk)
-        super().perform_destroy(instance)
+        instance.soft_delete()
 
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])

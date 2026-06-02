@@ -17,7 +17,7 @@ VALID_SUPPLY_ORDER_FIELDS = {
 
 
 def get_supply_queryset(tenant, params):
-    qs = Supply.objects.for_tenant(tenant)
+    qs = Supply.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
     # legacy filter
     if params.get("low_stock") == "true":
@@ -80,7 +80,7 @@ def get_supply_stats(tenant):
 
 
 def get_tool_queryset(tenant):
-    return Tool.objects.for_tenant(tenant)
+    return Tool.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
 
 def decrease_supply_stock(tenant, supply, quantity, reason, user):

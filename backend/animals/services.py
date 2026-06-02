@@ -16,7 +16,7 @@ ALLOWED_ORDERING = {
 
 
 def get_filtered_animals(tenant, params) -> object:
-    qs = Animal.objects.for_tenant(tenant)
+    qs = Animal.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
     # ── search ────────────────────────────────────────────────────────────────
     search = params.get("search", "").strip()
