@@ -231,6 +231,22 @@ class UserListCreateView(APIView):
                     },
                     status=400,
                 )
+        elif request.user.plan == 'profesional':
+            count = User.objects.filter(tenant=request.tenant).count()
+            if count >= 10:
+                return Response(
+                    {
+                        'detail': (
+                            f'Alcanzaste el límite de 10 usuarios en tu plan {request.user.plan.upper()}. '
+                            'Mejora a Enterprise para agregar más miembros a tu equipo.'
+                        ),
+                        'current_count': count,
+                        'limit': 10,
+                        'plan': request.user.plan.upper(),
+                        'upgrade_url': 'https://terracoreapp.co/#precios',
+                    },
+                    status=400,
+                )
         serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User

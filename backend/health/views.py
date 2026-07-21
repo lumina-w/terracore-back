@@ -13,6 +13,14 @@ class HealthCheckView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
+        from django.db import connection
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        except Exception:
+            logger.exception("Health check: base de datos no disponible")
+            return Response({"status": "db_error"}, status=503)
         return Response({"status": "ok"})
 
 logger = logging.getLogger(__name__)

@@ -302,7 +302,9 @@ Standard CRUD on production batches.
 
 ### Health — `/api/v1/health/`
 
-**Note:** `/api/v1/health/` (no trailing resource) is the DB health check endpoint.
+**Note:** `/api/v1/health/` (no trailing resource) is a liveness probe that runs a
+real `SELECT 1` against the database: returns `200 {"status": "ok"}` when the query
+succeeds and `503 {"status": "db_error"}` when it fails.
 Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for exact paths.
 
 | Method | Path | Description |
@@ -332,6 +334,29 @@ Read-only aggregated metrics for the authenticated tenant.
 ### Finance — `/api/v1/finance/`
 
 Read-only financial summary for the authenticated tenant.
+**Solo plan Enterprise** (`IsAuthenticated` + `IsEnterprise`). Otros planes reciben `403`.
+
+| Method | Path | Auth | Plan | Description |
+|--------|------|:----:|------|-------------|
+| `GET` | `/finance/summary/` | Yes | Enterprise | Resumen financiero del tenant |
+
+---
+
+### Exports (`/api/v1/exports/`)
+
+Solicitud y aprobación de exportaciones CSV. **Requiere plan Profesional o Enterprise**
+en todos los endpoints (`IsProfessionalOrEnterprise`); los planes Trial y Semilla reciben `403`.
+Aprobar y rechazar además requieren rol Admin (`IsAdminRole`).
+
+| Method | Path | Auth | Plan | Rol | Description |
+|--------|------|:----:|------|-----|-------------|
+| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Cualquiera | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
+| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Cualquiera | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
+| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Cualquiera | Marca una exportación aprobada como `consumed` |
+| `PATCH` | `/exports/{id}/approve/` | Yes | Profesional/Enterprise | Admin | Aprueba una solicitud `pending` |
+| `PATCH` | `/exports/{id}/reject/` | Yes | Profesional/Enterprise | Admin | Rechaza una solicitud `pending` |
+
+Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 
 ---
 
@@ -347,7 +372,7 @@ Read-only financial summary for the authenticated tenant.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/health/` | No | DB health check — `{"status": "ok"}` |
+| `GET` | `/health/` | No | Liveness probe con `SELECT 1`: `200 {"status": "ok"}` o `503 {"status": "db_error"}` |
 | `POST` | `/waitlist/` | No | Add email to waitlist (Brevo) |
 
 ---
