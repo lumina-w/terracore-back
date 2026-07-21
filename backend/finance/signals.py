@@ -1,0 +1,59 @@
+"""
+Alerta de rentabilidad: al guardar un ProductionBatch se recalcula su LoteCost;
+si el costo pasa a superar el ingreso proyectado (is_over_budget de False a True),
+se notifica a los admins. Sigue el patrón de notifications/signals.py.
+
+Purchase no dispara esta alerta: las compras alimentan supply_expenses a nivel de
+período (statement), no el costo de un lote individual, así que no cambian ningún
+LoteCost.is_over_budget.
+"""
+
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+
+from notifications.middleware import get_current_user
+from notifications.models import Notification, notify_admins
+from production.models import ProductionBatch
+
+from .models import FinancialStatement
+from .services import generate_lote_cost, tenant_plan_level
+
+_ALERT_LEVELS = (
+    FinancialStatement.PlanLevel.PROFESIONAL,
+    FinancialStatement.PlanLevel.ENTERPRISE,
+)
+
+
+@receiver(post_save, sender=ProductionBatch)
+def recalc_lote_cost_on_batch_save(sender, instance, **kwargs):
+    if instance.deleted_at is not None:
+        return
+
+    cost, previous_over = generate_lote_cost(instance)
+
+    # La alerta es una función Profesional+; no se notifica a tenants Semilla.
+    if (
+        cost.is_over_budget
+        and not previous_over
+        and tenant_plan_level(instance.tenant) in _ALERT_LEVELS
+    ):
+        notify_admins(
+            tenant=instance.tenant,
+            actor=get_current_user(),
+            ntype=Notification.Type.LOTE_SOBRECOSTO,
+            titulo=f"Lote con sobrecosto: {instance.batch_code}",
+            message=(
+                f"El lote {instance.batch_code} tiene un costo "
+                f"({cost.total_cost}) mayor al ingreso proyectado "
+                f"({cost.revenue})."
+            ),
+            metadata={
+                "model": "lote_cost",
+                "batch_id": str(instance.id),
+                "batch_code": instance.batch_code,
+                "total_cost": str(cost.total_cost),
+                "revenue": str(cost.revenue),
+                "margin": str(cost.margin),
+            },
+            referencia_id=instance.id,
+        )

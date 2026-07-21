@@ -333,12 +333,46 @@ Read-only aggregated metrics for the authenticated tenant.
 
 ### Finance — `/api/v1/finance/`
 
-Read-only financial summary for the authenticated tenant.
-**Solo plan Enterprise** (`IsAuthenticated` + `IsEnterprise`). Otros planes reciben `403`.
+Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gating
+depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
+(`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
+
+Niveles de plan usados abajo:
+- **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
+- **Profesional+** = `IsProfessionalOrEnterprise`.
+- **Enterprise** = `IsEnterprise`.
 
 | Method | Path | Auth | Plan | Description |
 |--------|------|:----:|------|-------------|
-| `GET` | `/finance/summary/` | Yes | Enterprise | Resumen financiero del tenant |
+| `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
+| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement |
+| `GET` | `/finance/lote-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
+| `GET` | `/finance/lote-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
+| `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
+| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
+| `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems) |
+| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de compra |
+| `GET/POST` | `/finance/losses/` | Yes | Enterprise | CRUD de registro de pérdidas |
+| `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Enterprise | Detalle/edición/soft-delete de pérdida |
+
+**Payload de `/finance/summary/` por plan:**
+- **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
+  `utilidad_estimada`, `valor_inventario`, `valor_herramientas`, `valor_hato`,
+  `patrimonio_estimado`.
+- **Profesional:** lo anterior + bloque `gastos` (`salud`, `insumos`, `produccion`,
+  `herramientas`, `total`). `supply_expenses` (insumos) se agrega desde `Purchase` del período.
+- **Enterprise:** lo anterior + `costos_fijos`, `costos_variables`, `perdidas` (suma de
+  `LossRecord` del período). `costos_fijos`/`costos_variables` quedan en `0` (sin fuente de
+  datos aún, editables a futuro).
+
+**Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
+supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una
+notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el lote siga
+en rojo.
+
+**Fuera de alcance (pendiente):** vista financiera por sede y consolidada (depende de la
+entidad Sede), integración DIAN/NIIF, API de integraciones externas y forecasting.
 
 ---
 

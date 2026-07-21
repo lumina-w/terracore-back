@@ -17,7 +17,9 @@ class PlanBasedPermission(BasePermission):
 
         plan = getattr(user, "plan", None)
 
-        if self.required_plan == "profesional":
+        if self.required_plan == "semilla":
+            authorized = plan in ("trial", "semilla", "profesional", "enterprise")
+        elif self.required_plan == "profesional":
             authorized = plan in ("profesional", "enterprise")
         elif self.required_plan == "enterprise":
             authorized = plan == "enterprise"
@@ -34,6 +36,10 @@ class PlanBasedPermission(BasePermission):
                 }
             )
         return True
+
+
+class IsSemillaOrAbove(PlanBasedPermission):
+    required_plan = "semilla"
 
 
 class IsProfessionalOrEnterprise(PlanBasedPermission):
