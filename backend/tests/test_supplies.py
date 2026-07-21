@@ -182,7 +182,8 @@ class TestBulkDelete:
         resp = _client(user).post(BULK_DELETE_URL, {"ids": ids}, format="json")
         assert resp.status_code == 200
         assert resp.data["deleted_count"] == 3
-        assert not Supply.objects.filter(pk__in=ids).exists()
+        # bulk_delete does soft-delete: rows remain but are excluded from active queries
+        assert not Supply.objects.filter(pk__in=ids, deleted_at__isnull=True).exists()
 
     def test_bulk_delete_atomic_rejects_all_on_invalid_id(self, tenant_admin):
         tenant, user = tenant_admin
@@ -227,6 +228,18 @@ class TestDecreaseStock:
         supply.refresh_from_db()
         assert float(supply.quantity) == 330.0
 
+    def test_decrease_stock_maps_reason_token_to_stockreason(self, tenant_admin):
+        from inventory.models import StockMovement
+        tenant, user = tenant_admin
+        supply = _make_supply(tenant, name="Jeringa", quantity=100, min_quantity=10)
+        url = f"{SUPPLIES_URL}{supply.pk}/decrease-stock/"
+        resp = _client(user).post(url, {"quantity": 5, "reason": "vacuna_registrada"}, format="json")
+        assert resp.status_code == 200
+        movement = StockMovement.objects.get(supply=supply, tipo="salida")
+        assert movement.reason == StockMovement.StockReason.VACUNA_REGISTRADA
+        # the free-text token is no longer duplicated into `nota`
+        assert movement.nota == ""
+
     def test_decrease_stock_insufficient_returns_400(self, tenant_admin):
         tenant, user = tenant_admin
         supply = _make_supply(tenant, name="Escaso", quantity=5, min_quantity=10)
@@ -250,15 +263,28 @@ class TestDecreaseStock:
         resp = _client(user).post(url, {"quantity": 0, "reason": "ajuste_manual"}, format="json")
         assert resp.status_code == 400
 
-    def test_decrease_stock_creates_notification_when_low(self, tenant_admin):
+    def test_decrease_stock_notifies_other_admins_when_low(self, tenant_admin):
         tenant, user = tenant_admin
+        # Second recipient in the tenant: the post_save signal excludes the
+        # actor, so it needs someone else to notify.
+        other_admin = User.objects.create_user(
+            email="admin2@farmx.com", password="pass1234",
+            tenant=tenant, role=User.Role.ADMIN,
+        )
         supply = _make_supply(tenant, name="BajoSupply", quantity=30, min_quantity=25)
         url = f"{SUPPLIES_URL}{supply.pk}/decrease-stock/"
         resp = _client(user).post(url, {"quantity": 10, "reason": "ajuste_manual"}, format="json")
         assert resp.status_code == 200
-        # quantity now 20 <= min_quantity 25 → notification created
+        # quantity now 20 <= min_quantity 25 → post_save signal notifies other admins
         assert Notification.objects.filter(
             tenant=tenant,
+            recipient=other_admin,
+            type=Notification.Type.STOCK_LOW,
+        ).exists()
+        # the actor is never notified of their own action
+        assert not Notification.objects.filter(
+            tenant=tenant,
+            recipient=user,
             type=Notification.Type.STOCK_LOW,
         ).exists()
 
