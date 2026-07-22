@@ -1,0 +1,197 @@
+"""Sede CRUD endpoint: tenant filtering, admin write gating, per-plan limit."""
+
+import pytest
+from accounts.models import User
+from accounts.serializers import CustomTokenObtainPairSerializer
+from core.models import Tenant
+from rest_framework.test import APIClient
+from sedes.models import Sede, UserSedePermission
+
+SEDES_URL = "/api/v1/sedes/"
+PERMISSIONS_URL = "/api/v1/sedes/permissions/"
+
+
+def _api(user):
+    token = CustomTokenObtainPairSerializer.get_token(user)
+    c = APIClient()
+    c.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
+    return c
+
+
+def _user(plan, role=User.Role.ADMIN, tenant=None):
+    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
+    user = User.objects.create_user(
+        email=f"{plan}-{role}-{tenant.id}@test.com", password="pass1234",
+        tenant=tenant, role=role, plan=plan,
+    )
+    return tenant, user
+
+
+def _rows(data):
+    return data["results"] if isinstance(data, dict) else data
+
+
+@pytest.mark.django_db
+class TestSedeEndpoint:
+    def test_admin_creates_sede(self):
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        resp = _api(user).post(SEDES_URL, {"nombre": "Finca 1"}, format="json")
+        assert resp.status_code == 201
+        assert Sede.objects.for_tenant(tenant).count() == 1
+
+    def test_readonly_can_read(self):
+        tenant, user = _user(User.Plan.PROFESIONAL, role=User.Role.READONLY)
+        Sede.objects.create(tenant=tenant, nombre="Finca 1")
+        resp = _api(user).get(SEDES_URL)
+        assert resp.status_code == 200
+        assert len(_rows(resp.data)) == 1
+
+    def test_readonly_cannot_write(self):
+        _, user = _user(User.Plan.PROFESIONAL, role=User.Role.READONLY)
+        resp = _api(user).post(SEDES_URL, {"nombre": "X"}, format="json")
+        assert resp.status_code == 403
+
+    def test_operator_cannot_write(self):
+        _, user = _user(User.Plan.PROFESIONAL, role=User.Role.OPERATOR)
+        resp = _api(user).post(SEDES_URL, {"nombre": "X"}, format="json")
+        assert resp.status_code == 403
+
+    def test_tenant_isolation(self):
+        tenant_a, user_a = _user(User.Plan.PROFESIONAL)
+        tenant_b = Tenant.objects.create(name="Other")
+        Sede.objects.create(tenant=tenant_b, nombre="Ajena")
+        resp = _api(user_a).get(SEDES_URL)
+        assert _rows(resp.data) == []
+
+    def test_duplicate_name_returns_400(self):
+        _, user = _user(User.Plan.PROFESIONAL)
+        _api(user).post(SEDES_URL, {"nombre": "Dup"}, format="json")
+        resp = _api(user).post(SEDES_URL, {"nombre": "Dup"}, format="json")
+        assert resp.status_code == 400
+
+    def test_soft_delete(self):
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        s = Sede.objects.create(tenant=tenant, nombre="ToDelete")
+        resp = _api(user).delete(f"{SEDES_URL}{s.id}/")
+        assert resp.status_code == 204
+        s.refresh_from_db()
+        assert s.deleted_at is not None
+        assert _rows(_api(user).get(SEDES_URL).data) == []
+
+    # ── Tope por plan ────────────────────────────────────────────────
+    def test_semilla_limit_one(self):
+        tenant, user = _user(User.Plan.SEMILLA)
+        assert _api(user).post(SEDES_URL, {"nombre": "F1"}, format="json").status_code == 201
+        resp = _api(user).post(SEDES_URL, {"nombre": "F2"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["limit"] == 1
+        assert resp.data["plan"] == "SEMILLA"
+
+    def test_trial_limit_one(self):
+        tenant, user = _user(User.Plan.TRIAL)
+        _api(user).post(SEDES_URL, {"nombre": "F1"}, format="json")
+        resp = _api(user).post(SEDES_URL, {"nombre": "F2"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["limit"] == 1
+
+    def test_profesional_limit_five(self):
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        for i in range(5):
+            assert _api(user).post(
+                SEDES_URL, {"nombre": f"F{i}"}, format="json"
+            ).status_code == 201
+        resp = _api(user).post(SEDES_URL, {"nombre": "F6"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["limit"] == 5
+
+    def test_enterprise_no_limit(self):
+        tenant, user = _user(User.Plan.ENTERPRISE)
+        for i in range(7):
+            assert _api(user).post(
+                SEDES_URL, {"nombre": f"F{i}"}, format="json"
+            ).status_code == 201
+        assert Sede.objects.for_tenant(tenant).count() == 7
+
+    def test_soft_deleted_does_not_count_against_limit(self):
+        tenant, user = _user(User.Plan.SEMILLA)
+        s = Sede.objects.create(tenant=tenant, nombre="F1")
+        s.soft_delete()
+        resp = _api(user).post(SEDES_URL, {"nombre": "F2"}, format="json")
+        assert resp.status_code == 201
+
+
+def _member(tenant, role=User.Role.OPERATOR, email=None):
+    return User.objects.create_user(
+        email=email or f"m-{role}-{tenant.id}@test.com",
+        password="pass1234", tenant=tenant, role=role, plan=User.Plan.PROFESIONAL,
+    )
+
+
+@pytest.mark.django_db
+class TestUserSedePermissionEndpoint:
+    def _ctx(self):
+        tenant, admin = _user(User.Plan.PROFESIONAL)
+        sede = Sede.objects.create(tenant=tenant, nombre="Finca 1")
+        member = _member(tenant)
+        return tenant, admin, sede, member
+
+    def test_admin_assigns_access(self):
+        tenant, admin, sede, member = self._ctx()
+        resp = _api(admin).post(
+            PERMISSIONS_URL,
+            {"user": str(member.id), "sede": str(sede.id)},
+            format="json",
+        )
+        assert resp.status_code == 201
+        assert UserSedePermission.objects.filter(user=member, sede=sede).exists()
+
+    def test_list_returns_tenant_permissions(self):
+        tenant, admin, sede, member = self._ctx()
+        UserSedePermission.objects.create(tenant=tenant, user=member, sede=sede)
+        resp = _api(admin).get(PERMISSIONS_URL)
+        assert resp.status_code == 200
+        assert len(_rows(resp.data)) == 1
+
+    def test_delete_revokes_access(self):
+        tenant, admin, sede, member = self._ctx()
+        perm = UserSedePermission.objects.create(tenant=tenant, user=member, sede=sede)
+        resp = _api(admin).delete(f"{PERMISSIONS_URL}{perm.id}/")
+        assert resp.status_code == 204
+        assert not UserSedePermission.objects.filter(id=perm.id).exists()
+
+    def test_duplicate_assignment_returns_400(self):
+        tenant, admin, sede, member = self._ctx()
+        UserSedePermission.objects.create(tenant=tenant, user=member, sede=sede)
+        resp = _api(admin).post(
+            PERMISSIONS_URL,
+            {"user": str(member.id), "sede": str(sede.id)},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_non_admin_forbidden(self):
+        tenant, admin, sede, member = self._ctx()
+        assert _api(member).get(PERMISSIONS_URL).status_code == 403
+        resp = _api(member).post(
+            PERMISSIONS_URL,
+            {"user": str(member.id), "sede": str(sede.id)},
+            format="json",
+        )
+        assert resp.status_code == 403
+
+    def test_cannot_assign_cross_tenant_sede(self):
+        tenant, admin, sede, member = self._ctx()
+        other_tenant = Tenant.objects.create(name="Other")
+        other_sede = Sede.objects.create(tenant=other_tenant, nombre="Ajena")
+        resp = _api(admin).post(
+            PERMISSIONS_URL,
+            {"user": str(member.id), "sede": str(other_sede.id)},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_list_isolated_by_tenant(self):
+        tenant, admin, sede, member = self._ctx()
+        UserSedePermission.objects.create(tenant=tenant, user=member, sede=sede)
+        other_tenant, other_admin = _user(User.Plan.PROFESIONAL)
+        assert _rows(_api(other_admin).get(PERMISSIONS_URL).data) == []

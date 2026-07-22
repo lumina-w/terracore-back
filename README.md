@@ -100,7 +100,7 @@ cp ../.env.example ../.env
 ### 3. Start the local database (Docker)
 
 ```bash
-# From repo root:
+# From backend/ (where docker-compose.yml lives):
 docker compose up -d db
 ```
 

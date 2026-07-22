@@ -374,15 +374,10 @@ class CompanyListCreateView(APIView):
         return paginator.get_paginated_response(CompanySerializer(page, many=True).data)
 
     def post(self, request):
-        from core.models import Company
         from .serializers import CompanySerializer
-        if request.user.plan == 'trial':
-            count = Company.objects.filter(tenant=request.tenant).count()
-            if count >= 1:
-                return Response(
-                    {'detail': 'Máx 1 sede en trial. Adquiere un plan para agregar más.'},
-                    status=400,
-                )
+        # Company son los datos legales del tenant, no una sede ni un recurso
+        # medido por plan: sin tope. El límite de sedes por plan vive en
+        # sedes.views.SedeViewSet (trial/semilla 1, profesional 5, enterprise ∞).
         serializer = CompanySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         company = serializer.save(tenant=request.tenant, owner=request.user)
