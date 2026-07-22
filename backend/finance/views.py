@@ -53,6 +53,7 @@ class FinanceSummaryView(APIView):
 
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
 
+    @extend_schema(tags=["Finance"])
     def get(self, request):
         tenant = request.tenant
         if tenant is None:
