@@ -11,60 +11,89 @@ from . import services
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name='billing.tasks.charge_monthly_subscriptions')
-def charge_monthly_subscriptions():
-    today = date.today()
-    tenants = Tenant.objects.filter(
-        next_billing_date=today,
+@shared_task(name='billing.tasks.charge_single_tenant')
+def charge_single_tenant(tenant_id):
+    # Re-check eligibility inside the worker: the dispatcher may have queued
+    # this tenant moments ago, but state can change (or the task can be
+    # retried), and process_charge advances next_billing_date on approval,
+    # so this guard makes a duplicate run a no-op instead of a double charge.
+    tenant = Tenant.objects.filter(
+        id=tenant_id,
+        next_billing_date=date.today(),
         billing_status__in=['active', 'past_due'],
         active=True,
-    )
-    total = tenants.count()
-    success = 0
+    ).first()
+    if tenant is None:
+        logger.info('charge_single_tenant: tenant %s no longer eligible, skipping', tenant_id)
+        return {'tenant_id': str(tenant_id), 'skipped': True}
 
-    for tenant in tenants:
+    try:
+        payment = services.process_charge(tenant)
+    except Exception:
+        logger.exception('charge_single_tenant: failed for tenant %s', tenant_id)
+        return {'tenant_id': str(tenant_id), 'status': 'error'}
+
+    return {'tenant_id': str(tenant_id), 'status': payment.status}
+
+
+@shared_task(name='billing.tasks.process_expired_trial')
+def process_expired_trial(tenant_id):
+    # Same idempotency guard as charge_single_tenant: process_charge flips
+    # billing_status to 'active' on approval and the cancel branch flips it
+    # to 'cancelled', so a re-run finds the tenant out of 'trial' and skips.
+    tenant = Tenant.objects.filter(
+        id=tenant_id,
+        trial_ends_at__lt=timezone.now(),
+        billing_status='trial',
+        active=True,
+    ).first()
+    if tenant is None:
+        logger.info('process_expired_trial: tenant %s no longer eligible, skipping', tenant_id)
+        return {'tenant_id': str(tenant_id), 'skipped': True}
+
+    if PaymentMethod.objects.filter(tenant=tenant).exists():
         try:
             payment = services.process_charge(tenant)
-            if payment.status == 'approved':
-                success += 1
         except Exception:
-            logger.exception('charge_monthly_subscriptions: failed for tenant %s', tenant.id)
+            logger.exception('process_expired_trial: charge failed for tenant %s', tenant_id)
+            return {'tenant_id': str(tenant_id), 'status': 'error'}
+        return {'tenant_id': str(tenant_id), 'status': payment.status}
 
-    logger.info(
-        'charge_monthly_subscriptions: attempted=%d, approved=%d, date=%s',
-        total, success, today,
+    tenant.active = False
+    tenant.billing_status = 'cancelled'
+    tenant.save(update_fields=['active', 'billing_status'])
+    return {'tenant_id': str(tenant_id), 'status': 'cancelled'}
+
+
+@shared_task(name='billing.tasks.charge_monthly_subscriptions')
+def charge_monthly_subscriptions():
+    tenant_ids = list(
+        Tenant.objects.filter(
+            next_billing_date=date.today(),
+            billing_status__in=['active', 'past_due'],
+            active=True,
+        ).values_list('id', flat=True)
     )
-    return {'attempted': total, 'approved': success}
+
+    for tenant_id in tenant_ids:
+        charge_single_tenant.delay(str(tenant_id))
+
+    logger.info('charge_monthly_subscriptions: dispatched=%d, date=%s', len(tenant_ids), date.today())
+    return {'dispatched': len(tenant_ids)}
 
 
 @shared_task(name='billing.tasks.check_expired_trials')
 def check_expired_trials():
-    now = timezone.now()
-    tenants = Tenant.objects.filter(
-        trial_ends_at__lt=now,
-        billing_status='trial',
-        active=True,
+    tenant_ids = list(
+        Tenant.objects.filter(
+            trial_ends_at__lt=timezone.now(),
+            billing_status='trial',
+            active=True,
+        ).values_list('id', flat=True)
     )
-    charged = 0
-    cancelled = 0
 
-    for tenant in tenants:
-        has_pm = PaymentMethod.objects.filter(tenant=tenant).exists()
-        if has_pm:
-            try:
-                payment = services.process_charge(tenant)
-                if payment.status == 'approved':
-                    charged += 1
-            except Exception:
-                logger.exception('check_expired_trials: charge failed for tenant %s', tenant.id)
-        else:
-            tenant.active = False
-            tenant.billing_status = 'cancelled'
-            tenant.save(update_fields=['active', 'billing_status'])
-            cancelled += 1
+    for tenant_id in tenant_ids:
+        process_expired_trial.delay(str(tenant_id))
 
-    logger.info(
-        'check_expired_trials: charged=%d, cancelled=%d',
-        charged, cancelled,
-    )
-    return {'charged': charged, 'cancelled': cancelled}
+    logger.info('check_expired_trials: dispatched=%d', len(tenant_ids))
+    return {'dispatched': len(tenant_ids)}
