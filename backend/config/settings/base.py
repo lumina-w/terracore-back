@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "notifications",
     "exports",
     "sync",
+    "console",
     "drf_spectacular",
     "django_apscheduler",
     "django_celery_beat",
