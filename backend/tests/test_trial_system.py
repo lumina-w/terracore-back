@@ -125,7 +125,10 @@ class TestTrialUserLimit:
 
 
 @pytest.mark.django_db
-class TestTrialCompanyLimit:
+class TestCompanyNoPlanLimit:
+    """Company (datos legales del tenant) no tiene tope por plan. El límite de
+    sedes por plan vive en el endpoint de Sede, no aquí."""
+
     def test_first_company_allowed(self):
         tenant, admin = _make_tenant_and_admin()
         client = _auth_client(admin)
@@ -135,7 +138,7 @@ class TestTrialCompanyLimit:
         })
         assert resp.status_code == 201
 
-    def test_second_company_rejected_on_trial(self):
+    def test_trial_can_create_second_company(self):
         tenant, admin = _make_tenant_and_admin()
         Company.objects.create(
             tenant=tenant, owner=admin, nombre_legal="Finca Uno"
@@ -145,8 +148,7 @@ class TestTrialCompanyLimit:
             "nombre_legal": "Finca Dos",
             "nit": "456",
         })
-        assert resp.status_code == 400
-        assert "Máx 1 sede" in resp.data["detail"]
+        assert resp.status_code == 201
 
     def test_paid_plan_allows_second_company(self):
         tenant, admin = _make_tenant_and_admin(plan="semilla")
