@@ -283,7 +283,9 @@ class UserDetailView(APIView):
                     status=403
                 )
         user = self._get_user(request, pk)
-        serializer = UserUpdateSerializer(user, data=request.data, partial=True)
+        serializer = UserUpdateSerializer(
+            user, data=request.data, partial=True, context={'request': request}
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(UserListSerializer(user).data)

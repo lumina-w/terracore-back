@@ -54,6 +54,16 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = ['full_name', 'email', 'role', 'phone', 'position', 'documento', 'is_active']
 
+    def validate_role(self, value):
+        request = self.context.get('request')
+        if request and request.user.plan in ('trial', 'semilla'):
+            allowed = {User.Role.ADMIN, User.Role.OPERATOR}
+            if value not in allowed:
+                raise serializers.ValidationError(
+                    "Solo roles Admin y Operario permitidos en Semilla."
+                )
+        return value
+
 
 
 class MeSerializer(serializers.ModelSerializer):
