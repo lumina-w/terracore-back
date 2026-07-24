@@ -8,7 +8,7 @@ from billing.models import Payment
 from console.access import OPS_CONSOLE_GROUP
 from core.admin import _MRR
 from core.models import Tenant
-from sedes.models import Sede
+from facilities.models import Facility
 
 LIST_URL = reverse("console:tenant-list")
 
@@ -115,9 +115,11 @@ class TestConsoleContent:
         resp = self._superuser_client().get(url)
         assert "No disponible: no existe modelo de uso todavía" in resp.content.decode()
 
-    def test_detail_lists_users_sedes_and_payments(self, tenant):
+    def test_detail_lists_users_facilities_and_payments(self, tenant):
         _user("member@a.com", tenant=tenant, role=User.Role.OPERATOR)
-        Sede.objects.create(tenant=tenant, nombre="Finca Central", tipo=Sede.Tipo.FINCA)
+        Facility.objects.create(
+            tenant=tenant, name="Finca Central", type=Facility.Type.FARM
+        )
         Payment.objects.create(
             tenant=tenant,
             amount_in_cents=1_800_000_00,

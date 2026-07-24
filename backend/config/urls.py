@@ -74,7 +74,7 @@ urlpatterns = [
     path("lw-console/", admin.site.urls),
     path("console/", include("console.urls")),
     path('api/v1/finance/', include('finance.urls')),
-    path('api/v1/sedes/', include('sedes.urls')),
+    path('api/v1/facilities/', include('facilities.urls')),
     path('api/v1/sync/', include('sync.urls')),
     path("api/v1/health/", HealthCheckView.as_view(), name="health"),
     path("api/v1/waitlist/", waitlist, name="waitlist"),

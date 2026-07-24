@@ -417,7 +417,8 @@ class CompanyListCreateView(APIView):
         from .serializers import CompanySerializer
         # Company son los datos legales del tenant, no una sede ni un recurso
         # medido por plan: sin tope. El límite de sedes por plan vive en
-        # sedes.views.SedeViewSet (trial/semilla 1, profesional 5, enterprise ∞).
+        # facilities.views.FacilityViewSet (trial/semilla 1, profesional 5,
+        # enterprise ∞).
         serializer = CompanySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         company = serializer.save(tenant=request.tenant, owner=request.user)

@@ -7,29 +7,29 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import Sede, UserSedePermission
-from .serializers import SedeSerializer, UserSedePermissionSerializer
+from .models import Facility, UserFacilityPermission
+from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
 
 # Tope de sedes por plan. enterprise no aparece: sin límite.
-SEDE_LIMITS = {"trial": 1, "semilla": 1, "profesional": 5}
+FACILITY_LIMITS = {"trial": 1, "semilla": 1, "profesional": 5}
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Sedes"]),
-    create=extend_schema(tags=["Sedes"]),
-    retrieve=extend_schema(tags=["Sedes"]),
-    update=extend_schema(tags=["Sedes"]),
-    partial_update=extend_schema(tags=["Sedes"]),
-    destroy=extend_schema(tags=["Sedes"]),
+    list=extend_schema(tags=["Facilities"]),
+    create=extend_schema(tags=["Facilities"]),
+    retrieve=extend_schema(tags=["Facilities"]),
+    update=extend_schema(tags=["Facilities"]),
+    partial_update=extend_schema(tags=["Facilities"]),
+    destroy=extend_schema(tags=["Facilities"]),
 )
-class SedeViewSet(viewsets.ModelViewSet):
+class FacilityViewSet(viewsets.ModelViewSet):
     """CRUD de sedes. Lectura para cualquier usuario del tenant; escritura solo
     admin. Al crear se valida el tope por plan (semilla/trial 1, profesional 5,
     enterprise sin límite)."""
 
-    serializer_class = SedeSerializer
+    serializer_class = FacilitySerializer
     permission_classes = [IsAuthenticated, IsAdminRole | IsSafeMethodOnly]
-    queryset = Sede.objects.none()
+    queryset = Facility.objects.none()
 
     def _tenant(self):
         tenant = self.request.tenant
@@ -38,13 +38,15 @@ class SedeViewSet(viewsets.ModelViewSet):
         return tenant
 
     def get_queryset(self):
-        return Sede.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True)
+        return Facility.objects.for_tenant(self._tenant()).filter(
+            deleted_at__isnull=True
+        )
 
     def create(self, request, *args, **kwargs):
         plan = request.user.plan
-        limit = SEDE_LIMITS.get(plan)
+        limit = FACILITY_LIMITS.get(plan)
         if limit is not None:
-            count = Sede.objects.for_tenant(self._tenant()).filter(
+            count = Facility.objects.for_tenant(self._tenant()).filter(
                 deleted_at__isnull=True
             ).count()
             if count >= limit:
@@ -68,21 +70,21 @@ class SedeViewSet(viewsets.ModelViewSet):
         try:
             instance = serializer.save(tenant=self._tenant())
         except IntegrityError:
-            raise ValidationError({"nombre": "Ya existe una sede con este nombre."})
-        log_action(self.request.user, "CREATE", "Sede", instance.pk)
+            raise ValidationError({"name": "Ya existe una sede con este nombre."})
+        log_action(self.request.user, "CREATE", "Facility", instance.pk)
 
     def perform_destroy(self, instance):
-        log_action(self.request.user, "DELETE", "Sede", instance.pk)
+        log_action(self.request.user, "DELETE", "Facility", instance.pk)
         instance.soft_delete()
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Sedes"]),
-    create=extend_schema(tags=["Sedes"]),
-    retrieve=extend_schema(tags=["Sedes"]),
-    destroy=extend_schema(tags=["Sedes"]),
+    list=extend_schema(tags=["Facilities"]),
+    create=extend_schema(tags=["Facilities"]),
+    retrieve=extend_schema(tags=["Facilities"]),
+    destroy=extend_schema(tags=["Facilities"]),
 )
-class UserSedePermissionViewSet(
+class UserFacilityPermissionViewSet(
     mixins.CreateModelMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -91,11 +93,11 @@ class UserSedePermissionViewSet(
 ):
     """Asignar/quitar acceso de un usuario a una sede. Solo admin. Sin update:
     para cambiar el acceso se borra y se recrea (el `role` no se usa aún para
-    autorización, ver UserSedePermission)."""
+    autorización, ver UserFacilityPermission)."""
 
-    serializer_class = UserSedePermissionSerializer
+    serializer_class = UserFacilityPermissionSerializer
     permission_classes = [IsAuthenticated, IsAdminRole]
-    queryset = UserSedePermission.objects.none()
+    queryset = UserFacilityPermission.objects.none()
 
     def _tenant(self):
         tenant = self.request.tenant
@@ -104,7 +106,7 @@ class UserSedePermissionViewSet(
         return tenant
 
     def get_queryset(self):
-        return UserSedePermission.objects.for_tenant(self._tenant())
+        return UserFacilityPermission.objects.for_tenant(self._tenant())
 
     def perform_create(self, serializer):
         try:
@@ -113,8 +115,8 @@ class UserSedePermissionViewSet(
             raise ValidationError(
                 {"detail": "Este usuario ya tiene acceso a esta sede."}
             )
-        log_action(self.request.user, "CREATE", "UserSedePermission", instance.pk)
+        log_action(self.request.user, "CREATE", "UserFacilityPermission", instance.pk)
 
     def perform_destroy(self, instance):
-        log_action(self.request.user, "DELETE", "UserSedePermission", instance.pk)
+        log_action(self.request.user, "DELETE", "UserFacilityPermission", instance.pk)
         instance.delete()

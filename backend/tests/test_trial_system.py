@@ -160,7 +160,7 @@ class TestUpdateRolePlanGate:
 @pytest.mark.django_db
 class TestCompanyNoPlanLimit:
     """Company (datos legales del tenant) no tiene tope por plan. El límite de
-    sedes por plan vive en el endpoint de Sede, no aquí."""
+    sedes por plan vive en el endpoint de Facility, no aquí."""
 
     def test_first_company_allowed(self):
         tenant, admin = _make_tenant_and_admin()
