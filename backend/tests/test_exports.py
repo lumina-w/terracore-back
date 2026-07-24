@@ -59,3 +59,108 @@ def test_export_check_allowed_for_enterprise_plan():
     _, user = _admin(User.Plan.ENTERPRISE)
     resp = _client(user).get(CHECK_URL)
     assert resp.status_code == 200
+
+
+# ── Flujo completo: request → approve/reject → check → consume ────────────────
+
+APPROVE_URL = "/api/v1/exports/{pk}/approve/"
+REJECT_URL = "/api/v1/exports/{pk}/reject/"
+CONSUME_URL = "/api/v1/exports/{pk}/consume/"
+
+
+def _operator(tenant, plan=User.Plan.PROFESIONAL):
+    return User.objects.create_user(
+        email=f"op-{tenant.id}@farm.com", password="pass1234",
+        tenant=tenant, role=User.Role.OPERATOR, plan=plan,
+    )
+
+
+def _request_export(client, module="insumos", row_count=3):
+    resp = client.post(REQUEST_URL, {"module": module, "row_count": row_count}, format="json")
+    assert resp.status_code == 201, resp.data
+    return resp.data["id"]
+
+
+@pytest.mark.django_db
+class TestExportRequestValidation:
+    def test_invalid_module_returns_400(self):
+        _, user = _admin(User.Plan.PROFESIONAL)
+        resp = _client(user).post(REQUEST_URL, {"module": "nope", "row_count": 1}, format="json")
+        assert resp.status_code == 400
+
+    def test_negative_row_count_returns_400(self):
+        _, user = _admin(User.Plan.PROFESIONAL)
+        resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": -1}, format="json")
+        assert resp.status_code == 400
+
+    def test_non_numeric_row_count_returns_400(self):
+        _, user = _admin(User.Plan.PROFESIONAL)
+        resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": "x"}, format="json")
+        assert resp.status_code == 400
+
+
+@pytest.mark.django_db
+class TestExportApprovalFlow:
+    def test_admin_approves_then_operator_can_check_and_consume(self):
+        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        operator = _operator(tenant)
+
+        pk = _request_export(_client(operator))
+
+        approve = _client(admin).patch(APPROVE_URL.format(pk=pk))
+        assert approve.status_code == 200
+
+        check = _client(operator).get(CHECK_URL)
+        assert check.data["approved"] is True
+        assert check.data["id"] == pk
+
+        consume = _client(operator).post(CONSUME_URL.format(pk=pk))
+        assert consume.status_code == 200
+
+        # Ya consumida: no se puede consumir de nuevo.
+        again = _client(operator).post(CONSUME_URL.format(pk=pk))
+        assert again.status_code == 404
+
+    def test_operator_cannot_approve(self):
+        tenant, _ = _admin(User.Plan.PROFESIONAL)
+        operator = _operator(tenant)
+        pk = _request_export(_client(operator))
+
+        resp = _client(operator).patch(APPROVE_URL.format(pk=pk))
+        assert resp.status_code == 403
+
+    def test_admin_rejects(self):
+        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        operator = _operator(tenant)
+        pk = _request_export(_client(operator))
+
+        resp = _client(admin).patch(REJECT_URL.format(pk=pk))
+        assert resp.status_code == 200
+
+        # Rechazada no aparece como aprobada.
+        check = _client(operator).get(CHECK_URL)
+        assert check.data["approved"] is False
+
+    def test_cannot_approve_a_non_pending_request(self):
+        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        pk = _request_export(_client(admin))
+        _client(admin).patch(APPROVE_URL.format(pk=pk))
+
+        # Segunda aprobación: ya no está pendiente.
+        resp = _client(admin).patch(APPROVE_URL.format(pk=pk))
+        assert resp.status_code == 400
+
+    def test_approve_missing_request_returns_404(self):
+        import uuid
+        _, admin = _admin(User.Plan.PROFESIONAL)
+        resp = _client(admin).patch(APPROVE_URL.format(pk=uuid.uuid4()))
+        assert resp.status_code == 404
+
+    def test_tenant_isolation_on_approve(self):
+        tenant_a, admin_a = _admin(User.Plan.PROFESIONAL)
+        _, admin_b = _admin(User.Plan.ENTERPRISE)
+        pk = _request_export(_client(admin_a))
+
+        # Admin de otro tenant no ve la solicitud.
+        resp = _client(admin_b).patch(APPROVE_URL.format(pk=pk))
+        assert resp.status_code == 404

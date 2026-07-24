@@ -303,3 +303,202 @@ def test_list_unread_first(farm):
     assert resp.status_code == 200
     msgs = [n["message"] for n in resp.data["notifications"]]
     assert msgs.index("Sin leer") < msgs.index("Ya leída")
+
+
+# ── Endpoint coverage: list, recent, mark-read, detail, enrich, log-csv ───────
+
+READ_URL = "/api/v1/notifications/read/"
+LOG_CSV_URL = "/api/v1/notifications/log-csv/"
+
+
+def _detail_url(pk):
+    return f"/api/v1/notifications/{pk}/"
+
+
+@pytest.mark.django_db
+class TestNotificationListEndpoints:
+    def test_list_returns_unread_count_and_items(self, farm):
+        tenant, admin, operator = farm
+        _make_notification(tenant, admin, message="one")
+        _make_notification(tenant, admin, message="two")
+
+        resp = _client(admin).get(LIST_URL)
+
+        assert resp.status_code == 200
+        assert resp.data["count"] == 2
+        assert len(resp.data["notifications"]) == 2
+
+    def test_global_flag_lists_all_tenant_notifications(self, farm):
+        tenant, admin, operator = farm
+        _make_notification(tenant, admin, message="admin's")
+        _make_notification(tenant, operator, message="operator's")
+
+        resp = _client(admin).get(LIST_URL + "?global=true")
+
+        assert resp.status_code == 200
+        # global trae las de todo el tenant, no solo las del recipient.
+        assert resp.data["count"] == 2
+
+    def test_recent_caps_at_10(self, farm):
+        tenant, admin, operator = farm
+        for i in range(12):
+            _make_notification(tenant, admin, message=f"n{i}")
+
+        resp = _client(admin).get(RECENT_URL)
+
+        assert resp.status_code == 200
+        assert resp.data["count"] == 10
+
+    def test_list_requires_auth(self):
+        assert APIClient().get(LIST_URL).status_code == 401
+
+
+@pytest.mark.django_db
+class TestMarkRead:
+    def test_mark_specific_ids(self, farm):
+        tenant, admin, operator = farm
+        a = _make_notification(tenant, admin, message="a")
+        b = _make_notification(tenant, admin, message="b")
+
+        resp = _client(admin).post(READ_URL, {"ids": [str(a.id)]}, format="json")
+
+        assert resp.status_code == 200
+        a.refresh_from_db(); b.refresh_from_db()
+        assert a.read is True
+        assert b.read is False
+
+    def test_mark_all_when_no_ids(self, farm):
+        tenant, admin, operator = farm
+        a = _make_notification(tenant, admin, message="a")
+        b = _make_notification(tenant, admin, message="b")
+
+        resp = _client(admin).post(READ_URL, {}, format="json")
+
+        assert resp.status_code == 200
+        a.refresh_from_db(); b.refresh_from_db()
+        assert a.read and b.read
+
+
+@pytest.mark.django_db
+class TestNotificationDetail:
+    def test_get_marks_nothing_but_returns_metadata(self, farm):
+        tenant, admin, operator = farm
+        n = _make_notification(tenant, admin, message="detail")
+
+        resp = _client(admin).get(_detail_url(n.id))
+
+        assert resp.status_code == 200
+        assert "metadata" in resp.data
+
+    def test_patch_marks_read(self, farm):
+        tenant, admin, operator = farm
+        n = _make_notification(tenant, admin, message="x")
+
+        resp = _client(admin).patch(f"/api/v1/notifications/{n.id}/marcar-leida/")
+
+        assert resp.status_code == 200
+        n.refresh_from_db()
+        assert n.read is True
+
+    def test_delete(self, farm):
+        tenant, admin, operator = farm
+        n = _make_notification(tenant, admin, message="x")
+
+        resp = _client(admin).delete(_detail_url(n.id))
+
+        assert resp.status_code == 204
+        assert not Notification.objects.filter(pk=n.id).exists()
+
+    def test_detail_404_for_other_users_notification(self, farm):
+        tenant, admin, operator = farm
+        n = _make_notification(tenant, operator, message="operator's")
+
+        resp = _client(admin).get(_detail_url(n.id))
+
+        assert resp.status_code == 404
+
+    def test_enrich_metadata_fills_from_live_animal(self, farm):
+        tenant, admin, operator = farm
+        animal = Animal.objects.create(
+            tenant=tenant, code="A1", name="Lola", type="bovino", breed="Angus",
+            birth_date=date(2020, 1, 1), weight_kg=Decimal("400"),
+            location="Potrero", purchase_price=Decimal("1000"),
+        )
+        n = Notification.objects.create(
+            tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_CREATED,
+            message="animal", metadata={"model": "animal", "id": str(animal.id)},
+        )
+
+        resp = _client(admin).get(_detail_url(n.id))
+
+        assert resp.status_code == 200
+        assert resp.data["metadata"]["nombre"] == "Lola"
+        assert resp.data["metadata"]["codigo"] == "A1"
+
+
+@pytest.mark.django_db
+class TestLogCsvActivity:
+    def test_logs_export_activity(self, farm):
+        tenant, admin, operator = farm
+
+        resp = _client(operator).post(
+            LOG_CSV_URL,
+            {"action": "exportacion", "module": "insumos", "row_count": 5},
+            format="json",
+        )
+
+        assert resp.status_code == 201
+        # notify_admins crea una notificación para el admin.
+        assert Notification.objects.filter(tenant=tenant, recipient=admin).exists()
+
+    def test_invalid_action_returns_400(self, farm):
+        tenant, admin, operator = farm
+        resp = _client(operator).post(
+            LOG_CSV_URL, {"action": "nope", "module": "insumos", "row_count": 1},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_invalid_module_returns_400(self, farm):
+        tenant, admin, operator = farm
+        resp = _client(operator).post(
+            LOG_CSV_URL, {"action": "exportacion", "module": "nope", "row_count": 1},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+    def test_negative_row_count_returns_400(self, farm):
+        tenant, admin, operator = farm
+        resp = _client(operator).post(
+            LOG_CSV_URL, {"action": "exportacion", "module": "insumos", "row_count": -1},
+            format="json",
+        )
+        assert resp.status_code == 400
+
+
+@pytest.mark.django_db
+class TestEnrichMetadataModels:
+    def test_enrich_supply(self, farm):
+        tenant, admin, operator = farm
+        supply = Supply.objects.create(
+            tenant=tenant, name="Maíz", category="alimento",
+            quantity=Decimal("50"), min_quantity=Decimal("10"), unit="kg",
+        )
+        n = Notification.objects.create(
+            tenant=tenant, recipient=admin, type=Notification.Type.STOCK_CRITICO,
+            message="s", metadata={"model": "supply", "id": str(supply.id)},
+        )
+        resp = _client(admin).get(_detail_url(n.id))
+        assert resp.data["metadata"]["nombre"] == "Maíz"
+
+    def test_enrich_missing_object_falls_back_to_metadata(self, farm):
+        import uuid
+        tenant, admin, operator = farm
+        n = Notification.objects.create(
+            tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_CREATED,
+            message="gone", metadata={"model": "animal", "id": str(uuid.uuid4())},
+        )
+        resp = _client(admin).get(_detail_url(n.id))
+        # Objeto borrado: devuelve la metadata escasa sin romper.
+        assert resp.status_code == 200
+        assert resp.data["metadata"]["model"] == "animal"
