@@ -18,8 +18,6 @@ from core.permissions import (
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from production.models import ProductionBatch
-
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
 from .serializers import (
     FinancialStatementSerializer,
@@ -30,7 +28,6 @@ from .serializers import (
 )
 from .services import (
     current_month_bounds,
-    generate_lote_cost,
     generate_statement,
     tenant_plan_level,
 )
@@ -142,10 +139,11 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
 )
 class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    Ranking de rentabilidad por lote (Profesional+), ordenado por margen. Al
-    listar hace backfill: genera el LoteCost de los lotes que aún no lo tienen
-    (lotes previos a la señal del Paso 7). El recálculo en caliente lo hace la
-    señal post_save de ProductionBatch.
+    Ranking de rentabilidad por lote (Profesional+), ordenado por margen.
+    Solo lectura: el LoteCost de cada lote lo genera la señal post_save de
+    ProductionBatch. El backfill de lotes previos a esa señal es puntual y vive
+    en el command `backfill_lote_costs`, no en este GET (una lectura no debe
+    escribir, y hacerlo por lote costaba O(lotes) escrituras por request).
     """
 
     serializer_class = LoteCostSerializer
@@ -164,15 +162,6 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
             .select_related("batch")
             .order_by(F("margin_pct").desc(nulls_last=True))
         )
-
-    def list(self, request, *args, **kwargs):
-        tenant = self._tenant()
-        missing = ProductionBatch.objects.for_tenant(tenant).filter(
-            cost_detail__isnull=True, deleted_at__isnull=True
-        )
-        for batch in missing:
-            generate_lote_cost(batch)
-        return super().list(request, *args, **kwargs)
 
 
 class _TenantSoftDeleteViewSet(viewsets.ModelViewSet):

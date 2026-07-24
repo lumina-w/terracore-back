@@ -354,7 +354,7 @@ class TestLoteCostEndpoint:
         _, user = _user(User.Plan.SEMILLA)
         assert _api(user).get(LOTE_COSTS_URL).status_code == 403
 
-    def test_profesional_backfill_and_ranking(self):
+    def test_profesional_ranking(self):
         tenant, user = _user(User.Plan.PROFESIONAL)
         _batch(tenant, product_type="leche", quantity=Decimal("10"),
                sale_price=Decimal("1000"),
@@ -369,6 +369,62 @@ class TestLoteCostEndpoint:
         # Ordenado por margin_pct desc: el de menor costo primero
         assert rows[0]["margin_pct"] == "99.00"
         assert rows[1]["margin_pct"] == "91.00"
+
+    def test_list_does_not_write(self, django_assert_num_queries=None):
+        """El GET es de solo lectura: no debe generar LoteCost (eso lo hace la
+        señal al crear el batch, o el command backfill_lote_costs)."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        _batch(tenant, product_type="leche", quantity=Decimal("10"),
+               sale_price=Decimal("1000"),
+               supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}])
+
+        with CaptureQueriesContext(connection) as ctx:
+            _api(user).get(LOTE_COSTS_URL)
+
+        # Escrituras sobre lote_costs concretamente (ignora el INSERT del token
+        # JWT que hace la autenticación de la request).
+        writes = [
+            q["sql"] for q in ctx.captured_queries
+            if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE"))
+            and "lote_costs" in q["sql"]
+        ]
+        assert writes == [], f"el GET escribió en lote_costs: {writes}"
+
+
+@pytest.mark.django_db
+class TestBackfillLoteCostsCommand:
+    def test_generates_missing_lote_cost(self, tenant):
+        from django.core.management import call_command
+        from finance.models import LoteCost
+
+        batch = _batch(
+            tenant, quantity=Decimal("10"), sale_price=Decimal("1000"),
+            supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 100}],
+        )
+        # Simula un lote previo a la señal / una señal perdida.
+        LoteCost.objects.filter(batch=batch).delete()
+        assert not LoteCost.objects.filter(batch=batch).exists()
+
+        call_command("backfill_lote_costs")
+
+        assert LoteCost.objects.filter(batch=batch).exists()
+
+    def test_dry_run_writes_nothing(self, tenant):
+        from django.core.management import call_command
+        from finance.models import LoteCost
+
+        batch = _batch(
+            tenant, quantity=Decimal("10"), sale_price=Decimal("1000"),
+            supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 100}],
+        )
+        LoteCost.objects.filter(batch=batch).delete()
+
+        call_command("backfill_lote_costs", "--dry-run")
+
+        assert not LoteCost.objects.filter(batch=batch).exists()
 
 
 SUPPLIERS_URL = "/api/v1/finance/suppliers/"
