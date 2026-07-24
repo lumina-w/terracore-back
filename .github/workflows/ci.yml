@@ -1,10 +1,11 @@
-name: CI
+name: CI / CD
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
@@ -46,3 +47,26 @@ jobs:
 
       - name: Run tests
         run: python3 -m pytest --tb=short -q
+
+  deploy:
+    name: Deploy to Production
+    needs: [test]
+    # Producción solo desde main. Un workflow_dispatch desde otra rama corre
+    # `test` y salta este job, que es la forma segura de probar el pipeline.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Hostinger
+        uses: appleboy/ssh-action@master
+        with:
+          host: 2.24.66.223
+          username: root
+          password: ${{ secrets.HOSTINGER_PASSWORD }}
+          script: bash -c 'cd /home/terracore && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
