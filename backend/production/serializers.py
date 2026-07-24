@@ -3,6 +3,7 @@ import uuid
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
 from .models import ProductionBatch
 
@@ -10,7 +11,7 @@ User = get_user_model()
 
 
 class ProductionBatchSerializer(serializers.ModelSerializer):
-    responsible = serializers.PrimaryKeyRelatedField(
+    responsible = TenantScopedPrimaryKeyRelatedField(
         queryset=User.objects.all(),
         required=False,
         allow_null=True,

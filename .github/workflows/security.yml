@@ -1,0 +1,39 @@
+name: Security
+
+# Separado de ci.yml a propósito: el escaneo de dependencias no depende del
+# pipeline de test ni del de deploy, y así ambos evolucionan sin pisarse.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Lunes 6:00 UTC. Una vulnerabilidad publicada el miércoles no debería
+    # esperar al siguiente push para aparecer.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  pip-audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: pip install pip-audit==2.9.0
+
+      # Bloqueante. Hasta ahora las alertas solo llegaban por el escaneo por
+      # defecto de GitHub, que no corta nada: se podía mergear con CVEs
+      # abiertos sin enterarse.
+      - name: Audit dependencies
+        run: pip-audit --requirement requirements/base.txt --strict --progress-spinner off

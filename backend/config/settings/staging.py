@@ -9,10 +9,12 @@ SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 
-# CORS para testing con frontend en staging
+# CORS para testing con frontend en staging.
+# Sin localhost: staging es una copia de prod, así que cualquier página
+# servida en el localhost de un desarrollador podría leer esos datos.
+# Para desarrollo local está config.settings.local.
 CORS_ALLOWED_ORIGINS = [
     'https://staging.terracore.app',
-    'http://localhost:5173',  # Vite dev para testing local
 ]
 
 # DB: base de datos staging (copia de prod, sin datos reales de clientes)

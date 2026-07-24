@@ -1,5 +1,7 @@
 from django.contrib import admin
 
+from core.admin_mixins import ReadOnlyModelAdmin
+
 from .models import (
     FinancialStatement,
     LossRecord,
@@ -8,19 +10,6 @@ from .models import (
     PurchaseItem,
     Supplier,
 )
-
-
-class ReadOnlyModelAdmin(admin.ModelAdmin):
-    """Solo lectura: derivados, no se editan a mano desde la consola."""
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    def has_delete_permission(self, request, obj=None):
-        return False
 
 
 @admin.register(FinancialStatement)

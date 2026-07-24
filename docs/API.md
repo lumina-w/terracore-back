@@ -212,9 +212,15 @@ Confirm password reset using token from email.
 **Body:** `{ "token": "<reset_token>", "password": "NewPass123!" }`
 
 #### POST `/confirm-email/`
-Verify email address using token from confirmation email.
+Verify email address using the 6-digit code from the confirmation email.
 
-**Body:** `{ "token": "<confirmation_token>" }`
+**Body:** `{ "email": "user@example.com", "code": "123456" }`
+
+El `email` es obligatorio: el código por sí solo no identifica una cuenta.
+Sin él, acertar cualquier código de los 10^6 posibles activaba una cuenta
+ajena y devolvía sus JWT. El token se invalida tras 5 intentos fallidos, y
+todos los fallos (email desconocido, código incorrecto, código expirado,
+token quemado) responden `400` con el mismo mensaje.
 
 #### GET `/me/`
 Return authenticated user profile. **Requires auth.**
@@ -227,10 +233,18 @@ Authenticate with Google access token.
 
 **Body:** `{ "access_token": "<google_access_token>" }`
 
+El token se valida contra `oauth2.googleapis.com/tokeninfo`: su `aud` debe
+estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
+no sirve) y `email_verified` debe ser verdadero. Si esa variable está vacía
+el endpoint rechaza todo, no pasa de largo.
+
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
 
 **Body:** `{ "email": "user@example.com" }`
+
+Responde siempre `200` con el mismo mensaje, exista o no la cuenta y esté o
+no confirmada, para no revelar qué correos están registrados.
 
 ---
 
@@ -465,3 +479,24 @@ Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 | `503` | Base de datos no disponible | `{"status": "db_error"}` (solo en `/health/`) |
 
 > **Nota:** El código `409 Conflict` no se usa actualmente. Los duplicados de código (animal, insumo, herramienta) devuelven `400` con un mensaje descriptivo.
+
+---
+
+## Rate limiting
+
+Los endpoints públicos (los que no piden JWT) están limitados por IP. Los de
+negocio no: un usuario autenticado no se topa con esto en uso normal.
+
+| Endpoint | Límite | Dónde se aplica |
+|---|---|---|
+| `POST /auth/login/` | 10/min | DRF + nginx (5/min) |
+| `POST /auth/refresh/` | 10/min | nginx |
+| `POST /auth/register/` | 10/hora | DRF |
+| `POST /auth/forgot-password/`, `/auth/reset-password/` | 5/hora | DRF |
+| `POST /auth/confirm-email/`, `/auth/resend-confirmation/` | 20/hora | DRF |
+| `POST /auth/google/` | 20/hora | DRF |
+| `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
+
+Al excederlos la respuesta es `429`. Detrás de nginx la IP se toma de la
+última entrada de `X-Forwarded-For` (`NUM_PROXIES = 1`), que es la que añade
+el proxy y el cliente no puede falsificar.

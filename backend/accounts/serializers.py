@@ -1,7 +1,9 @@
 import logging
 import re
+import secrets
 
 import requests as http_requests
+from django.conf import settings
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -85,14 +87,14 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
     def validate_documento(self, value):
+        # Este endpoint es público. Devolver el nombre del tenant dueño del
+        # documento entregaba datos de otro cliente a cualquiera que probara
+        # números de cédula, así que solo se responde que está en uso.
         if not value:
             return value
-        existing = User.objects.filter(documento=value).select_related('tenant').first()
-        if existing:
+        if User.objects.filter(documento=value).exists():
             raise serializers.ValidationError({
                 "code": "document_already_exists",
-                "empresa": existing.tenant.name if existing.tenant else "",
-                "documento": value,
                 "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
             })
         return value
@@ -103,7 +105,6 @@ class RegisterSerializer(serializers.Serializer):
         if Tenant.objects.filter(nit=value).exists():
             raise serializers.ValidationError({
                 "code": "nit_already_exists",
-                "nit": value,
                 "mensaje": "Ya existe una empresa registrada con este NIT.",
             })
         return value
@@ -179,18 +180,34 @@ class RegisterSerializer(serializers.Serializer):
 
 
 class ConfirmEmailSerializer(serializers.Serializer):
+    """
+    Exige email + código. Sin el email, acertar cualquier código de los 10^6
+    posibles activaba una cuenta ajena y devolvía sus JWT; atarlo obliga a
+    apuntar a una cuenta concreta y hace que MAX_ATTEMPTS sea efectivo.
+    """
+
+    email = serializers.EmailField()
     code = serializers.CharField(max_length=6, min_length=6)
 
-    def validate_code(self, value):
-        try:
-            token = EmailConfirmationToken.objects.select_related("user").get(code=value)
-        except EmailConfirmationToken.DoesNotExist:
-            raise serializers.ValidationError("Código inválido o expirado.")
-        if not token.is_valid():
-            token.delete()
-            raise serializers.ValidationError("Código inválido o expirado.")
+    # Un único mensaje para todos los fallos: no revela si el email existe, si
+    # ya está confirmado, si el código expiró o si simplemente no coincide.
+    _GENERIC_ERROR = "Código inválido o expirado."
+
+    def validate(self, attrs):
+        token = (
+            EmailConfirmationToken.objects.select_related("user")
+            .filter(user__email=attrs["email"].strip().lower())
+            .first()
+        )
+        if token is None or not token.is_valid():
+            raise serializers.ValidationError({"code": self._GENERIC_ERROR})
+
+        if not secrets.compare_digest(token.code, attrs["code"]):
+            token.register_failed_attempt()
+            raise serializers.ValidationError({"code": self._GENERIC_ERROR})
+
         self._token = token
-        return value
+        return attrs
 
     def save(self):
         token = self._token
@@ -220,10 +237,10 @@ class ResetPasswordSerializer(serializers.Serializer):
         try:
             reset_token = PasswordResetToken.objects.select_related("user").get(token=token_str)
         except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({"token": "Invalid or expired token."})
+            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
 
         if not reset_token.is_valid():
-            raise serializers.ValidationError({"token": "Invalid or expired token."})
+            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
 
         try:
             validate_password(attrs["new_password"], user=reset_token.user)
@@ -236,16 +253,21 @@ class ResetPasswordSerializer(serializers.Serializer):
 
 
 
+GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo'
+GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo'
+
+
+def _google_truthy(value):
+    """tokeninfo devuelve los booleanos como strings ("true"/"false")."""
+    return value is True or (isinstance(value, str) and value.lower() == 'true')
+
+
 class GoogleOAuthSerializer(serializers.Serializer):
     access_token = serializers.CharField()
 
-    def validate_access_token(self, value):
+    def _google_get(self, url, **kwargs):
         try:
-            response = http_requests.get(
-                'https://www.googleapis.com/oauth2/v3/userinfo',
-                headers={'Authorization': f'Bearer {value}'},
-                timeout=5,
-            )
+            return http_requests.get(url, timeout=5, **kwargs)
         except http_requests.exceptions.Timeout:
             raise serializers.ValidationError(
                 'Tiempo de espera agotado al contactar Google. Intenta de nuevo.'
@@ -255,13 +277,57 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 'Error de conexión al contactar Google. Verifica tu red.'
             )
         except http_requests.exceptions.RequestException:
-            logger.exception("Google OAuth userinfo request failed")
+            logger.exception("Google OAuth request to %s failed", url)
             raise serializers.ValidationError(
                 'Error al contactar Google. Intenta de nuevo.'
             )
-        if response.status_code != 200:
+
+    def validate_access_token(self, value):
+        # tokeninfo es el único endpoint que dice PARA QUÉ app se emitió el
+        # token. Sin este paso, un access_token emitido a cualquier otra
+        # aplicación de Google sirve para entrar aquí: quien recolecte tokens
+        # de sus propios usuarios puede suplantarlos en TerraCore.
+        allowed = settings.GOOGLE_OAUTH_ALLOWED_CLIENT_IDS
+        if not allowed:
+            logger.error(
+                "GOOGLE_OAUTH_ALLOWED_CLIENT_IDS vacío: se rechaza el login con Google"
+            )
+            raise serializers.ValidationError(
+                'El login con Google no está configurado. Usa email y contraseña.'
+            )
+
+        info = self._google_get(GOOGLE_TOKENINFO_URL, params={'access_token': value})
+        if info.status_code != 200:
             raise serializers.ValidationError('Token de Google inválido.')
-        return response.json()
+        token_info = info.json()
+
+        if token_info.get('aud') not in allowed:
+            logger.warning(
+                "Google OAuth: token emitido para una app ajena (aud=%s)",
+                token_info.get('aud'),
+            )
+            raise serializers.ValidationError('Token de Google inválido.')
+
+        email = (token_info.get('email') or '').strip().lower()
+        if not email:
+            raise serializers.ValidationError(
+                'Tu cuenta de Google no expone un email. Usa email y contraseña.'
+            )
+
+        # Sin esta comprobación, una cuenta de Google con un email no
+        # verificado puede reclamar el email de un usuario ya existente y
+        # quedarse con su cuenta sin saber la contraseña.
+        if not _google_truthy(token_info.get('email_verified')):
+            raise serializers.ValidationError(
+                'Tu email de Google no está verificado. Verifícalo e intenta de nuevo.'
+            )
+
+        profile = self._google_get(
+            GOOGLE_USERINFO_URL, headers={'Authorization': f'Bearer {value}'}
+        )
+        name = profile.json().get('name') if profile.status_code == 200 else None
+
+        return {'email': email, 'name': name or email.split('@')[0]}
 
     def create(self, validated_data):
         payload = validated_data['access_token']

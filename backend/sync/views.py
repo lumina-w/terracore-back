@@ -3,6 +3,7 @@ from datetime import datetime
 from datetime import timezone as dt_timezone
 
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -49,8 +50,16 @@ def _parse_last_sync(raw):
 class SyncView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request):
+    def _tenant(self, request):
+        """Sin esto, filtrar por tenant=None degrada a tenant__isnull=True en
+        vez de cortar, que es lo que hace el resto de las vistas."""
         tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        return tenant
+
+    def get(self, request):
+        tenant = self._tenant(request)
         last_sync = _parse_last_sync(request.query_params.get('last_sync'))
 
         payload = {'server_timestamp': timezone.now().isoformat()}
@@ -71,7 +80,7 @@ class SyncView(APIView):
         return Response(payload)
 
     def post(self, request):
-        tenant = request.tenant
+        tenant = self._tenant(request)
         server_timestamp = timezone.now().isoformat()
         accepted = []
         conflicts = []

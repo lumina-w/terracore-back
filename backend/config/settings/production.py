@@ -2,12 +2,26 @@ from .base import *
 
 DEBUG = False
 
-ALLOWED_HOSTS = ['app.terracoreapp.co', 'terracoreapp.co', '2.24.66.223', 'localhost', '127.0.0.1']
+# Se quitan la IP cruda y 127.0.0.1: nginx enruta por server_name, así que
+# nadie llega legítimamente por ellas. 'localhost' se queda porque el
+# healthcheck del contenedor hace wget a http://localhost:8000/api/v1/health/
+# y sin él Django responde 400 y docker reinicia el servicio en bucle.
+ALLOWED_HOSTS = [
+    'app.terracoreapp.co',
+    'terracoreapp.co',
+    'localhost',
+] + config('ALLOWED_HOSTS_EXTRA', cast=Csv(), default='')
 
+# nginx forzaba `proxy_set_header Origin $scheme://$host` sobre /lw-console/
+# para que esta comprobación siempre pasara, lo que la volvía decorativa:
+# una petición cross-site llegaba con el Origin reescrito y superaba el
+# chequeo. Se eliminó esa reescritura; los orígenes legítimos se declaran
+# aquí. El admin ahora se alcanza por túnel SSH, así que su origen
+# (https://localhost:8443 o el que uses) se añade por entorno.
 CSRF_TRUSTED_ORIGINS = [
     'https://app.terracoreapp.co',
     'https://terracoreapp.co',
-]
+] + config('CSRF_EXTRA_TRUSTED_ORIGINS', cast=Csv(), default='')
 
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True

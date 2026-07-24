@@ -41,10 +41,6 @@ INSTALLED_APPS = [
     "django_apscheduler",
     "django_celery_beat",
     "django_celery_results",
-"allauth",
-"allauth.account",
-"allauth.socialaccount",
-"allauth.socialaccount.providers.google",
 ]
 
 MIDDLEWARE = [
@@ -60,7 +56,6 @@ MIDDLEWARE = [
     "core.middleware.TrialExpiredMiddleware",
     "notifications.middleware.CurrentUserMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "allauth.account.middleware.AccountMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -127,6 +122,21 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "core.exception_handler.custom_exception_handler",
     "DEFAULT_PAGINATION_CLASS": "core.pagination.FlexiblePageNumberPagination",
     "PAGE_SIZE": 50,
+    # ScopedRateThrottle solo actúa donde la vista declara throttle_scope, así
+    # que esto no toca los endpoints de negocio: cubre los públicos, que son
+    # los únicos que un atacante puede martillar sin credenciales.
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login": "10/min",
+        "auth_register": "10/hour",
+        "auth_password_reset": "5/hour",
+        "auth_email_confirm": "20/hour",
+        "auth_google": "20/hour",
+    },
+    # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
+    # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
+    # y el cliente no puede falsificar.
+    "NUM_PROXIES": 1,
 }
 
 SPECTACULAR_SETTINGS = {
@@ -204,14 +214,19 @@ WOMPI_PUBLIC_KEY = config('WOMPI_PUBLIC_KEY', default='')
 WOMPI_PRIVATE_KEY = config('WOMPI_PRIVATE_KEY', default='')
 WOMPI_EVENTS_SECRET = config('WOMPI_EVENTS_SECRET', default='')
 WOMPI_BASE_URL = config('WOMPI_BASE_URL', default='https://sandbox.wompi.co/v1')
-SOCIALACCOUNT_PROVIDERS = {
-    'google': {
-        'APP': {
-            'client_id': config('GOOGLE_OAUTH_CLIENT_ID', default=''),
-            'secret': config('GOOGLE_OAUTH_CLIENT_SECRET', default=''),
-            'key': '',
-        },
-        'SCOPE': ['profile', 'email'],
-        'AUTH_PARAMS': {'access_type': 'online'},
-    }
-}
+GOOGLE_OAUTH_CLIENT_ID = config('GOOGLE_OAUTH_CLIENT_ID', default='')
+
+# Client IDs cuyos access_token aceptamos en /auth/google/. Un token emitido
+# para otra app no vale aquí. Si hay clientes nativos (Android/iOS) con su
+# propio client_id, se añaden aquí separados por coma.
+GOOGLE_OAUTH_ALLOWED_CLIENT_IDS = [
+    client_id
+    for client_id in config(
+        'GOOGLE_OAUTH_ALLOWED_CLIENT_IDS',
+        cast=Csv(),
+        default=GOOGLE_OAUTH_CLIENT_ID,
+    )
+    if client_id
+]
+
+GOOGLE_OAUTH_CLIENT_SECRET = config('GOOGLE_OAUTH_CLIENT_SECRET', default='')

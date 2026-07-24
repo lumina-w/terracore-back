@@ -52,7 +52,7 @@ def test_forgot_password_existing_email_returns_200_and_creates_token(client, ac
     mail.outbox = []
     resp = client.post(f"{BASE_URL}/forgot-password/", {"email": active_user.email}, format="json")
     assert resp.status_code == 200
-    assert resp.data["detail"] == "If the email exists, a reset link was sent."
+    assert resp.data["detail"] == "Si el email existe, te enviamos un enlace de recuperación."
     assert PasswordResetToken.objects.filter(user=active_user).count() == 1
     assert len(mail.outbox) == 1
     assert "reset-password" in mail.outbox[0].body
@@ -64,7 +64,7 @@ def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
     mail.outbox = []
     resp = client.post(f"{BASE_URL}/forgot-password/", {"email": "nobody@example.com"}, format="json")
     assert resp.status_code == 200
-    assert resp.data["detail"] == "If the email exists, a reset link was sent."
+    assert resp.data["detail"] == "Si el email existe, te enviamos un enlace de recuperación."
     assert PasswordResetToken.objects.count() == 0
     assert len(mail.outbox) == 0
 
@@ -90,7 +90,7 @@ def test_reset_password_valid_token_changes_password_and_marks_token_used(client
         format="json",
     )
     assert resp.status_code == 200
-    assert resp.data["detail"] == "Password reset successful."
+    assert resp.data["detail"] == "Tu contraseña se restableció correctamente."
 
     active_user.refresh_from_db()
     assert active_user.check_password("NewSecure99!")
@@ -107,7 +107,7 @@ def test_reset_password_invalid_token_returns_400(client):
         format="json",
     )
     assert resp.status_code == 400
-    assert "invalid" in resp.data["detail"].lower() or "expired" in resp.data["detail"].lower()
+    assert "inválido" in resp.data["detail"].lower() or "expiró" in resp.data["detail"].lower()
 
 
 @pytest.mark.django_db
@@ -124,7 +124,7 @@ def test_reset_password_expired_token_returns_400(client, active_user):
         format="json",
     )
     assert resp.status_code == 400
-    assert "invalid" in resp.data["detail"].lower() or "expired" in resp.data["detail"].lower()
+    assert "inválido" in resp.data["detail"].lower() or "expiró" in resp.data["detail"].lower()
 
 
 @pytest.mark.django_db

@@ -1,4 +1,4 @@
-import random
+import secrets
 import uuid
 from datetime import timedelta
 
@@ -109,22 +109,33 @@ class PasswordResetToken(models.Model):
 
 
 class EmailConfirmationToken(models.Model):
+    # El código es corto porque el usuario lo teclea. Lo que impide fuerza
+    # bruta no es su longitud, sino que la confirmación exige también el email
+    # (hay que apuntar a una cuenta concreta) y que MAX_ATTEMPTS quema el token
+    # tras unos pocos fallos.
+    MAX_ATTEMPTS = 5
+
     user = models.OneToOneField(
         User, on_delete=models.CASCADE, related_name="email_confirmation_token"
     )
-    code = models.CharField(max_length=6, unique=True)
+    code = models.CharField(max_length=6)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         db_table = "email_confirmation_tokens"
 
     def is_valid(self):
-        return self.expires_at > timezone.now()
+        return self.expires_at > timezone.now() and self.attempts < self.MAX_ATTEMPTS
+
+    def register_failed_attempt(self):
+        self.attempts += 1
+        self.save(update_fields=["attempts"])
 
     @classmethod
     def create_for_user(cls, user):
         cls.objects.filter(user=user).delete()
-        code = f"{random.randint(0, 999999):06d}"
+        code = f"{secrets.randbelow(1_000_000):06d}"
         expires_at = timezone.now() + timedelta(minutes=15)
         return cls.objects.create(user=user, code=code, expires_at=expires_at)
