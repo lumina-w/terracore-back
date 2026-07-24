@@ -24,18 +24,20 @@ ssh root@2.24.66.223
 
 ### 2. Clone the repo
 
+The deploy pipeline assumes the repo root is `/home/terracore` (see `deploy.sh`
+and the `deploy` job in `.github/workflows/ci.yml`). Cloning anywhere else, or
+into a subdirectory, breaks it.
+
 ```bash
-mkdir -p /home/terracore
-cd /home/terracore
-git clone https://github.com/lumina-w/TerraCore-App-Backend.git backend
-cd backend/backend
+git clone git@github.com:lumina-w/terracore-back.git /home/terracore
+cd /home/terracore/backend
 ```
 
 ### 3. Configure environment
 
 ```bash
-cp ../../.env.example ../../.env
-nano ../../.env
+cp /home/terracore/backend/.env.example /home/terracore/backend/.env
+nano /home/terracore/backend/.env
 ```
 
 Required production values:
@@ -77,7 +79,7 @@ Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 ### 5. Build and start
 
 ```bash
-cd /home/terracore/backend/backend
+cd /home/terracore/backend
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -100,34 +102,97 @@ curl https://terracoreapp.co/api/v1/health/
 
 ### Deploy updates (automated via GitHub Actions)
 
-Push to `main` triggers `deploy.yml`, which SSH-executes `/home/terracore/deploy.sh`.
+Push to `main` triggers the `deploy` job in `.github/workflows/ci.yml`, which
+SSH-executes `/home/terracore/deploy.sh`. That job only runs if `pytest` passed.
 
 For manual deploy:
 
 ```bash
-cd /home/terracore/backend
-git pull origin main
-docker compose -f backend/docker-compose.prod.yml down
-docker compose -f backend/docker-compose.prod.yml up -d --build
-docker compose -f backend/docker-compose.prod.yml exec web python manage.py migrate
+cd /home/terracore
+bash deploy.sh
 ```
 
-### Database backup
+Running `deploy.sh` is preferred over raw compose commands: it builds before
+tearing the old stack down, tags the previous image for rollback, dumps the
+database before migrating, and verifies the health endpoint at the end.
+
+### Backups
+
+One cron entry drives everything. Install or repair it with:
 
 ```bash
-# Via ops/backup-pg.sh (run from repo root):
-./ops/backup-pg.sh
-
-# Or manually:
-docker compose -f backend/docker-compose.prod.yml exec db \
-  pg_dump -U terracore terracore > /backups/db-$(date +%Y%m%d-%H%M).sql
+cd /home/terracore
+./ops/install-cron.sh --dry-run   # preview the resulting crontab
+./ops/install-cron.sh             # apply (idempotent, safe to re-run)
 ```
+
+That schedules `ops/backup-all.sh` nightly at 02:00, which runs both:
+
+| Script | Contents | Destination |
+|---|---|---|
+| `ops/backup-pg.sh` | `pg_dump` of the database, gzipped | `/opt/backups/postgres/{daily,weekly}/` |
+| `ops/backup-media.sh` | tar of the `media_data` volume (user uploads) | `/opt/backups/media/{daily,weekly}/` |
+
+Retention for both: 7 daily, 4 weekly (a Sunday copy). Log at
+`/var/log/terracore-backup.log`.
+
+Run it by hand with `./ops/backup-all.sh`.
+
+> ⚠️ **Backups currently live only on this VPS disk.** A disk failure or a lost
+> server takes the database and every copy of it at once. Offsite replication is
+> implemented but disabled — see § Offsite backups.
 
 ### Restore from backup
 
+`restore-pg.sh` expects a **gzipped** dump (it pipes through `gunzip`), so pass
+the `.sql.gz` file exactly as `backup-pg.sh` wrote it:
+
 ```bash
-./ops/restore-pg.sh /backups/db-20260101-1200.sql
+ls -lt /opt/backups/postgres/daily/          # pick the one you want
+./ops/restore-pg.sh /opt/backups/postgres/daily/terracore_20260101_020000.sql.gz
 ```
+
+It asks for confirmation, then **drops and recreates** the database.
+
+Media is a plain tar, restored straight into the volume:
+
+```bash
+docker run --rm -v backend_media_data:/data -v /opt/backups/media/daily:/backup:ro \
+  alpine:3 tar xzf /backup/media_20260101_020000.tar.gz -C /data
+```
+
+> **No restore has ever been verified on this server.** A backup that has not
+> been restored is not a confirmed backup. Test into a throwaway database:
+> ```bash
+> LATEST=$(ls -t /opt/backups/postgres/daily/*.sql.gz | head -1)
+> docker exec terracore-db psql -U "$DB_USER" -d postgres -c 'CREATE DATABASE restore_test;'
+> gunzip -c "$LATEST" | docker exec -i terracore-db psql -U "$DB_USER" restore_test
+> docker exec terracore-db psql -U "$DB_USER" -d restore_test -c 'SELECT count(*) FROM tenants;'
+> docker exec terracore-db psql -U "$DB_USER" -d postgres -c 'DROP DATABASE restore_test;'
+> ```
+
+### Offsite backups (not active)
+
+`ops/backup-all.sh` can replicate `/opt/backups` to any rclone-supported
+provider. It is off until credentials exist. To turn it on:
+
+```bash
+apt install -y rclone
+rclone config                     # create a remote, e.g. named "b2"
+```
+
+Then in `/home/terracore/backend/.env`:
+
+```env
+BACKUP_OFFSITE_ENABLED=true
+BACKUP_RCLONE_REMOTE=b2
+BACKUP_RCLONE_PATH=terracore-backups
+```
+
+Provider credentials stay in `~/.config/rclone/rclone.conf` — never in `.env`,
+never in the repo. With `BACKUP_OFFSITE_ENABLED=true` but rclone missing or the
+remote unconfigured, the backup run **fails loudly** rather than silently
+skipping the copy.
 
 ### Monitor logs
 

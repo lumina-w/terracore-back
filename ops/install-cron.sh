@@ -22,9 +22,9 @@ LOG_FILE="/var/log/terracore-backup.log"
 MARKER="# terracore-backup — managed by ops/install-cron.sh, do not edit by hand"
 
 # Entry point the cron line invokes. Single entry on purpose: one cron line
-# drives every backup so they cannot drift out of sync.
+# drives every backup (database + media) so they cannot drift out of sync.
 OPS_DIR="$(cd "$(dirname "$0")" && pwd)"
-BACKUP_SCRIPT="$OPS_DIR/backup-pg.sh"
+BACKUP_SCRIPT="$OPS_DIR/backup-all.sh"
 
 # Any previously managed line is matched by this pattern rather than by an exact
 # path, so an entry left behind at an old location is still replaced.

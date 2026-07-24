@@ -4,13 +4,16 @@
 # Daily:  keeps last 7 days
 # Weekly: keeps last 4 weeks (copy taken every Sunday)
 #
+# Not run directly by cron — ops/backup-all.sh is the entry point, so that the
+# database and media backups always run together.
+#
 # Cron setup (run as root or the user that owns Docker):
 #   ./ops/install-cron.sh
 #
 # That script derives the absolute path from its own location and is idempotent,
 # so it stays correct if the repo is ever moved. Installing the line by hand is
 # what left this comment pointing at a stale path for months. The equivalent is:
-#   0 2 * * * /home/terracore/ops/backup-pg.sh >> /var/log/terracore-backup.log 2>&1
+#   0 2 * * * /home/terracore/ops/backup-all.sh >> /var/log/terracore-backup.log 2>&1
 #
 # Optional B2 offsite: install rclone, run `rclone config`, then uncomment the
 # rclone block at the bottom of this script.
@@ -69,10 +72,5 @@ fi
 find "$BACKUP_DIR/daily"  -name "terracore_*.sql.gz" -mtime +"$RETAIN_DAILY"  -delete
 find "$BACKUP_DIR/weekly" -name "terracore_*.sql.gz" -mtime +"$RETAIN_WEEKLY" -delete
 
-# ── Offsite: Backblaze B2 via rclone (optional) ────────────────────────────────
-# Requires: apt install rclone && rclone config  (create remote named "b2")
-#
-# rclone copy "$BACKUP_DIR" b2:your-bucket-name/postgres/ \
-#   --transfers=2 \
-#   --log-level=INFO \
-#   --log-file=/var/log/terracore-rclone.log
+# Offsite replication lives in ops/backup-all.sh, which copies the whole
+# /opt/backups tree (database + media) in one pass.
