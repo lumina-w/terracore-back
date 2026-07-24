@@ -80,6 +80,11 @@ class StockMovement(models.Model):
     class Meta:
         db_table = 'stock_movements'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['tenant', '-created_at'], name='stockmov_tenant_created_idx'),
+            # The per-supply movement history endpoint filters on both.
+            models.Index(fields=['supply', '-created_at'], name='stockmov_supply_created_idx'),
+        ]
 
     def __str__(self):
         return f'{self.tipo} {self.cantidad} — {self.supply.name}'

@@ -208,22 +208,31 @@ def generate_statement(tenant, period_start, period_end, plan_level, persist=Fal
 
 def _supplies_cost(batch):
     """Suma quantity × unit_cost de cada insumo en supplies_used (JSON)."""
+    items = [item for item in (batch.supplies_used or []) if isinstance(item, dict)]
+
+    # Resolve every referenced supply in one query instead of one per item. The
+    # backfill in LoteCostViewSet.list calls this once per batch, so the old
+    # per-item lookup made a single GET cost O(batches x supplies) queries.
+    supply_ids = {item.get("supply_id") for item in items if item.get("supply_id")}
+    unit_costs = {}
+    if supply_ids:
+        # Keys are normalised to str: the DB returns UUID objects while
+        # supplies_used is JSON, where the id arrives as a string.
+        unit_costs = {
+            str(pk): cost
+            for pk, cost in Supply.objects.for_tenant(batch.tenant)
+            .filter(pk__in=supply_ids)
+            .values_list("pk", "unit_cost")
+        }
+
     total = _ZERO
-    for item in batch.supplies_used or []:
-        if not isinstance(item, dict):
-            continue
+    for item in items:
         try:
             qty = Decimal(str(item.get("quantity") or 0))
         except (TypeError, ValueError):
             continue
-        unit_cost = None
         supply_id = item.get("supply_id")
-        if supply_id:
-            supply = (
-                Supply.objects.for_tenant(batch.tenant).filter(pk=supply_id).first()
-            )
-            if supply is not None:
-                unit_cost = supply.unit_cost
+        unit_cost = unit_costs.get(str(supply_id)) if supply_id else None
         if unit_cost is None:
             unit_cost = item.get("unit_cost")
         if unit_cost is None:
