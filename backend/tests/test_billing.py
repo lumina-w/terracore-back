@@ -17,9 +17,9 @@ STATUS_URL         = '/api/v1/billing/status/'
 WEBHOOK_URL        = '/api/v1/billing/webhook/'
 
 WOMPI_TEST_SECRET = 'test_events_secret'
-# Rutas resueltas desde la raíz del body, que es como las recorre
-# wompi_service.verify_webhook_signature (wompi_service.py:86-93).
-WOMPI_PROPERTIES = 'data.transaction.id+data.transaction.status'
+# Rutas relativas a `data`, tal como las manda Wompi de verdad: el objeto
+# signature del body las lista como "transaction.id", no "data.transaction.id".
+WOMPI_PROPERTIES = ['transaction.id', 'transaction.status']
 
 
 def _make_tenant_admin():
@@ -124,41 +124,54 @@ def _tx_event(reference, status, tx_id='wompi-tx-1'):
     }
 
 
-def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES):
-    """Postea al webhook con una firma X-Event-Checksum válida de verdad.
+def _signed_post(
+    body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES, timestamp=None
+):
+    """Postea al webhook firmándolo como lo hace Wompi de verdad.
 
-    Reproduce el algoritmo de wompi_service.verify_webhook_signature en lugar de
-    mockearlo, para que el camino de firma también quede ejercitado.
+    Wompi mete la firma DENTRO del body, en un objeto `signature` con
+    properties (rutas relativas a `data`), checksum y timestamp, y repite el
+    checksum en el header X-Event-Checksum. Se construye ese evento completo y
+    se firma en vez de mockear verify_webhook_signature, para ejercitar el
+    camino real.
 
-    El checksum se calcula sobre los MISMOS bytes que se envían: la vista usa
-    request.body (crudo) para verificar la firma y request.data (parseado) para
-    leer el payload, así que serializamos aquí y posteamos ese string tal cual.
-    Dejar que APIClient serialice con format='json' no garantiza esa igualdad.
+    El checksum se calcula sobre los mismos bytes que se envían: la vista usa
+    request.body (crudo) para la firma y request.data (parseado) para el
+    payload, así que se serializa aquí y se postea ese string tal cual.
     """
-    raw = json.dumps(body)
+    data = body.get('data', {})
 
     prop_values = ''
-    for key in properties.split('+'):
-        val = body
+    for key in properties:
+        val = data
         for segment in key.split('.'):
             val = val.get(segment, '') if isinstance(val, dict) else ''
         prop_values += str(val)
 
     # Timestamp actual, no uno fijo: verify_webhook_signature rechaza eventos
-    # fuera de una ventana de WEBHOOK_MAX_AGE_SECONDS para que una firma
-    # capturada no sea replayable indefinidamente.
-    timestamp = str(int(time.time()))
+    # fuera de la ventana anti-replay.
+    if timestamp is None:
+        timestamp = int(time.time())
     checksum = hashlib.sha256(
         f'{prop_values}{timestamp}{secret}'.encode()
     ).hexdigest()
+
+    signed = {
+        **body,
+        'signature': {
+            'properties': properties,
+            'checksum': checksum,
+            'timestamp': timestamp,
+        },
+        'timestamp': timestamp,
+    }
+    raw = json.dumps(signed)
 
     return APIClient().post(
         WEBHOOK_URL,
         data=raw,
         content_type='application/json',
-        HTTP_X_EVENT_CHECKSUM=(
-            f'checksum={checksum},timestamp={timestamp},properties={properties}'
-        ),
+        HTTP_X_EVENT_CHECKSUM=checksum,
     )
 
 
@@ -305,24 +318,121 @@ class TestWompiWebhookOtherStatuses:
 
 
 @pytest.mark.django_db
-class TestWompiWebhook:
-    def test_invalid_signature_returns_400(self):
+class TestWompiWebhookSignature:
+    def test_wrong_checksum_returns_400(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        # Firma con un secreto distinto: el checksum no cuadra.
+        resp = _signed_post(
+            _tx_event(payment.wompi_reference, 'APPROVED'),
+            secret='secreto-equivocado',
+        )
+
+        assert resp.status_code == 400
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+    def test_tampered_status_is_rejected(self, settings):
+        """Cambiar el status después de firmar debe invalidar el evento: es el
+        ataque que la firma existe para frenar."""
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        body = _tx_event(payment.wompi_reference, 'DECLINED')
+        data = body['data']
+
+        prop_values = data['transaction']['id'] + data['transaction']['status']
+        timestamp = int(time.time())
+        checksum = hashlib.sha256(
+            f'{prop_values}{timestamp}{WOMPI_TEST_SECRET}'.encode()
+        ).hexdigest()
+
+        # Firmado como DECLINED, pero se altera a APPROVED antes de enviar.
+        body['data']['transaction']['status'] = 'APPROVED'
+        body['signature'] = {
+            'properties': WOMPI_PROPERTIES,
+            'checksum': checksum,
+            'timestamp': timestamp,
+        }
         resp = APIClient().post(
             WEBHOOK_URL,
-            data={'event': 'transaction.updated'},
-            format='json',
-            HTTP_X_EVENT_CHECKSUM='checksum=bad,timestamp=1,properties=event',
+            data=json.dumps(body),
+            content_type='application/json',
+            HTTP_X_EVENT_CHECKSUM=checksum,
         )
+
         assert resp.status_code == 400
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+    def test_stale_timestamp_is_rejected(self, settings):
+        """Un evento válido reenviado horas después no debe renovar el plan."""
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        old = int(time.time()) - 3600  # una hora atrás
+        resp = _signed_post(
+            _tx_event(payment.wompi_reference, 'APPROVED'), timestamp=old
+        )
+
+        assert resp.status_code == 400
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+    def test_uppercase_checksum_is_accepted(self, settings):
+        """Wompi ha mandado el hex en mayúsculas en algunos eventos."""
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        body = _tx_event(payment.wompi_reference, 'APPROVED')
+        data = body['data']
+        prop_values = data['transaction']['id'] + data['transaction']['status']
+        timestamp = int(time.time())
+        checksum = hashlib.sha256(
+            f'{prop_values}{timestamp}{WOMPI_TEST_SECRET}'.encode()
+        ).hexdigest().upper()
+
+        body['signature'] = {
+            'properties': WOMPI_PROPERTIES,
+            'checksum': checksum,
+            'timestamp': timestamp,
+        }
+        resp = APIClient().post(
+            WEBHOOK_URL,
+            data=json.dumps(body),
+            content_type='application/json',
+            HTTP_X_EVENT_CHECKSUM=checksum,
+        )
+
+        assert resp.status_code == 200
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.APPROVED
+
+    def test_missing_secret_rejects_everything(self, settings):
+        """Falla cerrado: sin WOMPI_EVENTS_SECRET no se acepta ningún webhook."""
+        settings.WOMPI_EVENTS_SECRET = ''
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        resp = _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+
+        assert resp.status_code == 400
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
 
     def test_no_auth_header_accepted(self):
-        """Webhook must not require Authorization header."""
+        """El webhook no debe exigir Authorization."""
         resp = APIClient().post(
             WEBHOOK_URL,
             data={'event': 'transaction.updated'},
             format='json',
         )
-        # 400 because signature is empty/invalid — not 401 (auth not required)
+        # 400 por firma ausente/ inválida, no 401: no requiere auth.
         assert resp.status_code != 401
 
 
