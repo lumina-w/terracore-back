@@ -1,5 +1,6 @@
 import hashlib
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -143,7 +144,10 @@ def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES):
             val = val.get(segment, '') if isinstance(val, dict) else ''
         prop_values += str(val)
 
-    timestamp = '1700000000'
+    # Timestamp actual, no uno fijo: verify_webhook_signature rechaza eventos
+    # fuera de una ventana de WEBHOOK_MAX_AGE_SECONDS para que una firma
+    # capturada no sea replayable indefinidamente.
+    timestamp = str(int(time.time()))
     checksum = hashlib.sha256(
         f'{prop_values}{timestamp}{secret}'.encode()
     ).hexdigest()
