@@ -33,10 +33,27 @@ class Tenant(models.Model):
         db_index=True,
         help_text="Código del referidor que trajo este cliente",
     )
+    cancellation_requested_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Momento en que el cliente pidió cancelar. Null si no hay cancelación pendiente.",
+    )
+    cancellation_effective_at = models.DateField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Fecha en que la cancelación surte efecto. Hasta entonces el servicio "
+            "sigue activo y no se cobra."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "tenants"
+
+    @property
+    def has_scheduled_cancellation(self) -> bool:
+        return self.cancellation_effective_at is not None
 
     def __str__(self):
         return self.name

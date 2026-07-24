@@ -162,24 +162,12 @@ class TestProcessChargeWompiError:
 
 
 class TestProcessChargeWithoutPaymentMethod:
-    """El tenant sin método de pago: comportamiento ACTUAL, defectuoso.
+    """El tenant sin método de pago queda moroso, no con servicio gratis.
 
-    ⚠️ ESTOS TESTS FIJAN UN BUG CONOCIDO, NO EL COMPORTAMIENTO DESEADO.
-
-    `process_charge` lanza ValueError en services.py:34-37 ANTES de crear el
-    Payment y ANTES de tocar `billing_status`. `charge_single_tenant` atrapa esa
-    excepción (tasks.py:111-113), la loguea y devuelve 'error' sin cambiar nada.
-    Como `next_billing_date` tampoco avanza, al día siguiente el filtro
-    `next_billing_date=date.today()` de charge_monthly_subscriptions ya no
-    encuentra al tenant y NO se reintenta nunca más.
-
-    Efecto neto: un cliente que borra su tarjeta (DELETE
-    /api/v1/billing/payment-method/, que no toca el estado de facturación)
-    conserva el servicio activo indefinidamente y gratis.
-
-    El arreglo pertenece al bloque de Área 6. Cuando se corrija, estos tests
-    DEBEN fallar: eso es la señal de que el fix funcionó, y hay que reescribirlos
-    para el comportamiento nuevo.
+    Antes se lanzaba ValueError sin tocar nada, `charge_single_tenant` se comía
+    la excepción y, como `next_billing_date` no avanzaba, el dispatcher dejaba
+    de encontrar al tenant al día siguiente. Un cliente que borraba su tarjeta
+    conservaba el plan activo indefinidamente y gratis.
     """
 
     def test_raises_value_error(self):
@@ -189,32 +177,81 @@ class TestProcessChargeWithoutPaymentMethod:
         with pytest.raises(ValueError, match='no tiene método de pago'):
             services.process_charge(tenant)
 
-    def test_billing_status_is_left_untouched(self):
-        """⚠️ Comportamiento actual a corregir: debería pasar a past_due."""
+    def test_marks_tenant_past_due(self):
         tenant = _tenant(billing_status='active')
 
         with pytest.raises(ValueError):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'active'
-
-    def test_next_billing_date_does_not_advance(self):
-        """⚠️ Comportamiento actual a corregir: por esto no hay reintento."""
-        today = date.today()
-        tenant = _tenant(billing_status='active', next_billing_date=today)
-
-        with pytest.raises(ValueError):
-            services.process_charge(tenant)
-
-        tenant.refresh_from_db()
-        assert tenant.next_billing_date == today
+        assert tenant.billing_status == 'past_due'
 
     def test_no_payment_row_is_created(self):
-        """⚠️ Comportamiento actual: no queda rastro en la tabla de pagos."""
+        """No hubo intento de cobro, así que no debe quedar un Payment huérfano."""
         tenant = _tenant(billing_status='active')
 
         with pytest.raises(ValueError):
             services.process_charge(tenant)
 
         assert Payment.objects.filter(tenant=tenant).count() == 0
+
+    def test_is_idempotent_when_already_past_due(self):
+        tenant = _tenant(billing_status='past_due')
+
+        with pytest.raises(ValueError):
+            services.process_charge(tenant)
+
+        tenant.refresh_from_db()
+        assert tenant.billing_status == 'past_due'
+
+
+class TestScheduleCancellation:
+    def test_keeps_service_running_for_30_days(self):
+        tenant = _tenant(billing_status='active')
+
+        services.schedule_cancellation(tenant)
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at == date.today() + timedelta(days=30)
+        assert tenant.cancellation_requested_at is not None
+        # Sigue activo: la cancelación es futura, no inmediata.
+        assert tenant.billing_status == 'active'
+
+    def test_is_idempotent_and_does_not_extend_the_window(self):
+        """Repetir la petición no debe correr la fecha hacia adelante."""
+        tenant = _tenant(billing_status='active')
+
+        services.schedule_cancellation(tenant)
+        first_date = tenant.cancellation_effective_at
+
+        services.schedule_cancellation(tenant)
+        tenant.refresh_from_db()
+
+        assert tenant.cancellation_effective_at == first_date
+
+    def test_revoke_clears_the_schedule(self):
+        tenant = _tenant(billing_status='active')
+        services.schedule_cancellation(tenant)
+
+        services.revoke_cancellation(tenant)
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at is None
+        assert tenant.cancellation_requested_at is None
+        assert tenant.has_scheduled_cancellation is False
+
+
+class TestApplyCancellation:
+    def test_leaves_tenant_readable_but_not_billable(self):
+        """Cancelado es solo lectura, no bloqueo total: los datos se conservan
+        y el cliente todavía puede consultarlos y exportarlos."""
+        tenant = _tenant(billing_status='active', next_billing_date=date.today())
+
+        services.apply_cancellation(tenant)
+
+        tenant.refresh_from_db()
+        assert tenant.billing_status == 'cancelled'
+        assert tenant.next_billing_date is None
+        # active=True a propósito: TenantMiddleware seguiría resolviendo el
+        # tenant, y TrialExpiredMiddleware bloquea solo las escrituras.
+        assert tenant.active is True
