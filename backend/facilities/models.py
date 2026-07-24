@@ -8,43 +8,43 @@ from django.conf import settings
 from django.db import models
 
 
-class Sede(SyncFieldsMixin, models.Model):
+class Facility(SyncFieldsMixin, models.Model):
     """Ubicación física de la operación (finca, sala, corral).
 
     CRUD del usuario con soft-delete (igual que Supplier): editable en campo,
     sincronizable offline y borrable sin romper los Animales que la referencian.
     """
 
-    class Tipo(models.TextChoices):
-        FINCA = "finca", "Finca"
-        SALA = "sala", "Sala"
-        CORRAL = "corral", "Corral"
-        OTRO = "otro", "Otro"
+    class Type(models.TextChoices):
+        FARM = "farm", "Finca"
+        ROOM = "room", "Sala"
+        PEN = "pen", "Corral"
+        OTHER = "other", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="sedes"
+        Tenant, on_delete=models.CASCADE, related_name="facilities"
     )
-    nombre = models.CharField(max_length=255)
-    tipo = models.CharField(
-        max_length=20, choices=Tipo.choices, default=Tipo.FINCA
+    name = models.CharField(max_length=255)
+    type = models.CharField(
+        max_length=20, choices=Type.choices, default=Type.FARM
     )
-    direccion = models.CharField(max_length=255, blank=True, default="")
+    address = models.CharField(max_length=255, blank=True, default="")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 
     class Meta:
-        db_table = "sedes"
-        ordering = ["nombre"]
-        unique_together = [("tenant", "nombre")]
+        db_table = "facilities"
+        ordering = ["name"]
+        unique_together = [("tenant", "name")]
 
     def __str__(self):
-        return self.nombre
+        return self.name
 
 
-class UserSedePermission(models.Model):
+class UserFacilityPermission(models.Model):
     """Acceso de un usuario a una sede concreta.
 
     Modelo híbrido: el campo `role` existe en el schema desde ya para no migrar
@@ -56,15 +56,15 @@ class UserSedePermission(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="sede_permissions"
+        Tenant, on_delete=models.CASCADE, related_name="facility_permissions"
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="sede_permissions",
+        related_name="facility_permissions",
     )
-    sede = models.ForeignKey(
-        Sede, on_delete=models.CASCADE, related_name="user_permissions"
+    facility = models.ForeignKey(
+        Facility, on_delete=models.CASCADE, related_name="user_permissions"
     )
     role = models.CharField(
         max_length=20,
@@ -80,9 +80,9 @@ class UserSedePermission(models.Model):
     objects = TenantManager()
 
     class Meta:
-        db_table = "user_sede_permissions"
+        db_table = "user_facility_permissions"
         ordering = ["-created_at"]
-        unique_together = [("user", "sede")]
+        unique_together = [("user", "facility")]
 
     def __str__(self):
-        return f"{self.user} @ {self.sede}"
+        return f"{self.user} @ {self.facility}"

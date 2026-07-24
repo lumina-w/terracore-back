@@ -31,7 +31,7 @@ INSTALLED_APPS = [
     "health",
     "dashboard",
     "finance",
-    "sedes",
+    "facilities",
     "billing",
     "notifications",
     "exports",

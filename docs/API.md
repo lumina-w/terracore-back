@@ -386,11 +386,11 @@ notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el l
 en rojo.
 
 **Fuera de alcance (pendiente):** vista financiera por sede y consolidada (depende de la
-entidad Sede), integración DIAN/NIIF, API de integraciones externas y forecasting.
+entidad Facility), integración DIAN/NIIF, API de integraciones externas y forecasting.
 
 ---
 
-### Sedes (`/api/v1/sedes/`)
+### Sedes (`/api/v1/facilities/`)
 
 Ubicaciones físicas de la operación (finca/sala/corral) y asignación de acceso de
 usuarios a sedes. Disponible en todos los planes. La **lectura** es para cualquier
@@ -400,33 +400,33 @@ todas las operaciones (`IsAdminRole`).
 
 | Method | Path | Auth | Rol | Description |
 |--------|------|:----:|-----|-------------|
-| `GET` | `/sedes/` | Yes | Cualquiera | Lista las sedes del tenant (excluye soft-deleted) |
-| `POST` | `/sedes/` | Yes | Admin | Crea una sede. Valida el tope por plan (ver abajo) |
-| `GET` | `/sedes/{id}/` | Yes | Cualquiera | Detalle de una sede |
-| `PUT/PATCH` | `/sedes/{id}/` | Yes | Admin | Edita una sede |
-| `DELETE` | `/sedes/{id}/` | Yes | Admin | Soft-delete de la sede |
-| `GET` | `/sedes/permissions/` | Yes | Admin | Lista las asignaciones usuario↔sede del tenant |
-| `POST` | `/sedes/permissions/` | Yes | Admin | Asigna acceso de un usuario a una sede (`user`, `sede`, `role` opcional) |
-| `GET` | `/sedes/permissions/{id}/` | Yes | Admin | Detalle de una asignación |
-| `DELETE` | `/sedes/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
+| `GET` | `/facilities/` | Yes | Cualquiera | Lista las sedes del tenant (excluye soft-deleted) |
+| `POST` | `/facilities/` | Yes | Admin | Crea una sede. Valida el tope por plan (ver abajo) |
+| `GET` | `/facilities/{id}/` | Yes | Cualquiera | Detalle de una sede |
+| `PUT/PATCH` | `/facilities/{id}/` | Yes | Admin | Edita una sede |
+| `DELETE` | `/facilities/{id}/` | Yes | Admin | Soft-delete de la sede |
+| `GET` | `/facilities/permissions/` | Yes | Admin | Lista las asignaciones usuario↔sede del tenant |
+| `POST` | `/facilities/permissions/` | Yes | Admin | Asigna acceso de un usuario a una sede (`user`, `facility`, `role` opcional) |
+| `GET` | `/facilities/permissions/{id}/` | Yes | Admin | Detalle de una asignación |
+| `DELETE` | `/facilities/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
 
 **Tope de sedes por plan** (validado al crear, mismo formato de error que el límite de
 usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al superarlo,
 `400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
 soft-delete no cuentan contra el tope.
 
-**Campos de `Sede`:** `nombre` (único por tenant), `tipo` (`finca`/`sala`/`corral`/`otro`,
-default `finca`), `direccion`, `is_active`. Un nombre duplicado devuelve `400`.
+**Campos de `Facility`:** `name` (único por tenant), `type` (`farm`/`room`/`pen`/`other`,
+default `farm`), `address`, `is_active`. Un nombre duplicado devuelve `400`.
 
-**`UserSedePermission` (híbrido):** hoy solo controla **a qué sedes** accede un usuario. El
-campo `role` existe en el schema pero **no se usa para autorización todavía**: el rol
-efectivo sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un
-acceso se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
-`(user, sede)` existente devuelve `400`.
+**`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
+usuario. El campo `role` existe en el schema pero **no se usa para autorización todavía**:
+el rol efectivo sigue siendo `User.role` (global). No hay endpoint de update; para cambiar
+un acceso se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
+`(user, facility)` existente devuelve `400`.
 
-**Relación con `Animal`:** `Animal` tiene un FK opcional `sede` (`on_delete=PROTECT`) que
-convive con el campo de texto `location` (aún no reemplazado). No se puede borrar una sede
-con animales asociados.
+**Relación con `Animal`:** `Animal` tiene un FK opcional `facility` (`on_delete=PROTECT`)
+que convive con el campo de texto `location` (aún no reemplazado). No se puede borrar una
+sede con animales asociados.
 
 ---
 

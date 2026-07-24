@@ -20,7 +20,7 @@ class TenantListView(OpsConsoleRequiredMixin, ListView):
         return (
             Tenant.objects.annotate(
                 user_count=Count("users", distinct=True),
-                sede_count=Count("sedes", distinct=True),
+                facility_count=Count("facilities", distinct=True),
             )
             .order_by("-created_at")
         )
@@ -55,7 +55,7 @@ class TenantDetailView(OpsConsoleRequiredMixin, DetailView):
         tenant = self.object
 
         context["users"] = tenant.users.all().order_by("email")
-        context["sedes"] = tenant.sedes.all().order_by("nombre")
+        context["facilities"] = tenant.facilities.all().order_by("name")
 
         payments = Payment.objects.filter(tenant=tenant).order_by("-created_at")
         context["payments"] = [

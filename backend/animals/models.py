@@ -4,7 +4,7 @@ from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from django.db import models
-from sedes.models import Sede
+from facilities.models import Facility
 
 
 class Animal(SyncFieldsMixin, models.Model):
@@ -36,8 +36,8 @@ class Animal(SyncFieldsMixin, models.Model):
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
     )
     location = models.CharField(max_length=255, blank=False, null=False)
-    sede = models.ForeignKey(
-        Sede,
+    facility = models.ForeignKey(
+        Facility,
         on_delete=models.PROTECT,
         null=True,
         blank=True,

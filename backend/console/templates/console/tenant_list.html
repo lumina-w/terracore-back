@@ -43,7 +43,7 @@
           <td>{{ tenant.trial_ends_at|date:"Y-m-d"|default:"—" }}</td>
           <td>{{ tenant.next_billing_date|date:"Y-m-d"|default:"—" }}</td>
           <td>{{ tenant.user_count }}</td>
-          <td>{{ tenant.sede_count }}</td>
+          <td>{{ tenant.facility_count }}</td>
         </tr>
       {% empty %}
         <tr><td colspan="8" class="muted">No hay tenants registrados.</td></tr>
