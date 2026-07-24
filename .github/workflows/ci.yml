@@ -1,22 +1,25 @@
-name: CI
+name: CI / CD
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test:
     name: pytest
     runs-on: ubuntu-latest
+    # The suite runs in ~5 min; this only catches a hung runner.
+    timeout-minutes: 20
 
     defaults:
       run:
         working-directory: backend
 
     env:
-      DJANGO_SETTINGS_MODULE: config.settings.test
+      DJANGO_SETTINGS_MODULE: config.settings.ci
       SECRET_KEY: ci-only-not-used-in-production
       DEBUG: "True"
       ALLOWED_HOSTS: localhost
@@ -25,6 +28,23 @@ jobs:
       DB_PASSWORD: test_pass
       DB_HOST: localhost
       DB_PORT: 5432
+
+    # PostgreSQL 16, same major as production (docker-compose.prod.yml).
+    # Local pytest still defaults to SQLite via config.settings.test.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - uses: actions/checkout@v4
@@ -39,10 +59,35 @@ jobs:
         run: pip install -r requirements/base.txt
 
       - name: Django system check
-        run: python3 -m django check --settings=config.settings.test
+        run: python3 -m django check --settings=config.settings.ci
 
       - name: Check no pending migrations
-        run: python3 -m django makemigrations --check --dry-run --settings=config.settings.test
+        run: python3 -m django makemigrations --check --dry-run --settings=config.settings.ci
 
       - name: Run tests
         run: python3 -m pytest --tb=short -q
+
+  deploy:
+    name: Deploy to Production
+    needs: [test]
+    # Producción solo desde main. Un workflow_dispatch desde otra rama corre
+    # `test` y salta este job, que es la forma segura de probar el pipeline.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # deploy.sh alone can take ~10 min (npm build + image build + health wait).
+    timeout-minutes: 25
+
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Hostinger
+        uses: appleboy/ssh-action@master
+        with:
+          host: 2.24.66.223
+          username: root
+          password: ${{ secrets.HOSTINGER_PASSWORD }}
+          script: bash -c 'cd /home/terracore && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
