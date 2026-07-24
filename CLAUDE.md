@@ -89,6 +89,6 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 - No modificar modelos sin migración
 - No eliminar campos existentes sin instrucción explícita
 - No cambiar la estrategia de multitenancy
-- No instalar dependencias sin agregarlas a `requirements.txt`
+- No instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto; `local.txt` solo hace `-r base.txt`)
 - No escribir lógica de negocio en views ni en serializers
 - No crear endpoints que omitan el filtro de `tenant_id`
