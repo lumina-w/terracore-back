@@ -125,6 +125,39 @@ class TestTrialUserLimit:
 
 
 @pytest.mark.django_db
+class TestUpdateRolePlanGate:
+    """PATCH sobre otro usuario debe validar el rol igual que al crear: un admin
+    Semilla/trial no puede asignar Readonly. Regresion: UserUpdateSerializer no
+    tenia validate_role y la vista no pasaba context={'request': request}."""
+
+    def _target(self, tenant):
+        return User.objects.create_user(
+            email="target@farm.com", password="Pass1234!",
+            tenant=tenant, role=User.Role.OPERATOR, is_active=True,
+        )
+
+    def test_semilla_admin_cannot_patch_role_to_readonly(self):
+        tenant, admin = _make_tenant_and_admin(plan="semilla")
+        target = self._target(tenant)
+        resp = _auth_client(admin).patch(
+            f"{USERS_URL}{target.id}/", {"role": "readonly"}, format="json"
+        )
+        assert resp.status_code == 400
+        target.refresh_from_db()
+        assert target.role == User.Role.OPERATOR
+
+    def test_profesional_admin_can_patch_role_to_readonly(self):
+        tenant, admin = _make_tenant_and_admin(plan="profesional")
+        target = self._target(tenant)
+        resp = _auth_client(admin).patch(
+            f"{USERS_URL}{target.id}/", {"role": "readonly"}, format="json"
+        )
+        assert resp.status_code == 200
+        target.refresh_from_db()
+        assert target.role == User.Role.READONLY
+
+
+@pytest.mark.django_db
 class TestCompanyNoPlanLimit:
     """Company (datos legales del tenant) no tiene tope por plan. El límite de
     sedes por plan vive en el endpoint de Sede, no aquí."""

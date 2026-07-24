@@ -85,6 +85,40 @@ def test_enterprise_can_list_tools(user_enterprise):
     assert response.status_code == 200
 
 
+# --- Tools import: respeta el gate de plan (regresión: el @action dropeaba IsProfessionalOrEnterprise) ---
+
+TOOLS_IMPORT_URL = f"{TOOLS_URL}import/"
+
+
+def test_semilla_cannot_import_tools(user_semilla):
+    response = _client(user_semilla).post(
+        TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json"
+    )
+    assert response.status_code == 403
+
+
+def test_trial_cannot_import_tools(db):
+    user = _make_user(User.Plan.TRIAL)
+    response = _client(user).post(
+        TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json"
+    )
+    assert response.status_code == 403
+
+
+def test_profesional_can_import_tools(user_profesional):
+    response = _client(user_profesional).post(
+        TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json"
+    )
+    assert response.status_code in (200, 201)
+
+
+def test_enterprise_can_import_tools(user_enterprise):
+    response = _client(user_enterprise).post(
+        TOOLS_IMPORT_URL, {"records": [{"name": "Martillo"}]}, format="json"
+    )
+    assert response.status_code in (200, 201)
+
+
 # --- Finance: available in the 3 plans (vendida desde 16-jul-2026) ---
 
 def test_semilla_can_access_finance(user_semilla):

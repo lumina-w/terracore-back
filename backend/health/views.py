@@ -29,7 +29,6 @@ from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
-from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -123,44 +122,6 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)
         instance.soft_delete()
-
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsAdminRole])
-    def bulk_import(self, request):
-        records = request.data.get('records', [])
-        if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
-
-        created = 0
-        errors  = []
-
-        with transaction.atomic():
-            savepoint = transaction.savepoint()
-            for i, record in enumerate(records):
-                serializer = self.get_serializer(data=record)
-                if serializer.is_valid():
-                    try:
-                        serializer.save(tenant=request.tenant)
-                        created += 1
-                    except IntegrityError:
-                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
-                    except Exception as e:
-                        logger.exception("VaccineRecord bulk import error at row %d", i + 1)
-                        errors.append({'row': i + 1, 'detail': str(e)})
-                else:
-                    first_error = next(iter(serializer.errors.values()), ['Error'])[0]
-                    errors.append({'row': i + 1, 'detail': str(first_error)})
-
-            if errors and created == 0:
-                transaction.savepoint_rollback(savepoint)
-            else:
-                transaction.savepoint_commit(savepoint)
-
-        return Response({
-            'created': created,
-            'errors':  errors,
-            'total':   len(records),
-        }, status=201 if created > 0 else 400)
 
 
 @extend_schema_view(
