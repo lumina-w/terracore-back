@@ -251,8 +251,8 @@ TerraCore-App-Backend/
 │   └── restore-pg.sh
 ├── .env.example
 ├── .github/workflows/
-│   ├── ci.yml                  # Test + check on push/PR
-│   └── deploy.yml              # SSH deploy to Hostinger on push to main
+│   └── ci.yml                  # test job (pytest on PR/push) + deploy job
+│                               # (SSH to Hostinger, gated on needs: [test])
 └── README.md
 ```
 
