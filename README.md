@@ -82,8 +82,8 @@
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/lumina-w/TerraCore-App-Backend.git
-cd TerraCore-App-Backend/backend
+git clone git@github.com:lumina-w/terracore-back.git
+cd terracore-back/backend
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
@@ -212,7 +212,7 @@ Vaccines: `GET/POST /vaccines/`, `GET/PATCH/DELETE /vaccines/{id}/`
 ## Project Structure
 
 ```
-TerraCore-App-Backend/
+terracore-back/
 ├── backend/                    # Django project root
 │   ├── accounts/               # Custom user, JWT auth, OAuth, profile
 │   ├── animals/                # Animal management
@@ -247,7 +247,10 @@ TerraCore-App-Backend/
 │   ├── DEPLOYMENT.md
 │   └── openapi.yaml
 ├── ops/
-│   ├── backup-pg.sh
+│   ├── backup-all.sh           # cron entry point: db + media
+│   ├── backup-pg.sh            # pg_dump, 7 daily / 4 weekly
+│   ├── backup-media.sh         # media_data volume tar
+│   ├── install-cron.sh         # idempotent crontab installer
 │   └── restore-pg.sh
 ├── .env.example
 ├── .github/workflows/
