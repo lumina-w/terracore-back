@@ -363,7 +363,8 @@ class TestMarkRead:
         resp = _client(admin).post(READ_URL, {"ids": [str(a.id)]}, format="json")
 
         assert resp.status_code == 200
-        a.refresh_from_db(); b.refresh_from_db()
+        a.refresh_from_db()
+        b.refresh_from_db()
         assert a.read is True
         assert b.read is False
 
@@ -375,7 +376,8 @@ class TestMarkRead:
         resp = _client(admin).post(READ_URL, {}, format="json")
 
         assert resp.status_code == 200
-        a.refresh_from_db(); b.refresh_from_db()
+        a.refresh_from_db()
+        b.refresh_from_db()
         assert a.read and b.read
 
 

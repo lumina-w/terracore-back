@@ -3,10 +3,11 @@
 from unittest.mock import patch
 
 import pytest
+from rest_framework_simplejwt.tokens import RefreshToken
+
 from accounts import services
 from accounts.models import User
 from core.models import Tenant
-from rest_framework_simplejwt.tokens import RefreshToken
 
 pytestmark = pytest.mark.django_db
 

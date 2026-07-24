@@ -399,6 +399,7 @@ class TestLoteCostEndpoint:
 class TestBackfillLoteCostsCommand:
     def test_generates_missing_lote_cost(self, tenant):
         from django.core.management import call_command
+
         from finance.models import LoteCost
 
         batch = _batch(
@@ -415,6 +416,7 @@ class TestBackfillLoteCostsCommand:
 
     def test_dry_run_writes_nothing(self, tenant):
         from django.core.management import call_command
+
         from finance.models import LoteCost
 
         batch = _batch(

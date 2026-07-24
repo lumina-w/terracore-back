@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
+
 from notifications.management.commands import runscheduler
 
 pytestmark = pytest.mark.django_db
