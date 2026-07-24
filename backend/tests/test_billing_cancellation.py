@@ -4,12 +4,16 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.contrib.admin.sites import site
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.test import RequestFactory
 from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from billing import tasks
 from billing.models import PaymentMethod
+from core.admin import TenantAdmin
 from core.models import Tenant
 
 pytestmark = pytest.mark.django_db
@@ -240,3 +244,72 @@ class TestDeletingCardMarksPastDue:
         tenant.refresh_from_db()
         # Tiene su propio calendario; no se degrada antes de tiempo.
         assert tenant.billing_status == 'active'
+
+
+def _run_admin_action(tenants):
+    """Ejecuta la acción del admin sobre esos tenants y devuelve el request."""
+    request = RequestFactory().post('/lw-console/core/tenant/')
+    request.session = {}
+    request._messages = FallbackStorage(request)
+
+    tenant_admin = TenantAdmin(Tenant, site)
+    tenant_admin.schedule_cancellation(
+        request, Tenant.objects.filter(pk__in=[t.pk for t in tenants])
+    )
+    return request
+
+
+class TestAdminCancellationAction:
+    def test_action_schedules_the_30_day_notice(self):
+        tenant, _ = _tenant_with_user()
+
+        _run_admin_action([tenant])
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at == date.today() + timedelta(days=30)
+        assert tenant.cancellation_requested_at is not None
+        # El corte llega en la fecha efectiva, no al marcar la cancelación.
+        assert tenant.billing_status == 'active'
+        assert tenant.active is True
+
+    def test_action_does_not_extend_an_existing_window(self):
+        effective = date.today() + timedelta(days=3)
+        tenant = Tenant.objects.create(
+            name='Ya programado',
+            billing_status='active',
+            cancellation_effective_at=effective,
+        )
+
+        _run_admin_action([tenant])
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at == effective
+
+    def test_action_ignores_an_already_cancelled_tenant(self):
+        tenant = Tenant.objects.create(name='Cancelado', billing_status='cancelled')
+
+        _run_admin_action([tenant])
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at is None
+        assert tenant.cancellation_requested_at is None
+
+    def test_action_handles_a_mixed_selection(self):
+        fresh, _ = _tenant_with_user()
+        cancelled = Tenant.objects.create(name='Cancelado', billing_status='cancelled')
+
+        _run_admin_action([fresh, cancelled])
+
+        fresh.refresh_from_db()
+        cancelled.refresh_from_db()
+        assert fresh.cancellation_effective_at == date.today() + timedelta(days=30)
+        assert cancelled.cancellation_effective_at is None
+
+
+class TestAdminExposesCancellationFields:
+    def test_fields_are_visible_and_the_audit_stamp_is_read_only(self):
+        tenant_admin = TenantAdmin(Tenant, site)
+
+        assert 'cancellation_effective_at' in tenant_admin.list_display
+        assert 'cancellation_requested_at' in tenant_admin.readonly_fields
+        assert 'schedule_cancellation' in tenant_admin.actions

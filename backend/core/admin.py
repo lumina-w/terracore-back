@@ -1,4 +1,4 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db.models import Count, Max
 
 from .models import ReferralCode, Tenant
@@ -12,11 +12,15 @@ _MRR = {
 
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
-    list_display = ("name", "plan", "billing_status", "referral_code", "active", "created_at", "user_count", "last_activity", "estimated_mrr")
+    list_display = ("name", "plan", "billing_status", "referral_code", "active", "cancellation_effective_at", "created_at", "user_count", "last_activity", "estimated_mrr")
     list_filter = ("plan", "billing_status", "referral_code", "active", ("created_at", admin.DateFieldListFilter))
     search_fields = ("name", "referral_code", "users__email")
-    readonly_fields = ("id", "created_at")
+    # cancellation_requested_at is an audit stamp: the action below writes it,
+    # nobody edits it by hand. cancellation_effective_at stays editable so the
+    # notice window can be adjusted for a specific customer.
+    readonly_fields = ("id", "created_at", "cancellation_requested_at")
     ordering = ("-created_at",)
+    actions = ["schedule_cancellation"]
 
     def get_queryset(self, request):
         return super().get_queryset(request).annotate(
@@ -35,6 +39,39 @@ class TenantAdmin(admin.ModelAdmin):
     @admin.display(description="MRR estimado")
     def estimated_mrr(self, obj):
         return f"${_MRR.get(obj.plan, 0):,} COP"
+
+    @admin.action(description="Cancelar suscripción con 30 días de aviso")
+    def schedule_cancellation(self, request, queryset):
+        # Imported here on purpose: billing depends on core, so a module-level
+        # import would invert that direction for the whole admin module.
+        from billing import services
+
+        scheduled, already_scheduled, already_cancelled = 0, 0, 0
+        for tenant in queryset:
+            if tenant.billing_status == "cancelled":
+                already_cancelled += 1
+            elif tenant.has_scheduled_cancellation:
+                already_scheduled += 1
+            else:
+                services.schedule_cancellation(tenant)
+                scheduled += 1
+
+        parts = []
+        if scheduled:
+            parts.append(
+                f"{scheduled} suscripción(es) programada(s) para cancelarse en "
+                f"{services.CANCELLATION_NOTICE_DAYS} días."
+            )
+        if already_scheduled:
+            parts.append(f"{already_scheduled} ya tenía(n) cancelación programada.")
+        if already_cancelled:
+            parts.append(f"{already_cancelled} ya estaba(n) cancelada(s).")
+
+        self.message_user(
+            request,
+            " ".join(parts),
+            level=messages.SUCCESS if scheduled else messages.WARNING,
+        )
 
 
 @admin.register(ReferralCode)
