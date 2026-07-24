@@ -12,10 +12,10 @@
 | Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto en prod) |
 | Auth | JWT stateless (access + refresh token) — `djangorestframework-simplejwt` |
 | Email | SMTP Gmail |
-| OAuth | Google OAuth (access_token → userinfo endpoint) |
-| Proxy | Nginx (SSL, CORS, rate limiting) |
+| OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
+| Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Containers | Docker, Docker Compose |
-| CI/CD | GitHub Actions (pytest + deploy SSH a Hostinger) |
+| CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
 
 ## Multitenancy
 
@@ -83,6 +83,15 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
+6. FK escribibles hacia modelos con tenant: usar `TenantScopedPrimaryKeyRelatedField`
+   (`core/fields.py`), no `PrimaryKeyRelatedField` con `.objects.all()`
+7. Endpoint público nuevo: `throttle_scope` obligatorio, y no revelar si un
+   email, documento o NIT ya existe más allá de lo imprescindible
+8. CORS lo define solo `CORS_ALLOWED_ORIGINS` en Django. Nginx no toca CORS
+9. El admin (`/lw-console/`) y el panel (`/console/`) no salen a internet:
+   están restringidos por red en nginx y se alcanzan por túnel SSH
+10. Las comprobaciones de seguridad fallan cerrado: sin tenant o sin la
+    variable de entorno correspondiente se rechaza, no se deja pasar
 
 ## Restricciones del Agente
 
