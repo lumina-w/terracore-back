@@ -70,6 +70,11 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
         db_table = "production_batches"
         unique_together = [("tenant", "batch_code")]
         ordering = ["-date"]
+        indexes = [
+            # Backs both the default ordering and the date__gte/date__lte
+            # range filters in production/services.py.
+            models.Index(fields=["tenant", "-date"], name="batch_tenant_date_idx"),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.batch_code:

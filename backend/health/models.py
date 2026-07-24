@@ -125,6 +125,11 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
     class Meta:
         db_table = "vaccine_records"
         ordering = ["-applied_at"]
+        indexes = [
+            models.Index(fields=["tenant", "-applied_at"], name="vaccrec_tenant_applied_idx"),
+            # health/services.py filters expired / due-soon by date range.
+            models.Index(fields=["tenant", "expires_at"], name="vaccrec_tenant_expires_idx"),
+        ]
 
     @property
     def is_expired(self):

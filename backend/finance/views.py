@@ -255,8 +255,12 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
     queryset = LossRecord.objects.none()
 
     def get_queryset(self):
-        return LossRecord.objects.for_tenant(self._tenant()).filter(
-            deleted_at__isnull=True
+        return (
+            LossRecord.objects.for_tenant(self._tenant())
+            .filter(deleted_at__isnull=True)
+            # LossRecordSerializer exposes recorded_by.full_name; without this
+            # the list view issues one extra query per row.
+            .select_related("recorded_by")
         )
 
     def perform_create(self, serializer):

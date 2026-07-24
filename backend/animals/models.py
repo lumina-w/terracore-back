@@ -56,6 +56,11 @@ class Animal(SyncFieldsMixin, models.Model):
         db_table = "animals"
         unique_together = [("tenant", "code")]
         ordering = ["-created_at"]
+        indexes = [
+            # Every queryset filters by tenant first, so a bare created_at
+            # index would be too unselective to help the default ordering.
+            models.Index(fields=["tenant", "-created_at"], name="animal_tenant_created_idx"),
+        ]
 
     def save(self, *args, **kwargs):
         if self.type:
