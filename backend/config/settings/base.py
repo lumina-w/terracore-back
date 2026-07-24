@@ -207,6 +207,10 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'billing.tasks.check_expired_trials',
         'schedule': crontab(hour=1, minute=0),
     },
+    'apply-scheduled-cancellations': {
+        'task': 'billing.tasks.apply_scheduled_cancellations',
+        'schedule': crontab(hour=3, minute=0),
+    },
 }
 
 # Wompi

@@ -19,9 +19,10 @@ def charge_single_tenant(tenant_id):
     # so this guard makes a duplicate run a no-op instead of a double charge.
     tenant = Tenant.objects.filter(
         id=tenant_id,
-        next_billing_date=date.today(),
+        next_billing_date__lte=date.today(),
         billing_status__in=['active', 'past_due'],
         active=True,
+        cancellation_effective_at__isnull=True,
     ).first()
     if tenant is None:
         logger.info('charge_single_tenant: tenant %s no longer eligible, skipping', tenant_id)
@@ -69,9 +70,15 @@ def process_expired_trial(tenant_id):
 def charge_monthly_subscriptions():
     tenant_ids = list(
         Tenant.objects.filter(
-            next_billing_date=date.today(),
+            # __lte, no igualdad exacta: con `=today` un cobro que fallaba hoy
+            # dejaba de coincidir mañana y no se reintentaba jamás, así que un
+            # tenant moroso se quedaba moroso para siempre sin un solo reintento.
+            next_billing_date__lte=date.today(),
             billing_status__in=['active', 'past_due'],
             active=True,
+            # Con cancelación programada no se cobra: el servicio corre hasta la
+            # fecha efectiva y se apaga ahí.
+            cancellation_effective_at__isnull=True,
         ).values_list('id', flat=True)
     )
 
@@ -80,6 +87,29 @@ def charge_monthly_subscriptions():
 
     logger.info('charge_monthly_subscriptions: dispatched=%d, date=%s', len(tenant_ids), date.today())
     return {'dispatched': len(tenant_ids)}
+
+
+@shared_task(name='billing.tasks.apply_scheduled_cancellations')
+def apply_scheduled_cancellations():
+    """Apaga las suscripciones cuyo aviso de 30 días ya venció."""
+    tenants = Tenant.objects.filter(
+        cancellation_effective_at__lte=date.today(),
+        active=True,
+    ).exclude(billing_status='cancelled')
+
+    applied = 0
+    for tenant in tenants:
+        try:
+            services.apply_cancellation(tenant)
+        except Exception:
+            logger.exception(
+                'apply_scheduled_cancellations: failed for tenant %s', tenant.id
+            )
+            continue
+        applied += 1
+
+    logger.info('apply_scheduled_cancellations: applied=%d', applied)
+    return {'applied': applied}
 
 
 @shared_task(name='billing.tasks.check_expired_trials')

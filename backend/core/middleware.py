@@ -64,6 +64,9 @@ class TrialExpiredMiddleware:
         "/api/v1/auth/users/me/change-password/",
         "/api/v1/billing/activate/",
         "/api/v1/billing/payment-method/",
+        # Un moroso tiene que poder cancelar para dejar de acumular cobros, y
+        # revocar esa cancelación si se pone al día.
+        "/api/v1/billing/cancel/",
         "/api/v1/billing/webhook/",
         "/api/v1/health/",
         "/api/v1/waitlist/",

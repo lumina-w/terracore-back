@@ -40,6 +40,8 @@ class TenantStatusView(APIView):
             'billing_status':     tenant.billing_status,
             'next_billing_date':  tenant.next_billing_date,
             'has_payment_method': has_pm,
+            'cancellation_requested_at': tenant.cancellation_requested_at,
+            'cancellation_effective_at': tenant.cancellation_effective_at,
             'recent_payments':    PaymentSerializer(recent, many=True).data,
         })
 
@@ -115,12 +117,68 @@ class PaymentMethodView(APIView):
         return Response(PaymentMethodSerializer(pm).data, status=201)
 
     def delete(self, request):
+        tenant = request.tenant
         try:
-            pm = request.tenant.payment_method
+            pm = tenant.payment_method
         except PaymentMethod.DoesNotExist:
             return Response({'detail': 'No tienes método de pago registrado.'}, status=404)
         pm.delete()
+
+        # Quitar la tarjeta es la cancelación de facto que intenta un cliente.
+        # Antes no tocaba el estado de facturación, así que el plan seguía
+        # 'active' y el servicio quedaba gratis de forma indefinida. Se marca
+        # moroso salvo que ya haya una cancelación programada, que tiene su
+        # propio calendario y no debe degradarse antes de tiempo.
+        if tenant.billing_status == 'active' and not tenant.has_scheduled_cancellation:
+            services.mark_past_due(tenant)
+
         return Response(status=204)
+
+
+class SubscriptionCancelView(APIView):
+    """Cancelación programada con el aviso de 30 días que prometen los Términos.
+
+    El servicio no se corta al pedirla: sigue activo y sin cobrarse hasta la
+    fecha efectiva, y hasta entonces se puede revocar.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+
+    def post(self, request):
+        tenant = request.tenant
+
+        if tenant.billing_status == 'cancelled':
+            return Response(
+                {'detail': 'Tu suscripción ya está cancelada.'}, status=400
+            )
+
+        already_scheduled = tenant.has_scheduled_cancellation
+        services.schedule_cancellation(tenant)
+
+        return Response({
+            'detail': (
+                'Tu suscripción ya estaba programada para cancelarse.'
+                if already_scheduled else
+                'Cancelación programada. Conservas el servicio hasta la fecha indicada.'
+            ),
+            'cancellation_requested_at': tenant.cancellation_requested_at,
+            'cancellation_effective_at': tenant.cancellation_effective_at,
+            'notice_days': services.CANCELLATION_NOTICE_DAYS,
+        }, status=200)
+
+    def delete(self, request):
+        tenant = request.tenant
+
+        if not tenant.has_scheduled_cancellation:
+            return Response(
+                {'detail': 'No tienes ninguna cancelación programada.'}, status=404
+            )
+
+        services.revoke_cancellation(tenant)
+        return Response({
+            'detail': 'Cancelación revocada. Tu suscripción continúa con normalidad.',
+            'next_billing_date': tenant.next_billing_date,
+        }, status=200)
 
 
 class _PaymentPagination(PageNumberPagination):

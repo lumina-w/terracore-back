@@ -452,7 +452,42 @@ Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
+| `GET` | `/billing/status/` | Yes | Plan, trial, estado de facturación y cancelación programada |
 | `POST` | `/billing/activate/` | Yes | Activate a license code |
+| `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
+| `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
+| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Deja al tenant en `past_due` |
+| `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
+| `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
+| `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva |
+| `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Cancelación de suscripción
+
+`POST /billing/cancel/` no corta el servicio en el momento. Fija
+`cancellation_effective_at` a 30 días vista, que es el aviso que prometen los
+Términos, y hasta esa fecha:
+
+- el servicio sigue **activo y con escritura**,
+- **no se cobra** ninguna renovación (el dispatcher mensual salta a los tenants
+  con cancelación programada),
+- se puede revocar con `DELETE /billing/cancel/`.
+
+Es idempotente: repetir el `POST` devuelve la misma fecha, no la desplaza.
+
+```json
+{
+  "detail": "Cancelación programada. Conservas el servicio hasta la fecha indicada.",
+  "cancellation_requested_at": "2026-07-24T19:40:00Z",
+  "cancellation_effective_at": "2026-08-23",
+  "notice_days": 30
+}
+```
+
+Llegada la fecha, la tarea diaria `billing.tasks.apply_scheduled_cancellations`
+pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant queda
+en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
+consultando y exportando su información.
 
 ---
 
