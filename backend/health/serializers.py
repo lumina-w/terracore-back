@@ -9,6 +9,8 @@ from core.validators import validate_not_future
 from inventory.models import Supply
 from .models import DosisVacunacion, RegistroVacunacion, Vacuna, VaccineRecord
 
+from core.fields import TenantScopedPrimaryKeyRelatedField
+
 User = get_user_model()
 
 
@@ -75,12 +77,12 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
     applied_at = serializers.DateTimeField(format="%Y-%m-%dT%H:%M:%SZ")
-    responsible = serializers.PrimaryKeyRelatedField(
+    responsible = TenantScopedPrimaryKeyRelatedField(
         queryset=User.objects.all(),
         required=False,
         allow_null=True,
     )
-    supply_used = serializers.PrimaryKeyRelatedField(
+    supply_used = TenantScopedPrimaryKeyRelatedField(
         queryset=Supply.objects.all(),
         required=False,
         allow_null=True,

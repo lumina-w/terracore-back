@@ -46,3 +46,27 @@ jobs:
 
       - name: Run tests
         run: python3 -m pytest --tb=short -q
+
+  audit:
+    name: pip-audit
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: pip install pip-audit==2.9.0
+
+      # Falla el job si hay vulnerabilidades conocidas. Hasta ahora las
+      # alertas solo llegaban por el escaneo por defecto de GitHub, que no
+      # bloquea nada: se podía mergear con CVEs abiertos sin enterarse.
+      - name: Audit dependencies
+        run: pip-audit --requirement requirements/base.txt --strict --progress-spinner off

@@ -68,12 +68,16 @@ class LoteCostSerializer(serializers.ModelSerializer):
 
 
 def _validate_tenant_fk(serializer, value):
-    """Rechaza referencias a objetos de otro tenant."""
+    """Rechaza referencias a objetos de otro tenant.
+
+    Falla cerrado: sin tenant en el request no hay con qué comparar, así que
+    se rechaza. Antes se dejaba pasar, lo que convertía cualquier ruta que
+    olvidara resolver el tenant en un agujero silencioso.
+    """
     if value is None:
         return value
-    request = serializer.context.get("request")
-    tenant = getattr(request, "tenant", None)
-    if tenant is not None and value.tenant_id != tenant.id:
+    tenant = getattr(serializer.context.get("request"), "tenant", None)
+    if tenant is None or value.tenant_id != tenant.id:
         raise serializers.ValidationError("No pertenece a tu tenant.")
     return value
 

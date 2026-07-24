@@ -2,7 +2,17 @@ import pytest
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
+from django.core.cache import cache
 from rest_framework.test import APIClient
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache():
+    """El throttling de DRF vive en caché; sin esto el conteo de un test
+    contamina al siguiente y los fallos dependen del orden de ejecución."""
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture

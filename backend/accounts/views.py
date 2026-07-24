@@ -18,6 +18,7 @@ from .services import blacklist_refresh_token
 class LoginView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_login'
 
 
 class RefreshView(TokenRefreshView):
@@ -51,6 +52,7 @@ class LogoutView(APIView):
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_register'
     
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
@@ -64,6 +66,7 @@ class RegisterView(APIView):
 
 class ConfirmEmailView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_email_confirm'
     
     def post(self, request):
         serializer = ConfirmEmailSerializer(data=request.data)
@@ -74,6 +77,7 @@ class ConfirmEmailView(APIView):
 
 class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_password_reset'
 
     def post(self, request):
         import secrets
@@ -105,6 +109,7 @@ class ForgotPasswordView(APIView):
 
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_password_reset'
 
     def post(self, request):
         from django.db import transaction
@@ -144,6 +149,7 @@ class ResetPasswordView(APIView):
 
 class ResendConfirmationView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_email_confirm'
 
     def post(self, request):
         from django.core.cache import cache
@@ -179,6 +185,7 @@ class ResendConfirmationView(APIView):
 
 class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'auth_google'
 
     def post(self, request):
         serializer = GoogleOAuthSerializer(data=request.data)
@@ -250,14 +257,41 @@ class UserListCreateView(APIView):
         serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
+        from .services import send_password_reset_email
+
         user = _User(tenant=request.tenant, **serializer.validated_data)
-        temp_password = secrets.token_urlsafe(12)
-        user.set_password(temp_password)
+        # Contraseña inutilizable: el acceso se establece con el enlace que
+        # recibe el propio usuario. Antes se devolvía una contraseña temporal
+        # en claro en el cuerpo de la respuesta, que acababa en el historial
+        # del navegador del admin y en cualquier captura o log intermedio.
+        user.set_unusable_password()
         user.is_active = True
         user.must_change_password = True
         user.save()
+
+        token_str = secrets.token_hex(32)
+        PasswordResetToken.objects.create(user=user, token=token_str)
+        invitation_sent = True
+        try:
+            send_password_reset_email(user, token_str)
+        except Exception:
+            invitation_sent = False
+            logger.exception(
+                'No se pudo enviar la invitación de acceso a %s', user.email
+            )
+
         return Response(
-            {'user': UserListSerializer(user).data, 'temp_password': temp_password, 'email': user.email},
+            {
+                'user': UserListSerializer(user).data,
+                'email': user.email,
+                'invitation_sent': invitation_sent,
+                'detail': (
+                    f'Enviamos a {user.email} un enlace para crear su contraseña.'
+                    if invitation_sent
+                    else 'Usuario creado, pero no pudimos enviar el correo. '
+                         'Usa "Restablecer contraseña" para reenviar la invitación.'
+                ),
+            },
             status=201,
         )
 

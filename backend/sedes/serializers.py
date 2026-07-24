@@ -11,10 +11,13 @@ class SedeSerializer(serializers.ModelSerializer):
 
 
 def _validate_tenant_fk(serializer, value):
-    """Rechaza referencias a objetos de otro tenant."""
-    request = serializer.context.get("request")
-    tenant = getattr(request, "tenant", None)
-    if tenant is not None and value.tenant_id != tenant.id:
+    """Rechaza referencias a objetos de otro tenant.
+
+    Falla cerrado: sin tenant en el request no hay con qué comparar, así que
+    se rechaza.
+    """
+    tenant = getattr(serializer.context.get("request"), "tenant", None)
+    if tenant is None or value.tenant_id != tenant.id:
         raise serializers.ValidationError("No pertenece a tu tenant.")
     return value
 
