@@ -204,10 +204,25 @@ WOMPI_PUBLIC_KEY = config('WOMPI_PUBLIC_KEY', default='')
 WOMPI_PRIVATE_KEY = config('WOMPI_PRIVATE_KEY', default='')
 WOMPI_EVENTS_SECRET = config('WOMPI_EVENTS_SECRET', default='')
 WOMPI_BASE_URL = config('WOMPI_BASE_URL', default='https://sandbox.wompi.co/v1')
+GOOGLE_OAUTH_CLIENT_ID = config('GOOGLE_OAUTH_CLIENT_ID', default='')
+
+# Client IDs cuyos access_token aceptamos en /auth/google/. Un token emitido
+# para otra app no vale aquí. Si hay clientes nativos (Android/iOS) con su
+# propio client_id, se añaden aquí separados por coma.
+GOOGLE_OAUTH_ALLOWED_CLIENT_IDS = [
+    client_id
+    for client_id in config(
+        'GOOGLE_OAUTH_ALLOWED_CLIENT_IDS',
+        cast=Csv(),
+        default=GOOGLE_OAUTH_CLIENT_ID,
+    )
+    if client_id
+]
+
 SOCIALACCOUNT_PROVIDERS = {
     'google': {
         'APP': {
-            'client_id': config('GOOGLE_OAUTH_CLIENT_ID', default=''),
+            'client_id': GOOGLE_OAUTH_CLIENT_ID,
             'secret': config('GOOGLE_OAUTH_CLIENT_SECRET', default=''),
             'key': '',
         },

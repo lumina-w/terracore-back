@@ -154,7 +154,8 @@ class TestDocumentoUnique:
         assert "documento" in resp.data.get("errors", {})
         error = resp.data["errors"]["documento"]
         assert error["code"] == "document_already_exists"
-        assert error["empresa"] == "Empresa Existente"
+        # El endpoint es público: no puede revelar de qué empresa es el documento.
+        assert "empresa" not in error
 
     def test_unique_documento_accepted(self, mailoutbox):
         self._existing_user_with_doc("11111111")
