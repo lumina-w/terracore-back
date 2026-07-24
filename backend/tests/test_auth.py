@@ -1,8 +1,9 @@
 import pytest
-from accounts.models import User
-from core.models import Tenant
 from django.core.cache import cache
 from rest_framework.test import APIClient
+
+from accounts.models import User
+from core.models import Tenant
 
 LOGIN_URL = "/api/v1/auth/login/"
 REFRESH_URL = "/api/v1/auth/refresh/"

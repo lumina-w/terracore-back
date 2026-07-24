@@ -5,8 +5,8 @@ from uuid import uuid4
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Payment, PaymentMethod
 from . import wompi_service
+from .models import Payment, PaymentMethod
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ def process_charge(tenant) -> Payment:
         # Se marca moroso antes de propagar, que es lo mismo que hace una
         # tarjeta rechazada.
         mark_past_due(tenant)
-        raise ValueError('El tenant no tiene método de pago registrado.')
+        raise ValueError('El tenant no tiene método de pago registrado.') from None
 
     amount = wompi_service.get_plan_amount_cents(tenant.plan)
     reference = f'TC-{tenant.id}-{uuid4().hex[:8].upper()}'

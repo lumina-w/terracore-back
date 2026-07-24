@@ -4,13 +4,14 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
-from rest_framework.test import APIClient
 
 
 def _client(user):

@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import AnimalViewSet, AnimalHealthView, BulkDeleteAnimalView
+from .views import AnimalHealthView, AnimalViewSet, BulkDeleteAnimalView
 
 router = DefaultRouter()
 router.register(r"animals", AnimalViewSet, basename="animal")

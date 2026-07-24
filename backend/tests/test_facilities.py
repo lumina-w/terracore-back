@@ -2,11 +2,12 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.db import IntegrityError
+from django.db.models import ProtectedError
+
 from accounts.models import User
 from animals.models import Animal
 from core.models import Tenant
-from django.db import IntegrityError
-from django.db.models import ProtectedError
 from facilities.models import Facility, UserFacilityPermission
 
 

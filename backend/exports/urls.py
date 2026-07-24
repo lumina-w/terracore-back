@@ -1,6 +1,12 @@
 from django.urls import path
 
-from .views import ExportApproveView, ExportCheckView, ExportConsumeView, ExportRejectView, ExportRequestView
+from .views import (
+    ExportApproveView,
+    ExportCheckView,
+    ExportConsumeView,
+    ExportRejectView,
+    ExportRequestView,
+)
 
 urlpatterns = [
     path('request/',         ExportRequestView.as_view(),  name='export-request'),

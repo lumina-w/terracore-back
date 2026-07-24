@@ -4,11 +4,12 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.db import IntegrityError
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from django.db import IntegrityError
-from rest_framework.test import APIClient
 from finance.models import (
     FinancialStatement,
     LossRecord,

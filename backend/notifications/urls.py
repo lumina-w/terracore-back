@@ -1,7 +1,11 @@
 from django.urls import path
+
 from .views import (
-    NotificationListView, NotificationRecentView, MarkReadView,
-    NotificationDetailView, LogCsvActivityView,
+    LogCsvActivityView,
+    MarkReadView,
+    NotificationDetailView,
+    NotificationListView,
+    NotificationRecentView,
 )
 
 urlpatterns = [

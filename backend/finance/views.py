@@ -200,7 +200,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
         try:
             instance = serializer.save(tenant=self._tenant())
         except IntegrityError:
-            raise ValidationError({"name": "Ya existe un proveedor con este nombre."})
+            raise ValidationError({"name": "Ya existe un proveedor con este nombre."}) from None
         log_action(self.request.user, "CREATE", "Supplier", instance.pk)
 
 

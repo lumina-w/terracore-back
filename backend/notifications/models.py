@@ -1,8 +1,9 @@
 import uuid
+
 from django.db import models
-from django.utils import timezone
-from core.models import Tenant
+
 from accounts.models import User
+from core.models import Tenant
 
 
 class Notification(models.Model):

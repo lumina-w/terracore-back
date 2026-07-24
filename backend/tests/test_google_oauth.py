@@ -1,9 +1,10 @@
 from unittest.mock import patch
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from core.models import Tenant
-from rest_framework.test import APIClient
 
 GOOGLE_URL = "/api/v1/auth/google/"
 OUR_CLIENT = "terracore.apps.googleusercontent.com"

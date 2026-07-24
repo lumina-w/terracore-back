@@ -1,15 +1,15 @@
 """Production module: auth, tenant isolation, batch_code generation, CRUD, filters."""
 
 import uuid
-from datetime import date
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from inventory.models import Supply
 from production.models import ProductionBatch
-from rest_framework.test import APIClient
 
 BATCHES_URL = "/api/v1/production/batches/"
 BULK_DELETE_URL = "/api/v1/production/batches/bulk-delete/"

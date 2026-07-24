@@ -4,12 +4,13 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from billing import tasks
 from billing.models import PaymentMethod
 from core.models import Tenant
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 

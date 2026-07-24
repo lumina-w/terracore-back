@@ -1,19 +1,20 @@
 from collections import Counter
 
+from django.db import IntegrityError, transaction
 from django.utils import timezone
-from core.audit import log_action
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.db import IntegrityError, transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError, NotFound
-from rest_framework.permissions import IsAuthenticated
+
+from core.audit import log_action
 
 from .models import Animal
+from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import AnimalSerializer
 from .services import get_filtered_animals
 
@@ -128,7 +129,7 @@ class AnimalViewSet(viewsets.ModelViewSet):
         except IntegrityError:
             raise ValidationError(
                 {"code": "Ya existe un animal con este código en esta finca."}
-            )
+            ) from None
         log_action(self.request.user, "CREATE", "Animal", instance.pk)
 
     def perform_destroy(self, instance):
@@ -217,7 +218,7 @@ class AnimalHealthView(APIView):
         try:
             animal = Animal.objects.get(pk=pk, tenant=tenant)
         except Animal.DoesNotExist:
-            raise NotFound("Animal no encontrado.")
+            raise NotFound("Animal no encontrado.") from None
 
         today = timezone.localdate()
         vaccinations = []

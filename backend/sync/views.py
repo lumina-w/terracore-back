@@ -1,6 +1,5 @@
 import logging
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import UTC, datetime
 
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -41,7 +40,7 @@ def _parse_last_sync(raw):
                 '%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M:%S.%f'):
         try:
             dt = datetime.strptime(raw, fmt)
-            return dt.replace(tzinfo=dt_timezone.utc)
+            return dt.replace(tzinfo=UTC)
         except ValueError:
             continue
     return None

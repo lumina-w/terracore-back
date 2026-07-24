@@ -1,10 +1,11 @@
 from django.urls import path
+
 from .views import (
-    TenantStatusView,
     ActivateLicenseView,
-    PaymentMethodView,
     PaymentListView,
+    PaymentMethodView,
     SubscriptionCancelView,
+    TenantStatusView,
     WompiWebhookView,
 )
 

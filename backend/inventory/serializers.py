@@ -3,7 +3,8 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from core.validators import validate_not_future
-from .models import Supply, StockMovement, Tool
+
+from .models import StockMovement, Supply, Tool
 
 
 class SupplySerializer(serializers.ModelSerializer):

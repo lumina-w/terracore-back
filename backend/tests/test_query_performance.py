@@ -8,16 +8,17 @@ which is the property that actually matters — the absolute number is incidenta
 from datetime import date, timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from finance.models import LossRecord
 from finance.services import _supplies_cost
 from inventory.models import Supply
 from production.models import ProductionBatch
-from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 

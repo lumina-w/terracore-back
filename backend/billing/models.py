@@ -1,9 +1,9 @@
-import uuid
 import secrets
+import uuid
+
 from django.db import models
-from django.utils import timezone
+
 from core.models import Tenant
-from accounts.models import User
 
 
 class LicenseCode(models.Model):

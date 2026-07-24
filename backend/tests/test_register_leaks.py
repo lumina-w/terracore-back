@@ -1,9 +1,10 @@
 import json
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from core.models import Tenant
-from rest_framework.test import APIClient
 
 REGISTER_URL = "/api/v1/auth/register/"
 

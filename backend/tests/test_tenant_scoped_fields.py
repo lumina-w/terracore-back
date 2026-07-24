@@ -1,11 +1,12 @@
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.models import Tenant
 from inventory.models import Supply
 from production.serializers import ProductionBatchSerializer
-from rest_framework.test import APIClient
 
 
 def _client(user):
@@ -91,8 +92,9 @@ class TestTenantScopedFieldFailsClosed:
 @pytest.mark.django_db
 class TestFinanceTenantFkFailsClosed:
     def test_validator_rejects_when_request_has_no_tenant(self, two_farms):
-        from finance.serializers import _validate_tenant_fk
         from rest_framework import serializers as drf
+
+        from finance.serializers import _validate_tenant_fk
 
         tenant_a, _, _, _ = two_farms
         supply = Supply.objects.create(

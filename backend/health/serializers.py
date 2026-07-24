@@ -5,11 +5,11 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
 
+from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
 from inventory.models import Supply
-from .models import DosisVacunacion, RegistroVacunacion, Vacuna, VaccineRecord
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
 
 User = get_user_model()
 

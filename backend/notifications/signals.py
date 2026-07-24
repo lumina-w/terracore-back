@@ -1,7 +1,8 @@
-from django.db.models.signals import post_save, post_delete, pre_save
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
-from .models import Notification, notify_admins
+
 from .middleware import get_current_user
+from .models import Notification, notify_admins
 
 # Keys that are identifiers, not data — exclude from diff
 _META_SKIP = {'model', 'id'}
@@ -128,6 +129,7 @@ def _build_meta(meta_fn, instance, old_snapshot, created):
 # ── Animals ──
 from animals.models import Animal
 
+
 @receiver(pre_save, sender=Animal)
 def animal_pre_save(sender, instance, **kwargs):
     old = _fetch_old(Animal, instance.pk, _animal_meta)
@@ -177,6 +179,7 @@ def animal_deleted(sender, instance, **kwargs):
 # ── Supplies ──
 from inventory.models import Supply
 
+
 @receiver(pre_save, sender=Supply)
 def supply_pre_save(sender, instance, **kwargs):
     instance._old_snapshot = _fetch_old(Supply, instance.pk, _supply_meta)
@@ -220,6 +223,7 @@ def supply_deleted(sender, instance, **kwargs):
 # ── Tools ──
 from inventory.models import Tool
 
+
 @receiver(pre_save, sender=Tool)
 def tool_pre_save(sender, instance, **kwargs):
     instance._old_snapshot = _fetch_old(Tool, instance.pk, _tool_meta)
@@ -254,6 +258,7 @@ def tool_deleted(sender, instance, **kwargs):
 # ── Production Batches ──
 from production.models import ProductionBatch
 
+
 @receiver(pre_save, sender=ProductionBatch)
 def batch_pre_save(sender, instance, **kwargs):
     instance._old_snapshot = _fetch_old(ProductionBatch, instance.pk, _batch_meta)
@@ -287,6 +292,7 @@ def batch_deleted(sender, instance, **kwargs):
 
 # ── Vaccine Records ──
 from health.models import VaccineRecord
+
 
 @receiver(pre_save, sender=VaccineRecord)
 def vaccine_pre_save(sender, instance, **kwargs):
@@ -328,6 +334,7 @@ def vaccine_deleted(sender, instance, **kwargs):
 
 # ── Dosis Vacunacion ──
 from health.models import DosisVacunacion
+
 
 @receiver(pre_save, sender=DosisVacunacion)
 def dosis_pre_save(sender, instance, **kwargs):

@@ -1,11 +1,12 @@
 """Inventory: write isolation, tenant-from-JWT on create, is_low_stock, low_stock filter, CRUD."""
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from inventory.models import Supply, StockMovement, Tool
-from rest_framework.test import APIClient
+from inventory.models import StockMovement, Supply, Tool
 
 SUPPLIES_URL = "/api/v1/inventory/supplies/"
 TOOLS_URL = "/api/v1/inventory/tools/"
@@ -455,6 +456,7 @@ class TestStockMovementInvertir:
 class TestStockMovementDeleteRoleWindow:
     def test_admin_puede_borrar_movimiento_viejo(self, tenant_admin):
         from datetime import timedelta
+
         from django.utils import timezone
 
         tenant, user = tenant_admin
@@ -479,6 +481,7 @@ class TestStockMovementDeleteRoleWindow:
 
     def test_operador_no_puede_borrar_movimiento_mayor_10min(self, tenant_admin):
         from datetime import timedelta
+
         from django.utils import timezone
 
         tenant, admin_user = tenant_admin

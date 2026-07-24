@@ -13,6 +13,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from animals.views import AnimalHealthView, BulkDeleteAnimalView
 from health.views import HealthCheckView
+
 from .api_router import router
 
 admin.site.site_header = "Lúmina W — Consola Interna"

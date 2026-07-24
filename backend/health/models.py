@@ -1,13 +1,14 @@
 import uuid
 from datetime import timedelta
 
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
 from animals.models import Animal
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
-from django.conf import settings
-from django.db import models
-from django.utils import timezone
 
 
 class Vacuna(models.Model):

@@ -1,11 +1,12 @@
 """Facility CRUD endpoint: tenant filtering, admin write gating, per-plan limit."""
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from facilities.models import Facility, UserFacilityPermission
-from rest_framework.test import APIClient
 
 FACILITIES_URL = "/api/v1/facilities/"
 PERMISSIONS_URL = "/api/v1/facilities/permissions/"

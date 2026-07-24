@@ -1,9 +1,21 @@
 from django.urls import path
+
 from .views import (
-    ChangePasswordView, CompanyListCreateView, ConfirmEmailView,
-    ForgotPasswordView, GoogleOAuthView, LoginView, LogoutView, MeView,
-    RefreshView, RegisterView, ResendConfirmationView, ResetPasswordView,
-    UserDetailView, UserListCreateView, UserResetPasswordView,
+    ChangePasswordView,
+    CompanyListCreateView,
+    ConfirmEmailView,
+    ForgotPasswordView,
+    GoogleOAuthView,
+    LoginView,
+    LogoutView,
+    MeView,
+    RefreshView,
+    RegisterView,
+    ResendConfirmationView,
+    ResetPasswordView,
+    UserDetailView,
+    UserListCreateView,
+    UserResetPasswordView,
 )
 
 urlpatterns = [
