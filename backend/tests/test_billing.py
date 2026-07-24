@@ -1,14 +1,24 @@
+import hashlib
+import json
+from datetime import timedelta
+
 import pytest
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
-from billing.models import PaymentMethod
+from billing.models import Payment, PaymentMethod
 from core.models import Tenant
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 PAYMENT_METHOD_URL = '/api/v1/billing/payment-method/'
 PAYMENTS_URL       = '/api/v1/billing/payments/'
 STATUS_URL         = '/api/v1/billing/status/'
 WEBHOOK_URL        = '/api/v1/billing/webhook/'
+
+WOMPI_TEST_SECRET = 'test_events_secret'
+# Rutas resueltas desde la raíz del body, que es como las recorre
+# wompi_service.verify_webhook_signature (wompi_service.py:86-93).
+WOMPI_PROPERTIES = 'data.transaction.id+data.transaction.status'
 
 
 def _make_tenant_admin():
@@ -90,6 +100,204 @@ class TestPaymentMethodGet:
         resp = _auth_client(user).get(PAYMENT_METHOD_URL)
         assert resp.status_code == 200
         assert resp.data['last_four'] == '9999'
+
+
+def _pending_payment(tenant, reference='TC-TEST-REF-1'):
+    today = timezone.localdate()
+    return Payment.objects.create(
+        tenant=tenant,
+        amount_in_cents=250_000_000,
+        status=Payment.Status.PENDING,
+        wompi_reference=reference,
+        period_start=today,
+        period_end=today + timedelta(days=30),
+    )
+
+
+def _tx_event(reference, status, tx_id='wompi-tx-1'):
+    return {
+        'event': 'transaction.updated',
+        'data': {
+            'transaction': {'id': tx_id, 'reference': reference, 'status': status},
+        },
+    }
+
+
+def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES):
+    """Postea al webhook con una firma X-Event-Checksum válida de verdad.
+
+    Reproduce el algoritmo de wompi_service.verify_webhook_signature en lugar de
+    mockearlo, para que el camino de firma también quede ejercitado.
+
+    El checksum se calcula sobre los MISMOS bytes que se envían: la vista usa
+    request.body (crudo) para verificar la firma y request.data (parseado) para
+    leer el payload, así que serializamos aquí y posteamos ese string tal cual.
+    Dejar que APIClient serialice con format='json' no garantiza esa igualdad.
+    """
+    raw = json.dumps(body)
+
+    prop_values = ''
+    for key in properties.split('+'):
+        val = body
+        for segment in key.split('.'):
+            val = val.get(segment, '') if isinstance(val, dict) else ''
+        prop_values += str(val)
+
+    timestamp = '1700000000'
+    checksum = hashlib.sha256(
+        f'{prop_values}{timestamp}{secret}'.encode()
+    ).hexdigest()
+
+    return APIClient().post(
+        WEBHOOK_URL,
+        data=raw,
+        content_type='application/json',
+        HTTP_X_EVENT_CHECKSUM=(
+            f'checksum={checksum},timestamp={timestamp},properties={properties}'
+        ),
+    )
+
+
+@pytest.mark.django_db
+class TestWompiWebhookApproved:
+    def test_marks_payment_approved(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        resp = _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+
+        assert resp.status_code == 200
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.APPROVED
+        assert payment.wompi_transaction_id == 'wompi-tx-1'
+
+    def test_activates_tenant_and_advances_billing_date_30_days(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+        today = timezone.localdate()
+
+        _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+
+        tenant.refresh_from_db()
+        assert tenant.billing_status == 'active'
+        assert tenant.next_billing_date == today + timedelta(days=30)
+
+    def test_clears_trial_ends_at(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        tenant.trial_ends_at = timezone.now() + timedelta(days=5)
+        tenant.save(update_fields=['trial_ends_at'])
+        payment = _pending_payment(tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+
+        tenant.refresh_from_db()
+        assert tenant.trial_ends_at is None
+
+
+@pytest.mark.django_db
+class TestWompiWebhookDeclined:
+    def test_declined_marks_payment_and_tenant_past_due(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        resp = _signed_post(_tx_event(payment.wompi_reference, 'DECLINED'))
+
+        assert resp.status_code == 200
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.DECLINED
+        tenant.refresh_from_db()
+        assert tenant.billing_status == 'past_due'
+
+    def test_voided_is_treated_exactly_like_declined(self, settings):
+        """views.py:183 agrupa DECLINED y VOIDED en el mismo `elif`.
+
+        Son dos literales distintos en una tupla, así que se prueban por
+        separado: quitar uno no haría fallar el test del otro.
+        """
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        resp = _signed_post(_tx_event(payment.wompi_reference, 'VOIDED'))
+
+        assert resp.status_code == 200
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.DECLINED
+        tenant.refresh_from_db()
+        assert tenant.billing_status == 'past_due'
+
+    def test_declined_does_not_advance_billing_date(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, 'DECLINED'))
+
+        tenant.refresh_from_db()
+        assert tenant.next_billing_date is None
+
+
+@pytest.mark.django_db
+class TestWompiWebhookOtherStatuses:
+    def test_pending_status_changes_nothing(self, settings):
+        """⚠️ Comportamiento actual, y discrepa de services.process_charge.
+
+        views.py:174-188 solo actúa sobre APPROVED, DECLINED y VOIDED. Cualquier
+        otro estado cae hasta el `return 200` de la línea 190 sin tocar el
+        Payment ni el Tenant: no-op silencioso.
+
+        services.py:73 hace lo contrario con el mismo estado: su `else` pelado
+        convierte un PENDING en DECLINED y marca al tenant como past_due
+        (ver test_billing_services.py::test_any_non_approved_status_is_treated_as_declined).
+
+        Los dos caminos representan el mismo hecho de negocio y se comportan
+        distinto. Este test fija lo que hay hoy; reconciliarlos es otro bloque.
+        """
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+        original_status = tenant.billing_status
+
+        resp = _signed_post(_tx_event(payment.wompi_reference, 'PENDING'))
+
+        assert resp.status_code == 200
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+        tenant.refresh_from_db()
+        assert tenant.billing_status == original_status
+        assert tenant.next_billing_date is None
+
+    def test_non_transaction_event_is_ignored(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        payment = _pending_payment(tenant)
+
+        body = _tx_event(payment.wompi_reference, 'APPROVED')
+        body['event'] = 'nequi_token.updated'
+        resp = _signed_post(body)
+
+        assert resp.status_code == 200
+        assert resp.data['detail'] == 'Evento ignorado.'
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+    def test_malformed_payload_returns_200_without_crashing(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        resp = _signed_post({'event': 'transaction.updated', 'data': {}})
+
+        assert resp.status_code == 200
+        assert resp.data['detail'] == 'Payload inválido.'
+
+    def test_unknown_reference_returns_200(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        resp = _signed_post(_tx_event('TC-DOES-NOT-EXIST', 'APPROVED'))
+
+        assert resp.status_code == 200
+        assert resp.data['detail'] == 'Pago no encontrado.'
 
 
 @pytest.mark.django_db
