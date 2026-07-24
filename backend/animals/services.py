@@ -68,14 +68,14 @@ def get_filtered_animals(tenant, params) -> object:
         try:
             qs = qs.filter(weight_kg__gte=float(weight_min))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "weight_min debe ser un número válido."})
+            raise ValidationError({"detail": "weight_min debe ser un número válido."}) from None
 
     weight_max = params.get("weight_max")
     if weight_max:
         try:
             qs = qs.filter(weight_kg__lte=float(weight_max))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "weight_max debe ser un número válido."})
+            raise ValidationError({"detail": "weight_max debe ser un número válido."}) from None
 
     # ── purchase_price ────────────────────────────────────────────────────────
     price_min = params.get("price_min")
@@ -83,14 +83,14 @@ def get_filtered_animals(tenant, params) -> object:
         try:
             qs = qs.filter(purchase_price__gte=float(price_min))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "price_min debe ser un número válido."})
+            raise ValidationError({"detail": "price_min debe ser un número válido."}) from None
 
     price_max = params.get("price_max")
     if price_max:
         try:
             qs = qs.filter(purchase_price__lte=float(price_max))
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "price_max debe ser un número válido."})
+            raise ValidationError({"detail": "price_max debe ser un número válido."}) from None
 
     # ── birth_date ────────────────────────────────────────────────────────────
     birth_min = params.get("birth_date_min")
@@ -98,14 +98,14 @@ def get_filtered_animals(tenant, params) -> object:
         try:
             qs = qs.filter(birth_date__gte=birth_min)
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "birth_date_min debe tener formato YYYY-MM-DD."})
+            raise ValidationError({"detail": "birth_date_min debe tener formato YYYY-MM-DD."}) from None
 
     birth_max = params.get("birth_date_max")
     if birth_max:
         try:
             qs = qs.filter(birth_date__lte=birth_max)
         except (ValueError, TypeError):
-            raise ValidationError({"detail": "birth_date_max debe tener formato YYYY-MM-DD."})
+            raise ValidationError({"detail": "birth_date_max debe tener formato YYYY-MM-DD."}) from None
 
     # ── created_month (YYYY-MM) ───────────────────────────────────────────────
     created_month = params.get("created_month")
@@ -114,7 +114,7 @@ def get_filtered_animals(tenant, params) -> object:
             year, month = created_month.split("-")
             qs = qs.filter(created_at__year=int(year), created_at__month=int(month))
         except (ValueError, AttributeError):
-            raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."})
+            raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."}) from None
 
     # ── exclude_dead (alias de health_status!=fallecido) ─────────────────────
     if params.get("exclude_dead") == "true":

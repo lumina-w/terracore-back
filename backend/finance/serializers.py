@@ -12,7 +12,6 @@ from .models import (
 )
 from .services import plan_to_level
 
-
 # Campos que solo se exponen a partir de cierto nivel de plan.
 _PROFESIONAL_FIELDS = {"supply_expenses", "production_costs", "tool_expenses"}
 _ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_structure"}

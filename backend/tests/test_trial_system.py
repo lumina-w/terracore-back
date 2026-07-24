@@ -73,7 +73,6 @@ class TestTrialDuration:
 class TestTrialUserLimit:
     def test_add_users_up_to_5_allowed(self):
         tenant, admin = _make_tenant_and_admin()
-        client = _auth_client(admin)
         for i in range(1, 5):
             User.objects.create_user(
                 email=f"user{i}@trial.com",

@@ -23,7 +23,7 @@ def get_filtered_vaccine_records(tenant, params) -> object:
         try:
             uuid.UUID(params["animal_id"])
         except ValueError:
-            raise ValidationError({"animal_id": "UUID inválido."})
+            raise ValidationError({"animal_id": "UUID inválido."}) from None
         qs = qs.filter(animal_id=params["animal_id"])
 
     return qs
@@ -35,7 +35,7 @@ def get_filtered_registros_vacunacion(tenant, params):
         try:
             uuid.UUID(params["animal_id"])
         except ValueError:
-            raise ValidationError({"animal_id": "UUID inválido."})
+            raise ValidationError({"animal_id": "UUID inválido."}) from None
         qs = qs.filter(animal_id=params["animal_id"])
     return qs
 
@@ -50,7 +50,7 @@ def get_filtered_dosis_vacunacion(tenant, params):
         try:
             uuid.UUID(params["animal_id"])
         except ValueError:
-            raise ValidationError({"animal_id": "UUID inválido."})
+            raise ValidationError({"animal_id": "UUID inválido."}) from None
         qs = qs.filter(animal_id=params["animal_id"])
     if params.get("estado"):
         qs = qs.filter(estado=params["estado"])

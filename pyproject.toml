@@ -1,0 +1,43 @@
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+extend-exclude = '''
+/(
+    migrations
+  | \.venv
+  | frontend
+)/
+'''
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["migrations", ".venv", "frontend"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort (orden de imports)
+    "UP",  # pyupgrade (sintaxis moderna)
+    "B",   # flake8-bugbear (bugs reales, no estilo)
+    "DJ",  # flake8-django
+]
+ignore = [
+    "E501",  # longitud de línea: la gestiona black
+    "B008",  # llamada en argumento por defecto: patrón normal en DRF
+]
+
+[tool.ruff.lint.per-file-ignores]
+# `from .base import *` es intencional en los settings.
+"backend/config/settings/*.py" = ["F403", "F405"]
+# assertRaises(Exception) es válido en tests.
+"backend/tests/*.py" = ["B017"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "accounts", "animals", "billing", "console", "core", "dashboard",
+    "exports", "facilities", "finance", "health", "inventory",
+    "notifications", "production",
+]

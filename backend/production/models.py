@@ -1,10 +1,11 @@
 import uuid
 
+from django.conf import settings
+from django.db import models, transaction
+
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
-from django.conf import settings
-from django.db import models, transaction
 
 TYPE_PREFIX = {
     "leche":      "LCH",

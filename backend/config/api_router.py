@@ -1,13 +1,14 @@
+from rest_framework.routers import DefaultRouter
+
 from animals.views import AnimalViewSet
 from health.views import (
     DosisVacunacionViewSet,
     RegistroVacunacionViewSet,
-    VacunaViewSet,
     VaccineRecordViewSet,
+    VacunaViewSet,
 )
 from inventory.views import StockMovementViewSet, SupplyViewSet, ToolViewSet
 from production.views import ProductionBatchViewSet
-from rest_framework.routers import DefaultRouter
 
 router = DefaultRouter()
 router.register("animals", AnimalViewSet, basename="animal")

@@ -8,10 +8,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.permissions import IsAdminRole
+
+from . import services, wompi_service
 from .models import LicenseCode, Payment, PaymentMethod
 from .serializers import PaymentMethodSerializer, PaymentSerializer
-from . import services
-from . import wompi_service
 
 logger = logging.getLogger(__name__)
 

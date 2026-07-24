@@ -1,11 +1,12 @@
 import uuid
 
+from django.conf import settings
+from django.db import models
+
 from accounts.models import User
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
-from django.conf import settings
-from django.db import models
 
 
 class Facility(SyncFieldsMixin, models.Model):

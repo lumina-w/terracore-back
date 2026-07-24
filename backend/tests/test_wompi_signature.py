@@ -3,6 +3,7 @@ import json
 import time
 
 import pytest
+
 from billing import wompi_service
 
 SECRET = "test-events-secret"

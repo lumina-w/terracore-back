@@ -1,11 +1,12 @@
-from core.audit import log_action
-from core.permissions import IsAdminRole, IsSafeMethodOnly
 from django.db import IntegrityError
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+
+from core.audit import log_action
+from core.permissions import IsAdminRole, IsSafeMethodOnly
 
 from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
@@ -70,7 +71,7 @@ class FacilityViewSet(viewsets.ModelViewSet):
         try:
             instance = serializer.save(tenant=self._tenant())
         except IntegrityError:
-            raise ValidationError({"name": "Ya existe una sede con este nombre."})
+            raise ValidationError({"name": "Ya existe una sede con este nombre."}) from None
         log_action(self.request.user, "CREATE", "Facility", instance.pk)
 
     def perform_destroy(self, instance):
@@ -114,7 +115,7 @@ class UserFacilityPermissionViewSet(
         except IntegrityError:
             raise ValidationError(
                 {"detail": "Este usuario ya tiene acceso a esta sede."}
-            )
+            ) from None
         log_action(self.request.user, "CREATE", "UserFacilityPermission", instance.pk)
 
     def perform_destroy(self, instance):

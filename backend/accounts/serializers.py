@@ -34,7 +34,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             data['must_change_password'] = self.user.must_change_password
             return data
         except (AuthenticationFailed, serializers.ValidationError):
-            raise serializers.ValidationError(_GENERIC_AUTH_ERROR)
+            raise serializers.ValidationError(_GENERIC_AUTH_ERROR) from None
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -110,11 +110,12 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
     def create(self, validated_data):
-        from billing.models import LicenseCode
         from datetime import timedelta
 
         from django.db import transaction
         from django.utils import timezone
+
+        from billing.models import LicenseCode
 
         code_str     = validated_data.pop('license_code', '').strip().upper()
         ref_code     = validated_data.pop('referral_code', None)
@@ -142,7 +143,7 @@ class RegisterSerializer(serializers.Serializer):
                 except LicenseCode.DoesNotExist:
                     raise serializers.ValidationError(
                         {'license_code': 'Código de licencia inválido o ya utilizado.'}
-                    )
+                    ) from None
             else:
                 tenant.plan = 'semilla'
                 tenant.save()
@@ -237,7 +238,7 @@ class ResetPasswordSerializer(serializers.Serializer):
         try:
             reset_token = PasswordResetToken.objects.select_related("user").get(token=token_str)
         except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
+            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."}) from None
 
         if not reset_token.is_valid():
             raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
@@ -245,7 +246,7 @@ class ResetPasswordSerializer(serializers.Serializer):
         try:
             validate_password(attrs["new_password"], user=reset_token.user)
         except DjangoValidationError as e:
-            raise serializers.ValidationError({"new_password": list(e.messages)})
+            raise serializers.ValidationError({"new_password": list(e.messages)}) from e
 
         attrs["_reset_token"] = reset_token
         return attrs
@@ -271,16 +272,16 @@ class GoogleOAuthSerializer(serializers.Serializer):
         except http_requests.exceptions.Timeout:
             raise serializers.ValidationError(
                 'Tiempo de espera agotado al contactar Google. Intenta de nuevo.'
-            )
+            ) from None
         except http_requests.exceptions.ConnectionError:
             raise serializers.ValidationError(
                 'Error de conexión al contactar Google. Verifica tu red.'
-            )
+            ) from None
         except http_requests.exceptions.RequestException:
             logger.exception("Google OAuth request to %s failed", url)
             raise serializers.ValidationError(
                 'Error al contactar Google. Intenta de nuevo.'
-            )
+            ) from None
 
     def validate_access_token(self, value):
         # tokeninfo es el único endpoint que dice PARA QUÉ app se emitió el
@@ -338,8 +339,9 @@ class GoogleOAuthSerializer(serializers.Serializer):
         try:
             user = User.objects.get(email=email)
         except User.DoesNotExist:
-            from django.utils import timezone
             from datetime import timedelta
+
+            from django.utils import timezone
             tenant = Tenant.objects.create(name=full_name)
             tenant.plan = 'semilla'
             tenant.save()

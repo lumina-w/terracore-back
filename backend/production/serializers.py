@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+
 from .models import ProductionBatch
 
 User = get_user_model()
@@ -86,5 +87,5 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
                 except ValueError:
                     raise serializers.ValidationError(
                         f'El elemento {i}: "supply_id" debe ser un UUID válido.'
-                    )
+                    ) from None
         return value

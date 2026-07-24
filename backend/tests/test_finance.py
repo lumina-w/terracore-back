@@ -4,11 +4,12 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from django.db import IntegrityError
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from django.db import IntegrityError
-from rest_framework.test import APIClient
 from finance.models import (
     FinancialStatement,
     LossRecord,
@@ -398,6 +399,7 @@ class TestLoteCostEndpoint:
 class TestBackfillLoteCostsCommand:
     def test_generates_missing_lote_cost(self, tenant):
         from django.core.management import call_command
+
         from finance.models import LoteCost
 
         batch = _batch(
@@ -414,6 +416,7 @@ class TestBackfillLoteCostsCommand:
 
     def test_dry_run_writes_nothing(self, tenant):
         from django.core.management import call_command
+
         from finance.models import LoteCost
 
         batch = _batch(

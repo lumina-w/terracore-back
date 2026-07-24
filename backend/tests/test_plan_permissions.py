@@ -1,11 +1,12 @@
 """Plan-based permission tests: tools (profesional+) and finance (enterprise only)."""
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from inventory.models import Tool
-from rest_framework.test import APIClient
 
 TOOLS_URL = "/api/v1/inventory/tools/"
 FINANCE_URL = "/api/v1/finance/summary/"
@@ -148,7 +149,7 @@ def test_cross_tenant_tools_isolation(db):
     tenant_a = Tenant.objects.create(name="Farm A")
     tenant_b = Tenant.objects.create(name="Farm B")
 
-    user_a = User.objects.create_user(
+    User.objects.create_user(
         email="a@pro.com", password="pass1234",
         tenant=tenant_a, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
     )

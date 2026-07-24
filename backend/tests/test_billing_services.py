@@ -10,10 +10,11 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
+
 from billing import services
 from billing.models import Payment, PaymentMethod
 from core.models import Tenant
-from django.utils import timezone
 
 pytestmark = pytest.mark.django_db
 

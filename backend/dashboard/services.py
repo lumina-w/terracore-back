@@ -1,8 +1,9 @@
 from datetime import timedelta
 
-from animals.models import Animal
 from django.db.models import F, Sum
 from django.utils import timezone
+
+from animals.models import Animal
 from health.models import VaccineRecord
 from inventory.models import Supply
 from production.models import ProductionBatch

@@ -11,7 +11,14 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 logger = logging.getLogger(__name__)
 
 from .models import User
-from .serializers import ConfirmEmailSerializer, CustomTokenObtainPairSerializer, ForgotPasswordSerializer, GoogleOAuthSerializer, RegisterSerializer, ResetPasswordSerializer
+from .serializers import (
+    ConfirmEmailSerializer,
+    CustomTokenObtainPairSerializer,
+    ForgotPasswordSerializer,
+    GoogleOAuthSerializer,
+    RegisterSerializer,
+    ResetPasswordSerializer,
+)
 from .services import blacklist_refresh_token
 
 
@@ -53,7 +60,7 @@ class LogoutView(APIView):
 class RegisterView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_register'
-    
+
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -67,7 +74,7 @@ class RegisterView(APIView):
 class ConfirmEmailView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_email_confirm'
-    
+
     def post(self, request):
         serializer = ConfirmEmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -153,6 +160,7 @@ class ResendConfirmationView(APIView):
 
     def post(self, request):
         from django.core.cache import cache
+
         from .models import EmailConfirmationToken
         from .services import send_confirmation_email
 
@@ -199,12 +207,16 @@ class GoogleOAuthView(APIView):
 
 
 import secrets
+
+from core.permissions import IsAdminRole
+
 from .models import PasswordResetToken
 from .serializers_users import (
-    UserListSerializer, UserCreateSerializer,
-    UserUpdateSerializer, MeSerializer,
+    MeSerializer,
+    UserCreateSerializer,
+    UserListSerializer,
+    UserUpdateSerializer,
 )
-from core.permissions import IsAdminRole
 
 
 class UserListCreateView(APIView):
@@ -261,6 +273,7 @@ class UserListCreateView(APIView):
         serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
+
         from .services import send_password_reset_email
 
         user = _User(tenant=request.tenant, **serializer.validated_data)
@@ -305,6 +318,7 @@ class UserDetailView(APIView):
 
     def _get_user(self, request, pk):
         from django.shortcuts import get_object_or_404
+
         from accounts.models import User as _User
         return get_object_or_404(_User, pk=pk, tenant=request.tenant)
 
@@ -349,7 +363,9 @@ class UserResetPasswordView(APIView):
                 status=403
             )
         from django.shortcuts import get_object_or_404
+
         from accounts.models import User as _User
+
         from .services import send_password_reset_email
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
@@ -407,6 +423,7 @@ class CompanyListCreateView(APIView):
     def get(self, request):
         from core.models import Company
         from core.pagination import FlexiblePageNumberPagination
+
         from .serializers import CompanySerializer
         companies = Company.objects.filter(tenant=request.tenant).order_by('created_at')
         paginator = FlexiblePageNumberPagination()

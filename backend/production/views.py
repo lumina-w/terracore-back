@@ -1,20 +1,22 @@
 import logging
 
 from core.audit import log_action
+
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
 logger = logging.getLogger(__name__)
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from django.db import IntegrityError, transaction
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.response import Response
-from django.db import IntegrityError, transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
 from inventory.models import Supply
 from inventory.services import decrease_supply_stock
+
 from .models import ProductionBatch
 from .serializers import ProductionBatchSerializer
 from .services import get_filtered_batches
@@ -72,7 +74,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                 except Supply.DoesNotExist:
                     raise ValidationError(
                         {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
-                    )
+                    ) from None
                 supply_items.append((supply, float(item['quantity'])))
 
         # Pre-validate all stocks before entering the transaction
@@ -108,7 +110,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             except IntegrityError:
                 raise ValidationError(
                     {"batch_code": "Ya existe un lote con este código."}
-                )
+                ) from None
             log_action(request.user, "CREATE", "ProductionBatch", instance.pk)
 
             supply_decreases = []

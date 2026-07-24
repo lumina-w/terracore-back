@@ -4,14 +4,15 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
-from django.utils import timezone
 from health.models import VaccineRecord
 from inventory.models import Supply
-from rest_framework.test import APIClient
 
 VACCINES_URL = "/api/v1/health/vaccines/"
 

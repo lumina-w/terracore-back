@@ -5,8 +5,9 @@ from celery import shared_task
 from django.utils import timezone
 
 from core.models import Tenant
-from .models import PaymentMethod
+
 from . import services
+from .models import PaymentMethod
 
 logger = logging.getLogger(__name__)
 

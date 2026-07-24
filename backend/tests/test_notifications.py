@@ -2,6 +2,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
@@ -14,9 +16,7 @@ from notifications.services import (
     _notificar_dosis_proximas,
     _notificar_stock_critico,
     _notificar_vacunas_vencidas,
-    _limpiar_notificaciones_antiguas,
 )
-from rest_framework.test import APIClient
 
 RECENT_URL = "/api/v1/notifications/recent/"
 LIST_URL   = "/api/v1/notifications/"
@@ -297,7 +297,7 @@ def test_list_unread_first(farm):
     read_n = _make_notification(tenant, admin, message="Ya leída")
     read_n.read = True
     read_n.save()
-    unread_n = _make_notification(tenant, admin, message="Sin leer")
+    _make_notification(tenant, admin, message="Sin leer")
 
     resp = _client(admin).get(LIST_URL)
     assert resp.status_code == 200
@@ -363,7 +363,8 @@ class TestMarkRead:
         resp = _client(admin).post(READ_URL, {"ids": [str(a.id)]}, format="json")
 
         assert resp.status_code == 200
-        a.refresh_from_db(); b.refresh_from_db()
+        a.refresh_from_db()
+        b.refresh_from_db()
         assert a.read is True
         assert b.read is False
 
@@ -375,7 +376,8 @@ class TestMarkRead:
         resp = _client(admin).post(READ_URL, {}, format="json")
 
         assert resp.status_code == 200
-        a.refresh_from_db(); b.refresh_from_db()
+        a.refresh_from_db()
+        b.refresh_from_db()
         assert a.read and b.read
 
 

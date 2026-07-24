@@ -3,13 +3,14 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
 from inventory.models import Supply
 from production.models import ProductionBatch
-from rest_framework.test import APIClient
 
 ANIMALS_BULK_URL = '/api/v1/animals/bulk-delete/'
 SUPPLIES_BULK_URL = '/api/v1/inventory/supplies/bulk-delete/'

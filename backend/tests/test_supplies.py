@@ -1,12 +1,13 @@
 """Supply-specific tests: new fields, extended filters, bulk-delete, decrease-stock."""
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from inventory.models import Supply
 from notifications.models import Notification
-from rest_framework.test import APIClient
 
 SUPPLIES_URL = "/api/v1/inventory/supplies/"
 BULK_DELETE_URL = f"{SUPPLIES_URL}bulk-delete/"
@@ -315,6 +316,7 @@ def _make_operator(tenant, email="op@farmx.com"):
 @pytest.fixture
 def farm_with_movement(db):
     from decimal import Decimal
+
     from inventory.models import StockMovement
     tenant = Tenant.objects.create(name="FarmMov")
     admin = User.objects.create_user(
@@ -351,9 +353,10 @@ def test_operator_can_patch_movement_within_window(farm_with_movement):
 
 @pytest.mark.django_db
 def test_operator_cannot_patch_movement_after_window(farm_with_movement):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, _, operator, _, movement = farm_with_movement
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -367,9 +370,10 @@ def test_operator_cannot_patch_movement_after_window(farm_with_movement):
 
 @pytest.mark.django_db
 def test_admin_can_patch_movement_anytime(farm_with_movement):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, admin, _, _, movement = farm_with_movement
     future = timezone.now() + timedelta(hours=2)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -382,7 +386,6 @@ def test_admin_can_patch_movement_anytime(farm_with_movement):
 
 @pytest.mark.django_db
 def test_operator_can_delete_movement_within_window(farm_with_movement):
-    from decimal import Decimal
     _, _, operator, supply, movement = farm_with_movement
     cantidad_antes = supply.quantity
     resp = _client(operator).delete(f"{MOVEMENTS_URL}{movement.id}/")
@@ -393,9 +396,10 @@ def test_operator_can_delete_movement_within_window(farm_with_movement):
 
 @pytest.mark.django_db
 def test_operator_cannot_delete_movement_after_window(farm_with_movement):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, _, operator, _, movement = farm_with_movement
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -406,9 +410,10 @@ def test_operator_cannot_delete_movement_after_window(farm_with_movement):
 
 @pytest.mark.django_db
 def test_admin_can_delete_movement_anytime(farm_with_movement):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, admin, _, supply, movement = farm_with_movement
     future = timezone.now() + timedelta(hours=5)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -425,9 +430,10 @@ REGISTROS_URL = "/api/v1/salud-animal/vacunaciones/"
 @pytest.fixture
 def farm_with_registro(db):
     from datetime import date
-    from health.models import RegistroVacunacion, Vacuna
-    from animals.models import Animal
     from decimal import Decimal
+
+    from animals.models import Animal
+    from health.models import RegistroVacunacion, Vacuna
     tenant = Tenant.objects.create(name="FarmReg")
     admin = User.objects.create_user(
         email="admin@farmreg.com", password="pass1234",
@@ -462,9 +468,10 @@ def test_operator_can_patch_registro_within_window(farm_with_registro):
 
 @pytest.mark.django_db
 def test_operator_cannot_patch_registro_after_window(farm_with_registro):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, _, operator, registro = farm_with_registro
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("health.views.timezone") as mock_tz:
@@ -478,9 +485,10 @@ def test_operator_cannot_patch_registro_after_window(farm_with_registro):
 
 @pytest.mark.django_db
 def test_admin_can_patch_registro_anytime(farm_with_registro):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, admin, _, registro = farm_with_registro
     future = timezone.now() + timedelta(hours=3)
     with mock_patch("health.views.timezone") as mock_tz:
@@ -500,9 +508,10 @@ def test_operator_can_delete_registro_within_window(farm_with_registro):
 
 @pytest.mark.django_db
 def test_operator_cannot_delete_registro_after_window(farm_with_registro):
-    from django.utils import timezone
     from datetime import timedelta
     from unittest.mock import patch as mock_patch
+
+    from django.utils import timezone
     _, _, operator, registro = farm_with_registro
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("health.views.timezone") as mock_tz:

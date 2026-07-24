@@ -2,24 +2,25 @@ import logging
 from datetime import timedelta
 
 from core.audit import log_action
-from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from core.permissions import IsProfessionalOrEnterprise
 
-logger = logging.getLogger(__name__)
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from drf_spectacular.types import OpenApiTypes
-from django.utils import timezone
-from rest_framework import status, viewsets
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from django.db import IntegrityError, transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
+from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
+logger = logging.getLogger(__name__)
 from decimal import Decimal, InvalidOperation
 
-from .models import Supply, StockMovement, Tool
-from .serializers import SupplySerializer, StockMovementSerializer, ToolSerializer
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from .models import StockMovement, Supply, Tool
+from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
 from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
 
 DECREASE_REASON_MAP = {
@@ -92,7 +93,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         except IntegrityError:
             raise ValidationError(
                 {"code": "Ya existe un insumo con este código."}
-            )
+            ) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
 
     def perform_destroy(self, instance):
@@ -117,7 +118,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
-                    except IntegrityError as e:
+                    except IntegrityError:
                         errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
                     except Exception as e:
                         logger.exception("Supply bulk import error at row %d", i + 1)
@@ -150,7 +151,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         try:
             cantidad = Decimal(str(request.data.get('cantidad', '')))
         except (InvalidOperation, ValueError):
-            raise ValidationError({'cantidad': 'Debe ser un número válido.'})
+            raise ValidationError({'cantidad': 'Debe ser un número válido.'}) from None
 
         if cantidad <= 0:
             raise ValidationError({'cantidad': 'Debe ser mayor a 0.'})
@@ -265,7 +266,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
             quantity = int(quantity) if isinstance(quantity, str) else quantity
             quantity = float(quantity)
         except (TypeError, ValueError):
-            raise ValidationError({"quantity": "Debe ser un número válido."})
+            raise ValidationError({"quantity": "Debe ser un número válido."}) from None
 
         if quantity <= 0:
             raise ValidationError({"quantity": "Debe ser mayor a 0."})
@@ -352,7 +353,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         except IntegrityError:
             raise ValidationError(
                 {"code": "Ya existe una herramienta con este código."}
-            )
+            ) from None
         log_action(self.request.user, "CREATE", "Tool", instance.pk)
 
     def perform_destroy(self, instance):
@@ -377,7 +378,7 @@ class ToolViewSet(viewsets.ModelViewSet):
                     try:
                         serializer.save(tenant=request.tenant)
                         created += 1
-                    except IntegrityError as e:
+                    except IntegrityError:
                         errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
                     except Exception as e:
                         logger.exception("Tool bulk import error at row %d", i + 1)

@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_action
+
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
 
@@ -24,21 +25,19 @@ class HealthCheckView(APIView):
         return Response({"status": "ok"})
 
 logger = logging.getLogger(__name__)
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from drf_spectacular.types import OpenApiTypes
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
-from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
 
-from .models import DosisVacunacion, RegistroVacunacion, Vacuna, VaccineRecord
+from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
 from .serializers import (
     DosisVacunacionSerializer,
     RegistroVacunacionSerializer,
-    VacunaSerializer,
     VaccineRecordSerializer,
+    VacunaSerializer,
 )
 from .services import (
     get_filtered_dosis_vacunacion,
@@ -98,7 +97,7 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             try:
                 instance = serializer.save(**save_kwargs)
             except IntegrityError:
-                raise ValidationError({"code": "Ya existe un registro con este código."})
+                raise ValidationError({"code": "Ya existe un registro con este código."}) from None
             log_action(request.user, "CREATE", "VaccineRecord", instance.pk)
 
             supply_info = None

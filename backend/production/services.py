@@ -21,7 +21,7 @@ def get_filtered_batches(tenant, params) -> object:
             try:
                 datetime.strptime(params[key], "%Y-%m-%d")
             except ValueError:
-                raise ValidationError({"date": "Formato inválido. Use YYYY-MM-DD."})
+                raise ValidationError({"date": "Formato inválido. Use YYYY-MM-DD."}) from None
 
     if params.get("date__gte"):
         qs = qs.filter(date__gte=params["date__gte"])

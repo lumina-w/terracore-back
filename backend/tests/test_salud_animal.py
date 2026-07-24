@@ -4,13 +4,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from django.utils import timezone
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
-from django.utils import timezone
-from health.models import DosisVacunacion, RegistroVacunacion, Vacuna
-from rest_framework.test import APIClient
+from health.models import RegistroVacunacion, Vacuna
 
 VACUNAS_URL = "/api/v1/salud-animal/vacunas/"
 VACUNACIONES_URL = "/api/v1/salud-animal/vacunaciones/"
@@ -226,6 +227,7 @@ class TestRegistroVacunacion:
 
     def test_patch_after_10_min_returns_403_for_operator(self):
         from datetime import timedelta
+
         from django.utils import timezone
 
         tenant, _ = _make_tenant_user("rv7", "FarmRV7")

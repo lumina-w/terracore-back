@@ -1,9 +1,10 @@
 import uuid
 
+from django.db import models
+
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
-from django.db import models
 from facilities.models import Facility
 
 

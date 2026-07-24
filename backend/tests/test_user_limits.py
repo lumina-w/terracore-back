@@ -1,10 +1,11 @@
 """Tests for per-plan user creation limits in UserListCreateView."""
 
 import pytest
+from rest_framework.test import APIClient
+
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
-from rest_framework.test import APIClient
 
 USERS_URL = "/api/v1/auth/users/"
 
