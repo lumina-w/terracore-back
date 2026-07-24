@@ -5,8 +5,12 @@
 # Weekly: keeps last 4 weeks (copy taken every Sunday)
 #
 # Cron setup (run as root or the user that owns Docker):
-#   crontab -e
-#   0 2 * * * /home/wavival/lumina-w/TerraCore-App-Backend/ops/backup-pg.sh >> /var/log/terracore-backup.log 2>&1
+#   ./ops/install-cron.sh
+#
+# That script derives the absolute path from its own location and is idempotent,
+# so it stays correct if the repo is ever moved. Installing the line by hand is
+# what left this comment pointing at a stale path for months. The equivalent is:
+#   0 2 * * * /home/terracore/ops/backup-pg.sh >> /var/log/terracore-backup.log 2>&1
 #
 # Optional B2 offsite: install rclone, run `rclone config`, then uncomment the
 # rclone block at the bottom of this script.
