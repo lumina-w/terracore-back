@@ -23,6 +23,13 @@ if [[ ! -f "$BACKUP_FILE" ]]; then
   exit 1
 fi
 
+# Same guard as backup-pg.sh. Without it, a missing .env makes `source` abort
+# under `set -euo pipefail` with a cryptic message — during a restore, i.e. an
+# emergency, which is the worst moment for an unclear failure.
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "ERROR: .env not found at $ENV_FILE" >&2
+  exit 1
+fi
 set -a
 # shellcheck source=/dev/null
 source "$ENV_FILE"

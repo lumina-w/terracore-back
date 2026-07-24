@@ -70,53 +70,93 @@ def charge_card(tenant, payment_method, amount_in_cents: int, reference: str) ->
 WEBHOOK_MAX_AGE_SECONDS = 300
 
 
-def verify_webhook_signature(signature_header: str, body_bytes: bytes) -> bool:
-    """
-    Wompi sends X-Event-Checksum: SHA256(properties + timestamp + events_secret).
-    The signature_header format is: "checksum=<hex>,timestamp=<ts>,properties=<props>".
+def verify_webhook_signature(header_checksum: str, body_bytes: bytes) -> bool:
+    """Valida el evento firmado de Wompi.
+
+    Wompi manda la firma DENTRO del body, en un objeto `signature`:
+
+        {
+          "event": "transaction.updated",
+          "data": {"transaction": {"id": "...", "status": "APPROVED", ...}},
+          "signature": {
+            "properties": ["transaction.id", "transaction.status"],
+            "checksum": "<sha256 hex>",
+            "timestamp": 1530291411
+          },
+          "timestamp": 1530291411
+        }
+
+    El checksum es SHA256 de: los valores de cada ruta de `properties` resueltos
+    DESDE `data` (no desde la raíz), concatenados en orden, más el timestamp,
+    más el secreto de eventos. El header X-Event-Checksum lleva ese mismo hash.
+
+    Ref: https://docs.wompi.co/docs/en/eventos
     """
     if not settings.WOMPI_EVENTS_SECRET:
         logger.error('WOMPI_EVENTS_SECRET sin configurar: se rechaza el webhook')
         return False
 
-    try:
-        parts = dict(p.split('=', 1) for p in signature_header.split(',') if '=' in p)
-        checksum = parts.get('checksum', '')
-        timestamp = parts.get('timestamp', '')
-        properties = parts.get('properties', '')
-    except Exception:
-        return False
-
-    if not checksum or not timestamp or not properties:
-        return False
-
-    try:
-        age = time.time() - int(timestamp)
-    except (TypeError, ValueError):
-        return False
-    if abs(age) > WEBHOOK_MAX_AGE_SECONDS:
-        logger.warning('Wompi webhook: timestamp fuera de ventana (%.0fs)', age)
-        return False
-
-    # Reconstruct the signed payload: each property value from JSON body + timestamp + secret
     import json
     try:
         body = json.loads(body_bytes)
     except Exception:
         return False
+    if not isinstance(body, dict):
+        return False
 
+    signature = body.get('signature')
+    data = body.get('data')
+    if not isinstance(signature, dict) or not isinstance(data, dict):
+        return False
+
+    properties = signature.get('properties')
+    body_checksum = signature.get('checksum')
+    timestamp = signature.get('timestamp')
+    if not isinstance(properties, list) or not properties:
+        return False
+    if not body_checksum or timestamp is None:
+        return False
+
+    # Ventana anti-replay. Un evento "APPROVED" capturado renueva la
+    # suscripción indefinidamente si nadie mira la hora. Wompi envía el
+    # timestamp en segundos en unos eventos y en milisegundos en otros; se
+    # normaliza a segundos solo para el chequeo de ventana, no para el hash.
+    try:
+        ts_seconds = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    if ts_seconds > 1_000_000_000_000:  # ~año 33658 en s ⇒ viene en ms
+        ts_seconds //= 1000
+    if abs(time.time() - ts_seconds) > WEBHOOK_MAX_AGE_SECONDS:
+        logger.warning('Wompi webhook: timestamp fuera de ventana')
+        return False
+
+    # Cada property (p.ej. "transaction.id") se resuelve desde `data`.
     prop_values = ''
-    for key in properties.split('+'):
-        val = body
-        for segment in key.split('.'):
+    for key in properties:
+        val = data
+        for segment in str(key).split('.'):
             if isinstance(val, dict):
                 val = val.get(segment, '')
             else:
                 val = ''
+                break
         prop_values += str(val)
 
     raw = f'{prop_values}{timestamp}{settings.WOMPI_EVENTS_SECRET}'
     expected = hashlib.sha256(raw.encode()).hexdigest()
-    # compare_digest en vez de == para no filtrar por tiempo cuántos caracteres
-    # del checksum acertó quien lo esté probando.
-    return hmac.compare_digest(expected, checksum)
+
+    # Wompi ha usado mayúsculas y minúsculas en el hex según el evento, así que
+    # se compara sin distinguir caja. compare_digest evita filtrar por tiempo
+    # cuántos caracteres acertó quien lo intente.
+    provided = str(body_checksum).lower()
+    if not hmac.compare_digest(expected.lower(), provided):
+        return False
+
+    # El header debe coincidir con el checksum del body cuando viene presente.
+    if header_checksum and not hmac.compare_digest(
+        provided, header_checksum.strip().lower()
+    ):
+        return False
+
+    return True
