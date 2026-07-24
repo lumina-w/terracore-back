@@ -138,9 +138,17 @@ def process_charge(tenant) -> Payment:
             tenant.next_billing_date = today + timedelta(days=30)
             tenant.trial_ends_at = None
             tenant.save(update_fields=['billing_status', 'next_billing_date', 'trial_ends_at'])
-    else:
+    elif wompi_status in ('DECLINED', 'VOIDED', 'ERROR'):
         payment.status = Payment.Status.DECLINED
         payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
         mark_past_due(tenant)
+    else:
+        # Estado no terminal (PENDING, típico de PSE, raro en tarjeta): el cobro
+        # sigue en curso. No se marca declinado ni moroso; el pago queda PENDING
+        # y el webhook transaction.updated traerá el estado final. Antes este
+        # camino marcaba past_due, lo que dejaba moroso a quien tenía un cobro en
+        # proceso, y contradecía a WompiWebhookView, que sí ignora los no
+        # terminales.
+        payment.save(update_fields=['wompi_transaction_id', 'updated_at'])
 
     return payment

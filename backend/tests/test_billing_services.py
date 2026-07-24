@@ -125,24 +125,33 @@ class TestProcessChargeDeclined:
         tenant.refresh_from_db()
         assert tenant.next_billing_date is None
 
-    def test_any_non_approved_status_is_treated_as_declined(self):
-        """services.py:73 es un `else` pelado, no una lista de estados.
+    def test_declined_and_voided_and_error_mark_past_due(self):
+        for status in ('DECLINED', 'VOIDED', 'ERROR'):
+            tenant = _tenant(billing_status='active')
+            _payment_method(tenant)
 
-        Cualquier estado que no sea APPROVED (incluido PENDING, que en Wompi es
-        no terminal) marca el pago como declinado y al tenant como moroso. Ojo:
-        WompiWebhookView NO hace lo mismo — ahí un PENDING no cambia nada. Ver
-        test_billing.py::TestWompiWebhookOtherStatuses. Los dos caminos llevan
-        al mismo negocio y discrepan; este test fija el comportamiento actual.
-        """
+            with _wompi_returns(status):
+                payment = services.process_charge(tenant)
+
+            assert payment.status == Payment.Status.DECLINED, status
+            tenant.refresh_from_db()
+            assert tenant.billing_status == 'past_due', status
+
+    def test_pending_is_not_terminal_and_changes_nothing(self):
+        """PENDING (cobro en curso, típico de PSE) deja el pago en PENDING y no
+        toca al tenant: el webhook traerá el estado final. Coincide con
+        WompiWebhookView. Antes marcaba past_due, dejando moroso a quien tenía un
+        cobro en proceso."""
         tenant = _tenant(billing_status='active')
         _payment_method(tenant)
 
         with _wompi_returns('PENDING'):
             payment = services.process_charge(tenant)
 
-        assert payment.status == Payment.Status.DECLINED
+        assert payment.status == Payment.Status.PENDING
+        assert payment.wompi_transaction_id == 'wompi-tx-1'
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == 'active'
 
 
 class TestProcessChargeWompiError:

@@ -261,19 +261,10 @@ class TestWompiWebhookDeclined:
 @pytest.mark.django_db
 class TestWompiWebhookOtherStatuses:
     def test_pending_status_changes_nothing(self, settings):
-        """⚠️ Comportamiento actual, y discrepa de services.process_charge.
-
-        views.py:174-188 solo actúa sobre APPROVED, DECLINED y VOIDED. Cualquier
-        otro estado cae hasta el `return 200` de la línea 190 sin tocar el
-        Payment ni el Tenant: no-op silencioso.
-
-        services.py:73 hace lo contrario con el mismo estado: su `else` pelado
-        convierte un PENDING en DECLINED y marca al tenant como past_due
-        (ver test_billing_services.py::test_any_non_approved_status_is_treated_as_declined).
-
-        Los dos caminos representan el mismo hecho de negocio y se comportan
-        distinto. Este test fija lo que hay hoy; reconciliarlos es otro bloque.
-        """
+        """Un estado no terminal (PENDING) no toca el Payment ni el Tenant: el
+        webhook espera al estado final. process_charge hace ahora lo mismo (ver
+        test_billing_services.py::test_pending_is_not_terminal_and_changes_nothing),
+        así que ambos caminos coinciden."""
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
