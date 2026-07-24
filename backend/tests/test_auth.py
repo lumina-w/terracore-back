@@ -103,7 +103,6 @@ class TestResendConfirmation:
         user = self._unconfirmed_user()
         resp = APIClient().post(RESEND_URL, {"email": user.email}, format="json")
         assert resp.status_code == 200
-        assert resp.data["detail"] == "Email enviado."
         assert len(mailoutbox) == 1
         assert user.email in mailoutbox[0].to
 
@@ -115,14 +114,27 @@ class TestResendConfirmation:
         resp = client.post(RESEND_URL, {"email": user.email}, format="json")
         assert resp.status_code == 429
 
-    def test_resend_confirmation_already_confirmed_error(self, clear_cache):
+    def test_resend_confirmation_does_not_reveal_account_state(
+        self, clear_cache, mailoutbox
+    ):
+        """Cuenta ya confirmada, cuenta inexistente y cuenta pendiente deben
+        responder igual: si no, este endpoint público dice qué correos tienen
+        cuenta en TerraCore."""
         tenant = Tenant.objects.create(name="TConfirmed")
-        user = User.objects.create_user(
+        confirmed = User.objects.create_user(
             email="confirmed@t.com", password="pass1234", tenant=tenant, is_active=True
         )
-        resp = APIClient().post(RESEND_URL, {"email": user.email}, format="json")
-        assert resp.status_code == 400
-        assert "confirmado" in resp.data["detail"].lower()
+
+        already = APIClient().post(
+            RESEND_URL, {"email": confirmed.email}, format="json"
+        )
+        unknown = APIClient().post(
+            RESEND_URL, {"email": "ghost@nowhere.com"}, format="json"
+        )
+
+        assert already.status_code == unknown.status_code == 200
+        assert already.data == unknown.data
+        assert mailoutbox == []
 
 
 # ── Register Validations ───────────────────────────────────────────────────────

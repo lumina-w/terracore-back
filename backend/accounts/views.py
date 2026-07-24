@@ -102,7 +102,7 @@ class ForgotPasswordView(APIView):
             pass
 
         return Response(
-            {"detail": "If the email exists, a reset link was sent."},
+            {"detail": "Si el email existe, te enviamos un enlace de recuperación."},
             status=status.HTTP_200_OK,
         )
 
@@ -144,7 +144,7 @@ class ResetPasswordView(APIView):
                 user=user, used_at__isnull=True
             ).exclude(pk=reset_token.pk).update(used_at=timezone.now())
 
-        return Response({"detail": "Password reset successful."}, status=status.HTTP_200_OK)
+        return Response({"detail": "Tu contraseña se restableció correctamente."}, status=status.HTTP_200_OK)
 
 
 class ResendConfirmationView(APIView):
@@ -168,19 +168,23 @@ class ResendConfirmationView(APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
-            return Response({"detail": "No existe usuario con ese email."}, status=status.HTTP_400_BAD_REQUEST)
+        # Respuesta idéntica exista o no la cuenta, y esté o no confirmada:
+        # antes distinguía los tres casos, así que este endpoint público servía
+        # para averiguar qué correos tienen cuenta en TerraCore.
+        user = User.objects.filter(email=email, is_active=False).first()
+        if user is not None:
+            token = EmailConfirmationToken.create_for_user(user)
+            try:
+                send_confirmation_email(user.email, token.code)
+            except Exception:
+                logger.exception("Failed to resend confirmation email to %s", email)
 
-        if user.is_active:
-            return Response({"detail": "Email ya confirmado."}, status=status.HTTP_400_BAD_REQUEST)
-
-        token = EmailConfirmationToken.create_for_user(user)
-        send_confirmation_email(user.email, token.code)
         cache.set(cache_key, attempts + 1, timeout=3600)
 
-        return Response({"detail": "Email enviado."}, status=status.HTTP_200_OK)
+        return Response(
+            {"detail": "Si la cuenta existe y está pendiente, te enviamos el código."},
+            status=status.HTTP_200_OK,
+        )
 
 
 class GoogleOAuthView(APIView):

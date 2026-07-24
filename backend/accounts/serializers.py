@@ -237,10 +237,10 @@ class ResetPasswordSerializer(serializers.Serializer):
         try:
             reset_token = PasswordResetToken.objects.select_related("user").get(token=token_str)
         except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({"token": "Invalid or expired token."})
+            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
 
         if not reset_token.is_valid():
-            raise serializers.ValidationError({"token": "Invalid or expired token."})
+            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
 
         try:
             validate_password(attrs["new_password"], user=reset_token.user)
