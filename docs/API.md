@@ -302,7 +302,9 @@ Standard CRUD on production batches.
 
 ### Health — `/api/v1/health/`
 
-**Note:** `/api/v1/health/` (no trailing resource) is the DB health check endpoint.
+**Note:** `/api/v1/health/` (no trailing resource) is a liveness probe that runs a
+real `SELECT 1` against the database: returns `200 {"status": "ok"}` when the query
+succeeds and `503 {"status": "db_error"}` when it fails.
 Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for exact paths.
 
 | Method | Path | Description |
@@ -331,7 +333,104 @@ Read-only aggregated metrics for the authenticated tenant.
 
 ### Finance — `/api/v1/finance/`
 
-Read-only financial summary for the authenticated tenant.
+Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gating
+depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
+(`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
+
+Niveles de plan usados abajo:
+- **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
+- **Profesional+** = `IsProfessionalOrEnterprise`.
+- **Enterprise** = `IsEnterprise`.
+
+| Method | Path | Auth | Plan | Description |
+|--------|------|:----:|------|-------------|
+| `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
+| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement |
+| `GET` | `/finance/lote-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
+| `GET` | `/finance/lote-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
+| `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
+| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
+| `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems) |
+| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de compra |
+| `GET/POST` | `/finance/losses/` | Yes | Enterprise | CRUD de registro de pérdidas |
+| `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Enterprise | Detalle/edición/soft-delete de pérdida |
+
+**Payload de `/finance/summary/` por plan:**
+- **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
+  `utilidad_estimada`, `valor_inventario`, `valor_herramientas`, `valor_hato`,
+  `patrimonio_estimado`.
+- **Profesional:** lo anterior + bloque `gastos` (`salud`, `insumos`, `produccion`,
+  `herramientas`, `total`). `supply_expenses` (insumos) se agrega desde `Purchase` del período.
+- **Enterprise:** lo anterior + `costos_fijos`, `costos_variables`, `perdidas` (suma de
+  `LossRecord` del período). `costos_fijos`/`costos_variables` quedan en `0` (sin fuente de
+  datos aún, editables a futuro).
+
+**Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
+supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una
+notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el lote siga
+en rojo.
+
+**Fuera de alcance (pendiente):** vista financiera por sede y consolidada (depende de la
+entidad Sede), integración DIAN/NIIF, API de integraciones externas y forecasting.
+
+---
+
+### Sedes (`/api/v1/sedes/`)
+
+Ubicaciones físicas de la operación (finca/sala/corral) y asignación de acceso de
+usuarios a sedes. Disponible en todos los planes. La **lectura** es para cualquier
+usuario autenticado del tenant; la **escritura de sedes** exige rol Admin
+(`IsAdminRole | IsSafeMethodOnly`) y la **gestión de permisos** exige rol Admin en
+todas las operaciones (`IsAdminRole`).
+
+| Method | Path | Auth | Rol | Description |
+|--------|------|:----:|-----|-------------|
+| `GET` | `/sedes/` | Yes | Cualquiera | Lista las sedes del tenant (excluye soft-deleted) |
+| `POST` | `/sedes/` | Yes | Admin | Crea una sede. Valida el tope por plan (ver abajo) |
+| `GET` | `/sedes/{id}/` | Yes | Cualquiera | Detalle de una sede |
+| `PUT/PATCH` | `/sedes/{id}/` | Yes | Admin | Edita una sede |
+| `DELETE` | `/sedes/{id}/` | Yes | Admin | Soft-delete de la sede |
+| `GET` | `/sedes/permissions/` | Yes | Admin | Lista las asignaciones usuario↔sede del tenant |
+| `POST` | `/sedes/permissions/` | Yes | Admin | Asigna acceso de un usuario a una sede (`user`, `sede`, `role` opcional) |
+| `GET` | `/sedes/permissions/{id}/` | Yes | Admin | Detalle de una asignación |
+| `DELETE` | `/sedes/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
+
+**Tope de sedes por plan** (validado al crear, mismo formato de error que el límite de
+usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al superarlo,
+`400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
+soft-delete no cuentan contra el tope.
+
+**Campos de `Sede`:** `nombre` (único por tenant), `tipo` (`finca`/`sala`/`corral`/`otro`,
+default `finca`), `direccion`, `is_active`. Un nombre duplicado devuelve `400`.
+
+**`UserSedePermission` (híbrido):** hoy solo controla **a qué sedes** accede un usuario. El
+campo `role` existe en el schema pero **no se usa para autorización todavía**: el rol
+efectivo sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un
+acceso se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
+`(user, sede)` existente devuelve `400`.
+
+**Relación con `Animal`:** `Animal` tiene un FK opcional `sede` (`on_delete=PROTECT`) que
+convive con el campo de texto `location` (aún no reemplazado). No se puede borrar una sede
+con animales asociados.
+
+---
+
+### Exports (`/api/v1/exports/`)
+
+Solicitud y aprobación de exportaciones CSV. **Requiere plan Profesional o Enterprise**
+en todos los endpoints (`IsProfessionalOrEnterprise`); los planes Trial y Semilla reciben `403`.
+Aprobar y rechazar además requieren rol Admin (`IsAdminRole`).
+
+| Method | Path | Auth | Plan | Rol | Description |
+|--------|------|:----:|------|-----|-------------|
+| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Cualquiera | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
+| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Cualquiera | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
+| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Cualquiera | Marca una exportación aprobada como `consumed` |
+| `PATCH` | `/exports/{id}/approve/` | Yes | Profesional/Enterprise | Admin | Aprueba una solicitud `pending` |
+| `PATCH` | `/exports/{id}/reject/` | Yes | Profesional/Enterprise | Admin | Rechaza una solicitud `pending` |
+
+Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 
 ---
 
@@ -347,7 +446,7 @@ Read-only financial summary for the authenticated tenant.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/health/` | No | DB health check — `{"status": "ok"}` |
+| `GET` | `/health/` | No | Liveness probe con `SELECT 1`: `200 {"status": "ok"}` o `503 {"status": "db_error"}` |
 | `POST` | `/waitlist/` | No | Add email to waitlist (Brevo) |
 
 ---

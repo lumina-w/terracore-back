@@ -472,3 +472,21 @@ class TestSupplyDecrease:
         payload = _vaccine_payload(animal.id, quantity_used="2")
         resp = _client(user).post(VACCINES_URL, payload, format="json")
         assert resp.status_code == 400
+
+
+# ── Bulk import removed ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestBulkImportRemoved:
+    """El import masivo de registros de vacunación fue eliminado: Salud Animal
+    no debe ofrecer import CSV bajo ningún plan. Sin el @action, el router trata
+    'import' como pk de la ruta detail, y un POST ahí falla con 405 (no 2xx):
+    fallo claro, no silencioso."""
+
+    def test_import_endpoint_is_gone(self, tenant_user, animal):
+        _, user = tenant_user
+        payload = {"records": [_vaccine_payload(animal.id)]}
+        resp = _client(user).post(f"{VACCINES_URL}import/", payload, format="json")
+        assert resp.status_code in (404, 405)
+        assert VaccineRecord.objects.count() == 0

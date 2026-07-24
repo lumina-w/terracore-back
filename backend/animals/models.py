@@ -4,6 +4,7 @@ from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from django.db import models
+from sedes.models import Sede
 
 
 class Animal(SyncFieldsMixin, models.Model):
@@ -35,6 +36,13 @@ class Animal(SyncFieldsMixin, models.Model):
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
     )
     location = models.CharField(max_length=255, blank=False, null=False)
+    sede = models.ForeignKey(
+        Sede,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="animals",
+    )
     purchase_price = models.DecimalField(
         max_digits=12, decimal_places=2,
         help_text='Precio de adquisición del animal (COP)'

@@ -34,7 +34,7 @@ backend/
   production/    # ProductionBatch
   health/        # VaccineRecord
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
-  finance/       # resumen financiero (solo lectura, sin modelos propios)
+  finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   billing/       # LicenseCode, activación de planes
   notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
 ```

@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
-from core.permissions import IsAdminRole
+from core.permissions import IsAdminRole, IsProfessionalOrEnterprise
 from notifications.models import Notification
 
 from .models import ExportRequest
@@ -73,7 +73,7 @@ def _notify_requester(tenant, admin, export_request, approved: bool):
 
 
 class ExportRequestView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
     def post(self, request):
         module = request.data.get('module', '')
@@ -111,7 +111,7 @@ class ExportRequestView(APIView):
 
 
 class ExportApproveView(APIView):
-    permission_classes = [IsAuthenticated, IsAdminRole]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
     def patch(self, request, pk):
         try:
@@ -140,7 +140,7 @@ class ExportApproveView(APIView):
 
 
 class ExportRejectView(APIView):
-    permission_classes = [IsAuthenticated, IsAdminRole]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
     def patch(self, request, pk):
         try:
@@ -168,7 +168,7 @@ class ExportRejectView(APIView):
 
 
 class ExportCheckView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
     def get(self, request):
         module = request.query_params.get('module', '')
@@ -196,7 +196,7 @@ class ExportCheckView(APIView):
 
 
 class ExportConsumeView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
     def post(self, request, pk):
         try:

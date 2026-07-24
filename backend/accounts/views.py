@@ -231,6 +231,22 @@ class UserListCreateView(APIView):
                     },
                     status=400,
                 )
+        elif request.user.plan == 'profesional':
+            count = User.objects.filter(tenant=request.tenant).count()
+            if count >= 10:
+                return Response(
+                    {
+                        'detail': (
+                            f'Alcanzaste el límite de 10 usuarios en tu plan {request.user.plan.upper()}. '
+                            'Mejora a Enterprise para agregar más miembros a tu equipo.'
+                        ),
+                        'current_count': count,
+                        'limit': 10,
+                        'plan': request.user.plan.upper(),
+                        'upgrade_url': 'https://terracoreapp.co/#precios',
+                    },
+                    status=400,
+                )
         serializer = UserCreateSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
@@ -267,7 +283,9 @@ class UserDetailView(APIView):
                     status=403
                 )
         user = self._get_user(request, pk)
-        serializer = UserUpdateSerializer(user, data=request.data, partial=True)
+        serializer = UserUpdateSerializer(
+            user, data=request.data, partial=True, context={'request': request}
+        )
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(UserListSerializer(user).data)
@@ -358,15 +376,10 @@ class CompanyListCreateView(APIView):
         return paginator.get_paginated_response(CompanySerializer(page, many=True).data)
 
     def post(self, request):
-        from core.models import Company
         from .serializers import CompanySerializer
-        if request.user.plan == 'trial':
-            count = Company.objects.filter(tenant=request.tenant).count()
-            if count >= 1:
-                return Response(
-                    {'detail': 'Máx 1 sede en trial. Adquiere un plan para agregar más.'},
-                    status=400,
-                )
+        # Company son los datos legales del tenant, no una sede ni un recurso
+        # medido por plan: sin tope. El límite de sedes por plan vive en
+        # sedes.views.SedeViewSet (trial/semilla 1, profesional 5, enterprise ∞).
         serializer = CompanySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         company = serializer.save(tenant=request.tenant, owner=request.user)

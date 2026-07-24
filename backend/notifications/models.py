@@ -20,6 +20,7 @@ class Notification(models.Model):
         BATCH_CREATED       = 'batch_created',       'Lote creado'
         BATCH_UPDATED       = 'batch_updated',       'Lote actualizado'
         BATCH_DELETED       = 'batch_deleted',       'Lote eliminado'
+        LOTE_SOBRECOSTO     = 'lote_sobrecosto',     'Lote con costo mayor al ingreso'
         VACCINE_CREATED     = 'vaccine_created',     'Vacunación registrada'
         VACCINE_UPDATED     = 'vaccine_updated',     'Vacunación actualizada'
         VACCINE_DELETED     = 'vaccine_deleted',     'Vacunación eliminada'

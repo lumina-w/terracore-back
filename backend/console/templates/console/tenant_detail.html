@@ -1,0 +1,95 @@
+{% extends "console/base.html" %}
+
+{% block title %}{{ tenant.name }}{% endblock %}
+
+{% block content %}
+  <p><a class="row-link" href="{% url 'console:tenant-list' %}">&larr; Volver a tenants</a></p>
+
+  <div class="section">
+    <h2>{{ tenant.name }}</h2>
+    <dl class="fields">
+      <dt>ID</dt><dd>{{ tenant.id }}</dd>
+      <dt>NIT</dt><dd>{{ tenant.nit|default:"—" }}</dd>
+      <dt>Plan</dt><dd>{{ tenant.get_plan_display }}</dd>
+      <dt>Billing status</dt><dd><span class="badge badge-{{ tenant.billing_status }}">{{ tenant.get_billing_status_display }}</span></dd>
+      <dt>Activo</dt><dd>{{ tenant.active|yesno:"Sí,No" }}</dd>
+      <dt>Fin de trial</dt><dd>{{ tenant.trial_ends_at|date:"Y-m-d H:i"|default:"—" }}</dd>
+      <dt>Próximo cobro</dt><dd>{{ tenant.next_billing_date|date:"Y-m-d"|default:"—" }}</dd>
+      <dt>Código de referido</dt><dd>{{ tenant.referral_code|default:"—" }}</dd>
+      <dt>Creado</dt><dd>{{ tenant.created_at|date:"Y-m-d H:i" }}</dd>
+      <dt>MRR estimado</dt><dd>${{ estimated_mrr|floatformat:0 }} COP</dd>
+    </dl>
+  </div>
+
+  <div class="section">
+    <h2>Usuarios ({{ users|length }})</h2>
+    <table>
+      <thead>
+        <tr><th>Email</th><th>Rol</th><th>Activo</th><th>Último acceso</th></tr>
+      </thead>
+      <tbody>
+        {% for user in users %}
+          <tr>
+            <td>{{ user.email }}</td>
+            <td>{{ user.get_role_display }}</td>
+            <td>{{ user.is_active|yesno:"Sí,No" }}</td>
+            <td>{{ user.last_login|date:"Y-m-d H:i"|default:"—" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="4" class="muted">Sin usuarios.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Sedes ({{ sedes|length }})</h2>
+    <table>
+      <thead>
+        <tr><th>Nombre</th><th>Tipo</th><th>Activa</th></tr>
+      </thead>
+      <tbody>
+        {% for sede in sedes %}
+          <tr>
+            <td>{{ sede.nombre }}</td>
+            <td>{{ sede.get_tipo_display }}</td>
+            <td>{{ sede.is_active|yesno:"Sí,No" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="3" class="muted">Sin sedes.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Pagos ({{ payments|length }})</h2>
+    <table>
+      <thead>
+        <tr><th>Monto (COP)</th><th>Estado</th><th>Periodo inicio</th><th>Periodo fin</th><th>Creado</th></tr>
+      </thead>
+      <tbody>
+        {% for row in payments %}
+          <tr>
+            <td>${{ row.amount_cop|floatformat:2 }}</td>
+            <td>{{ row.payment.get_status_display }}</td>
+            <td>{{ row.payment.period_start|date:"Y-m-d" }}</td>
+            <td>{{ row.payment.period_end|date:"Y-m-d" }}</td>
+            <td>{{ row.payment.created_at|date:"Y-m-d H:i" }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="5" class="muted">Sin pagos.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Uso</h2>
+    {% if usage_available %}
+      <p>{{ usage_message }}</p>
+    {% else %}
+      <p class="notice">{{ usage_message }}</p>
+    {% endif %}
+  </div>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends "console/base.html" %}
+
+{% block title %}Tenants{% endblock %}
+
+{% block content %}
+  <div class="cards">
+    <div class="card">
+      <div class="label">Tenants totales</div>
+      <div class="value">{{ total_tenants }}</div>
+    </div>
+    {% for row in status_summary %}
+      <div class="card">
+        <div class="label">{{ row.status }}</div>
+        <div class="value">{{ row.count }}</div>
+      </div>
+    {% endfor %}
+    <div class="card">
+      <div class="label">MRR estimado total</div>
+      <div class="value">${{ mrr_total|floatformat:0 }} COP</div>
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Tenant</th>
+        <th>Plan</th>
+        <th>Billing</th>
+        <th>Activo</th>
+        <th>Fin de trial</th>
+        <th>Próximo cobro</th>
+        <th>Usuarios</th>
+        <th>Sedes</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for tenant in tenants %}
+        <tr>
+          <td><a class="row-link" href="{% url 'console:tenant-detail' tenant.pk %}">{{ tenant.name }}</a></td>
+          <td>{{ tenant.get_plan_display }}</td>
+          <td><span class="badge badge-{{ tenant.billing_status }}">{{ tenant.get_billing_status_display }}</span></td>
+          <td>{{ tenant.active|yesno:"Sí,No" }}</td>
+          <td>{{ tenant.trial_ends_at|date:"Y-m-d"|default:"—" }}</td>
+          <td>{{ tenant.next_billing_date|date:"Y-m-d"|default:"—" }}</td>
+          <td>{{ tenant.user_count }}</td>
+          <td>{{ tenant.sede_count }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="8" class="muted">No hay tenants registrados.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if is_paginated %}
+    <div class="pager muted">
+      Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}
+      {% if page_obj.has_previous %} · <a href="?page={{ page_obj.previous_page_number }}">anterior</a>{% endif %}
+      {% if page_obj.has_next %} · <a href="?page={{ page_obj.next_page_number }}">siguiente</a>{% endif %}
+    </div>
+  {% endif %}
+{% endblock %}

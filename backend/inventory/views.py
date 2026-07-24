@@ -16,14 +16,17 @@ from django.db import IntegrityError, transaction
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 
-from notifications.models import Notification
 from decimal import Decimal, InvalidOperation
 
 from .models import Supply, StockMovement, Tool
 from .serializers import SupplySerializer, StockMovementSerializer, ToolSerializer
 from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
 
-VALID_DECREASE_REASONS = {"vacuna_registrada", "produccion_registrada", "ajuste_manual"}
+DECREASE_REASON_MAP = {
+    "vacuna_registrada": StockMovement.StockReason.VACUNA_REGISTRADA,
+    "produccion_registrada": StockMovement.StockReason.PRODUCCION_REGISTRADA,
+    "ajuste_manual": StockMovement.StockReason.AJUSTE_MANUAL,
+}
 
 
 @extend_schema_view(
@@ -189,24 +192,6 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
             log_action(request.user, 'UPDATE', 'Supply', locked.pk)
 
-            if locked.quantity <= locked.min_quantity:
-                Notification.objects.create(
-                    tenant=tenant,
-                    recipient=request.user,
-                    actor=request.user,
-                    type=Notification.Type.STOCK_LOW,
-                    message=(
-                        f'Stock bajo: {locked.name} ({locked.code}) tiene '
-                        f'{locked.quantity} {locked.unit} (mínimo: {locked.min_quantity})'
-                    ),
-                    metadata={
-                        'model': 'supply',
-                        'id': str(locked.id),
-                        'name': locked.name,
-                        'reason': StockMovement.StockReason.AJUSTE_MANUAL,
-                    },
-                )
-
         return Response({
             'supply': SupplySerializer(locked, context={'request': request}).data,
             'movement': StockMovementSerializer(movement).data,
@@ -285,9 +270,9 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if quantity <= 0:
             raise ValidationError({"quantity": "Debe ser mayor a 0."})
 
-        if reason not in VALID_DECREASE_REASONS:
+        if reason not in DECREASE_REASON_MAP:
             raise ValidationError({
-                "reason": f"Razón inválida. Opciones: {sorted(VALID_DECREASE_REASONS)}"
+                "reason": f"Razón inválida. Opciones: {sorted(DECREASE_REASON_MAP)}"
             })
 
         with transaction.atomic():
@@ -320,28 +305,10 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 cantidad=Decimal(str(quantity)),
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
-                nota=reason,
+                reason=DECREASE_REASON_MAP[reason],
             )
 
             log_action(request.user, "UPDATE", "Supply", locked.pk)
-
-            if locked.quantity <= locked.min_quantity:
-                Notification.objects.create(
-                    tenant=tenant,
-                    recipient=request.user,
-                    actor=request.user,
-                    type=Notification.Type.STOCK_LOW,
-                    message=(
-                        f'Stock bajo: {locked.name} ({locked.code}) tiene '
-                        f'{locked.quantity} {locked.unit} (mínimo: {locked.min_quantity})'
-                    ),
-                    metadata={
-                        'model': 'supply',
-                        'id': str(locked.id),
-                        'name': locked.name,
-                        'reason': reason,
-                    },
-                )
 
         return Response({
             "id": str(locked.id),
@@ -393,7 +360,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         instance.soft_delete()
 
     @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsAdminRole])
+            permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole])
     def bulk_import(self, request):
         records = request.data.get('records', [])
         if not isinstance(records, list) or not records:
