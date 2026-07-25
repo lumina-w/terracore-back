@@ -17,6 +17,15 @@ VACUNAS_URL = "/api/v1/salud-animal/vacunas/"
 VACUNACIONES_URL = "/api/v1/salud-animal/vacunaciones/"
 DOSIS_URL = "/api/v1/salud-animal/dosis/"
 
+# Every test here goes through HTTP, and the three routes were unregistered from
+# config/api_router.py because nothing in the product consumed them. The file is
+# kept instead of deleted: it is the coverage that comes back for free if that
+# call is reversed, and it is the spec of the behaviour to port if any of it is
+# ever folded into VaccineRecord. Deleting the line below re-runs all of it.
+pytestmark = pytest.mark.skip(
+    reason="Deprecated subsystem: the salud-animal routes are no longer registered."
+)
+
 
 def _client(user):
     token = CustomTokenObtainPairSerializer.get_token(user)

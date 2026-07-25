@@ -132,6 +132,15 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
     destroy=extend_schema(tags=["Salud Animal"]),
 )
 class VacunaViewSet(viewsets.ModelViewSet):
+    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
+
+    Vaccination in the product runs on VaccineRecord (`/api/v1/health/vaccines/`).
+    This parallel subsystem never had a consumer in the frontend. The class is
+    kept so re-registering the route is a one-line change if that call is
+    reversed; the models and their tables are untouched. See the TODO in
+    config/api_router.py about deleting them for good.
+    """
+
     serializer_class = VacunaSerializer
     permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = Vacuna.objects.none()
@@ -170,6 +179,11 @@ class VacunaViewSet(viewsets.ModelViewSet):
     destroy=extend_schema(tags=["Salud Animal"]),
 )
 class RegistroVacunacionViewSet(viewsets.ModelViewSet):
+    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
+
+    See VacunaViewSet above for why.
+    """
+
     serializer_class = RegistroVacunacionSerializer
     permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
     queryset = RegistroVacunacion.objects.none()
@@ -233,6 +247,11 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
     destroy=extend_schema(tags=["Salud Animal"]),
 )
 class DosisVacunacionViewSet(viewsets.ModelViewSet):
+    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
+
+    See VacunaViewSet above for why.
+    """
+
     serializer_class = DosisVacunacionSerializer
     permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
     queryset = DosisVacunacion.objects.none()
