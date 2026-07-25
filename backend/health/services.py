@@ -4,12 +4,20 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from facilities.services import resolve_facility
+
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 
 
 def get_filtered_vaccine_records(tenant, params) -> object:
     qs = VaccineRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
     today = timezone.localdate()
+
+    # La vacuna no tiene sede propia: se filtra por la del animal, su única
+    # fuente de verdad (mismo criterio que el dashboard y el P&L).
+    facility = resolve_facility(tenant, params)
+    if facility is not None:
+        qs = qs.filter(animal__facility=facility)
 
     if params.get("expired") == "true":
         qs = qs.filter(expires_at__lt=today).exclude(result=VaccineRecord.Result.EXITOSO)

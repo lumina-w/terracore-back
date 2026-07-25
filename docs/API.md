@@ -250,7 +250,8 @@ no confirmada, para no revelar qué correos están registrados.
 
 ### Animals — `/api/v1/animals/`
 
-All endpoints require auth. All results scoped to tenant.
+All endpoints require auth. All results scoped to tenant. El listado acepta
+`?facility=<uuid>` (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -269,6 +270,7 @@ All endpoints require auth. All results scoped to tenant.
   "type": "string",
   "health_status": "healthy|sick|recovering",
   "birth_date": "YYYY-MM-DD",
+  "facility": "uuid|null",
   "tenant": "uuid"
 }
 ```
@@ -276,6 +278,9 @@ All endpoints require auth. All results scoped to tenant.
 ---
 
 ### Inventory — `/api/v1/inventory/`
+
+Insumos y herramientas tienen un campo `facility` opcional y sus listados aceptan
+`?facility=<uuid>` (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 #### Supplies
 
@@ -302,7 +307,8 @@ All endpoints require auth. All results scoped to tenant.
 
 ### Production — `/api/v1/production/`
 
-Standard CRUD on production batches.
+Standard CRUD on production batches. El listado acepta `?facility=<uuid>` y el lote
+tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -341,7 +347,9 @@ Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for
 
 ### Dashboard — `/api/v1/dashboard/`
 
-Read-only aggregated metrics for the authenticated tenant.
+Read-only aggregated metrics for the authenticated tenant. Acepta
+`?facility=<uuid>` para acotar las métricas a una sede (ver
+[Filtro `?facility=`](#filtro-facilityuuid)).
 
 ---
 
@@ -350,6 +358,9 @@ Read-only aggregated metrics for the authenticated tenant.
 Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gating
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
+
+`summary/` y `lote-costs/` aceptan `?facility=<uuid>`; `statements/` no, porque el
+histórico es consolidado (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
@@ -424,9 +435,39 @@ el rol efectivo sigue siendo `User.role` (global). No hay endpoint de update; pa
 un acceso se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
 `(user, facility)` existente devuelve `400`.
 
-**Relación con `Animal`:** `Animal` tiene un FK opcional `facility` (`on_delete=PROTECT`)
-que convive con el campo de texto `location` (aún no reemplazado). No se puede borrar una
-sede con animales asociados.
+**Modelos con sede:** `Animal`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
+`LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
+sus serializers. En `Animal` convive con el campo de texto `location` (aún no
+reemplazado). `VaccineRecord` **no** tiene sede propia: hereda la de su animal, que es la
+única fuente de verdad. No se puede borrar una sede con registros asociados.
+
+#### Filtro `?facility=<uuid>`
+
+Aceptado por los listados y los agregados que leen esos modelos:
+
+| Endpoint | Efecto del filtro |
+|---|---|
+| `GET /animals/` | Animales de esa sede |
+| `GET /production/` | Lotes de esa sede |
+| `GET /inventory/supplies/`, `GET /inventory/tools/` | Stock y herramientas de esa sede |
+| `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
+| `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
+| `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
+| `GET /finance/lote-costs/` | Ranking de márgenes de los lotes de esa sede |
+
+Reglas:
+
+- **Sin el parámetro la respuesta es consolidada** (todas las sedes), que es el
+  comportamiento previo. Ningún cliente existente cambia de comportamiento.
+- Una sede inexistente, con soft-delete, de otro tenant o un uuid mal formado devuelve
+  `400 {"detail": "Sede no encontrada."}`, nunca una lista vacía que se leería como
+  "esta sede no tiene datos".
+- Los registros **sin sede asignada** solo aparecen en el consolidado. Mientras queden
+  datos sin asignar, la suma de las sedes no da el consolidado.
+- `GET /finance/statements/` **no** acepta el filtro y devuelve `400` si se le pasa: el
+  histórico persistido tiene una fila por (tenant, período) sin columna de sede, así que
+  guardarlo por sede pisaría el consolidado. Para el P&L de una sede está
+  `/finance/summary/?facility=`.
 
 ---
 

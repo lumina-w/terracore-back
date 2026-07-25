@@ -2,6 +2,7 @@ from django.db.models import F, Sum
 from rest_framework.exceptions import ValidationError
 
 from core.audit import log_action
+from facilities.services import resolve_facility
 
 from .models import Supply, Tool
 
@@ -18,6 +19,10 @@ VALID_SUPPLY_ORDER_FIELDS = {
 
 def get_supply_queryset(tenant, params):
     qs = Supply.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+
+    facility = resolve_facility(tenant, params)
+    if facility is not None:
+        qs = qs.filter(facility=facility)
 
     # legacy filter
     if params.get("low_stock") == "true":
@@ -79,8 +84,13 @@ def get_supply_stats(tenant):
     return {"categories": categories, "data": data}
 
 
-def get_tool_queryset(tenant):
-    return Tool.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+def get_tool_queryset(tenant, params=None):
+    qs = Tool.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    if params is not None:
+        facility = resolve_facility(tenant, params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
+    return qs
 
 
 def decrease_supply_stock(tenant, supply, quantity, reason, user):

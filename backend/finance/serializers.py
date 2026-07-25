@@ -90,10 +90,13 @@ class LossRecordSerializer(serializers.ModelSerializer):
         model = LossRecord
         fields = [
             "id", "cause", "description", "estimated_value", "occurred_at",
-            "animal", "batch", "supply", "quantity",
+            "facility", "animal", "batch", "supply", "quantity",
             "recorded_by", "recorded_by_name", "created_at",
         ]
         read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at"]
+
+    def validate_facility(self, value):
+        return _validate_tenant_fk(self, value)
 
     def validate_animal(self, value):
         return _validate_tenant_fk(self, value)
@@ -134,12 +137,15 @@ class PurchaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = Purchase
         fields = [
-            "id", "supplier", "supplier_name", "date", "invoice_number",
+            "id", "supplier", "supplier_name", "facility", "date", "invoice_number",
             "status", "total_amount", "notes", "created_by", "items",
         ]
         read_only_fields = ["id", "total_amount", "created_by"]
 
     def validate_supplier(self, value):
+        return _validate_tenant_fk(self, value)
+
+    def validate_facility(self, value):
         return _validate_tenant_fk(self, value)
 
     def validate_items(self, value):

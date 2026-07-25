@@ -342,7 +342,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_tool_queryset(tenant)
+        return get_tool_queryset(tenant, self.request.query_params)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant

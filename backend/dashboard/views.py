@@ -5,6 +5,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from facilities.services import resolve_facility
+
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .services import get_dashboard_metrics
 
@@ -36,4 +38,5 @@ class DashboardView(APIView):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return Response(get_dashboard_metrics(tenant))
+        facility = resolve_facility(tenant, request.query_params)
+        return Response(get_dashboard_metrics(tenant, facility))

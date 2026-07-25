@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+from facilities.models import Facility
 
 from .models import ProductionBatch
 
@@ -17,12 +18,18 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    facility = TenantScopedPrimaryKeyRelatedField(
+        queryset=Facility.objects.all(),
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = ProductionBatch
         fields = [
             "id",
             "batch_code",
+            "facility",
             "date",
             "product_type",
             "quantity",

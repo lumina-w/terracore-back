@@ -77,11 +77,21 @@ def _sum(qs, expr):
     )["total"]
 
 
-def build_statement_data(tenant, period_start, period_end, plan_level):
+def _scope(qs, facility, field="facility"):
+    """Acota un queryset a la sede, o lo deja consolidado si no hay sede."""
+    return qs if facility is None else qs.filter(**{field: facility})
+
+
+def build_statement_data(tenant, period_start, period_end, plan_level, facility=None):
     """
     Calcula todos los campos del P&L para el período. Solo puebla el detalle
     que corresponde al nivel; los campos de niveles superiores quedan en 0.
     Devuelve un dict listo para construir/serializar un FinancialStatement.
+
+    Con `facility` cada fuente se acota a esa sede. Los registros sin sede
+    asignada quedan fuera del P&L por sede y solo suman en el consolidado, así
+    que la suma de las sedes no tiene por qué dar el consolidado mientras haya
+    datos sin asignar.
     """
     is_pro = plan_level in (
         FinancialStatement.PlanLevel.PROFESIONAL,
@@ -89,8 +99,11 @@ def build_statement_data(tenant, period_start, period_end, plan_level):
     )
     is_enterprise = plan_level == FinancialStatement.PlanLevel.ENTERPRISE
 
-    batches = ProductionBatch.objects.for_tenant(tenant).filter(
-        date__range=(period_start, period_end), sale_price__isnull=False
+    batches = _scope(
+        ProductionBatch.objects.for_tenant(tenant).filter(
+            date__range=(period_start, period_end), sale_price__isnull=False
+        ),
+        facility,
     )
     revenue_total = _sum(batches, F("quantity") * F("sale_price"))
     revenue_by_product = {
@@ -104,17 +117,25 @@ def build_statement_data(tenant, period_start, period_end, plan_level):
         )
     }
 
-    vaccines = VaccineRecord.objects.for_tenant(tenant).filter(
-        applied_at__date__range=(period_start, period_end)
+    # La vacuna hereda la sede del animal: no tiene una propia (ver dashboard).
+    vaccines = _scope(
+        VaccineRecord.objects.for_tenant(tenant).filter(
+            applied_at__date__range=(period_start, period_end)
+        ),
+        facility,
+        field="animal__facility",
     )
     health_expenses = _sum(vaccines, "treatment_cost")
 
     # Patrimonio: valuación actual del stock, no acotada al período.
     inventory_value = _sum(
-        Supply.objects.for_tenant(tenant), F("quantity") * F("unit_cost")
+        _scope(Supply.objects.for_tenant(tenant), facility),
+        F("quantity") * F("unit_cost"),
     )
-    tools_value = _sum(Tool.objects.for_tenant(tenant), "purchase_cost")
-    livestock_value = _sum(Animal.objects.for_tenant(tenant), "purchase_price")
+    tools_value = _sum(_scope(Tool.objects.for_tenant(tenant), facility), "purchase_cost")
+    livestock_value = _sum(
+        _scope(Animal.objects.for_tenant(tenant), facility), "purchase_price"
+    )
     estimated_equity = inventory_value + tools_value + livestock_value
 
     data = {
@@ -139,29 +160,41 @@ def build_statement_data(tenant, period_start, period_end, plan_level):
 
     if is_pro:
         # Compras del período (Purchase.total_amount) = gasto en insumos.
-        purchases = Purchase.objects.for_tenant(tenant).filter(
-            date__range=(period_start, period_end)
-        ).exclude(status=Purchase.Status.CANCELADA)
+        purchases = _scope(
+            Purchase.objects.for_tenant(tenant)
+            .filter(date__range=(period_start, period_end))
+            .exclude(status=Purchase.Status.CANCELADA),
+            facility,
+        )
         data["supply_expenses"] = _sum(purchases, "total_amount")
         data["production_costs"] = _sum(
-            ProductionBatch.objects.for_tenant(tenant).filter(
-                date__range=(period_start, period_end), cost__isnull=False
+            _scope(
+                ProductionBatch.objects.for_tenant(tenant).filter(
+                    date__range=(period_start, period_end), cost__isnull=False
+                ),
+                facility,
             ),
             "cost",
         )
         data["tool_expenses"] = _sum(
-            Tool.objects.for_tenant(tenant).filter(
-                last_maintenance__range=(period_start, period_end),
-                maintenance_cost__isnull=False,
+            _scope(
+                Tool.objects.for_tenant(tenant).filter(
+                    last_maintenance__range=(period_start, period_end),
+                    maintenance_cost__isnull=False,
+                ),
+                facility,
             ),
             "maintenance_cost",
         )
 
     if is_enterprise:
         data["loss_total"] = _sum(
-            LossRecord.objects.for_tenant(tenant).filter(
-                occurred_at__range=(period_start, period_end),
-                deleted_at__isnull=True,
+            _scope(
+                LossRecord.objects.for_tenant(tenant).filter(
+                    occurred_at__range=(period_start, period_end),
+                    deleted_at__isnull=True,
+                ),
+                facility,
             ),
             "estimated_value",
         )
@@ -182,13 +215,26 @@ def build_statement_data(tenant, period_start, period_end, plan_level):
     return data
 
 
-def generate_statement(tenant, period_start, period_end, plan_level, persist=False):
+def generate_statement(
+    tenant, period_start, period_end, plan_level, persist=False, facility=None
+):
     """
     Construye el FinancialStatement del período. persist=False (default) lo
     devuelve sin guardar (uso on-demand del summary). persist=True hace
     update_or_create por (tenant, período, tipo) y actualiza los valores.
+
+    Un statement acotado a una sede nunca se persiste: la tabla tiene una fila
+    por (tenant, período) sin columna de sede, así que guardarlo pisaría el
+    histórico consolidado con el de una sola sede.
     """
-    data = build_statement_data(tenant, period_start, period_end, plan_level)
+    if persist and facility is not None:
+        raise ValueError(
+            "Un statement por sede no se persiste: el histórico es consolidado."
+        )
+
+    data = build_statement_data(
+        tenant, period_start, period_end, plan_level, facility=facility
+    )
     if not persist:
         return FinancialStatement(tenant=tenant, **data)
 

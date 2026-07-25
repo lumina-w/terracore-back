@@ -7,6 +7,7 @@ from animals.models import Animal
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
+from facilities.models import Facility
 from inventory.models import Supply
 from production.models import ProductionBatch
 
@@ -130,6 +131,10 @@ class LossRecord(SyncFieldsMixin, models.Model):
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="loss_records"
     )
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="loss_records",
+    )
     cause = models.CharField(max_length=20, choices=Cause.choices)
     description = models.TextField(blank=True, default="")
     estimated_value = models.DecimalField(max_digits=14, decimal_places=2)
@@ -208,6 +213,10 @@ class Purchase(SyncFieldsMixin, models.Model):
     )
     supplier = models.ForeignKey(
         Supplier, on_delete=models.PROTECT, related_name="purchases"
+    )
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="purchases",
     )
     date = models.DateField()
     invoice_number = models.CharField(max_length=100, blank=True, default="")
