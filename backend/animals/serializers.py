@@ -1,12 +1,19 @@
 from rest_framework import serializers
 
+from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+from facilities.models import Facility
 
 from .models import Animal
 
 
 class AnimalSerializer(serializers.ModelSerializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    facility = TenantScopedPrimaryKeyRelatedField(
+        queryset=Facility.objects.all(),
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = Animal
@@ -20,6 +27,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "weight_kg",
             "health_status",
             "location",
+            "facility",
             "purchase_price",
             "note",
         ]

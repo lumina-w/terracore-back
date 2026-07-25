@@ -1,6 +1,8 @@
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
+from facilities.services import resolve_facility
+
 from .models import Animal
 
 ALLOWED_ORDERING = {
@@ -27,6 +29,14 @@ def get_filtered_animals(tenant, params) -> object:
             | Q(breed__icontains=search)
             | Q(location__icontains=search)
         )
+
+    # ── facility ──────────────────────────────────────────────────────────────
+    # Sin el parámetro se devuelve el consolidado de todas las sedes. Con él,
+    # los animales sin sede asignada quedan fuera: pertenecen al consolidado,
+    # no a una sede concreta.
+    facility = resolve_facility(tenant, params)
+    if facility is not None:
+        qs = qs.filter(facility=facility)
 
     # ── type (multi-valor) ────────────────────────────────────────────────────
     types = params.getlist("type")

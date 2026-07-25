@@ -2,18 +2,30 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+from facilities.models import Facility
 
 from .models import StockMovement, Supply, Tool
 
 
+def _facility_field():
+    return TenantScopedPrimaryKeyRelatedField(
+        queryset=Facility.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+
 class SupplySerializer(serializers.ModelSerializer):
     is_low_stock = serializers.BooleanField(read_only=True)
+    facility = _facility_field()
 
     class Meta:
         model = Supply
         fields = [
             "id",
+            "facility",
             "code",
             "name",
             "category",
@@ -71,7 +83,9 @@ class StockMovementSerializer(serializers.ModelSerializer):
 
 
 class ToolSerializer(serializers.ModelSerializer):
+    facility = _facility_field()
+
     class Meta:
         model = Tool
-        fields = ["id", "code", "name", "condition", "last_maintenance", "notes"]
+        fields = ["id", "facility", "code", "name", "condition", "last_maintenance", "notes"]
         read_only_fields = ["id"]

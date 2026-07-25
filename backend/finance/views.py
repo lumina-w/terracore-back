@@ -18,6 +18,7 @@ from core.permissions import (
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
+from facilities.services import resolve_facility
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
 from .serializers import (
     FinancialStatementSerializer,
@@ -59,13 +60,17 @@ class FinanceSummaryView(APIView):
         today = date.today()
         period_start, period_end = current_month_bounds(today)
         level = tenant_plan_level(tenant)
-        stmt = generate_statement(tenant, period_start, period_end, level, persist=False)
+        facility = resolve_facility(tenant, request.query_params)
+        stmt = generate_statement(
+            tenant, period_start, period_end, level, persist=False, facility=facility
+        )
 
         payload = {
             "mes": today.strftime("%B %Y"),
             "period_start": period_start.isoformat(),
             "period_end": period_end.isoformat(),
             "plan_level": level,
+            "facility": str(facility.id) if facility else None,
             "ingresos_mes": _f(stmt.revenue_total),
             "ingresos_detalle": {
                 k: float(v) for k, v in stmt.revenue_by_product.items()
@@ -127,6 +132,18 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
 
     def list(self, request, *args, **kwargs):
         tenant = self._tenant()
+        # El histórico persistido no tiene columna de sede: hay una fila por
+        # período y tenant. Aceptar el filtro devolvería cifras consolidadas
+        # bajo la etiqueta de una sede, que es peor que no ofrecerlo.
+        if request.query_params.get("facility"):
+            raise ValidationError(
+                {
+                    "detail": (
+                        "El histórico de statements es consolidado. Para el P&L "
+                        "de una sede usa /finance/summary/?facility=."
+                    )
+                }
+            )
         period_start, period_end = current_month_bounds()
         level = tenant_plan_level(tenant)
         generate_statement(tenant, period_start, period_end, level, persist=True)
@@ -157,11 +174,17 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
         return tenant
 
     def get_queryset(self):
-        return (
-            LoteCost.objects.for_tenant(self._tenant())
+        tenant = self._tenant()
+        qs = (
+            LoteCost.objects.for_tenant(tenant)
             .select_related("batch")
             .order_by(F("margin_pct").desc(nulls_last=True))
         )
+        # El costo por lote hereda la sede del lote, no la guarda aparte.
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(batch__facility=facility)
+        return qs
 
 
 class _TenantSoftDeleteViewSet(viewsets.ModelViewSet):

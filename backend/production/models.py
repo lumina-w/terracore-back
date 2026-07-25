@@ -6,6 +6,7 @@ from django.db import models, transaction
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
+from facilities.models import Facility
 
 TYPE_PREFIX = {
     "leche":      "LCH",
@@ -39,6 +40,13 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="production_batches"
+    )
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="production_batches",
     )
     batch_code = models.CharField(max_length=30, blank=True)
     date = models.DateField()

@@ -5,6 +5,7 @@ from django.db import models
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
+from facilities.models import Facility
 
 
 class Supply(SyncFieldsMixin, models.Model):
@@ -24,6 +25,13 @@ class Supply(SyncFieldsMixin, models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="supplies"
+    )
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="supplies",
     )
     code = models.CharField(max_length=50, blank=True, default='')
     name = models.CharField(max_length=255)
@@ -100,6 +108,13 @@ class Tool(SyncFieldsMixin, models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="tools")
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="tools",
+    )
     code = models.CharField(max_length=50, blank=True, default='')
     name = models.CharField(max_length=255)
     condition = models.CharField(
