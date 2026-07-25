@@ -31,6 +31,12 @@ updates:
       # comportamiento y hay que mover CI, Dockerfile y settings a la vez.
       - dependency-name: Django
         update-types: [version-update:semver-major]
+      # redis-py is not used directly: it is the transport for the Celery
+      # broker, and kombu[redis] declares support for `>=4.5.2,<6.5` only.
+      # Anything past that ceiling is untestable here (no test touches the
+      # broker) and unsupported upstream. Revisit when kombu widens the range.
+      - dependency-name: redis
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
