@@ -1,4 +1,13 @@
 version: 2
+
+# Las actualizaciones van agrupadas a propósito. Sin `groups`, Dependabot abre
+# un PR por dependencia y mantiene abiertos hasta open-pull-requests-limit: al
+# cerrar uno destapa el siguiente de la cola, lo que parece un goteo infinito.
+# Agrupadas son un PR por ecosistema y por tanda, que además se revisa y se
+# prueba una sola vez.
+#
+# Los parches de seguridad quedan fuera de los grupos: Dependabot los abre
+# igualmente por separado y así no se quedan esperando a la tanda semanal.
 updates:
   - package-ecosystem: pip
     directory: /backend/requirements
@@ -11,6 +20,17 @@ updates:
       - security
     commit-message:
       prefix: chore(deps)
+    groups:
+      python-minor-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # Los mayores de runtime y framework se coordinan a mano: cambian
+      # comportamiento y hay que mover CI, Dockerfile y settings a la vez.
+      - dependency-name: Django
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
@@ -20,6 +40,11 @@ updates:
       - dependencies
     commit-message:
       prefix: chore(ci)
+    groups:
+      github-actions:
+        applies-to: version-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: docker
     directory: /backend
@@ -29,3 +54,15 @@ updates:
       - dependencies
     commit-message:
       prefix: chore(docker)
+    groups:
+      docker-minor-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # La imagen base de Python la fija también .github/workflows/*.yml y
+      # Dockerfile.prod. Subirla por PR automático dejaría CI probando en una
+      # versión y producción corriendo en otra.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
