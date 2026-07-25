@@ -450,6 +450,7 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | `GET /animals/` | Animales de esa sede |
 | `GET /production/` | Lotes de esa sede |
 | `GET /inventory/supplies/`, `GET /inventory/tools/` | Stock y herramientas de esa sede |
+| `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
 | `GET /finance/lote-costs/` | Ranking de márgenes de los lotes de esa sede |

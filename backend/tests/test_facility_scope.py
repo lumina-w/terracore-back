@@ -21,6 +21,7 @@ ANIMALS_URL = "/api/v1/animals/"
 BATCHES_URL = "/api/v1/production/batches/"
 SUPPLIES_URL = "/api/v1/inventory/supplies/"
 TOOLS_URL = "/api/v1/inventory/tools/"
+VACCINES_URL = "/api/v1/health/vaccines/"
 DASHBOARD_URL = "/api/v1/dashboard/"
 SUMMARY_URL = "/api/v1/finance/summary/"
 STATEMENTS_URL = "/api/v1/finance/statements/"
@@ -153,6 +154,18 @@ class TestListFiltering:
                               quantity=10, min_quantity=1, unit="kg", facility=south)
         rows = _rows(_api(user).get(SUPPLIES_URL, {"facility": str(north.id)}).data)
         assert [row["name"] for row in rows] == ["Maíz"]
+
+    def test_vaccines_scoped_through_their_animal(self, scoped):
+        tenant, user, north, south = scoped
+        today = timezone.localdate()
+        for facility, code in ((north, "A1"), (south, "A2")):
+            VaccineRecord.objects.create(
+                tenant=tenant, animal=_animal(tenant, code, facility=facility),
+                vaccine_name="Vac", applied_at=timezone.now(),
+                expires_at=today + timedelta(days=90),
+            )
+        rows = _rows(_api(user).get(VACCINES_URL, {"facility": str(north.id)}).data)
+        assert len(rows) == 1
 
     def test_tools_scoped(self, scoped):
         tenant, user, north, south = scoped
