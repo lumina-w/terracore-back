@@ -108,9 +108,16 @@ docker compose up -d db
 
 ```bash
 python manage.py migrate
-python manage.py createsuperuser   # optional
+python manage.py createsuperuser     # optional, admin at /lw-console/ only
+python manage.py seed_demo_users     # optional, accounts that can log in through the API
 python manage.py runserver
 ```
+
+`seed_demo_users` creates `admin@demo.com`, `ops@demo.com` and `colab@demo.com`
+(one per role) under a shared demo tenant, already active and on a 14-day trial.
+A superuser without a tenant cannot log in through `/api/v1/auth/login/`, so use
+these accounts to exercise the API. It refuses to run with `DEBUG=False`; pass
+`--password` to change the shared password and `--reset` to recreate them.
 
 API: **http://localhost:8000/api/v1/**  
 Swagger UI: **http://localhost:8000/api/v1/docs/**  
