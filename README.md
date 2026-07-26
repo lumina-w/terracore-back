@@ -248,7 +248,7 @@ Standard CRUD on facilities, plus `GET/POST /permissions/` and
 ### Finance: `/api/v1/finance/`
 
 - `GET /summary/`: aggregated financial summary
-- CRUD on `/statements/`, `/lote-costs/`, `/suppliers/`, `/purchases/`, `/losses/`
+- CRUD on `/statements/`, `/batch-costs/`, `/suppliers/`, `/purchases/`, `/losses/`
 
 Write access is gated per subscription plan.
 

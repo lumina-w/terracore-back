@@ -88,7 +88,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="Concentrado Bovino")
         _make_supply(tenant, name="Pasto Kikuyo")
-        resp = _client(user).get(SUPPLIES_URL, {"nombre": "Concentrado"})
+        resp = _client(user).get(SUPPLIES_URL, {"name": "Concentrado"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Concentrado Bovino"
@@ -97,7 +97,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="A", category="alimento")
         _make_supply(tenant, name="B", category="medicamento")
-        resp = _client(user).get(SUPPLIES_URL, {"categoria": "alimento"})
+        resp = _client(user).get(SUPPLIES_URL, {"category": "alimento"})
         assert resp.status_code == 200
         assert all(s["category"] == "alimento" for s in resp.data)
         assert len(resp.data) == 1
@@ -106,7 +106,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="OK", quantity=100, min_quantity=20)
         _make_supply(tenant, name="Bajo", quantity=10, min_quantity=20)
-        resp = _client(user).get(SUPPLIES_URL, {"estado": "ok"})
+        resp = _client(user).get(SUPPLIES_URL, {"status": "ok"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "OK"
@@ -116,7 +116,7 @@ class TestSupplyFilters:
         _make_supply(tenant, name="Bajo", quantity=10, min_quantity=20)
         _make_supply(tenant, name="OK", quantity=100, min_quantity=20)
         _make_supply(tenant, name="Critico", quantity=0, min_quantity=20)
-        resp = _client(user).get(SUPPLIES_URL, {"estado": "bajo"})
+        resp = _client(user).get(SUPPLIES_URL, {"status": "bajo"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Bajo"
@@ -125,7 +125,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="Critico", quantity=0, min_quantity=20)
         _make_supply(tenant, name="OK", quantity=100, min_quantity=20)
-        resp = _client(user).get(SUPPLIES_URL, {"estado": "critico"})
+        resp = _client(user).get(SUPPLIES_URL, {"status": "critico"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Critico"
@@ -134,7 +134,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="Cheap", unit_cost=1000)
         _make_supply(tenant, name="Expensive", unit_cost=50000)
-        resp = _client(user).get(SUPPLIES_URL, {"costo_min": "2000", "costo_max": "60000"})
+        resp = _client(user).get(SUPPLIES_URL, {"cost_min": "2000", "cost_max": "60000"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Expensive"
@@ -144,8 +144,8 @@ class TestSupplyFilters:
         _make_supply(tenant, name="Recent", last_purchase="2026-05-01")
         _make_supply(tenant, name="Old", last_purchase="2025-01-01")
         resp = _client(user).get(SUPPLIES_URL, {
-            "ultima_compra_after": "2026-01-01",
-            "ultima_compra_before": "2026-12-31",
+            "last_purchase_after": "2026-01-01",
+            "last_purchase_before": "2026-12-31",
         })
         assert resp.status_code == 200
         assert len(resp.data) == 1
@@ -155,7 +155,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="A", supplier="Agroveterinaria Urabá")
         _make_supply(tenant, name="B", supplier="Otro Proveedor")
-        resp = _client(user).get(SUPPLIES_URL, {"proveedor": "Agroveter"})
+        resp = _client(user).get(SUPPLIES_URL, {"supplier": "Agroveter"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
 
@@ -163,7 +163,7 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="Small", quantity=5)
         _make_supply(tenant, name="Big", quantity=500)
-        resp = _client(user).get(SUPPLIES_URL, {"cantidad_min": "100", "cantidad_max": "600"})
+        resp = _client(user).get(SUPPLIES_URL, {"quantity_min": "100", "quantity_max": "600"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Big"

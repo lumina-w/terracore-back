@@ -359,7 +359,7 @@ Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gatin
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
-`summary/`, `lote-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
+`summary/`, `batch-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
 `statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
@@ -374,8 +374,8 @@ Niveles de plan usados abajo:
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
 | `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement |
-| `GET` | `/finance/lote-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
-| `GET` | `/finance/lote-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
+| `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
+| `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
 | `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
 | `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
 | `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems) |
@@ -455,7 +455,7 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
-| `GET /finance/lote-costs/` | Ranking de márgenes de los lotes de esa sede |
+| `GET /finance/batch-costs/` | Ranking de márgenes de los lotes de esa sede |
 | `GET /finance/purchases/` | Compras registradas contra esa sede |
 | `GET /finance/losses/` | Pérdidas registradas contra esa sede |
 

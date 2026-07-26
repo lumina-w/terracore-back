@@ -400,7 +400,7 @@ class TestStockMovementInvertir:
         supply.refresh_from_db()
         stock_antes = supply.quantity  # 70
 
-        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/reverse/")
         assert resp.status_code == 201
         assert resp.data["tipo"] == "salida"
         assert resp.data["cantidad"] == "20.00"
@@ -415,7 +415,7 @@ class TestStockMovementInvertir:
         supply.refresh_from_db()
         stock_antes = supply.quantity  # 65
 
-        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/reverse/")
         assert resp.status_code == 201
         assert resp.data["tipo"] == "entrada"
         assert resp.data["cantidad"] == "15.00"
@@ -438,7 +438,7 @@ class TestStockMovementInvertir:
             reason=StockMovement.StockReason.AJUSTE_MANUAL,
         )
         # Stock actual es 5, invertir requeriría sacar 20 → negativo
-        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/invertir/")
+        resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/reverse/")
         assert resp.status_code == 400
         assert "Stock insuficiente" in resp.data["detail"]
 
@@ -448,7 +448,7 @@ class TestStockMovementInvertir:
         mov_b = _make_movement(tenant_b, user_b, supply_b, tipo="entrada", cantidad=10)
 
         _, user_a = tenant_admin
-        resp = _client(user_a).post(f"{MOVEMENTS_URL}{mov_b.pk}/invertir/")
+        resp = _client(user_a).post(f"{MOVEMENTS_URL}{mov_b.pk}/reverse/")
         assert resp.status_code == 404
 
 

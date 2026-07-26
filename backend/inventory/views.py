@@ -36,19 +36,19 @@ DECREASE_REASON_MAP = {
         parameters=[
             OpenApiParameter("low_stock", OpenApiTypes.STR, required=False,
                 enum=["true"], description="Return only supplies below min_quantity."),
-            OpenApiParameter("nombre", OpenApiTypes.STR, required=False),
-            OpenApiParameter("categoria", OpenApiTypes.STR, required=False),
-            OpenApiParameter("estado", OpenApiTypes.STR, required=False,
+            OpenApiParameter("name", OpenApiTypes.STR, required=False),
+            OpenApiParameter("category", OpenApiTypes.STR, required=False),
+            OpenApiParameter("status", OpenApiTypes.STR, required=False,
                 enum=["ok", "bajo", "critico"]),
-            OpenApiParameter("proveedor", OpenApiTypes.STR, required=False),
-            OpenApiParameter("cantidad_min", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("cantidad_max", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("minimo_min", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("minimo_max", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("costo_min", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("costo_max", OpenApiTypes.NUMBER, required=False),
-            OpenApiParameter("ultima_compra_after", OpenApiTypes.DATE, required=False),
-            OpenApiParameter("ultima_compra_before", OpenApiTypes.DATE, required=False),
+            OpenApiParameter("supplier", OpenApiTypes.STR, required=False),
+            OpenApiParameter("quantity_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("quantity_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("min_quantity_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("min_quantity_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("cost_min", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("cost_max", OpenApiTypes.NUMBER, required=False),
+            OpenApiParameter("last_purchase_after", OpenApiTypes.DATE, required=False),
+            OpenApiParameter("last_purchase_before", OpenApiTypes.DATE, required=False),
             OpenApiParameter("ordering", OpenApiTypes.STR, required=False),
         ],
     ),
@@ -471,8 +471,8 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             instance.delete()
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=True, methods=["post"], url_path="invertir")
-    def invertir(self, request, pk=None):
+    @action(detail=True, methods=["post"], url_path="reverse", url_name="reverse")
+    def reverse_movement(self, request, pk=None):
         """
         Crea movimiento opuesto al indicado.
         Entrada → Salida / Salida → Entrada.
