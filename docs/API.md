@@ -290,8 +290,13 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `POST` | `/inventory/supplies/` | Create supply |
 | `GET` | `/inventory/supplies/{id}/` | Supply detail |
 | `PATCH` | `/inventory/supplies/{id}/` | Update supply |
-| `DELETE` | `/inventory/supplies/{id}/` | Delete supply |
+| `DELETE` | `/inventory/supplies/{id}/` | Soft delete supply |
 | `GET` | `/inventory/supplies/stats/` | Quantities grouped by category |
+| `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list (Admin) |
+| `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list |
+| `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
+| `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` |
+| `GET` | `/inventory/supplies/{id}/movements/` | Paginated movement history for that supply |
 
 #### Tools
 
@@ -301,7 +306,45 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `POST` | `/inventory/tools/` | Create tool |
 | `GET` | `/inventory/tools/{id}/` | Tool detail |
 | `PATCH` | `/inventory/tools/{id}/` | Update tool |
-| `DELETE` | `/inventory/tools/{id}/` | Delete tool |
+| `DELETE` | `/inventory/tools/{id}/` | Soft delete tool |
+| `POST` | `/inventory/tools/import/` | Bulk import from a `records` list (Admin, Professional or Enterprise) |
+
+#### Stock movements
+
+Cada entrada o salida de un insumo queda registrada como `StockMovement`.
+Escribir exige rol Operario o Admin; Readonly solo lee.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/inventory/movements/` | List movements |
+| `POST` | `/inventory/movements/` | Create movement |
+| `GET` | `/inventory/movements/{id}/` | Movement detail |
+| `PATCH` | `/inventory/movements/{id}/` | Edit `nota` / `reason` only, never the amount |
+| `DELETE` | `/inventory/movements/{id}/` | Undo the stock delta and drop the record |
+| `POST` | `/inventory/movements/{id}/reverse/` | Create the opposite movement, keeping both |
+
+`reverse` y `DELETE` no son lo mismo y no son intercambiables:
+
+- `reverse` deja rastro. Crea un movimiento inverso (entrada → salida,
+  salida → entrada) por la misma cantidad; el original sigue en el historial.
+  Es lo correcto para corregir un movimiento ya contabilizado.
+- `DELETE` borra el rastro. Revierte el delta sobre el stock y elimina el
+  registro, como si el movimiento nunca hubiera existido. Es para el error de
+  captura recién cometido.
+
+Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
+movimiento; un Admin no tiene esa ventana.
+
+Ambos rechazan la operación si el stock resultante quedaría negativo, con
+`400` y el detalle de lo disponible frente a lo requerido:
+
+```json
+{
+  "detail": "Stock insuficiente para invertir: disponible 5.0 kg, se requieren 10.0 kg.",
+  "available": 5.0,
+  "requested": 10.0
+}
+```
 
 ---
 
@@ -339,9 +382,35 @@ Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for
 
 ### Notifications — `/api/v1/notifications/`
 
+Las notificaciones las generan señales `post_save` / `post_delete` sobre los
+modelos operativos. Cada una pertenece a un destinatario (`recipient`) dentro
+del tenant: un usuario solo ve las suyas, salvo en el listado global.
+
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
+| `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
+| `GET` | `/notifications/?global=true` | Yes | Todas las del tenant, no solo las tuyas. `count` es el total |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
+| `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
+| `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
+| `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida |
+| `PATCH` | `/notifications/{id}/` | Yes | Marca esa notificación como leída |
+| `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
+| `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
+
+`POST /notifications/read/` acepta una lista `ids` y marca solo esas. Si la
+omites o va vacía, marca como leídas **todas** tus notificaciones pendientes:
+
+```json
+{ "ids": ["550e8400-e29b-41d4-a716-446655440000"] }
+```
+
+Responde `{"detail": "ok"}` en ambos casos. Es idempotente: las que ya estaban
+leídas no se tocan ni cambian su `leida_at`.
+
+Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
+dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
+si la notificación existe para otro usuario.
 
 ---
 
