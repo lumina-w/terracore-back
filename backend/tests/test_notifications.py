@@ -272,7 +272,7 @@ def test_scheduled_generation_no_duplicates(farm):
 def test_patch_marcar_leida(farm):
     tenant, admin, _ = farm
     n = _make_notification(tenant, admin)
-    url = f"/api/v1/notifications/{n.id}/marcar-leida/"
+    url = f"/api/v1/notifications/{n.id}/mark-read/"
     resp = _client(admin).patch(url)
     assert resp.status_code == 200
     n.refresh_from_db()
@@ -396,7 +396,7 @@ class TestNotificationDetail:
         tenant, admin, operator = farm
         n = _make_notification(tenant, admin, message="x")
 
-        resp = _client(admin).patch(f"/api/v1/notifications/{n.id}/marcar-leida/")
+        resp = _client(admin).patch(f"/api/v1/notifications/{n.id}/mark-read/")
 
         assert resp.status_code == 200
         n.refresh_from_db()

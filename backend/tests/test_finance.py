@@ -283,7 +283,7 @@ class TestStatementsEndpoint:
         assert all(True for _ in rows)
 
 
-LOTE_COSTS_URL = "/api/v1/finance/lote-costs/"
+LOTE_COSTS_URL = "/api/v1/finance/batch-costs/"
 
 
 @pytest.mark.django_db

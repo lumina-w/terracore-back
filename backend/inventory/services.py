@@ -28,41 +28,41 @@ def get_supply_queryset(tenant, params):
     if params.get("low_stock") == "true":
         qs = qs.filter(quantity__lt=F("min_quantity"))
 
-    if nombre := params.get("nombre"):
-        qs = qs.filter(name__icontains=nombre)
+    if name := params.get("name"):
+        qs = qs.filter(name__icontains=name)
 
-    if categoria := params.get("categoria"):
-        qs = qs.filter(category=categoria)
+    if category := params.get("category"):
+        qs = qs.filter(category=category)
 
-    estado = params.get("estado")
-    if estado == "ok":
+    status = params.get("status")
+    if status == "ok":
         qs = qs.filter(quantity__gt=F("min_quantity"))
-    elif estado == "bajo":
+    elif status == "bajo":
         qs = qs.filter(quantity__lte=F("min_quantity"), quantity__gt=0)
-    elif estado == "critico":
+    elif status == "critico":
         qs = qs.filter(quantity=0)
 
-    if v := params.get("cantidad_min"):
+    if v := params.get("quantity_min"):
         qs = qs.filter(quantity__gte=v)
-    if v := params.get("cantidad_max"):
+    if v := params.get("quantity_max"):
         qs = qs.filter(quantity__lte=v)
 
-    if v := params.get("minimo_min"):
+    if v := params.get("min_quantity_min"):
         qs = qs.filter(min_quantity__gte=v)
-    if v := params.get("minimo_max"):
+    if v := params.get("min_quantity_max"):
         qs = qs.filter(min_quantity__lte=v)
 
-    if proveedor := params.get("proveedor"):
-        qs = qs.filter(supplier__icontains=proveedor)
+    if supplier := params.get("supplier"):
+        qs = qs.filter(supplier__icontains=supplier)
 
-    if v := params.get("ultima_compra_after"):
+    if v := params.get("last_purchase_after"):
         qs = qs.filter(last_purchase__gte=v)
-    if v := params.get("ultima_compra_before"):
+    if v := params.get("last_purchase_before"):
         qs = qs.filter(last_purchase__lte=v)
 
-    if v := params.get("costo_min"):
+    if v := params.get("cost_min"):
         qs = qs.filter(unit_cost__gte=v)
-    if v := params.get("costo_max"):
+    if v := params.get("cost_max"):
         qs = qs.filter(unit_cost__lte=v)
 
     ordering = params.get("ordering")

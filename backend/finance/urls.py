@@ -12,7 +12,7 @@ from .views import (
 
 router = DefaultRouter()
 router.register("statements", FinancialStatementViewSet, basename="financial-statement")
-router.register("lote-costs", LoteCostViewSet, basename="lote-cost")
+router.register("batch-costs", LoteCostViewSet, basename="batch-cost")
 router.register("suppliers", SupplierViewSet, basename="supplier")
 router.register("purchases", PurchaseViewSet, basename="purchase")
 router.register("losses", LossRecordViewSet, basename="loss-record")
