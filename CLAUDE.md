@@ -14,6 +14,8 @@
 | Email | SMTP Gmail |
 | OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
+| Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |
+| Scheduler | Celery Beat (`django_celery_beat`, tareas de billing) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
 | CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
 
@@ -32,11 +34,15 @@ backend/
   animals/       # Animal
   inventory/     # Supply, Tool
   production/    # ProductionBatch
-  health/        # VaccineRecord
+  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  billing/       # LicenseCode, activación de planes
+  facilities/    # Facility, UserFacilityPermission; tope por plan (antes "sedes", renombrado a inglés)
+  billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
   notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
+  exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
+  sync/          # sincronización offline
+  console/       # panel interno de solo lectura (ops)
 ```
 
 ## Convenciones de Código

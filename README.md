@@ -3,8 +3,9 @@
 > Production-grade Django REST API for agricultural management in Colombia.
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
-> animal / inventory / production / health management, notifications, analytics,
-> and 200 automated tests. Deploys to Hostinger VPS via Docker + Nginx.
+> animal / inventory / production / health management, facilities, finance,
+> subscription billing, notifications, analytics, and 677 automated tests.
+> Deploys to Hostinger VPS via Docker + Nginx.
 
 [![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
 [![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
@@ -33,15 +34,18 @@
 | **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
 | **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
-| **OAuth** | Google OAuth via `google-auth` + `django-allauth` |
+| **OAuth** | Google OAuth via `google-auth`: access_token validated against Google tokeninfo (`aud` + `email_verified`) |
 | **Email** | SMTP (Gmail / SendGrid) — confirmation + password reset |
 | **API Docs** | OpenAPI 3 + Swagger UI + ReDoc via `drf-spectacular` |
 | **Static Files** | WhiteNoise |
+| **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
+| **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
+| **Payments** | Wompi (card tokenization + signed event webhook) |
 | **WSGI Server** | Gunicorn |
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery — 200 tests |
+| **Testing** | pytest + pytest-django + model-bakery (677 passing, 32 skipped) |
 
 ## Features
 
@@ -58,13 +62,18 @@
   - All querysets scoped to authenticated tenant — `TenantMiddleware` + DRF filter
   - `tenant_id` extracted from JWT only — never from body or URL
 
-- **Animals Management** — CRUD per tenant, types, codes, health status
-- **Inventory Management** — Supplies & Tools, stock levels, category stats
-- **Production Management** — Batch/lot tracking, input/output ratios, cost tracking
-- **Health Management** — Vaccine schedules, expired/upcoming alerts
-- **Notifications** — Event-driven activity feed (post_save signals)
-- **Dashboard & Finance** — Aggregated read-only metrics
-- **Billing** — License code activation
+- **Animals Management**: CRUD per tenant, types, codes, health status
+- **Inventory Management**: Supplies & Tools, stock levels, category stats
+- **Production Management**: Batch/lot tracking, input/output ratios, cost tracking
+- **Health Management**: Vaccine schedules, expired/upcoming alerts
+- **Facilities**: Facility CRUD, per-user facility permissions, cap per plan
+- **Notifications**: Event-driven activity feed (post_save signals)
+- **Dashboard**: Aggregated read-only metrics
+- **Finance**: Financial statements, lot costs, losses, suppliers, purchases; CRUD gated per plan
+- **Billing**: License code activation, Wompi subscriptions (card tokenization, signed webhook), trials and scheduled cancellation
+- **Exports**: CSV export with a request / approve / reject / consume flow, gated per plan
+- **Offline sync**: Batch push/pull endpoint for the mobile client
+- **Internal console**: Read-only ops panel, network-restricted
 
 - **API Documentation**
   - Swagger UI at `/api/v1/docs/`
@@ -93,7 +102,7 @@ pip install -r requirements/base.txt
 ### 2. Configure environment
 
 ```bash
-cp ../.env.example ../.env
+cp .env.example .env
 # Edit .env — see comments for each variable
 ```
 
@@ -102,6 +111,19 @@ cp ../.env.example ../.env
 ```bash
 # From backend/ (where docker-compose.yml lives):
 docker compose up -d db
+```
+
+Compose publishes PostgreSQL on host port **5433** (`5433:5432`), so running
+`manage.py runserver` outside Docker needs `DB_HOST=localhost` and
+`DB_PORT=5433` in `.env`.
+
+Billing tasks (monthly charges, trial expiry, scheduled cancellations) run on
+Celery. They are not needed to serve the API, but to exercise them locally:
+
+```bash
+docker compose up -d redis
+celery -A config worker -l info -Q default
+celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
 ```
 
 ### 4. Migrate and run
@@ -157,6 +179,9 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `DEFAULT_FROM_EMAIL` / `FRONTEND_URL` | Prod | Sender address + frontend URL for reset links |
 | `BREVO_API_KEY` / `BREVO_LIST_ID` | Prod | Waitlist integration |
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth | Google Cloud Console credentials |
+| `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` | OAuth | Comma-separated client IDs accepted at `/auth/google/`. Empty rejects every Google login |
+| `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | Yes | Redis URL. `redis://redis:6379/0` inside compose |
+| `WOMPI_PUBLIC_KEY` / `WOMPI_PRIVATE_KEY` / `WOMPI_EVENTS_SECRET` / `WOMPI_BASE_URL` | Prod | Payment gateway keys and webhook signature secret |
 
 ## API Reference
 
@@ -184,7 +209,12 @@ Full error contract in [docs/API.md § Response Format](docs/API.md) and Swagger
 | `POST` | `/forgot-password/` | No | Send password reset email |
 | `POST` | `/reset-password/` | No | Confirm password reset |
 | `POST` | `/confirm-email/` | No | Verify email from link |
-| `GET/PATCH` | `/me/` | Yes | Authenticated user profile |
+| `GET/PATCH` | `/users/me/` | Yes | Authenticated user profile |
+| `POST` | `/users/me/change-password/` | Yes | Change own password |
+| `GET/POST` | `/users/` | Yes | List / invite users of the tenant |
+| `GET/PATCH/DELETE` | `/users/{id}/` | Yes | Manage a user of the tenant |
+| `POST` | `/users/{id}/reset-password/` | Yes | Admin-triggered password reset |
+| `GET/POST` | `/companies/` | Yes | Tenant company data |
 | `POST` | `/google/` | No | Google OAuth |
 | `POST` | `/resend-confirmation/` | No | Re-send confirmation email |
 
@@ -205,14 +235,48 @@ Standard CRUD on batches.
 
 Vaccines: `GET/POST /vaccines/`, `GET/PATCH/DELETE /vaccines/{id}/`
 
+This is the only vaccination API. A parallel subsystem (`Vacuna`,
+`RegistroVacunacion`, `DosisVacunacion`) used to answer under
+`/api/v1/salud-animal/`, but nothing consumed it and its routes were
+unregistered. The models and their tables are untouched.
+
+### Facilities: `/api/v1/facilities/`
+
+Standard CRUD on facilities, plus `GET/POST /permissions/` and
+`GET/PATCH/DELETE /permissions/{id}/` for per-user facility access.
+
+### Finance: `/api/v1/finance/`
+
+- `GET /summary/`: aggregated financial summary
+- CRUD on `/statements/`, `/lote-costs/`, `/suppliers/`, `/purchases/`, `/losses/`
+
+Write access is gated per subscription plan.
+
+### Billing: `/api/v1/billing/`
+
+| Method | Path | Auth | Description |
+|--------|------|:----:|-------------|
+| `GET` | `/status/` | Yes | Tenant billing status, plan and trial |
+| `POST` | `/activate/` | Yes | Activate license code |
+| `GET/POST/DELETE` | `/payment-method/` | Yes | Tokenized card on file |
+| `GET` | `/payments/` | Yes | Payment history |
+| `POST` | `/cancel/` | Yes | Schedule cancellation (effective in 30 days) |
+| `POST` | `/webhook/` | No | Wompi event webhook (signature-verified) |
+
+### Exports: `/api/v1/exports/`
+
+`POST /request/`, `GET /check/`, `POST /{id}/approve/`, `POST /{id}/reject/`,
+`POST /{id}/consume/`. Gated per plan.
+
 ### Other
 
 | Path | Auth | Description |
 |------|:----:|-------------|
+| `GET /notifications/` | Yes | Paginated activity feed |
 | `GET /notifications/recent/` | Yes | Last 10 activity events |
+| `POST /notifications/read/` | Yes | Mark notifications as read |
 | `GET /dashboard/` | Yes | Aggregated metrics |
-| `GET /finance/` | Yes | Financial summary |
-| `POST /billing/activate/` | Yes | Activate license code |
+| `POST /sync/` | Yes | Offline batch sync for the mobile client |
 | `GET /health/` | No | DB health check |
 | `POST /waitlist/` | No | Waitlist signup (Brevo) |
 
@@ -223,8 +287,9 @@ terracore-back/
 ├── backend/                    # Django project root
 │   ├── accounts/               # Custom user, JWT auth, OAuth, profile
 │   ├── animals/                # Animal management
-│   ├── billing/                # License code activation
+│   ├── billing/                # Plans, trials, Wompi subscriptions + webhook
 │   ├── config/
+│   │   ├── celery.py           # Celery app + beat schedule wiring
 │   │   ├── settings/
 │   │   │   ├── base.py         # Shared settings
 │   │   │   ├── local.py        # DEBUG=True, local PostgreSQL
@@ -234,19 +299,24 @@ terracore-back/
 │   │   ├── urls.py
 │   │   ├── api_router.py       # DRF router
 │   │   └── wsgi.py
+│   ├── console/                # Internal read-only ops panel
 │   ├── core/                   # Tenant model, middleware, permissions, audit
 │   ├── dashboard/              # Aggregated metrics (read-only)
-│   ├── finance/                # Financial summary (read-only)
+│   ├── exports/                # CSV export request/approve/consume flow
+│   ├── facilities/             # Facilities + per-user facility permissions
+│   ├── finance/                # Statements, lot costs, losses, suppliers, purchases
 │   ├── health/                 # Vaccine schedules + alerts
 │   ├── inventory/              # Supplies + tools
 │   ├── notifications/          # Activity feed (post_save signals)
 │   ├── production/             # Batch/lot tracking
+│   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
 │   ├── requirements/
 │   │   ├── base.txt
 │   │   └── local.txt
-│   ├── docker-compose.yml      # Local dev
-│   ├── docker-compose.prod.yml # Production (db + web + nginx)
+│   ├── docker-compose.yml      # Local dev (db + web + redis + celery)
+│   ├── docker-compose.prod.yml # Production (db, web, scheduler, nginx,
+│   │                           #             redis, celery, celery-beat)
 │   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
 │   └── manage.py
 ├── docs/
@@ -285,19 +355,32 @@ pytest --tb=short -q          # run all tests
 pytest tests/test_roles.py -v # single file
 ```
 
-### Test breakdown (200 total)
+### Test breakdown
+
+709 tests collected across 37 files in `backend/tests/`: 677 run and 32 are
+skipped (the deprecated `salud-animal` subsystem). The largest files:
 
 | File | Tests | Coverage |
 |------|-------|----------|
-| `test_roles.py` | 45 | Role-based permissions, tenant isolation |
-| `test_health.py` | 31 | Vaccine CRUD, alerts |
-| `test_inventory.py` | 30 | Supplies/tools CRUD, stats |
+| `test_production.py` | 59 | Batch CRUD, metrics |
+| `test_animals.py` | 46 | Animal CRUD, bulk import |
+| `test_roles.py` | 45 | Role-based permissions |
+| `test_finance.py` | 45 | Statements, lot costs, losses, purchases |
+| `test_health.py` | 39 | Vaccine CRUD, alerts |
+| `test_inventory.py` | 37 | Supplies/tools CRUD, stats |
+| `test_supplies.py` | 34 | Stock movements, adjustments (5 skipped) |
+| `test_notifications.py` | 30 | Event signals, feed |
 | `test_dashboard.py` | 28 | Aggregated metrics |
-| `test_production.py` | 23 | Batch CRUD, metrics |
-| `test_tenant_isolation.py` | 15 | Cross-tenant access blocked |
-| `test_password_reset.py` | 10 | Reset flow, token expiry |
-| `test_auth.py` | 9 | Login, refresh, OAuth |
-| `test_notifications.py` | 4 | Event signals, feed |
+| `test_salud_animal.py` | 27 | Deprecated vaccination subsystem (all skipped) |
+| `test_trial_system.py` | 26 | Trial lifecycle and expiry |
+| `test_billing.py` | 25 | Plans, license codes, subscriptions |
+| `test_facility_scope.py` | 24 | Facility-scoped querysets |
+
+Regenerate the counts with:
+
+```bash
+pytest --collect-only -q | grep "::" | sed 's/::.*//' | sort | uniq -c | sort -rn
+```
 
 ## Deployment
 
