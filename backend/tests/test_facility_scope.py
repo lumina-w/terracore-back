@@ -12,7 +12,7 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility
-from finance.models import LossRecord
+from finance.models import LossRecord, Purchase, Supplier
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
@@ -25,6 +25,9 @@ VACCINES_URL = "/api/v1/health/vaccines/"
 DASHBOARD_URL = "/api/v1/dashboard/"
 SUMMARY_URL = "/api/v1/finance/summary/"
 STATEMENTS_URL = "/api/v1/finance/statements/"
+PURCHASES_URL = "/api/v1/finance/purchases/"
+LOSSES_URL = "/api/v1/finance/losses/"
+SUPPLIERS_URL = "/api/v1/finance/suppliers/"
 
 
 def _api(user):
@@ -60,6 +63,26 @@ def _batch(tenant, facility=None, quantity="100.00", sale_price="2000.00"):
     return ProductionBatch.objects.create(
         tenant=tenant, date=date.today().replace(day=1), product_type="leche",
         quantity=Decimal(quantity), unit="L", sale_price=Decimal(sale_price),
+        facility=facility,
+    )
+
+
+def _supplier(tenant, name="Proveedor Único"):
+    return Supplier.objects.create(tenant=tenant, name=name)
+
+
+def _purchase(tenant, supplier, facility=None, invoice="", total="10000.00"):
+    return Purchase.objects.create(
+        tenant=tenant, supplier=supplier, facility=facility,
+        date=date.today(), invoice_number=invoice,
+        total_amount=Decimal(total),
+    )
+
+
+def _loss(tenant, facility=None, cause=None, value="50000.00"):
+    return LossRecord.objects.create(
+        tenant=tenant, cause=cause or LossRecord.Cause.OTRO,
+        estimated_value=Decimal(value), occurred_at=date.today(),
         facility=facility,
     )
 
@@ -283,6 +306,61 @@ class TestFinanceScope:
     def test_statements_history_still_works_without_it(self, scoped):
         _, user, _, _ = scoped
         assert _api(user).get(STATEMENTS_URL).status_code == 200
+
+
+@pytest.mark.django_db
+class TestFinanceCrudScope:
+    """`/purchases/` y `/losses/` tienen columna de sede; `/suppliers/` no."""
+
+    def test_purchases_scoped_to_one_facility(self, scoped):
+        tenant, user, north, south = scoped
+        supplier = _supplier(tenant)
+        _purchase(tenant, supplier, facility=north, invoice="F-NORTE")
+        _purchase(tenant, supplier, facility=south, invoice="F-SUR")
+        _purchase(tenant, supplier, invoice="F-SIN-SEDE")
+        rows = _rows(_api(user).get(PURCHASES_URL, {"facility": str(north.id)}).data)
+        assert [row["invoice_number"] for row in rows] == ["F-NORTE"]
+
+    def test_purchases_without_the_param_are_consolidated(self, scoped):
+        tenant, user, north, south = scoped
+        supplier = _supplier(tenant)
+        _purchase(tenant, supplier, facility=north, invoice="F-NORTE")
+        _purchase(tenant, supplier, facility=south, invoice="F-SUR")
+        _purchase(tenant, supplier, invoice="F-SIN-SEDE")
+        assert len(_rows(_api(user).get(PURCHASES_URL).data)) == 3
+
+    def test_purchases_unknown_facility_is_400(self, scoped):
+        _, user, _, _ = scoped
+        assert _api(user).get(
+            PURCHASES_URL, {"facility": "0" * 32}
+        ).status_code == 400
+
+    def test_losses_list_scoped_to_one_facility(self, scoped):
+        tenant, user, north, south = scoped
+        _loss(tenant, facility=north, cause=LossRecord.Cause.MORTALIDAD)
+        _loss(tenant, facility=south, cause=LossRecord.Cause.ROBO)
+        _loss(tenant, cause=LossRecord.Cause.CLIMA)
+        rows = _rows(_api(user).get(LOSSES_URL, {"facility": str(north.id)}).data)
+        assert [row["cause"] for row in rows] == [LossRecord.Cause.MORTALIDAD]
+
+    def test_losses_list_without_the_param_is_consolidated(self, scoped):
+        tenant, user, north, south = scoped
+        _loss(tenant, facility=north, cause=LossRecord.Cause.MORTALIDAD)
+        _loss(tenant, facility=south, cause=LossRecord.Cause.ROBO)
+        _loss(tenant, cause=LossRecord.Cause.CLIMA)
+        assert len(_rows(_api(user).get(LOSSES_URL).data)) == 3
+
+    def test_losses_unknown_facility_is_400(self, scoped):
+        _, user, _, _ = scoped
+        assert _api(user).get(LOSSES_URL, {"facility": "0" * 32}).status_code == 400
+
+    def test_suppliers_are_company_wide_and_ignore_the_param(self, scoped):
+        tenant, user, north, _ = scoped
+        _supplier(tenant, name="Agroinsumos")
+        _supplier(tenant, name="Veterinaria Central")
+        resp = _api(user).get(SUPPLIERS_URL, {"facility": str(north.id)})
+        assert resp.status_code == 200
+        assert len(_rows(resp.data)) == 2
 
 
 @pytest.mark.django_db
