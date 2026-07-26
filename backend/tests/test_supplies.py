@@ -426,6 +426,14 @@ def test_admin_can_delete_movement_anytime(farm_with_movement):
 
 REGISTROS_URL = "/api/v1/salud-animal/vacunaciones/"
 
+# The edit window still exists on RegistroVacunacionViewSet, but the route that
+# reached it was unregistered along with the rest of the deprecated subsystem, so
+# these five can only 404 now. Same deal as backend/tests/test_salud_animal.py:
+# skipped rather than deleted, so re-registering the route restores the coverage.
+deprecated_route = pytest.mark.skip(
+    reason="Deprecated subsystem: the salud-animal routes are no longer registered."
+)
+
 
 @pytest.fixture
 def farm_with_registro(db):
@@ -457,6 +465,7 @@ def farm_with_registro(db):
     return tenant, admin, operator, registro
 
 
+@deprecated_route
 @pytest.mark.django_db
 def test_operator_can_patch_registro_within_window(farm_with_registro):
     _, _, operator, registro = farm_with_registro
@@ -466,6 +475,7 @@ def test_operator_can_patch_registro_within_window(farm_with_registro):
     assert resp.status_code == 200
 
 
+@deprecated_route
 @pytest.mark.django_db
 def test_operator_cannot_patch_registro_after_window(farm_with_registro):
     from datetime import timedelta
@@ -483,6 +493,7 @@ def test_operator_cannot_patch_registro_after_window(farm_with_registro):
     assert "Ventana de edición cerrada" in str(resp.data)
 
 
+@deprecated_route
 @pytest.mark.django_db
 def test_admin_can_patch_registro_anytime(farm_with_registro):
     from datetime import timedelta
@@ -499,6 +510,7 @@ def test_admin_can_patch_registro_anytime(farm_with_registro):
     assert resp.status_code == 200
 
 
+@deprecated_route
 @pytest.mark.django_db
 def test_operator_can_delete_registro_within_window(farm_with_registro):
     _, _, operator, registro = farm_with_registro
@@ -506,6 +518,7 @@ def test_operator_can_delete_registro_within_window(farm_with_registro):
     assert resp.status_code == 204
 
 
+@deprecated_route
 @pytest.mark.django_db
 def test_operator_cannot_delete_registro_after_window(farm_with_registro):
     from datetime import timedelta
