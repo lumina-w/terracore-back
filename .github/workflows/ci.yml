@@ -65,14 +65,22 @@ jobs:
       # output is empty these two lose their `continue-on-error`.
       # black is not pinned because the repo pins it nowhere yet; ruff is, so its
       # rule set does not shift under CI between runs.
+      # continue-on-error here too: this install exists only to feed the two
+      # informative steps below, so a failure to fetch black or ruff must not
+      # take down `test` and with it the deploy. If it fails, the checks below
+      # fail on the missing binary and are themselves non-blocking.
       - name: Install linters
+        continue-on-error: true
         working-directory: ${{ github.workspace }}
         run: pip install "ruff==0.16.0" black
 
       - name: ruff check (informative)
         continue-on-error: true
-        # From the repo root: pyproject.toml lives there and its per-file-ignores
-        # are written as `backend/...`, which only resolve from that directory.
+        # From the repo root, overriding the job's `backend` default: pyproject.toml
+        # lives there, and the root holds the outer manage.py, which a run from
+        # `backend/` would never see. ruff resolves per-file-ignores against the
+        # directory holding pyproject.toml rather than against the cwd, so those
+        # apply either way; the reason to run from the root is coverage.
         working-directory: ${{ github.workspace }}
         run: ruff check .
 
