@@ -4,12 +4,12 @@
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
 > animal / inventory / production / health management, facilities, finance,
-> subscription billing, notifications, analytics, and 677 automated tests.
+> subscription billing, notifications, analytics, and 684 automated tests.
 > Deploys to Hostinger VPS via Docker + Nginx.
 
 [![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
 [![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
-[![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/TerraCore-App-Frontend)
+[![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/terracore-front)
 
 ## Table of Contents
 
@@ -45,7 +45,7 @@
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (677 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (684 passing, 32 skipped) |
 
 ## Features
 
@@ -331,8 +331,10 @@ terracore-back/
 │   └── restore-pg.sh
 ├── .env.example
 ├── .github/workflows/
-│   └── ci.yml                  # test job (pytest on PR/push) + deploy job
-│                               # (SSH to Hostinger, gated on needs: [test])
+│   └── ci.yml                  # test job: ruff + black (informative, never
+│                               # fail the build), Django check, pending-migration
+│                               # check, pytest — then deploy job (SSH to
+│                               # Hostinger, gated on needs: [test])
 └── README.md
 ```
 
@@ -354,6 +356,18 @@ cd backend
 pytest --tb=short -q          # run all tests
 pytest tests/test_roles.py -v # single file
 ```
+
+Linting runs from the repo root, where `pyproject.toml` lives:
+
+```bash
+ruff check .
+black --check .
+```
+
+CI runs both, but with `continue-on-error: true`: they report and never fail
+the build. The codebase predates the config and still carries a backlog, so
+gating on them would block every PR on unrelated churn. Only pytest, the
+Django system check and the pending-migration check are blocking.
 
 ### Test breakdown
 
