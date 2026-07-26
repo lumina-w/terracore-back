@@ -29,7 +29,7 @@
 
 | Layer | Technology |
 |-------|-----------|
-| **Language** | Python 3.12 |
+| **Language** | Python 3.14 |
 | **Framework** | Django 6.0 + Django REST Framework 3.17 |
 | **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
@@ -84,7 +84,7 @@
 
 ### Prerequisites
 
-- Python 3.12+
+- Python 3.14+
 - PostgreSQL 16 (or use Docker Compose to spin it up locally)
 - Docker & Docker Compose
 
