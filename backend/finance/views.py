@@ -210,6 +210,13 @@ class _TenantSoftDeleteViewSet(viewsets.ModelViewSet):
     destroy=extend_schema(tags=["Finance"]),
 )
 class SupplierViewSet(_TenantSoftDeleteViewSet):
+    """
+    Catálogo de proveedores del tenant. No acepta `?facility=`: un proveedor se
+    contrata a nivel de empresa y se le compra desde cualquier sede, así que no
+    tiene columna de sede que filtrar. La sede vive en la compra (`Purchase`),
+    que sí se acota.
+    """
+
     serializer_class = SupplierSerializer
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
     queryset = Supplier.objects.none()
@@ -241,12 +248,17 @@ class PurchaseViewSet(_TenantSoftDeleteViewSet):
     queryset = Purchase.objects.none()
 
     def get_queryset(self):
-        return (
-            Purchase.objects.for_tenant(self._tenant())
+        tenant = self._tenant()
+        qs = (
+            Purchase.objects.for_tenant(tenant)
             .filter(deleted_at__isnull=True)
             .select_related("supplier")
             .prefetch_related("items")
         )
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
+        return qs
 
     def perform_create(self, serializer):
         instance = serializer.save(tenant=self._tenant(), created_by=self.request.user)
@@ -267,13 +279,18 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
     queryset = LossRecord.objects.none()
 
     def get_queryset(self):
-        return (
-            LossRecord.objects.for_tenant(self._tenant())
+        tenant = self._tenant()
+        qs = (
+            LossRecord.objects.for_tenant(tenant)
             .filter(deleted_at__isnull=True)
             # LossRecordSerializer exposes recorded_by.full_name; without this
             # the list view issues one extra query per row.
             .select_related("recorded_by")
         )
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
+        return qs
 
     def perform_create(self, serializer):
         instance = serializer.save(

@@ -359,8 +359,10 @@ Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gatin
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
-`summary/` y `lote-costs/` aceptan `?facility=<uuid>`; `statements/` no, porque el
-histórico es consolidado (ver [Filtro `?facility=`](#filtro-facilityuuid)).
+`summary/`, `lote-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
+`statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
+proveedor es de la empresa y no de una sede (ver
+[Filtro `?facility=`](#filtro-facilityuuid)).
 
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
@@ -454,6 +456,8 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
 | `GET /finance/lote-costs/` | Ranking de márgenes de los lotes de esa sede |
+| `GET /finance/purchases/` | Compras registradas contra esa sede |
+| `GET /finance/losses/` | Pérdidas registradas contra esa sede |
 
 Reglas:
 
@@ -468,6 +472,11 @@ Reglas:
   histórico persistido tiene una fila por (tenant, período) sin columna de sede, así que
   guardarlo por sede pisaría el consolidado. Para el P&L de una sede está
   `/finance/summary/?facility=`.
+- `GET /finance/suppliers/` es siempre consolidado: un proveedor se contrata a nivel de
+  empresa y se le compra desde cualquier sede, así que `Supplier` no tiene columna de
+  sede. El parámetro se ignora en vez de devolver `400`, para que un cliente con selector
+  de sede global pueda seguir cargando el catálogo. La sede vive en la compra
+  (`/finance/purchases/?facility=`), que es donde el dato existe.
 
 ---
 

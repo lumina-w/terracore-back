@@ -357,7 +357,7 @@ pytest tests/test_roles.py -v # single file
 
 ### Test breakdown
 
-709 tests collected across 37 files in `backend/tests/`: 677 run and 32 are
+716 tests collected across 37 files in `backend/tests/`: 684 run and 32 are
 skipped (the deprecated `salud-animal` subsystem). The largest files:
 
 | File | Tests | Coverage |
@@ -369,12 +369,12 @@ skipped (the deprecated `salud-animal` subsystem). The largest files:
 | `test_health.py` | 39 | Vaccine CRUD, alerts |
 | `test_inventory.py` | 37 | Supplies/tools CRUD, stats |
 | `test_supplies.py` | 34 | Stock movements, adjustments (5 skipped) |
+| `test_facility_scope.py` | 31 | Facility-scoped querysets |
 | `test_notifications.py` | 30 | Event signals, feed |
 | `test_dashboard.py` | 28 | Aggregated metrics |
 | `test_salud_animal.py` | 27 | Deprecated vaccination subsystem (all skipped) |
 | `test_trial_system.py` | 26 | Trial lifecycle and expiry |
 | `test_billing.py` | 25 | Plans, license codes, subscriptions |
-| `test_facility_scope.py` | 24 | Facility-scoped querysets |
 
 Regenerate the counts with:
 
