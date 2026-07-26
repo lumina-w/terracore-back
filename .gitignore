@@ -81,3 +81,8 @@ node_modules/
 
 # Session reports (no son documentación de producto)
 CHANGES-*.md
+
+# Claude Code: settings.json is shared, the local override and the scheduler
+# lock are per-machine.
+.claude/settings.local.json
+.claude/scheduled_tasks.lock

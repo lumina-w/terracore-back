@@ -294,7 +294,7 @@ terracore-back/
 │   │   │   ├── base.py         # Shared settings
 │   │   │   ├── local.py        # DEBUG=True, local PostgreSQL
 │   │   │   ├── production.py   # HSTS, secure cookies, proxy SSL
-│   │   │   ├── staging.py      # Staging environment
+│   │   │   ├── ci.py           # CI: PostgreSQL service, checks + pytest
 │   │   │   └── test.py         # SQLite in-memory, logging disabled
 │   │   ├── urls.py
 │   │   ├── api_router.py       # DRF router
