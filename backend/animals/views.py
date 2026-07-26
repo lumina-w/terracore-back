@@ -136,6 +136,7 @@ class AnimalViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
         instance.soft_delete()
 
+    @extend_schema(tags=["Animals"])
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):

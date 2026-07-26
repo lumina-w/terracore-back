@@ -2,6 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -46,6 +47,7 @@ def _parse_last_sync(raw):
     return None
 
 
+@extend_schema(tags=["Sync"])
 class SyncView(APIView):
     permission_classes = [IsAuthenticated]
 

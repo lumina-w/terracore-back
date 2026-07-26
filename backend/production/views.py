@@ -164,6 +164,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             "message": f"{len(instances)} lote(s) eliminado(s) exitosamente.",
         })
 
+    @extend_schema(tags=["Production"])
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):

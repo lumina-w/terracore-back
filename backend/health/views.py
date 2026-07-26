@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 
+from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,6 +11,9 @@ from core.audit import log_action
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
 
+# "System", not "Health": this is the infrastructure liveness probe that nginx and
+# the deploy poll, not an animal-health resource like VaccineRecord.
+@extend_schema(tags=["System"])
 class HealthCheckView(APIView):
     permission_classes = [AllowAny]
 
@@ -124,12 +128,12 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Salud Animal"]),
-    create=extend_schema(tags=["Salud Animal"]),
-    retrieve=extend_schema(tags=["Salud Animal"]),
-    update=extend_schema(tags=["Salud Animal"]),
-    partial_update=extend_schema(tags=["Salud Animal"]),
-    destroy=extend_schema(tags=["Salud Animal"]),
+    list=extend_schema(tags=["Vaccination (Legacy)"]),
+    create=extend_schema(tags=["Vaccination (Legacy)"]),
+    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
+    update=extend_schema(tags=["Vaccination (Legacy)"]),
+    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
+    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
 )
 class VacunaViewSet(viewsets.ModelViewSet):
     """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
@@ -167,16 +171,16 @@ class VacunaViewSet(viewsets.ModelViewSet):
 
 @extend_schema_view(
     list=extend_schema(
-        tags=["Salud Animal"],
+        tags=["Vaccination (Legacy)"],
         parameters=[
             OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
                 description="Filtrar por UUID de animal."),
         ],
     ),
-    create=extend_schema(tags=["Salud Animal"]),
-    retrieve=extend_schema(tags=["Salud Animal"]),
-    partial_update=extend_schema(tags=["Salud Animal"]),
-    destroy=extend_schema(tags=["Salud Animal"]),
+    create=extend_schema(tags=["Vaccination (Legacy)"]),
+    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
+    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
+    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
 )
 class RegistroVacunacionViewSet(viewsets.ModelViewSet):
     """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
@@ -228,7 +232,7 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
 
 @extend_schema_view(
     list=extend_schema(
-        tags=["Salud Animal"],
+        tags=["Vaccination (Legacy)"],
         parameters=[
             OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
                 description="Filtrar por UUID de animal."),
@@ -241,10 +245,10 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
                 description="Filtrar por estado."),
         ],
     ),
-    create=extend_schema(tags=["Salud Animal"]),
-    retrieve=extend_schema(tags=["Salud Animal"]),
-    partial_update=extend_schema(tags=["Salud Animal"]),
-    destroy=extend_schema(tags=["Salud Animal"]),
+    create=extend_schema(tags=["Vaccination (Legacy)"]),
+    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
+    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
+    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
 )
 class DosisVacunacionViewSet(viewsets.ModelViewSet):
     """DEPRECATED: unregistered from config/api_router.py, no route reaches it.

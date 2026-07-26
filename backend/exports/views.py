@@ -1,6 +1,7 @@
 import logging
 
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -72,6 +73,7 @@ def _notify_requester(tenant, admin, export_request, approved: bool):
     )
 
 
+@extend_schema(tags=["Exports"])
 class ExportRequestView(APIView):
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
@@ -110,6 +112,7 @@ class ExportRequestView(APIView):
         return Response({'id': str(export_req.id)}, status=201)
 
 
+@extend_schema(tags=["Exports"])
 class ExportApproveView(APIView):
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
@@ -139,6 +142,7 @@ class ExportApproveView(APIView):
         return Response({'detail': 'Exportación aprobada.'})
 
 
+@extend_schema(tags=["Exports"])
 class ExportRejectView(APIView):
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
@@ -167,6 +171,7 @@ class ExportRejectView(APIView):
         return Response({'detail': 'Exportación rechazada.'})
 
 
+@extend_schema(tags=["Exports"])
 class ExportCheckView(APIView):
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
@@ -195,6 +200,7 @@ class ExportCheckView(APIView):
         return Response({'approved': False, 'id': None})
 
 
+@extend_schema(tags=["Exports"])
 class ExportConsumeView(APIView):
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 

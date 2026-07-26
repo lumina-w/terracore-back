@@ -100,6 +100,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
         instance.soft_delete()
 
+    @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsAdminRole])
     def bulk_import(self, request):
@@ -360,6 +361,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Tool", instance.pk)
         instance.soft_delete()
 
+    @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=['post'], url_path='import',
             permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole])
     def bulk_import(self, request):
@@ -401,6 +403,7 @@ class ToolViewSet(viewsets.ModelViewSet):
 
 @extend_schema_view(
     list=extend_schema(tags=["Inventory"]),
+    create=extend_schema(tags=["Inventory"]),
     retrieve=extend_schema(tags=["Inventory"]),
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
