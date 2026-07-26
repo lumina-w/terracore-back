@@ -11,7 +11,7 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | OS | Ubuntu 24 LTS |
 | Domain | `terracoreapp.co` / `app.terracoreapp.co` |
 | Docker Compose | `backend/docker-compose.prod.yml` |
-| Services | `db` (PostgreSQL 16) + `web` (Gunicorn) + `nginx` (reverse proxy + SSL) |
+| Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat` |
 | Frontend | Served from `/home/terracore/landing/dist` via Nginx |
 
 ## One-time Setup
@@ -64,6 +64,15 @@ FRONTEND_URL=https://app.terracoreapp.co
 
 BREVO_API_KEY=<from Brevo dashboard>
 BREVO_LIST_ID=<numeric list ID>
+
+# Inside compose the broker is the service name, not localhost
+CELERY_BROKER_URL=redis://redis:6379/0
+CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+WOMPI_PUBLIC_KEY=<pub_prod_...>
+WOMPI_PRIVATE_KEY=<prv_prod_...>
+WOMPI_EVENTS_SECRET=<events secret from the Wompi webhook config>
+WOMPI_BASE_URL=https://production.wompi.co/v1
 ```
 
 ### 4. SSL Certificate (Let's Encrypt)
@@ -200,6 +209,8 @@ skipping the copy.
 docker compose -f backend/docker-compose.prod.yml logs -f web
 docker compose -f backend/docker-compose.prod.yml logs -f db
 docker compose -f backend/docker-compose.prod.yml logs -f nginx
+docker compose -f backend/docker-compose.prod.yml logs -f celery
+docker compose -f backend/docker-compose.prod.yml logs -f celery-beat
 ```
 
 ### SSL renewal (automatic)
@@ -225,7 +236,17 @@ Internet → Nginx (:80/:443)
            web (Gunicorn :8000)
               ↓
            db (PostgreSQL :5432, internal only)
+              ↑
+           scheduler (apscheduler), celery (worker), celery-beat
+              ↓
+           redis (:6379, internal only): broker + result backend
 ```
+
+`celery-beat` enqueues the billing jobs defined in `CELERY_BEAT_SCHEDULE`
+(`config/settings/base.py`): monthly charges at 02:00, trial expiry checks at
+01:00 and scheduled cancellations at 03:00, all in `America/Bogota`. The
+`scheduler` container is a separate, older mechanism (`django-apscheduler`) and
+still runs alongside it.
 
 Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
