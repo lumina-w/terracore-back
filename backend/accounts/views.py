@@ -22,12 +22,14 @@ from .serializers import (
 from .services import blacklist_refresh_token
 
 
+@extend_schema(tags=["Auth"])
 class LoginView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
     permission_classes = [AllowAny]
     throttle_scope = 'auth_login'
 
 
+@extend_schema(tags=["Auth"])
 class RefreshView(TokenRefreshView):
     permission_classes = [AllowAny]
 
@@ -57,6 +59,7 @@ class LogoutView(APIView):
         return Response(status=status.HTTP_205_RESET_CONTENT)
 
 
+@extend_schema(tags=["Auth"])
 class RegisterView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_register'
@@ -71,6 +74,7 @@ class RegisterView(APIView):
         )
 
 
+@extend_schema(tags=["Auth"])
 class ConfirmEmailView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_email_confirm'
@@ -82,6 +86,7 @@ class ConfirmEmailView(APIView):
         return Response(tokens, status=status.HTTP_200_OK)
 
 
+@extend_schema(tags=["Auth"])
 class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_password_reset'
@@ -114,6 +119,7 @@ class ForgotPasswordView(APIView):
         )
 
 
+@extend_schema(tags=["Auth"])
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_password_reset'
@@ -154,6 +160,7 @@ class ResetPasswordView(APIView):
         return Response({"detail": "Tu contraseña se restableció correctamente."}, status=status.HTTP_200_OK)
 
 
+@extend_schema(tags=["Auth"])
 class ResendConfirmationView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_email_confirm'
@@ -195,6 +202,7 @@ class ResendConfirmationView(APIView):
         )
 
 
+@extend_schema(tags=["Auth"])
 class GoogleOAuthView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = 'auth_google'
@@ -219,6 +227,7 @@ from .serializers_users import (
 )
 
 
+@extend_schema(tags=["Users"])
 class UserListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
@@ -313,6 +322,7 @@ class UserListCreateView(APIView):
         )
 
 
+@extend_schema(tags=["Users"])
 class UserDetailView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
@@ -353,6 +363,7 @@ class UserDetailView(APIView):
         return Response(status=204)
 
 
+@extend_schema(tags=["Users"])
 class UserResetPasswordView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
@@ -374,6 +385,7 @@ class UserResetPasswordView(APIView):
         return Response({'detail': f'Enlace enviado a {user.email}.'})
 
 
+@extend_schema(tags=["Users"])
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -411,6 +423,7 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
 
+@extend_schema(tags=["Companies"])
 class CompanyListCreateView(APIView):
     """List companies for tenant or create a new one (trial limited to 1)."""
     permission_classes = [IsAuthenticated, IsAdminRole]
@@ -445,6 +458,7 @@ class CompanyListCreateView(APIView):
 
 
 
+@extend_schema(tags=["Users"])
 class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 

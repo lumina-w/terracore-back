@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -16,6 +17,7 @@ from .serializers import PaymentMethodSerializer, PaymentSerializer
 logger = logging.getLogger(__name__)
 
 
+@extend_schema(tags=["Billing"])
 class TenantStatusView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -46,6 +48,7 @@ class TenantStatusView(APIView):
         })
 
 
+@extend_schema(tags=["Billing"])
 class ActivateLicenseView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -85,6 +88,7 @@ class ActivateLicenseView(APIView):
         })
 
 
+@extend_schema(tags=["Billing"])
 class PaymentMethodView(APIView):
     def get_permissions(self):
         if self.request.method == 'GET':
@@ -135,6 +139,7 @@ class PaymentMethodView(APIView):
         return Response(status=204)
 
 
+@extend_schema(tags=["Billing"])
 class SubscriptionCancelView(APIView):
     """Cancelación programada con el aviso de 30 días que prometen los Términos.
 
@@ -186,6 +191,7 @@ class _PaymentPagination(PageNumberPagination):
     max_page_size = 20
 
 
+@extend_schema(tags=["Billing"])
 class PaymentListView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -197,6 +203,7 @@ class PaymentListView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
 
+@extend_schema(tags=["Billing"])
 class WompiWebhookView(APIView):
     authentication_classes = []
     permission_classes = []

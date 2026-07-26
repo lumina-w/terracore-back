@@ -1,6 +1,7 @@
 import logging
 
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -107,6 +108,7 @@ def _enrich_metadata(notification):
     return meta
 
 
+@extend_schema(tags=["Notifications"])
 class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -135,6 +137,7 @@ class NotificationListView(APIView):
         })
 
 
+@extend_schema(tags=["Notifications"])
 class NotificationRecentView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -147,6 +150,7 @@ class NotificationRecentView(APIView):
         return Response({'results': data, 'count': len(data)})
 
 
+@extend_schema(tags=["Notifications"])
 class MarkReadView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -169,6 +173,7 @@ class MarkReadView(APIView):
         return Response({'detail': 'ok'})
 
 
+@extend_schema(tags=["Notifications"])
 class NotificationDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -208,6 +213,7 @@ class NotificationDetailView(APIView):
         return Response(status=204)
 
 
+@extend_schema(tags=["Notifications"])
 class LogCsvActivityView(APIView):
     permission_classes = [IsAuthenticated]
 
