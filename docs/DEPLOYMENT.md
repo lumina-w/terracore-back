@@ -12,7 +12,7 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | Domain | `terracoreapp.co` / `app.terracoreapp.co` |
 | Docker Compose | `backend/docker-compose.prod.yml` |
 | Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat` |
-| Frontend | Served from `/home/terracore/landing/dist` via Nginx |
+| Frontend | The `frontend` submodule, built by `deploy.sh` and mounted from `./frontend/dist` into Nginx as `/usr/share/nginx/html` |
 
 ## One-time Setup
 
