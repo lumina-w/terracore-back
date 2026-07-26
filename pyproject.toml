@@ -1,6 +1,6 @@
 [tool.black]
 line-length = 100
-target-version = ["py312"]
+target-version = ["py314"]
 extend-exclude = '''
 /(
     migrations
@@ -11,7 +11,7 @@ extend-exclude = '''
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py314"
 extend-exclude = ["migrations", ".venv", "frontend"]
 
 [tool.ruff.lint]
