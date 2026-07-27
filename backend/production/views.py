@@ -28,6 +28,12 @@ from .services import get_filtered_batches
         parameters=[
             OpenApiParameter("product_type", OpenApiTypes.STR, required=False,
                 enum=["leche", "carne", "huevo", "miel", "lana", "otro"]),
+            OpenApiParameter("category_group", OpenApiTypes.STR, required=False,
+                enum=["ganaderia", "cultivos"],
+                description=(
+                    "Half of the operation the batch belongs to. Omitting it "
+                    "returns both, which is the historical behaviour."
+                )),
             OpenApiParameter("date__gte", OpenApiTypes.DATE, required=False,
                 description="Batches on or after this date (YYYY-MM-DD)."),
             OpenApiParameter("date__lte", OpenApiTypes.DATE, required=False,

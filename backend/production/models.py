@@ -22,6 +22,14 @@ TYPE_PREFIX = {
     "otro":       "OTR",
 }
 
+# A qué mitad del negocio pertenece cada tipo de producto. "otro" cae en las
+# dos a propósito: es el cajón de sastre y esconderlo de un lado dejaría lotes
+# fuera de todo listado filtrado.
+CATEGORY_GROUPS = {
+    "ganaderia": ["leche", "huevo", "carne", "queso", "miel", "lana", "otro"],
+    "cultivos":  ["cultivo", "frutas", "hortalizas", "cafe", "otro"],
+}
+
 
 class ProductionBatch(SyncFieldsMixin, models.Model):
     class ProductType(models.TextChoices):
@@ -51,6 +59,17 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
     batch_code = models.CharField(max_length=30, blank=True)
     date = models.DateField()
     product_type = models.CharField(max_length=20, choices=ProductType.choices)
+    crop = models.ForeignKey(
+        'crops.Crop',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='production_batches',
+        help_text=(
+            'Cultivo que originó el lote. Solo aplica a los tipos de la familia '
+            'de cultivos; los lotes ganaderos lo dejan vacío.'
+        ),
+    )
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
     unit = models.CharField(max_length=50)
     supplies_used = models.JSONField(default=list, blank=True)

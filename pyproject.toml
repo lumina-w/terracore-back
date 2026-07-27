@@ -37,7 +37,7 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "accounts", "animals", "billing", "console", "core", "dashboard",
+    "accounts", "animals", "billing", "console", "core", "crops", "dashboard",
     "exports", "facilities", "finance", "health", "inventory",
     "notifications", "production",
 ]

@@ -475,19 +475,31 @@ class TestSupplyDecrease:
         assert resp.status_code == 400
 
 
-# ── Bulk import removed ─────────────────────────────────────────────────────────
+# ── Bulk import: gate de plan explícito ─────────────────────────────────────────
 
 
 @pytest.mark.django_db
-class TestBulkImportRemoved:
-    """El import masivo de registros de vacunación fue eliminado: Salud Animal
-    no debe ofrecer import CSV bajo ningún plan. Sin el @action, el router trata
-    'import' como pk de la ruta detail, y un POST ahí falla con 405 (no 2xx):
-    fallo claro, no silencioso."""
+class TestBulkImportPlanGate:
+    """El import de historiales volvió, pero declarando su gate de plan.
 
-    def test_import_endpoint_is_gone(self, tenant_user, animal):
+    El commit que lo eliminó (0db3bb8) no lo hizo porque importar historiales
+    estuviera mal, sino porque el `@action` pisaba `permission_classes` y se
+    quedaba sin gate de plan: un bypass, no una decisión de producto. Ahora el
+    action nombra `IsSemillaOrAbove` explícitamente, así que el gate no puede
+    volver a caerse por herencia. El resto de la mecánica (por filas, admin y
+    plantilla) vive en tests/test_vaccine_import.py.
+    """
+
+    def test_import_declares_its_plan_permission(self, tenant_user, animal):
+        from core.permissions import IsSemillaOrAbove
+        from health.views import VaccineRecordViewSet
+
+        action_perms = VaccineRecordViewSet.bulk_import.kwargs['permission_classes']
+        assert IsSemillaOrAbove in action_perms
+
+    def test_import_creates_records(self, tenant_user, animal):
         _, user = tenant_user
         payload = {"records": [_vaccine_payload(animal.id)]}
         resp = _client(user).post(f"{VACCINES_URL}import/", payload, format="json")
-        assert resp.status_code in (404, 405)
-        assert VaccineRecord.objects.count() == 0
+        assert resp.status_code == 201
+        assert VaccineRecord.objects.count() == 1

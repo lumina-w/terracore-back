@@ -8,6 +8,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.audit import log_action
+from core.models import Tenant
 from core.permissions import IsAdminRole
 
 from . import services, wompi_service
@@ -19,7 +21,18 @@ logger = logging.getLogger(__name__)
 
 @extend_schema(tags=["Billing"])
 class TenantStatusView(APIView):
-    permission_classes = [IsAuthenticated]
+    """Estado de la cuenta: plan, facturación y tipo de operación.
+
+    El tipo de operación no es un dato de facturación, pero vive aquí porque
+    este es el único endpoint que el cliente ya consulta para saber qué le
+    corresponde ver. Publicarlo en una ruta aparte obligaría al frontend a
+    pedir dos veces lo mismo antes de pintar el menú.
+    """
+
+    def get_permissions(self):
+        if self.request.method == 'PATCH':
+            return [IsAuthenticated(), IsAdminRole()]
+        return [IsAuthenticated()]
 
     def get(self, request):
         tenant = request.tenant
@@ -34,6 +47,7 @@ class TenantStatusView(APIView):
 
         return Response({
             'plan':               tenant.plan,
+            'operation_type':     tenant.operation_type,
             'is_trial':           is_trial,
             'trial_ends_at':      trial_ends,
             'trial_expired':      expired,
@@ -46,6 +60,28 @@ class TenantStatusView(APIView):
             'cancellation_effective_at': tenant.cancellation_effective_at,
             'recent_payments':    PaymentSerializer(recent, many=True).data,
         })
+
+    def patch(self, request):
+        tenant = request.tenant
+        operation_type = request.data.get('operation_type')
+
+        if operation_type is None:
+            return Response(
+                {'detail': 'Debes enviar el campo "operation_type".'}, status=400
+            )
+
+        valid = Tenant.OperationType.values
+        if operation_type not in valid:
+            return Response(
+                {'detail': f'Tipo de operación inválido. Opciones: {", ".join(valid)}.'},
+                status=400,
+            )
+
+        tenant.operation_type = operation_type
+        tenant.save(update_fields=['operation_type'])
+        log_action(request.user, 'UPDATE', 'Tenant', tenant.pk)
+
+        return Response({'operation_type': tenant.operation_type})
 
 
 @extend_schema(tags=["Billing"])

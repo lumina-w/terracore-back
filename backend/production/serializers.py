@@ -5,9 +5,10 @@ from rest_framework import serializers
 
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+from crops.models import Crop
 from facilities.models import Facility
 
-from .models import ProductionBatch
+from .models import CATEGORY_GROUPS, ProductionBatch
 
 User = get_user_model()
 
@@ -23,6 +24,11 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+    crop = TenantScopedPrimaryKeyRelatedField(
+        queryset=Crop.objects.all(),
+        required=False,
+        allow_null=True,
+    )
 
     class Meta:
         model = ProductionBatch
@@ -32,6 +38,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "facility",
             "date",
             "product_type",
+            "crop",
             "quantity",
             "unit",
             "supplies_used",
@@ -55,6 +62,20 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
 
     def validate_date(self, value):
         return validate_not_future(value, 'La fecha del lote')
+
+    def validate(self, data):
+        crop = data.get('crop', getattr(self.instance, 'crop', None))
+        product_type = data.get(
+            'product_type', getattr(self.instance, 'product_type', None)
+        )
+        if crop is not None and product_type not in CATEGORY_GROUPS['cultivos']:
+            raise serializers.ValidationError({
+                "crop": (
+                    "Solo los lotes de la familia de cultivos pueden apuntar a "
+                    "un cultivo."
+                )
+            })
+        return data
 
     def validate_supplies_used(self, value):
         if not isinstance(value, list):

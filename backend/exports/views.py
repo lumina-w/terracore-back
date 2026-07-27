@@ -14,10 +14,11 @@ from .models import ExportRequest
 
 logger = logging.getLogger(__name__)
 
-_VALID_MODULES = {'animales', 'insumos', 'herramientas', 'produccion', 'salud'}
+_VALID_MODULES = {'animales', 'cultivos', 'insumos', 'herramientas', 'produccion', 'salud'}
 
 _MODULE_LABELS = {
     'animales': 'animales',
+    'cultivos': 'cultivos',
     'insumos': 'insumos',
     'herramientas': 'herramientas',
     'produccion': 'producción',

@@ -26,6 +26,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "animals",
+    "crops",
     "inventory",
     "production",
     "health",
