@@ -106,7 +106,7 @@ class AnimalViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        queryset = get_filtered_animals(tenant, self.request.query_params)
+        queryset = get_filtered_animals(tenant, self.request.query_params, self.request.user)
 
         if self.request.query_params.get('new_month') == 'true':
             now = timezone.now()

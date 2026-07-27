@@ -72,8 +72,10 @@ class UserFacilityPermission(models.Model):
         choices=User.Role.choices,
         default=User.Role.READONLY,
         help_text=(
-            "Reservado: rol por sede. Todavía NO se usa para autorización; "
-            "el rol efectivo es User.role (global)."
+            "Reservado: rol por sede. El rol efectivo sigue siendo User.role "
+            "(global). Lo que sí autoriza es la existencia de la fila: tener "
+            "algún UserFacilityPermission limita al usuario a esas sedes en "
+            "todos los listados (facilities.services.scope_to_permitted_facilities)."
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True)

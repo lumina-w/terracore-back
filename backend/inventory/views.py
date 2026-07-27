@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from core.audit import log_action
 from core.permissions import IsProfessionalOrEnterprise
+from facilities.services import scope_to_permitted_facilities
 
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
@@ -70,7 +71,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_supply_queryset(tenant, self.request.query_params)
+        return get_supply_queryset(tenant, self.request.query_params, self.request.user)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant
@@ -217,7 +218,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return Response(get_supply_stats(tenant))
+        return Response(get_supply_stats(tenant, request.user))
 
     @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=['post'], url_path='bulk-delete')
@@ -343,7 +344,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_tool_queryset(tenant, self.request.query_params)
+        return get_tool_queryset(tenant, self.request.query_params, self.request.user)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant
@@ -423,11 +424,14 @@ class StockMovementViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return (
+        # El movimiento no guarda sede: la hereda del insumo que mueve.
+        return scope_to_permitted_facilities(
             StockMovement.objects
             .filter(tenant=tenant)
             .select_related("user", "supply")
-            .order_by("-created_at")
+            .order_by("-created_at"),
+            self.request.user,
+            field="supply__facility",
         )
 
     def _check_edit_window(self, instance):

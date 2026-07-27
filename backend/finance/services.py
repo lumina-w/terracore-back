@@ -17,6 +17,7 @@ from django.db.models.functions import Coalesce
 from animals.models import Animal
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
+from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
 from production.models import ProductionBatch
 
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase
@@ -77,12 +78,18 @@ def _sum(qs, expr):
     )["total"]
 
 
-def _scope(qs, facility, field="facility"):
-    """Acota un queryset a la sede, o lo deja consolidado si no hay sede."""
+def _scope(qs, facility, field="facility", user=None):
+    """Acota un queryset a la sede pedida y a las que el usuario tiene permitidas.
+
+    Son dos recortes distintos: `facility` es lo que pide el cliente y `user`
+    es lo que le deja ver `UserFacilityPermission`. Se aplican los dos, así que
+    pedir una sede ajena devuelve vacío en vez de datos de otra.
+    """
+    qs = scope_to_permitted_facilities(qs, user, field=field)
     return qs if facility is None else qs.filter(**{field: facility})
 
 
-def build_statement_data(tenant, period_start, period_end, plan_level, facility=None):
+def build_statement_data(tenant, period_start, period_end, plan_level, facility=None, user=None):
     """
     Calcula todos los campos del P&L para el período. Solo puebla el detalle
     que corresponde al nivel; los campos de niveles superiores quedan en 0.
@@ -104,6 +111,7 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
             date__range=(period_start, period_end), sale_price__isnull=False
         ),
         facility,
+        user=user,
     )
     revenue_total = _sum(batches, F("quantity") * F("sale_price"))
     revenue_by_product = {
@@ -124,17 +132,20 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         ),
         facility,
         field="animal__facility",
+        user=user,
     )
     health_expenses = _sum(vaccines, "treatment_cost")
 
     # Patrimonio: valuación actual del stock, no acotada al período.
     inventory_value = _sum(
-        _scope(Supply.objects.for_tenant(tenant), facility),
+        _scope(Supply.objects.for_tenant(tenant), facility, user=user),
         F("quantity") * F("unit_cost"),
     )
-    tools_value = _sum(_scope(Tool.objects.for_tenant(tenant), facility), "purchase_cost")
+    tools_value = _sum(
+        _scope(Tool.objects.for_tenant(tenant), facility, user=user), "purchase_cost"
+    )
     livestock_value = _sum(
-        _scope(Animal.objects.for_tenant(tenant), facility), "purchase_price"
+        _scope(Animal.objects.for_tenant(tenant), facility, user=user), "purchase_price"
     )
     estimated_equity = inventory_value + tools_value + livestock_value
 
@@ -216,7 +227,7 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
 
 
 def generate_statement(
-    tenant, period_start, period_end, plan_level, persist=False, facility=None
+    tenant, period_start, period_end, plan_level, persist=False, facility=None, user=None
 ):
     """
     Construye el FinancialStatement del período. persist=False (default) lo
@@ -231,9 +242,14 @@ def generate_statement(
         raise ValueError(
             "Un statement por sede no se persiste: el histórico es consolidado."
         )
+    # Mismo motivo para el recorte por permisos: lo que ve un usuario limitado
+    # a una sede es un subconjunto, y persistirlo dejaría el histórico de la
+    # empresa con las cifras de una sola sede.
+    if persist and permitted_facility_ids(user) is not None:
+        raise ValueError("Un statement acotado por permisos de sede no se persiste.")
 
     data = build_statement_data(
-        tenant, period_start, period_end, plan_level, facility=facility
+        tenant, period_start, period_end, plan_level, facility=facility, user=user
     )
     if not persist:
         return FinancialStatement(tenant=tenant, **data)

@@ -39,4 +39,4 @@ class DashboardView(APIView):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
         facility = resolve_facility(tenant, request.query_params)
-        return Response(get_dashboard_metrics(tenant, facility))
+        return Response(get_dashboard_metrics(tenant, facility, request.user))

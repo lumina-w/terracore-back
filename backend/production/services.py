@@ -2,13 +2,14 @@ from datetime import datetime
 
 from rest_framework.exceptions import ValidationError
 
-from facilities.services import resolve_facility
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import CATEGORY_GROUPS, ProductionBatch
 
 
-def get_filtered_batches(tenant, params) -> object:
+def get_filtered_batches(tenant, params, user=None) -> object:
     qs = ProductionBatch.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
 
     facility = resolve_facility(tenant, params)
     if facility is not None:

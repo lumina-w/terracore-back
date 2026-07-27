@@ -4,13 +4,14 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from facilities.services import resolve_facility
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 
 
-def get_filtered_vaccine_records(tenant, params) -> object:
+def get_filtered_vaccine_records(tenant, params, user=None) -> object:
     qs = VaccineRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user, field="animal__facility")
     today = timezone.localdate()
 
     # La vacuna no tiene sede propia: se filtra por la del animal, su única
