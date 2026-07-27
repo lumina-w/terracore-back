@@ -113,10 +113,8 @@ class ActivateLicenseView(APIView):
         license.save()
 
         from accounts.models import User
-        User.objects.filter(tenant=tenant).update(
-            plan=license.plan,
-            subscription_status='active',
-        )
+        services.sync_users_plan(tenant)
+        User.objects.filter(tenant=tenant).update(subscription_status='active')
 
         return Response({
             'detail': f'Plan {license.plan} activado correctamente.',

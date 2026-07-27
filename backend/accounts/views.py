@@ -285,7 +285,14 @@ class UserListCreateView(APIView):
 
         from .services import send_password_reset_email
 
-        user = _User(tenant=request.tenant, **serializer.validated_data)
+        # El plan lo hereda del tenant. Con el default del modelo (`trial`) un
+        # usuario invitado por un tenant Profesional nacía sin acceso a lo que
+        # ese plan incluye, porque los permisos autorizan contra `User.plan`.
+        user = _User(
+            tenant=request.tenant,
+            plan=request.tenant.plan,
+            **serializer.validated_data,
+        )
         # Contraseña inutilizable: el acceso se establece con el enlace que
         # recibe el propio usuario. Antes se devolvía una contraseña temporal
         # en claro en el cuerpo de la respuesta, que acababa en el historial

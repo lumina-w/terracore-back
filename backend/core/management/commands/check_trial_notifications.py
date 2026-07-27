@@ -24,8 +24,11 @@ class Command(BaseCommand):
         )
         now = timezone.now()
         window_center = now + timedelta(days=days)
+        # Estar en prueba lo dicen `trial_status` y `trial_end_date`, no el
+        # plan: desde que `User.plan` refleja lo que el tenant compró, un trial
+        # de Profesional lo tiene en `profesional`, y filtrar por `plan="trial"`
+        # dejaba a esos usuarios sin ningún aviso de vencimiento.
         users = User.objects.filter(
-            plan="trial",
             trial_status="active",
             trial_end_date__gte=window_center - timedelta(hours=12),
             trial_end_date__lt=window_center + timedelta(hours=12),
@@ -52,7 +55,6 @@ class Command(BaseCommand):
         from notifications.models import Notification
 
         expired_users = User.objects.filter(
-            plan="trial",
             trial_status="active",
             trial_end_date__lt=timezone.now(),
         ).select_related("tenant")
