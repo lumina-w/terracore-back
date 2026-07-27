@@ -277,6 +277,50 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 
 ---
 
+### Crops — `/api/v1/crops/`
+
+Registro de cultivos, con la misma forma que Animals: alcance por tenant, código
+único por tenant, borrado suave y `?facility=<uuid>` en el listado (ver
+[Filtro `?facility=`](#filtro-facilityuuid)). Disponible desde el plan Semilla.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/crops/` | List crops (supports filtering) |
+| `POST` | `/crops/` | Create crop |
+| `GET` | `/crops/{id}/` | Crop detail |
+| `PATCH` | `/crops/{id}/` | Update crop |
+| `DELETE` | `/crops/{id}/` | Soft-delete crop |
+| `POST` | `/crops/import/` | Bulk CSV import (admin only) |
+
+**Crop fields:**
+```json
+{
+  "id": "uuid",
+  "code": "string",
+  "type": "platano|cacao|maiz|cafe|otro",
+  "variety": "string",
+  "area_hectares": "decimal",
+  "planting_date": "YYYY-MM-DD",
+  "status": "activo|cosechado|perdido|otro",
+  "facility": "uuid|null",
+  "note": "string"
+}
+```
+
+**Filtros del listado:** `search`, `type` (multivalor), `status` (multivalor),
+`facility`, `planting_date_min`, `planting_date_max`, `area_min`, `area_max`,
+`ordering`.
+
+**Import.** `POST /crops/import/` con `{"records": [...]}`, cada registro con la
+forma de arriba. Valida el archivo entero antes de escribir nada: si una fila
+falla, no se crea ninguna y la respuesta es `400` con `error_rows` y el detalle
+por campo. Mismo contrato que `POST /animals/import/`.
+
+**Export.** La exportación pasa por el flujo de `/api/v1/exports/`, con
+`module: "cultivos"`.
+
+---
+
 ### Inventory — `/api/v1/inventory/`
 
 Insumos y herramientas tienen un campo `facility` opcional y sus listados aceptan
@@ -361,6 +405,26 @@ tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuu
 | `PATCH` | `/production/{id}/` | Update batch |
 | `DELETE` | `/production/{id}/` | Delete batch |
 
+#### Filtro `?category_group=ganaderia|cultivos`
+
+Corta el listado por la mitad del negocio a la que pertenece el tipo de producto:
+
+| Grupo | `product_type` |
+|---|---|
+| `ganaderia` | `leche`, `huevo`, `carne`, `queso`, `miel`, `lana`, `otro` |
+| `cultivos` | `cultivo`, `frutas`, `hortalizas`, `cafe`, `otro` |
+
+`otro` aparece en los dos a propósito: es el cajón de sastre, y dejarlo fuera de
+un grupo escondería lotes de todo listado filtrado. Sin el parámetro se devuelve
+el consolidado de ambos grupos, que es el comportamiento de siempre. Se combina
+con `product_type`: el filtro más estrecho manda.
+
+#### Campo `crop`
+
+El lote acepta un `crop` opcional (uuid de `/crops/`) para trazar de qué cultivo
+salió. Solo lo admiten los `product_type` del grupo `cultivos`; en un lote
+ganadero la API responde `400`. Los lotes existentes lo tienen en `null`.
+
 ---
 
 ### Health — `/api/v1/health/`
@@ -377,6 +441,31 @@ Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for
 | `GET` | `/vaccines/{id}/` | Vaccine detail |
 | `PATCH` | `/vaccines/{id}/` | Update vaccine record |
 | `DELETE` | `/vaccines/{id}/` | Delete vaccine record |
+| `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
+| `POST` | `/health/vaccines/import/` | Import de historiales sanitarios (admin) |
+
+#### Import de historiales sanitarios
+
+`GET /health/vaccines/import-template/` devuelve un `text/csv` con la cabecera
+esperada y una fila de ejemplo:
+
+```
+animal_code,vaccine_name,applied_at,expires_at,dose,unit,result,treatment_cost
+ANI-001,Aftosa,2025-03-14,2026-03-14,2,ml,exitoso,25000
+```
+
+`POST /health/vaccines/import/` recibe `{"records": [...]}` con esas columnas. El
+animal viaja por `animal_code`, no por uuid, porque es el identificador que ve
+quien llena la plantilla; se resuelve contra los animales del tenant y un código
+inexistente es un error de fila. Se acepta `animal` (uuid) para quien reimporte
+un archivo exportado sin editar.
+
+Validación en dos fases, igual que Animals: si una fila falla no se crea ninguna,
+y la respuesta es `400` con `error_rows` y el detalle por campo.
+
+El import **no descuenta insumos**: ese consumo ya ocurrió cuando se aplicó la
+vacuna y moverlo hoy falsearía el inventario actual. Un registro con
+`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice.
 
 ---
 
@@ -563,7 +652,8 @@ Aprobar y rechazar además requieren rol Admin (`IsAdminRole`).
 | `PATCH` | `/exports/{id}/approve/` | Yes | Profesional/Enterprise | Admin | Aprueba una solicitud `pending` |
 | `PATCH` | `/exports/{id}/reject/` | Yes | Profesional/Enterprise | Admin | Rechaza una solicitud `pending` |
 
-Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
+Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccion`,
+`salud`.
 
 ---
 
@@ -571,7 +661,8 @@ Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, trial, estado de facturación y cancelación programada |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación y cancelación programada |
+| `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Yes | Activate a license code |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
@@ -580,6 +671,31 @@ Módulos válidos: `animales`, `insumos`, `herramientas`, `produccion`, `salud`.
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Tipo de operación
+
+`GET /billing/status/` incluye `operation_type`, que dice qué produce el cliente
+y por tanto qué módulos le corresponden: `ganadera` esconde Cultivos, `agricola`
+esconde Animales y `mixta` muestra ambos. El default es `mixta`, así que ningún
+tenant existente pierde de vista un módulo que ya usaba.
+
+```json
+{ "operation_type": "mixta" }
+```
+
+`PATCH /billing/status/` lo cambia y solo lo puede llamar un admin. Acepta un
+único campo y devuelve el valor guardado:
+
+```json
+{ "operation_type": "agricola" }
+```
+
+Un valor fuera de `ganadera|agricola|mixta` es `400`. Vive en `/billing/status/`
+y no en una ruta propia porque es el endpoint que el cliente ya consulta antes de
+pintar el menú: separarlo obligaría a dos llamadas para la misma decisión.
+
+El backend no bloquea los módulos por tipo de operación: `operation_type` decide
+qué se muestra, y el gate de acceso sigue siendo el plan y el rol.
 
 #### Cancelación de suscripción
 

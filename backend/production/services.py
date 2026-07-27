@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 
 from facilities.services import resolve_facility
 
-from .models import ProductionBatch
+from .models import CATEGORY_GROUPS, ProductionBatch
 
 
 def get_filtered_batches(tenant, params) -> object:
@@ -21,6 +21,19 @@ def get_filtered_batches(tenant, params) -> object:
                 {"product_type": f"Valor inválido. Opciones: {valid_types}."}
             )
         qs = qs.filter(product_type=params["product_type"])
+
+    # Sin `category_group` se sigue devolviendo el consolidado de las dos
+    # mitades, que es como respondía siempre. Se combina con `product_type`:
+    # el que sea más estrecho manda.
+    if params.get("category_group"):
+        group = params["category_group"]
+        if group not in CATEGORY_GROUPS:
+            raise ValidationError({
+                "category_group": (
+                    f"Valor inválido. Opciones: {sorted(CATEGORY_GROUPS)}."
+                )
+            })
+        qs = qs.filter(product_type__in=CATEGORY_GROUPS[group])
 
     for key in ("date__gte", "date__lte"):
         if params.get(key):

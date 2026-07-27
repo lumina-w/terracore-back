@@ -25,6 +25,17 @@ Cada modelo operativo tiene `tenant_id` (FK → Tenant). El `tenant_id`
 se extrae del JWT en cada request — nunca del body ni de la URL.
 Todo queryset base filtra por `tenant_id` antes de responder.
 
+## Tipo de operación
+
+`Tenant.operation_type` (`ganadera` / `agricola` / `mixta`, default `mixta`) dice
+qué produce el cliente y con eso qué módulos le corresponden: una operación
+ganadera no ve Cultivos y una agrícola no ve Animales. Se lee en
+`GET /api/v1/billing/status/` y solo un admin lo cambia con `PATCH` en esa misma
+ruta.
+
+Es una decisión de presentación, no un permiso: el backend no bloquea endpoints
+por tipo de operación. Quien decide el acceso sigue siendo el plan y el rol.
+
 ## Estructura de Apps
 
 ```
@@ -32,8 +43,9 @@ backend/
   core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
   accounts/      # User, PasswordResetToken, EmailConfirmationToken; auth + user management
   animals/       # Animal
+  crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
-  production/    # ProductionBatch
+  production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan

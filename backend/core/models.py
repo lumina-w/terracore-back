@@ -9,10 +9,25 @@ class Tenant(models.Model):
         PROFESIONAL = "profesional", "Profesional"
         ENTERPRISE = "enterprise", "Enterprise"
 
+    class OperationType(models.TextChoices):
+        GANADERA = "ganadera", "Ganadera"
+        AGRICOLA = "agricola", "Agrícola"
+        MIXTA = "mixta", "Mixta"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
     nit = models.CharField(max_length=50, null=True, blank=True, unique=True, default=None)
     plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.SEMILLA)
+    operation_type = models.CharField(
+        max_length=20,
+        choices=OperationType.choices,
+        default=OperationType.MIXTA,
+        help_text=(
+            "Qué produce el cliente. Decide qué módulos ve: una operación "
+            "ganadera no muestra Cultivos y una agrícola no muestra Animales. "
+            "El default es mixta, que muestra ambos."
+        ),
+    )
     active = models.BooleanField(default=True)
     trial_ends_at = models.DateTimeField(null=True, blank=True)
     next_billing_date = models.DateField(null=True, blank=True)
