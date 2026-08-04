@@ -18,6 +18,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
+from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
 from finance.models import Purchase, Supplier
 from health.models import VaccineRecord
@@ -25,6 +26,7 @@ from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
 
 ANIMALS_URL = "/api/v1/animals/"
+CROPS_URL = "/api/v1/crops/"
 BATCHES_URL = "/api/v1/production/batches/"
 SUPPLIES_URL = "/api/v1/inventory/supplies/"
 TOOLS_URL = "/api/v1/inventory/tools/"
@@ -76,6 +78,11 @@ def world(db):
             weight_kg=Decimal("500.00"), location="establo",
             purchase_price=Decimal("1000.00"), facility=facility,
         )
+        Crop.objects.create(
+            tenant=tenant, code=f"CU-{tag}", type="cacao", variety=f"Variedad {tag}",
+            area_hectares=Decimal("2.00"), planting_date=date(2025, 3, 1),
+            facility=facility,
+        )
         ProductionBatch.objects.create(
             tenant=tenant, batch_code=f"LT-{tag}", product_type="leche",
             quantity=Decimal("100.00"), unit="L", sale_price=Decimal("5.00"),
@@ -117,7 +124,7 @@ def world(db):
 class TestUnscopedUserStillSeesEverything:
     """Sin permisos asignados nada cambia: es el caso normal y no debe regresionar."""
 
-    @pytest.mark.parametrize("url", [ANIMALS_URL, BATCHES_URL, SUPPLIES_URL, TOOLS_URL])
+    @pytest.mark.parametrize("url", [ANIMALS_URL, CROPS_URL, BATCHES_URL, SUPPLIES_URL, TOOLS_URL])
     def test_user_without_permissions_sees_both_facilities(self, world, url):
         resp = _api(world["boss"]).get(url)
         assert resp.status_code == 200
@@ -139,6 +146,7 @@ class TestScopedUserOnlySeesTheirFacility:
         "url,mine,theirs",
         [
             (ANIMALS_URL, "AN-A", "AN-B"),
+            (CROPS_URL, "CU-A", "CU-B"),
             (SUPPLIES_URL, "IN-A", "IN-B"),
             (TOOLS_URL, "HE-A", "HE-B"),
         ],
