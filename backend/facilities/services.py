@@ -1,9 +1,10 @@
-"""Resolución del filtro `?facility=`, compartido por listados, dashboard y finanzas."""
+"""Alcance por sede: el filtro `?facility=` que pide el cliente y el que impone
+`UserFacilityPermission`. Compartido por listados, dashboard y finanzas."""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework.exceptions import ValidationError
 
-from .models import Facility
+from .models import Facility, UserFacilityPermission
 
 
 def resolve_facility(tenant, params, key="facility"):
@@ -27,3 +28,39 @@ def resolve_facility(tenant, params, key="facility"):
         )
     except (Facility.DoesNotExist, DjangoValidationError, ValueError):
         raise ValidationError({"detail": "Sede no encontrada."}) from None
+
+
+def permitted_facility_ids(user):
+    """Sedes a las que el usuario está restringido, o `None` si no lo está.
+
+    Sin ningún `UserFacilityPermission` el usuario ve el consolidado del tenant,
+    que es como funcionó siempre y sigue siendo el caso normal. Los permisos son
+    una restricción que se activa al asignar el primero: quien tiene uno ve solo
+    esas sedes.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    ids = set(
+        UserFacilityPermission.objects.filter(user=user).values_list(
+            "facility_id", flat=True
+        )
+    )
+    return ids or None
+
+
+def scope_to_permitted_facilities(qs, user, field="facility"):
+    """Recorta un queryset a las sedes que el usuario tiene permitidas.
+
+    `field` es la ruta hasta la sede desde el modelo del queryset, porque no
+    todos la guardan directamente: la vacuna la hereda del animal
+    (`animal__facility`) y el costo de lote, del lote (`batch__facility`).
+
+    Los registros sin sede quedan fuera para un usuario restringido. Es
+    deliberado y va en la misma dirección que `?facility=`: un registro sin sede
+    pertenece al consolidado, y el consolidado es justo lo que este usuario no
+    tiene. Falla cerrado.
+    """
+    ids = permitted_facility_ids(user)
+    if ids is None:
+        return qs
+    return qs.filter(**{f"{field}__in": ids})

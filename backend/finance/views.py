@@ -18,7 +18,11 @@ from core.permissions import (
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from facilities.services import resolve_facility
+from facilities.services import (
+    permitted_facility_ids,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
 from .serializers import (
     FinancialStatementSerializer,
@@ -62,7 +66,8 @@ class FinanceSummaryView(APIView):
         level = tenant_plan_level(tenant)
         facility = resolve_facility(tenant, request.query_params)
         stmt = generate_statement(
-            tenant, period_start, period_end, level, persist=False, facility=facility
+            tenant, period_start, period_end, level,
+            persist=False, facility=facility, user=request.user,
         )
 
         payload = {
@@ -144,6 +149,16 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
                     )
                 }
             )
+        # El histórico es un informe de empresa y no se puede servir recortado:
+        # la tabla guarda una fila por período sin columna de sede. A quien
+        # está limitado a unas sedes se le niega entero, en vez de entregarle
+        # cifras consolidadas que incluyen sedes que no le corresponden.
+        if permitted_facility_ids(request.user) is not None:
+            raise PermissionDenied(
+                "El histórico de statements es consolidado de toda la empresa y "
+                "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
+                "para el P&L de las tuyas."
+            )
         period_start, period_end = current_month_bounds()
         level = tenant_plan_level(tenant)
         generate_statement(tenant, period_start, period_end, level, persist=True)
@@ -181,6 +196,7 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by(F("margin_pct").desc(nulls_last=True))
         )
         # El costo por lote hereda la sede del lote, no la guarda aparte.
+        qs = scope_to_permitted_facilities(qs, self.request.user, field="batch__facility")
         facility = resolve_facility(tenant, self.request.query_params)
         if facility is not None:
             qs = qs.filter(batch__facility=facility)
@@ -255,6 +271,7 @@ class PurchaseViewSet(_TenantSoftDeleteViewSet):
             .select_related("supplier")
             .prefetch_related("items")
         )
+        qs = scope_to_permitted_facilities(qs, self.request.user)
         facility = resolve_facility(tenant, self.request.query_params)
         if facility is not None:
             qs = qs.filter(facility=facility)
@@ -287,6 +304,7 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
             # the list view issues one extra query per row.
             .select_related("recorded_by")
         )
+        qs = scope_to_permitted_facilities(qs, self.request.user)
         facility = resolve_facility(tenant, self.request.query_params)
         if facility is not None:
             qs = qs.filter(facility=facility)

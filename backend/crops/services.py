@@ -3,7 +3,7 @@ from datetime import datetime
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from facilities.services import resolve_facility
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import Crop
 
@@ -18,8 +18,9 @@ ALLOWED_ORDERING = {
 }
 
 
-def get_filtered_crops(tenant, params) -> object:
+def get_filtered_crops(tenant, params, user=None) -> object:
     qs = Crop.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
 
     # ── search ────────────────────────────────────────────────────────────────
     search = params.get("search", "").strip()

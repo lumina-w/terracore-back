@@ -590,12 +590,19 @@ soft-delete no cuentan contra el tope.
 default `farm`), `address`, `is_active`. Un nombre duplicado devuelve `400`.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
-usuario. El campo `role` existe en el schema pero **no se usa para autorización todavía**:
-el rol efectivo sigue siendo `User.role` (global). No hay endpoint de update; para cambiar
-un acceso se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
+usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
+asignadas ve únicamente esas sedes, y un usuario sin ninguna fila sigue viendo el
+consolidado. El recorte se suma al de tenant, nunca lo sustituye. El campo `role`
+existe en el schema pero **no se usa para autorización todavía**: el rol efectivo
+sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un acceso
+se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
 `(user, facility)` existente devuelve `400`.
 
-**Modelos con sede:** `Animal`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
+Un usuario acotado que pide `?facility=` de una sede que no tiene asignada recibe una
+lista vacía, no sus datos. `GET /finance/statements/` se le rechaza con `403`: el
+histórico no tiene columna de sede, así que no se puede servir recortado.
+
+**Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
 sus serializers. En `Animal` convive con el campo de texto `location` (aún no
 reemplazado). `VaccineRecord` **no** tiene sede propia: hereda la de su animal, que es la
@@ -608,6 +615,7 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | Endpoint | Efecto del filtro |
 |---|---|
 | `GET /animals/` | Animales de esa sede |
+| `GET /crops/` | Cultivos de esa sede |
 | `GET /production/` | Lotes de esa sede |
 | `GET /inventory/supplies/`, `GET /inventory/tools/` | Stock y herramientas de esa sede |
 | `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |

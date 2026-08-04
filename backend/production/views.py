@@ -58,7 +58,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_batches(tenant, self.request.query_params)
+        return get_filtered_batches(tenant, self.request.query_params, self.request.user)
 
     def create(self, request, *args, **kwargs):
         tenant = request.tenant

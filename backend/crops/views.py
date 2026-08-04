@@ -103,7 +103,7 @@ class CropViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_crops(tenant, self.request.query_params)
+        return get_filtered_crops(tenant, self.request.query_params, self.request.user)
 
     def perform_create(self, serializer):
         tenant = self.request.tenant

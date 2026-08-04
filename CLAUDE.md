@@ -49,7 +49,7 @@ backend/
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  facilities/    # Facility, UserFacilityPermission; tope por plan (antes "sedes", renombrado a inglés)
+  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede); tope por plan
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
   notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
@@ -110,6 +110,9 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
    están restringidos por red en nginx y se alcanzan por túnel SSH
 10. Las comprobaciones de seguridad fallan cerrado: sin tenant o sin la
     variable de entorno correspondiente se rechaza, no se deja pasar
+11. Listado nuevo sobre un modelo con `facility`: pasa por
+    `facilities.services.scope_to_permitted_facilities(qs, user)` además del
+    filtro de tenant. Sin él, un usuario acotado a una sede ve todas
 
 ## Restricciones del Agente
 

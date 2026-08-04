@@ -1,7 +1,7 @@
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
-from facilities.services import resolve_facility
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import Animal
 
@@ -17,8 +17,9 @@ ALLOWED_ORDERING = {
 }
 
 
-def get_filtered_animals(tenant, params) -> object:
+def get_filtered_animals(tenant, params, user=None) -> object:
     qs = Animal.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
 
     # ── search ────────────────────────────────────────────────────────────────
     search = params.get("search", "").strip()

@@ -2,7 +2,7 @@ from django.db.models import F, Sum
 from rest_framework.exceptions import ValidationError
 
 from core.audit import log_action
-from facilities.services import resolve_facility
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import Supply, Tool
 
@@ -17,8 +17,9 @@ VALID_SUPPLY_ORDER_FIELDS = {
 }
 
 
-def get_supply_queryset(tenant, params):
+def get_supply_queryset(tenant, params, user=None):
     qs = Supply.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
 
     facility = resolve_facility(tenant, params)
     if facility is not None:
@@ -72,9 +73,9 @@ def get_supply_queryset(tenant, params):
     return qs
 
 
-def get_supply_stats(tenant):
+def get_supply_stats(tenant, user=None):
     rows = (
-        Supply.objects.for_tenant(tenant)
+        scope_to_permitted_facilities(Supply.objects.for_tenant(tenant), user)
         .values("category")
         .annotate(total=Sum("quantity"))
         .order_by("category")
@@ -84,8 +85,9 @@ def get_supply_stats(tenant):
     return {"categories": categories, "data": data}
 
 
-def get_tool_queryset(tenant, params=None):
+def get_tool_queryset(tenant, params=None, user=None):
     qs = Tool.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
     if params is not None:
         facility = resolve_facility(tenant, params)
         if facility is not None:
