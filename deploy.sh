@@ -3,7 +3,6 @@ set -e
 
 REPO=/home/terracore
 BACKEND="$REPO/backend"
-FRONTEND="$REPO/frontend"
 COMPOSE="$BACKEND/docker-compose.prod.yml"
 
 # Health check target. Goes through nginx on loopback so SSL and the reverse
@@ -13,64 +12,100 @@ HEALTH_PATH="/api/v1/health/"
 HEALTH_RETRIES=30
 HEALTH_INTERVAL=5
 
+# --first-deploy forces the empty-VPS path below. Without it, the same path
+# is still used automatically when terracore-web doesn't exist yet, so a
+# forgotten flag on a genuinely empty box doesn't fall through to the
+# redeploy path and silently skip redis/celery/celery-beat/scheduler/front.
+FIRST_DEPLOY=0
+for arg in "$@"; do
+  case "$arg" in
+    --first-deploy) FIRST_DEPLOY=1 ;;
+  esac
+done
+if [ "$FIRST_DEPLOY" = "0" ] && ! docker inspect terracore-web >/dev/null 2>&1; then
+  echo "      no terracore-web container found, treating this as a first deploy"
+  FIRST_DEPLOY=1
+fi
+
 cd "$REPO"
 
 echo "🚀 TerraCore Deploy from GitHub"
 
-echo "[1/7] Pulling backend..."
+echo "[1/5] Pulling backend..."
 git fetch origin main
 git reset --hard origin/main
 
-echo "[2/7] Updating frontend submodule..."
-git submodule sync
-git submodule foreach git fetch origin
-git submodule foreach git reset --hard origin/main
-cd "$FRONTEND"
-git fetch origin
-git reset --hard origin/main
-cd "$REPO"
+if [ "$FIRST_DEPLOY" = "1" ]; then
+  echo "[2/5] First deploy: pulling and building every image..."
+  docker-compose -f "$COMPOSE" pull db redis front
+  docker-compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
 
-echo "[3/7] Building frontend..."
-cd "$FRONTEND"
-npm ci --silent
-NODE_OPTIONS="--max-old-space-size=1024" npm run build
-cd "$REPO"
+  echo "[3/5] First deploy has nothing to back up yet, skipping."
 
-# Tag the image currently serving traffic before the build overwrites it, so a
-# rollback is `docker tag terracore-web:previous <current> && up -d` instead of
-# reverting the commit and re-running this whole script.
-echo "[4/7] Tagging current image for rollback..."
-PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web 2>/dev/null || true)"
-if [ -n "$PREV_IMAGE" ]; then
+  echo "[4/5] Bringing up the full stack..."
+  docker-compose -f "$COMPOSE" up -d
+
+  echo "      waiting for web to report healthy..."
+  attempt=1
+  while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
+    status="$(docker inspect --format '{{.State.Health.Status}}' terracore-web 2>/dev/null || true)"
+    [ "$status" = "healthy" ] && break
+    attempt=$((attempt + 1))
+    sleep "$HEALTH_INTERVAL"
+  done
+  if [ "$status" != "healthy" ]; then
+    echo "❌ web never became healthy after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
+    exit 1
+  fi
+
+  echo "[5/5] Running migrations..."
+  docker-compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
+
+else
+  # Tag the image currently serving traffic before the build overwrites it, so
+  # a rollback is `docker tag terracore-web:previous <current> && up -d`
+  # instead of reverting the commit and re-running this whole script.
+  echo "[2/5] Tagging current image for rollback..."
+  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web 2>/dev/null || true)"
   docker tag "$PREV_IMAGE" terracore-web:previous
   echo "      terracore-web:previous -> $PREV_IMAGE"
-else
-  echo "      no running terracore-web container; nothing to tag (first deploy?)"
+
+  # Build while the old stack is still serving traffic. A failure here aborts
+  # the deploy via set -e with production untouched.
+  echo "[3/5] Building images (old stack still serving)..."
+  docker-compose -f "$COMPOSE" build web nginx
+
+  # Migrations are destructive and irreversible. Take a dump first, while the
+  # current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to
+  # bypass this in an emergency; it is deliberately fatal otherwise.
+  echo "[4/5] Backing up database before migrating..."
+  if [ "${SKIP_PRE_MIGRATION_BACKUP:-0}" = "1" ]; then
+    echo "      SKIPPED (SKIP_PRE_MIGRATION_BACKUP=1)"
+  else
+    bash "$REPO/ops/backup-pg.sh"
+  fi
+
+  echo "[5/5] Restarting containers..."
+  docker-compose -f "$COMPOSE" up -d --no-deps db
+  sleep 10
+  docker-compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
+
+  # Targeted restart: only web (and nginx, but only if its image actually
+  # changed) come down. db, redis, celery, celery-beat, scheduler and front
+  # keep running untouched, so a code-only deploy no longer drops the
+  # database connection or in-flight Celery tasks.
+  PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-nginx 2>/dev/null || true)"
+  NEW_NGINX_IMAGE="$(docker-compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
+
+  docker-compose -f "$COMPOSE" up -d --no-deps --build web
+
+  if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
+    echo "      nginx image changed, restarting nginx too"
+    docker-compose -f "$COMPOSE" up -d --no-deps --build nginx
+  else
+    echo "      nginx image unchanged, skipping restart"
+  fi
 fi
-
-# Build while the old stack is still serving traffic. A failure here aborts the
-# deploy via set -e with production untouched.
-echo "[5/7] Building images (old stack still serving)..."
-docker-compose -f "$COMPOSE" build web nginx
-
-# Migrations are destructive and irreversible. Take a dump first, while the
-# current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to bypass
-# this in an emergency; it is deliberately fatal otherwise.
-echo "[6/7] Backing up database before migrating..."
-if [ "${SKIP_PRE_MIGRATION_BACKUP:-0}" = "1" ]; then
-  echo "      SKIPPED (SKIP_PRE_MIGRATION_BACKUP=1)"
-else
-  bash "$REPO/ops/backup-pg.sh"
-fi
-
-echo "[7/7] Restarting containers..."
-docker-compose -f "$COMPOSE" down --remove-orphans || true
-docker rm -f terracore-db terracore-web terracore-nginx terracore-celery terracore-celery-beat terracore-redis 2>/dev/null || true
-docker network rm backend_default 2>/dev/null || true
-docker-compose -f "$COMPOSE" up -d db
-sleep 10
-docker-compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
-docker-compose -f "$COMPOSE" up -d
 
 echo "Waiting for the service to answer..."
 attempt=1

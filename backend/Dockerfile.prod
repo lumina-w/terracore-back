@@ -2,6 +2,8 @@ FROM python:3.14-slim
 
 RUN apt-get update && apt-get install -y wget && rm -rf /var/lib/apt/lists/*
 
+RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app -d /app -s /usr/sbin/nologin app
+
 WORKDIR /app
 
 COPY requirements/ requirements/
@@ -9,7 +11,11 @@ RUN pip install --no-cache-dir -r requirements/base.txt
 
 COPY . .
 
-RUN mkdir -p /app/logs && touch /app/logs/audit.log
+# media_data mounts here. A named volume created empty inherits whatever
+# ownership exists at this path in the image at that moment, not whatever
+# process happens to write into it first, so this has to exist (and be
+# owned by app) before the volume is ever created, not fixed after the fact.
+RUN mkdir -p /app/logs /app/media && touch /app/logs/audit.log
 
 # collectstatic runs at build time with dummy vars — no real secrets needed
 # because this API has no admin and no frontend; output goes to /app/staticfiles
@@ -24,9 +30,14 @@ RUN SECRET_KEY=collectstatic-build-dummy \
     DJANGO_SETTINGS_MODULE=config.settings.production \
     python manage.py collectstatic --noinput
 
-CMD ["gunicorn", "config.wsgi:application", \
-     "--bind", "0.0.0.0:8000", \
-     "--workers", "1", \
-     "--timeout", "120", \
-     "--log-level", "info", \
-     "--access-logfile", "-"]
+RUN chown -R app:app /app
+USER app
+
+# GUNICORN_WORKERS is read from .env via docker-compose's env_file; falls
+# back to 3 when unset. Worker class stays the sync default.
+CMD gunicorn config.wsgi:application \
+    --bind 0.0.0.0:8000 \
+    --workers ${GUNICORN_WORKERS:-3} \
+    --timeout 120 \
+    --log-level info \
+    --access-logfile -
