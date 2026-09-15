@@ -58,24 +58,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements/base.txt
 
-      # Informative on purpose: pyproject.toml has configured ruff and black for a
-      # while, but the existing code has never been run through them, so making
-      # this blocking today would red every pull request for reasons unrelated to
-      # its change. It reports the debt until someone clears it, and the day the
-      # output is empty these two lose their `continue-on-error`.
       # black is not pinned because the repo pins it nowhere yet; ruff is, so its
       # rule set does not shift under CI between runs.
-      # continue-on-error here too: this install exists only to feed the two
-      # informative steps below, so a failure to fetch black or ruff must not
-      # take down `test` and with it the deploy. If it fails, the checks below
-      # fail on the missing binary and are themselves non-blocking.
       - name: Install linters
-        continue-on-error: true
         working-directory: ${{ github.workspace }}
         run: pip install "ruff==0.16.0" black
 
-      - name: ruff check (informative)
-        continue-on-error: true
+      - name: ruff check
         # From the repo root, overriding the job's `backend` default: pyproject.toml
         # lives there, and the root holds the outer manage.py, which a run from
         # `backend/` would never see. ruff resolves per-file-ignores against the
@@ -84,8 +73,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: ruff check .
 
-      - name: black --check (informative)
-        continue-on-error: true
+      - name: black --check
         working-directory: ${{ github.workspace }}
         run: black --check .
 
@@ -97,6 +85,36 @@ jobs:
 
       - name: Run tests
         run: python3 -m pytest --tb=short -q
+
+  docker-build:
+    name: Docker build (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # web and nginx cover the two Dockerfiles the backend actually has
+      # (scheduler/celery/celery-beat reuse web's Dockerfile.prod verbatim).
+      # No push: this only proves the images still build.
+      - name: Build backend images
+        working-directory: backend
+        run: docker compose -f docker-compose.prod.yml build web nginx
+
+  gitleaks:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
 
   deploy:
     name: Deploy to Production
