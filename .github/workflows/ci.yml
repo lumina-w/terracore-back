@@ -106,6 +106,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    # gitleaks-action lists the PR's commits to scan only the diff; without
+    # this the default GITHUB_TOKEN has no pull-requests scope and the call
+    # 403s with "Resource not accessible by integration".
+    permissions:
+      contents: read
+      pull-requests: read
+
     steps:
       - uses: actions/checkout@v7
         with:
