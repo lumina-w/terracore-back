@@ -118,8 +118,8 @@ jobs:
       - name: Deploy to Hostinger
         uses: appleboy/ssh-action@master
         with:
-          host: 2.24.66.223
-          username: root
+          host: 77.37.49.224
+          username: deploy
           key: ${{ secrets.HOSTINGER_SSH_KEY }}
           envs: TERRACORE_REPO_PATH
           script: bash -c 'cd "${TERRACORE_REPO_PATH:-/home/terracore}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
