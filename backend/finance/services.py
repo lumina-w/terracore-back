@@ -15,9 +15,9 @@ from django.db.models import DecimalField, F, Sum
 from django.db.models.functions import Coalesce
 
 from animals.models import Animal
+from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
-from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
 from production.models import ProductionBatch
 
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase
@@ -56,9 +56,9 @@ def tenant_plan_level(tenant):
 
     levels = [
         plan_to_level(plan)
-        for plan in User.objects.filter(
-            tenant=tenant, is_active=True
-        ).values_list("plan", flat=True)
+        for plan in User.objects.filter(tenant=tenant, is_active=True).values_list(
+            "plan", flat=True
+        )
     ]
     if not levels:
         return FinancialStatement.PlanLevel.SEMILLA
@@ -73,9 +73,9 @@ def current_month_bounds(today=None):
 
 
 def _sum(qs, expr):
-    return qs.aggregate(
-        total=Coalesce(Sum(expr, output_field=_DEC), _ZERO, output_field=_DEC)
-    )["total"]
+    return qs.aggregate(total=Coalesce(Sum(expr, output_field=_DEC), _ZERO, output_field=_DEC))[
+        "total"
+    ]
 
 
 def _scope(qs, facility, field="facility", user=None):
@@ -239,9 +239,7 @@ def generate_statement(
     histórico consolidado con el de una sola sede.
     """
     if persist and facility is not None:
-        raise ValueError(
-            "Un statement por sede no se persiste: el histórico es consolidado."
-        )
+        raise ValueError("Un statement por sede no se persiste: el histórico es consolidado.")
     # Mismo motivo para el recorte por permisos: lo que ve un usuario limitado
     # a una sede es un subconjunto, y persistirlo dejaría el histórico de la
     # empresa con las cifras de una sola sede.
@@ -291,7 +289,7 @@ def _supplies_cost(batch):
     for item in items:
         try:
             qty = Decimal(str(item.get("quantity") or 0))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         supply_id = item.get("supply_id")
         unit_cost = unit_costs.get(str(supply_id)) if supply_id else None

@@ -34,14 +34,16 @@ class Tenant(models.Model):
     billing_status = models.CharField(
         max_length=20,
         choices=[
-            ('trial',      'Trial'),
-            ('active',     'Activo'),
-            ('past_due',   'Vencido'),
-            ('cancelled',  'Cancelado'),
+            ("trial", "Trial"),
+            ("active", "Activo"),
+            ("past_due", "Vencido"),
+            ("cancelled", "Cancelado"),
         ],
-        default='trial',
+        default="trial",
     )
-    referral_code = models.CharField(
+    # null=True vs. an empty-string default is a schema/data decision, not a lint
+    # fix — changing it needs a migration and a call on existing NULL rows.
+    referral_code = models.CharField(  # noqa: DJ001
         max_length=50,
         null=True,
         blank=True,
@@ -66,12 +68,12 @@ class Tenant(models.Model):
     class Meta:
         db_table = "tenants"
 
+    def __str__(self):
+        return self.name
+
     @property
     def has_scheduled_cancellation(self) -> bool:
         return self.cancellation_effective_at is not None
-
-    def __str__(self):
-        return self.name
 
 
 class ReferralCode(models.Model):
@@ -97,19 +99,17 @@ class ReferralCode(models.Model):
 
 class Company(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='companies')
-    owner = models.ForeignKey(
-        'accounts.User', on_delete=models.CASCADE, related_name='companies'
-    )
-    nit = models.CharField(max_length=30, blank=True, default='')
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="companies")
+    owner = models.ForeignKey("accounts.User", on_delete=models.CASCADE, related_name="companies")
+    nit = models.CharField(max_length=30, blank=True, default="")
     nombre_legal = models.CharField(max_length=255)
-    direction = models.CharField(max_length=255, blank=True, default='')
-    codigo_licencia = models.CharField(max_length=100, blank=True, default='')
+    direction = models.CharField(max_length=255, blank=True, default="")
+    codigo_licencia = models.CharField(max_length=100, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = 'companies'
-        unique_together = ('nit', 'tenant')
+        db_table = "companies"
+        unique_together = ("nit", "tenant")
 
     def __str__(self):
         return self.nombre_legal

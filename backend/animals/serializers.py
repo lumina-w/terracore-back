@@ -34,4 +34,4 @@ class AnimalSerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
     def validate_birth_date(self, value):
-        return validate_not_future(value, 'La fecha de nacimiento')
+        return validate_not_future(value, "La fecha de nacimiento")

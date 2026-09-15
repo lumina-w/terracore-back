@@ -12,9 +12,9 @@ Uso:
 """
 
 from django.core.management.base import BaseCommand
-from production.models import ProductionBatch
 
 from finance.services import generate_lote_cost
+from production.models import ProductionBatch
 
 
 class Command(BaseCommand):
@@ -36,9 +36,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         # Sin filtro de tenant a propósito: es una tarea operativa global, no una
         # request de usuario, así que no pasa por el TenantManager.
-        missing = ProductionBatch.objects.filter(
-            cost_detail__isnull=True, deleted_at__isnull=True
-        )
+        missing = ProductionBatch.objects.filter(cost_detail__isnull=True, deleted_at__isnull=True)
         if options["tenant_id"]:
             missing = missing.filter(tenant_id=options["tenant_id"])
 
@@ -52,6 +50,4 @@ class Command(BaseCommand):
             generate_lote_cost(batch)
             done += 1
 
-        self.stdout.write(
-            self.style.SUCCESS(f"LoteCost generado para {done} lote(s).")
-        )
+        self.stdout.write(self.style.SUCCESS(f"LoteCost generado para {done} lote(s)."))

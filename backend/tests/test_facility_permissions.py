@@ -62,40 +62,70 @@ def world(db):
     b = Facility.objects.create(tenant=tenant, name="Sede B")
 
     boss = User.objects.create_user(
-        email="boss@dos.com", password="pass1234", tenant=tenant,
-        role=User.Role.ADMIN, plan="enterprise",
+        email="boss@dos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan="enterprise",
     )
     scoped = User.objects.create_user(
-        email="scoped@dos.com", password="pass1234", tenant=tenant,
-        role=User.Role.ADMIN, plan="enterprise",
+        email="scoped@dos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan="enterprise",
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 
     for facility, tag in ((a, "A"), (b, "B")):
         Animal.objects.create(
-            tenant=tenant, code=f"AN-{tag}", name=f"Animal {tag}", type="bovino",
-            breed="Holstein", birth_date=date(2020, 1, 15),
-            weight_kg=Decimal("500.00"), location="establo",
-            purchase_price=Decimal("1000.00"), facility=facility,
+            tenant=tenant,
+            code=f"AN-{tag}",
+            name=f"Animal {tag}",
+            type="bovino",
+            breed="Holstein",
+            birth_date=date(2020, 1, 15),
+            weight_kg=Decimal("500.00"),
+            location="establo",
+            purchase_price=Decimal("1000.00"),
+            facility=facility,
         )
         Crop.objects.create(
-            tenant=tenant, code=f"CU-{tag}", type="cacao", variety=f"Variedad {tag}",
-            area_hectares=Decimal("2.00"), planting_date=date(2025, 3, 1),
+            tenant=tenant,
+            code=f"CU-{tag}",
+            type="cacao",
+            variety=f"Variedad {tag}",
+            area_hectares=Decimal("2.00"),
+            planting_date=date(2025, 3, 1),
             facility=facility,
         )
         ProductionBatch.objects.create(
-            tenant=tenant, batch_code=f"LT-{tag}", product_type="leche",
-            quantity=Decimal("100.00"), unit="L", sale_price=Decimal("5.00"),
-            date=date.today().replace(day=1), facility=facility,
+            tenant=tenant,
+            batch_code=f"LT-{tag}",
+            product_type="leche",
+            quantity=Decimal("100.00"),
+            unit="L",
+            sale_price=Decimal("5.00"),
+            date=date.today().replace(day=1),
+            facility=facility,
         )
         Supply.objects.create(
-            tenant=tenant, code=f"IN-{tag}", name=f"Insumo {tag}", category="alimento",
-            quantity=Decimal("10.00"), min_quantity=Decimal("1.00"),
-            unit="kg", unit_cost=Decimal("2.00"), facility=facility,
+            tenant=tenant,
+            code=f"IN-{tag}",
+            name=f"Insumo {tag}",
+            category="alimento",
+            quantity=Decimal("10.00"),
+            min_quantity=Decimal("1.00"),
+            unit="kg",
+            unit_cost=Decimal("2.00"),
+            facility=facility,
         )
         Tool.objects.create(
-            tenant=tenant, code=f"HE-{tag}", name=f"Herramienta {tag}",
-            purchase_cost=Decimal("50.00"), facility=facility,
+            tenant=tenant,
+            code=f"HE-{tag}",
+            name=f"Herramienta {tag}",
+            purchase_cost=Decimal("50.00"),
+            facility=facility,
         )
 
     # Sin sede propia: la vacuna la hereda del animal.
@@ -112,8 +142,11 @@ def world(db):
     supplier = Supplier.objects.create(tenant=tenant, name="Proveedor Único")
     for facility, tag in ((a, "A"), (b, "B")):
         Purchase.objects.create(
-            tenant=tenant, supplier=supplier, date=date.today(),
-            invoice_number=f"F-{tag}", total_amount=Decimal("100.00"),
+            tenant=tenant,
+            supplier=supplier,
+            date=date.today(),
+            invoice_number=f"F-{tag}",
+            total_amount=Decimal("100.00"),
             facility=facility,
         )
 
@@ -202,7 +235,8 @@ class TestScopedUserOnlySeesTheirFacility:
             StockMovement.objects.create(
                 tenant=tenant,
                 supply=Supply.objects.get(tenant=tenant, code=f"IN-{tag}"),
-                user=world["boss"], tipo=StockMovement.Tipo.ENTRADA,
+                user=world["boss"],
+                tipo=StockMovement.Tipo.ENTRADA,
                 cantidad=Decimal("1.00"),
                 cantidad_anterior=Decimal("10.00"),
                 cantidad_nueva=Decimal("11.00"),
@@ -225,10 +259,16 @@ class TestRecordsWithoutFacility:
         consolidado es justo lo que este usuario no tiene."""
         tenant = world["tenant"]
         Animal.objects.create(
-            tenant=tenant, code="AN-SIN", name="Sin sede", type="bovino",
-            breed="Holstein", birth_date=date(2020, 1, 15),
-            weight_kg=Decimal("500.00"), location="establo",
-            purchase_price=Decimal("1000.00"), facility=None,
+            tenant=tenant,
+            code="AN-SIN",
+            name="Sin sede",
+            type="bovino",
+            breed="Holstein",
+            birth_date=date(2020, 1, 15),
+            weight_kg=Decimal("500.00"),
+            location="establo",
+            purchase_price=Decimal("1000.00"),
+            facility=None,
         )
 
         assert "AN-SIN" in _codes(_api(world["boss"]).get(ANIMALS_URL))
@@ -242,10 +282,16 @@ class TestPermissionsDoNotCrossTenants:
         other = Tenant.objects.create(name="Otra Finca", plan="enterprise")
         other_facility = Facility.objects.create(tenant=other, name="Sede Ajena")
         Animal.objects.create(
-            tenant=other, code="AN-AJENO", name="Ajeno", type="bovino",
-            breed="Holstein", birth_date=date(2020, 1, 15),
-            weight_kg=Decimal("500.00"), location="establo",
-            purchase_price=Decimal("1000.00"), facility=other_facility,
+            tenant=other,
+            code="AN-AJENO",
+            name="Ajeno",
+            type="bovino",
+            breed="Holstein",
+            birth_date=date(2020, 1, 15),
+            weight_kg=Decimal("500.00"),
+            location="establo",
+            purchase_price=Decimal("1000.00"),
+            facility=other_facility,
         )
 
         resp = _api(world["scoped"]).get(ANIMALS_URL)

@@ -75,5 +75,13 @@ class PurchaseAdmin(admin.ModelAdmin):
 
 @admin.register(PurchaseItem)
 class PurchaseItemAdmin(admin.ModelAdmin):
-    list_display = ("tenant", "purchase", "supply", "description", "quantity", "unit_cost", "subtotal")
+    list_display = (
+        "tenant",
+        "purchase",
+        "supply",
+        "description",
+        "quantity",
+        "unit_cost",
+        "subtotal",
+    )
     search_fields = ("tenant__name", "description")

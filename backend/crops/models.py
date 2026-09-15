@@ -27,17 +27,16 @@ class Crop(SyncFieldsMixin, models.Model):
     code = models.CharField(max_length=50)
     type = models.CharField(max_length=20, choices=Type.choices)
     variety = models.CharField(
-        max_length=100, blank=True, default='',
-        help_text='Variedad sembrada, en texto libre (ej: Hartón, CCN-51)'
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Variedad sembrada, en texto libre (ej: Hartón, CCN-51)",
     )
     area_hectares = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        help_text='Superficie sembrada en hectáreas'
+        max_digits=10, decimal_places=2, help_text="Superficie sembrada en hectáreas"
     )
     planting_date = models.DateField()
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.ACTIVO
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVO)
     facility = models.ForeignKey(
         Facility,
         on_delete=models.PROTECT,
@@ -45,7 +44,7 @@ class Crop(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="crops",
     )
-    note = models.TextField(blank=True, default='', help_text='Observaciones del cultivo')
+    note = models.TextField(blank=True, default="", help_text="Observaciones del cultivo")
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
@@ -60,10 +59,10 @@ class Crop(SyncFieldsMixin, models.Model):
             models.Index(fields=["tenant", "-created_at"], name="crop_tenant_created_idx"),
         ]
 
+    def __str__(self):
+        return f"{self.code} — {self.get_type_display()}"
+
     def save(self, *args, **kwargs):
         if self.type:
             self.type = self.type.lower()
         super().save(*args, **kwargs)
-
-    def __str__(self):
-        return f"{self.code} — {self.get_type_display()}"

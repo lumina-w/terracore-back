@@ -52,6 +52,7 @@ def other_tenant_admin(db):
 def _animal(tenant, code, health_status=Animal.HealthStatus.SANO):
     from datetime import date
     from decimal import Decimal
+
     return Animal.objects.create(
         tenant=tenant,
         code=code,
@@ -68,23 +69,33 @@ def _animal(tenant, code, health_status=Animal.HealthStatus.SANO):
 
 def _supply(tenant, name, quantity, min_quantity):
     return Supply.objects.create(
-        tenant=tenant, name=name, category="alimento",
-        quantity=quantity, min_quantity=min_quantity, unit="kg",
+        tenant=tenant,
+        name=name,
+        category="alimento",
+        quantity=quantity,
+        min_quantity=min_quantity,
+        unit="kg",
     )
 
 
 def _vaccine(tenant, animal, expires_at):
     today = timezone.localdate()
     return VaccineRecord.objects.create(
-        tenant=tenant, animal=animal,
-        vaccine_name="VacTest", applied_at=today, expires_at=expires_at,
+        tenant=tenant,
+        animal=animal,
+        vaccine_name="VacTest",
+        applied_at=today,
+        expires_at=expires_at,
     )
 
 
 def _batch(tenant, product_type, date, quantity):
     return ProductionBatch.objects.create(
-        tenant=tenant, product_type=product_type,
-        date=date, quantity=quantity, unit="L",
+        tenant=tenant,
+        product_type=product_type,
+        date=date,
+        quantity=quantity,
+        unit="L",
     )
 
 
@@ -136,12 +147,14 @@ class TestAnimalsActive:
 
     def test_all_statuses_except_fallecido_counted(self, tenant_admin, auth_client):
         tenant, user = tenant_admin
-        for i, status in enumerate([
-            Animal.HealthStatus.SANO,
-            Animal.HealthStatus.ENFERMO,
-            Animal.HealthStatus.EN_TRATAMIENTO,
-            Animal.HealthStatus.CUARENTENA,
-        ]):
+        for i, status in enumerate(
+            [
+                Animal.HealthStatus.SANO,
+                Animal.HealthStatus.ENFERMO,
+                Animal.HealthStatus.EN_TRATAMIENTO,
+                Animal.HealthStatus.CUARENTENA,
+            ]
+        ):
             _animal(tenant, f"A{i}", status)
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["animals_active"] == 4
@@ -165,9 +178,7 @@ class TestAnimalsThisMonth:
         today = timezone.localdate()
         last_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
         Animal.objects.filter(pk=animal.pk).update(
-            created_at=timezone.make_aware(
-                timezone.datetime(last_month.year, last_month.month, 1)
-            )
+            created_at=timezone.make_aware(timezone.datetime(last_month.year, last_month.month, 1))
         )
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["animals_this_month"] == 0
@@ -199,7 +210,7 @@ class TestSuppliesLowStock:
 
     def test_mixed_low_and_ok(self, tenant_admin, auth_client):
         tenant, user = tenant_admin
-        _supply(tenant, "S1", quantity=1, min_quantity=10)   # low
+        _supply(tenant, "S1", quantity=1, min_quantity=10)  # low
         _supply(tenant, "S2", quantity=10, min_quantity=10)  # ok
         _supply(tenant, "S3", quantity=20, min_quantity=10)  # ok
         resp = auth_client(user).get(DASHBOARD_URL)
@@ -320,7 +331,9 @@ class TestProductionMetrics:
 
 @pytest.mark.django_db
 class TestTenantIsolation:
-    def test_metrics_exclude_other_tenant_animals(self, tenant_admin, other_tenant_admin, auth_client):
+    def test_metrics_exclude_other_tenant_animals(
+        self, tenant_admin, other_tenant_admin, auth_client
+    ):
         tenant_a, user_a = tenant_admin
         tenant_b, _ = other_tenant_admin
         _animal(tenant_b, "B1")
@@ -328,14 +341,18 @@ class TestTenantIsolation:
         resp = auth_client(user_a).get(DASHBOARD_URL)
         assert resp.data["animals_active"] == 0
 
-    def test_metrics_exclude_other_tenant_supplies(self, tenant_admin, other_tenant_admin, auth_client):
+    def test_metrics_exclude_other_tenant_supplies(
+        self, tenant_admin, other_tenant_admin, auth_client
+    ):
         tenant_a, user_a = tenant_admin
         tenant_b, _ = other_tenant_admin
         _supply(tenant_b, "Pasto", quantity=1, min_quantity=10)
         resp = auth_client(user_a).get(DASHBOARD_URL)
         assert resp.data["supplies_low_stock"] == 0
 
-    def test_metrics_exclude_other_tenant_vaccines(self, tenant_admin, other_tenant_admin, auth_client):
+    def test_metrics_exclude_other_tenant_vaccines(
+        self, tenant_admin, other_tenant_admin, auth_client
+    ):
         tenant_a, user_a = tenant_admin
         tenant_b, _ = other_tenant_admin
         animal_b = _animal(tenant_b, "B1")
@@ -343,7 +360,9 @@ class TestTenantIsolation:
         resp = auth_client(user_a).get(DASHBOARD_URL)
         assert resp.data["vaccines_expired"] == 0
 
-    def test_metrics_exclude_other_tenant_production(self, tenant_admin, other_tenant_admin, auth_client):
+    def test_metrics_exclude_other_tenant_production(
+        self, tenant_admin, other_tenant_admin, auth_client
+    ):
         tenant_a, user_a = tenant_admin
         tenant_b, _ = other_tenant_admin
         _batch(tenant_b, "leche", timezone.localdate(), 999)

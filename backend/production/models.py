@@ -9,17 +9,17 @@ from core.querysets import TenantManager
 from facilities.models import Facility
 
 TYPE_PREFIX = {
-    "leche":      "LCH",
-    "huevo":      "HVO",
-    "cultivo":    "CTL",
-    "carne":      "CRN",
-    "queso":      "QSO",
-    "miel":       "MIL",
-    "lana":       "LNA",
-    "frutas":     "FRU",
+    "leche": "LCH",
+    "huevo": "HVO",
+    "cultivo": "CTL",
+    "carne": "CRN",
+    "queso": "QSO",
+    "miel": "MIL",
+    "lana": "LNA",
+    "frutas": "FRU",
     "hortalizas": "HRT",
-    "cafe":       "CFE",
-    "otro":       "OTR",
+    "cafe": "CFE",
+    "otro": "OTR",
 }
 
 # A qué mitad del negocio pertenece cada tipo de producto. "otro" cae en las
@@ -27,28 +27,26 @@ TYPE_PREFIX = {
 # fuera de todo listado filtrado.
 CATEGORY_GROUPS = {
     "ganaderia": ["leche", "huevo", "carne", "queso", "miel", "lana", "otro"],
-    "cultivos":  ["cultivo", "frutas", "hortalizas", "cafe", "otro"],
+    "cultivos": ["cultivo", "frutas", "hortalizas", "cafe", "otro"],
 }
 
 
 class ProductionBatch(SyncFieldsMixin, models.Model):
     class ProductType(models.TextChoices):
-        LECHE      = "leche",      "Leche"
-        HUEVO      = "huevo",      "Huevo"
-        CULTIVO    = "cultivo",    "Cultivo"
-        CARNE      = "carne",      "Carne"
-        QUESO      = "queso",      "Queso"
-        MIEL       = "miel",       "Miel"
-        LANA       = "lana",       "Lana"
-        FRUTAS     = "frutas",     "Frutas"
+        LECHE = "leche", "Leche"
+        HUEVO = "huevo", "Huevo"
+        CULTIVO = "cultivo", "Cultivo"
+        CARNE = "carne", "Carne"
+        QUESO = "queso", "Queso"
+        MIEL = "miel", "Miel"
+        LANA = "lana", "Lana"
+        FRUTAS = "frutas", "Frutas"
         HORTALIZAS = "hortalizas", "Hortalizas"
-        CAFE       = "cafe",       "Café"
-        OTRO       = "otro",       "Otro"
+        CAFE = "cafe", "Café"
+        OTRO = "otro", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="production_batches"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="production_batches")
     facility = models.ForeignKey(
         Facility,
         on_delete=models.PROTECT,
@@ -60,14 +58,14 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
     date = models.DateField()
     product_type = models.CharField(max_length=20, choices=ProductType.choices)
     crop = models.ForeignKey(
-        'crops.Crop',
+        "crops.Crop",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name='production_batches',
+        related_name="production_batches",
         help_text=(
-            'Cultivo que originó el lote. Solo aplica a los tipos de la familia '
-            'de cultivos; los lotes ganaderos lo dejan vacío.'
+            "Cultivo que originó el lote. Solo aplica a los tipos de la familia "
+            "de cultivos; los lotes ganaderos lo dejan vacío."
         ),
     )
     quantity = models.DecimalField(max_digits=10, decimal_places=2)
@@ -78,17 +76,16 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name='production_batches',
+        related_name="production_batches",
     )
-    hours_worked = models.DecimalField(
-        max_digits=5, decimal_places=2, null=True, blank=True
-    )
-    cost = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True
-    )
+    hours_worked = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     sale_price = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
-        help_text='Precio de venta por unidad (COP)'
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Precio de venta por unidad (COP)",
     )
     notes = models.TextField(blank=True)
 
@@ -103,6 +100,9 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
             # range filters in production/services.py.
             models.Index(fields=["tenant", "-date"], name="batch_tenant_date_idx"),
         ]
+
+    def __str__(self):
+        return self.batch_code
 
     def save(self, *args, **kwargs):
         if not self.batch_code:
@@ -120,6 +120,3 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
                 super().save(*args, **kwargs)
         else:
             super().save(*args, **kwargs)
-
-    def __str__(self):
-        return self.batch_code

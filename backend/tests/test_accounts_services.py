@@ -15,7 +15,9 @@ pytestmark = pytest.mark.django_db
 def _user(**kwargs):
     tenant = Tenant.objects.create(name="SvcFarm")
     defaults = dict(
-        email="svc@farm.com", password="pass1234", tenant=tenant,
+        email="svc@farm.com",
+        password="pass1234",
+        tenant=tenant,
         role=User.Role.ADMIN,
     )
     defaults.update(kwargs)
@@ -68,6 +70,7 @@ class TestPasswordResetEmail:
 
     def test_smtp_error_propagates(self, settings):
         import smtplib
+
         user = _user()
         with patch.object(services, "send_mail", side_effect=smtplib.SMTPException("boom")):
             with pytest.raises(smtplib.SMTPException):
@@ -84,6 +87,7 @@ class TestConfirmationEmail:
 
     def test_smtp_error_propagates(self):
         import smtplib
+
         with patch.object(services, "send_mail", side_effect=smtplib.SMTPException()):
             with pytest.raises(smtplib.SMTPException):
                 services.send_confirmation_email("x@x.com", "1")

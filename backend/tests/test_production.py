@@ -90,27 +90,38 @@ class TestBatchCode:
     def test_sequential_increments_per_day_and_type(self, tenant_user):
         _, user = tenant_user
         c = _client(user)
-        r1 = c.post(BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json")
-        r2 = c.post(BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json")
+        r1 = c.post(
+            BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json"
+        )
+        r2 = c.post(
+            BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json"
+        )
         assert r1.data["batch_code"] == "CRN-2026-05-03-001"
         assert r2.data["batch_code"] == "CRN-2026-05-03-002"
 
     def test_different_days_restart_sequence(self, tenant_user):
         _, user = tenant_user
         c = _client(user)
-        r1 = c.post(BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-01"), format="json")
-        r2 = c.post(BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-02"), format="json")
+        r1 = c.post(
+            BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-01"), format="json"
+        )
+        r2 = c.post(
+            BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-02"), format="json"
+        )
         assert r1.data["batch_code"].endswith("-001")
         assert r2.data["batch_code"].endswith("-001")
 
-    @pytest.mark.parametrize("product_type,prefix", [
-        ("leche", "LCH"),
-        ("carne", "CRN"),
-        ("huevo", "HVO"),
-        ("miel", "MIL"),
-        ("lana", "LNA"),
-        ("otro", "OTR"),
-    ])
+    @pytest.mark.parametrize(
+        "product_type,prefix",
+        [
+            ("leche", "LCH"),
+            ("carne", "CRN"),
+            ("huevo", "HVO"),
+            ("miel", "MIL"),
+            ("lana", "LNA"),
+            ("otro", "OTR"),
+        ],
+    )
     def test_prefix_per_product_type(self, tenant_user, product_type, prefix):
         _, user = tenant_user
         resp = _client(user).post(
@@ -268,7 +279,9 @@ class TestSuppliesUsedValidation:
     def test_invalid_supply_id_uuid_returns_400(self, tenant_user):
         _, user = tenant_user
         payload = _batch_payload()
-        payload["supplies_used"] = [{"name": "Pasto", "quantity": 10, "unit": "kg", "supply_id": "not-a-uuid"}]
+        payload["supplies_used"] = [
+            {"name": "Pasto", "quantity": 10, "unit": "kg", "supply_id": "not-a-uuid"}
+        ]
         resp = _client(user).post(BATCHES_URL, payload, format="json")
         assert resp.status_code == 400
 
@@ -350,6 +363,7 @@ class TestBatchSupplyDecrease:
 
     def test_batch_nonexistent_supply_id_returns_400(self, tenant_user):
         import uuid
+
         _, user = tenant_user
         payload = _batch_payload()
         payload["supplies_used"] = [

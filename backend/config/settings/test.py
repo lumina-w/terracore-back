@@ -20,7 +20,7 @@ LOGGING = {
     "loggers": {},
 }
 
-SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
 
 MIDDLEWARE = MIDDLEWARE + [
     "django.contrib.sessions.middleware.SessionMiddleware",

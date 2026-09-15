@@ -22,8 +22,11 @@ def _api(user):
 def _user(plan, role=User.Role.ADMIN, tenant=None):
     tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
     user = User.objects.create_user(
-        email=f"{plan}-{role}-{tenant.id}@test.com", password="pass1234",
-        tenant=tenant, role=role, plan=plan,
+        email=f"{plan}-{role}-{tenant.id}@test.com",
+        password="pass1234",
+        tenant=tenant,
+        role=role,
+        plan=plan,
     )
     return tenant, user
 
@@ -98,9 +101,9 @@ class TestFacilityEndpoint:
     def test_profesional_limit_five(self):
         tenant, user = _user(User.Plan.PROFESIONAL)
         for i in range(5):
-            assert _api(user).post(
-                FACILITIES_URL, {"name": f"F{i}"}, format="json"
-            ).status_code == 201
+            assert (
+                _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
+            )
         resp = _api(user).post(FACILITIES_URL, {"name": "F6"}, format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 5
@@ -108,9 +111,9 @@ class TestFacilityEndpoint:
     def test_enterprise_no_limit(self):
         tenant, user = _user(User.Plan.ENTERPRISE)
         for i in range(7):
-            assert _api(user).post(
-                FACILITIES_URL, {"name": f"F{i}"}, format="json"
-            ).status_code == 201
+            assert (
+                _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
+            )
         assert Facility.objects.for_tenant(tenant).count() == 7
 
     def test_soft_deleted_does_not_count_against_limit(self):
@@ -124,7 +127,10 @@ class TestFacilityEndpoint:
 def _member(tenant, role=User.Role.OPERATOR, email=None):
     return User.objects.create_user(
         email=email or f"m-{role}-{tenant.id}@test.com",
-        password="pass1234", tenant=tenant, role=role, plan=User.Plan.PROFESIONAL,
+        password="pass1234",
+        tenant=tenant,
+        role=role,
+        plan=User.Plan.PROFESIONAL,
     )
 
 
@@ -144,33 +150,25 @@ class TestUserFacilityPermissionEndpoint:
             format="json",
         )
         assert resp.status_code == 201
-        assert UserFacilityPermission.objects.filter(
-            user=member, facility=facility
-        ).exists()
+        assert UserFacilityPermission.objects.filter(user=member, facility=facility).exists()
 
     def test_list_returns_tenant_permissions(self):
         tenant, admin, facility, member = self._ctx()
-        UserFacilityPermission.objects.create(
-            tenant=tenant, user=member, facility=facility
-        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=member, facility=facility)
         resp = _api(admin).get(PERMISSIONS_URL)
         assert resp.status_code == 200
         assert len(_rows(resp.data)) == 1
 
     def test_delete_revokes_access(self):
         tenant, admin, facility, member = self._ctx()
-        perm = UserFacilityPermission.objects.create(
-            tenant=tenant, user=member, facility=facility
-        )
+        perm = UserFacilityPermission.objects.create(tenant=tenant, user=member, facility=facility)
         resp = _api(admin).delete(f"{PERMISSIONS_URL}{perm.id}/")
         assert resp.status_code == 204
         assert not UserFacilityPermission.objects.filter(id=perm.id).exists()
 
     def test_duplicate_assignment_returns_400(self):
         tenant, admin, facility, member = self._ctx()
-        UserFacilityPermission.objects.create(
-            tenant=tenant, user=member, facility=facility
-        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=member, facility=facility)
         resp = _api(admin).post(
             PERMISSIONS_URL,
             {"user": str(member.id), "facility": str(facility.id)},
@@ -201,8 +199,6 @@ class TestUserFacilityPermissionEndpoint:
 
     def test_list_isolated_by_tenant(self):
         tenant, admin, facility, member = self._ctx()
-        UserFacilityPermission.objects.create(
-            tenant=tenant, user=member, facility=facility
-        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=member, facility=facility)
         other_tenant, other_admin = _user(User.Plan.PROFESIONAL)
         assert _rows(_api(other_admin).get(PERMISSIONS_URL).data) == []

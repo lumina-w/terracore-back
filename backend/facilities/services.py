@@ -21,12 +21,8 @@ def resolve_facility(tenant, params, key="facility"):
         return None
 
     try:
-        return (
-            Facility.objects.for_tenant(tenant)
-            .filter(deleted_at__isnull=True)
-            .get(pk=raw)
-        )
-    except (Facility.DoesNotExist, DjangoValidationError, ValueError):
+        return Facility.objects.for_tenant(tenant).filter(deleted_at__isnull=True).get(pk=raw)
+    except Facility.DoesNotExist, DjangoValidationError, ValueError:
         raise ValidationError({"detail": "Sede no encontrada."}) from None
 
 
@@ -41,9 +37,7 @@ def permitted_facility_ids(user):
     if user is None or not getattr(user, "is_authenticated", False):
         return None
     ids = set(
-        UserFacilityPermission.objects.filter(user=user).values_list(
-            "facility_id", flat=True
-        )
+        UserFacilityPermission.objects.filter(user=user).values_list("facility_id", flat=True)
     )
     return ids or None
 

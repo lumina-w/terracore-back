@@ -47,6 +47,7 @@ def user_enterprise(db):
 
 # --- Tools: blocked for semilla ---
 
+
 def test_semilla_cannot_list_tools(user_semilla):
     response = _client(user_semilla).get(TOOLS_URL)
     assert response.status_code == 403
@@ -69,6 +70,7 @@ def test_semilla_error_includes_upgrade_url(user_semilla):
 
 # --- Tools: allowed for profesional ---
 
+
 def test_profesional_can_list_tools(user_profesional):
     response = _client(user_profesional).get(TOOLS_URL)
     assert response.status_code == 200
@@ -80,6 +82,7 @@ def test_profesional_can_create_tool(user_profesional):
 
 
 # --- Tools: allowed for enterprise ---
+
 
 def test_enterprise_can_list_tools(user_enterprise):
     response = _client(user_enterprise).get(TOOLS_URL)
@@ -100,9 +103,7 @@ def test_semilla_cannot_import_tools(user_semilla):
 
 def test_trial_cannot_import_tools(db):
     user = _make_user(User.Plan.TRIAL)
-    response = _client(user).post(
-        TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json"
-    )
+    response = _client(user).post(TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json")
     assert response.status_code == 403
 
 
@@ -121,6 +122,7 @@ def test_enterprise_can_import_tools(user_enterprise):
 
 
 # --- Finance: available in the 3 plans (vendida desde 16-jul-2026) ---
+
 
 def test_semilla_can_access_finance(user_semilla):
     response = _client(user_semilla).get(FINANCE_URL)
@@ -145,17 +147,24 @@ def test_enterprise_can_access_finance(user_enterprise):
 
 # --- Cross-tenant isolation ---
 
+
 def test_cross_tenant_tools_isolation(db):
     tenant_a = Tenant.objects.create(name="Farm A")
     tenant_b = Tenant.objects.create(name="Farm B")
 
     User.objects.create_user(
-        email="a@pro.com", password="pass1234",
-        tenant=tenant_a, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+        email="a@pro.com",
+        password="pass1234",
+        tenant=tenant_a,
+        role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     user_b = User.objects.create_user(
-        email="b@pro.com", password="pass1234",
-        tenant=tenant_b, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+        email="b@pro.com",
+        password="pass1234",
+        tenant=tenant_b,
+        role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     Tool.objects.create(tenant=tenant_a, name="Machete A")
 

@@ -29,12 +29,10 @@ def sync_users_plan(tenant) -> int:
     """
     from accounts.models import User
 
-    updated = User.objects.filter(tenant=tenant).exclude(plan=tenant.plan).update(
-        plan=tenant.plan
-    )
+    updated = User.objects.filter(tenant=tenant).exclude(plan=tenant.plan).update(plan=tenant.plan)
     if updated:
         logger.info(
-            'Plan sincronizado a %s en %d usuario(s) del tenant %s',
+            "Plan sincronizado a %s en %d usuario(s) del tenant %s",
             tenant.plan,
             updated,
             tenant.id,
@@ -44,10 +42,10 @@ def sync_users_plan(tenant) -> int:
 
 def mark_past_due(tenant) -> None:
     """Marca al tenant como moroso. Idempotente."""
-    if tenant.billing_status == 'past_due':
+    if tenant.billing_status == "past_due":
         return
-    tenant.billing_status = 'past_due'
-    tenant.save(update_fields=['billing_status'])
+    tenant.billing_status = "past_due"
+    tenant.save(update_fields=["billing_status"])
 
 
 def schedule_cancellation(tenant):
@@ -61,14 +59,10 @@ def schedule_cancellation(tenant):
         return tenant
 
     tenant.cancellation_requested_at = timezone.now()
-    tenant.cancellation_effective_at = date.today() + timedelta(
-        days=CANCELLATION_NOTICE_DAYS
-    )
-    tenant.save(
-        update_fields=['cancellation_requested_at', 'cancellation_effective_at']
-    )
+    tenant.cancellation_effective_at = date.today() + timedelta(days=CANCELLATION_NOTICE_DAYS)
+    tenant.save(update_fields=["cancellation_requested_at", "cancellation_effective_at"])
     logger.info(
-        'Cancelación programada para tenant %s con efecto %s',
+        "Cancelación programada para tenant %s con efecto %s",
         tenant.id,
         tenant.cancellation_effective_at,
     )
@@ -82,10 +76,8 @@ def revoke_cancellation(tenant):
 
     tenant.cancellation_requested_at = None
     tenant.cancellation_effective_at = None
-    tenant.save(
-        update_fields=['cancellation_requested_at', 'cancellation_effective_at']
-    )
-    logger.info('Cancelación revocada para tenant %s', tenant.id)
+    tenant.save(update_fields=["cancellation_requested_at", "cancellation_effective_at"])
+    logger.info("Cancelación revocada para tenant %s", tenant.id)
     return tenant
 
 
@@ -96,10 +88,10 @@ def apply_cancellation(tenant) -> None:
     TrialExpiredMiddleware, de modo que el cliente todavía puede consultar y
     exportar sus datos. No se borra nada.
     """
-    tenant.billing_status = 'cancelled'
+    tenant.billing_status = "cancelled"
     tenant.next_billing_date = None
-    tenant.save(update_fields=['billing_status', 'next_billing_date'])
-    logger.info('Cancelación aplicada para tenant %s', tenant.id)
+    tenant.save(update_fields=["billing_status", "next_billing_date"])
+    logger.info("Cancelación aplicada para tenant %s", tenant.id)
 
 
 def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: str) -> PaymentMethod:
@@ -108,15 +100,15 @@ def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: st
     pm, _ = PaymentMethod.objects.update_or_create(
         tenant=tenant,
         defaults={
-            'wompi_token': wompi_token,
-            'last_four': last_four,
-            'card_brand': card_brand.upper(),
+            "wompi_token": wompi_token,
+            "last_four": last_four,
+            "card_brand": card_brand.upper(),
         },
     )
 
-    if is_first_card and tenant.billing_status == 'trial' and tenant.trial_ends_at is None:
+    if is_first_card and tenant.billing_status == "trial" and tenant.trial_ends_at is None:
         tenant.trial_ends_at = timezone.now() + timedelta(days=14)
-        tenant.save(update_fields=['trial_ends_at'])
+        tenant.save(update_fields=["trial_ends_at"])
 
     return pm
 
@@ -131,10 +123,10 @@ def process_charge(tenant) -> Payment:
         # Se marca moroso antes de propagar, que es lo mismo que hace una
         # tarjeta rechazada.
         mark_past_due(tenant)
-        raise ValueError('El tenant no tiene método de pago registrado.') from None
+        raise ValueError("El tenant no tiene método de pago registrado.") from None
 
     amount = wompi_service.get_plan_amount_cents(tenant.plan)
-    reference = f'TC-{tenant.id}-{uuid4().hex[:8].upper()}'
+    reference = f"TC-{tenant.id}-{uuid4().hex[:8].upper()}"
     today = date.today()
 
     payment = Payment.objects.create(
@@ -149,31 +141,31 @@ def process_charge(tenant) -> Payment:
     try:
         transaction_data = wompi_service.charge_card(tenant, pm, amount, reference)
     except Exception as exc:
-        logger.exception('Wompi charge failed for tenant %s: %s', tenant.id, exc)
+        logger.exception("Wompi charge failed for tenant %s: %s", tenant.id, exc)
         payment.status = Payment.Status.ERROR
-        payment.save(update_fields=['status', 'updated_at'])
+        payment.save(update_fields=["status", "updated_at"])
         mark_past_due(tenant)
         return payment
 
-    wompi_status = transaction_data.get('status', '')
-    payment.wompi_transaction_id = transaction_data.get('id', '')
+    wompi_status = transaction_data.get("status", "")
+    payment.wompi_transaction_id = transaction_data.get("id", "")
 
-    if wompi_status == 'APPROVED':
+    if wompi_status == "APPROVED":
         payment.status = Payment.Status.APPROVED
-        payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
+        payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
         with transaction.atomic():
-            tenant.billing_status = 'active'
+            tenant.billing_status = "active"
             tenant.next_billing_date = today + timedelta(days=30)
             tenant.trial_ends_at = None
-            tenant.save(update_fields=['billing_status', 'next_billing_date', 'trial_ends_at'])
+            tenant.save(update_fields=["billing_status", "next_billing_date", "trial_ends_at"])
             # Al salir del trial hay que bajar el plan a los usuarios: es el
             # campo contra el que autorizan los permisos. Sin esto, cobrarle a
             # un cliente le confirmaba el plan en la UI y le seguía negando el
             # módulo con un 403.
             sync_users_plan(tenant)
-    elif wompi_status in ('DECLINED', 'VOIDED', 'ERROR'):
+    elif wompi_status in ("DECLINED", "VOIDED", "ERROR"):
         payment.status = Payment.Status.DECLINED
-        payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
+        payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
         mark_past_due(tenant)
     else:
         # Estado no terminal (PENDING, típico de PSE, raro en tarjeta): el cobro
@@ -182,6 +174,6 @@ def process_charge(tenant) -> Payment:
         # camino marcaba past_due, lo que dejaba moroso a quien tenía un cobro en
         # proceso, y contradecía a WompiWebhookView, que sí ignora los no
         # terminales.
-        payment.save(update_fields=['wompi_transaction_id', 'updated_at'])
+        payment.save(update_fields=["wompi_transaction_id", "updated_at"])
 
     return payment

@@ -35,8 +35,11 @@ def _tool_payload(**overrides):
 def tenant_admin(db):
     tenant = Tenant.objects.create(name="FarmA")
     user = User.objects.create_user(
-        email="admin@farma.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+        email="admin@farma.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 
@@ -45,8 +48,11 @@ def tenant_admin(db):
 def other_tenant_admin(db):
     tenant = Tenant.objects.create(name="FarmB")
     user = User.objects.create_user(
-        email="admin@farmb.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+        email="admin@farmb.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 
@@ -111,9 +117,7 @@ class TestWriteIsolationPatch:
 
     def test_patch_other_tenant_tool_returns_404(self, tenant_admin, tool_b):
         _, user_a = tenant_admin
-        resp = _client(user_a).patch(
-            f"{TOOLS_URL}{tool_b.pk}/", {"name": "Hacked"}, format="json"
-        )
+        resp = _client(user_a).patch(f"{TOOLS_URL}{tool_b.pk}/", {"name": "Hacked"}, format="json")
         assert resp.status_code == 404
 
     def test_patch_own_supply_succeeds(self, tenant_admin):
@@ -130,9 +134,7 @@ class TestWriteIsolationPatch:
     def test_patch_own_tool_succeeds(self, tenant_admin):
         tenant, user = tenant_admin
         tool = Tool.objects.create(tenant=tenant, name="Original")
-        resp = _client(user).patch(
-            f"{TOOLS_URL}{tool.pk}/", {"name": "Updated"}, format="json"
-        )
+        resp = _client(user).patch(f"{TOOLS_URL}{tool.pk}/", {"name": "Updated"}, format="json")
         assert resp.status_code == 200
         assert resp.data["name"] == "Updated"
 
@@ -181,8 +183,12 @@ class TestIsLowStock:
     def test_true_when_quantity_below_min(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="S1", category="alimento",
-            quantity=3, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="S1",
+            category="alimento",
+            quantity=3,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL)
         assert resp.data[0]["is_low_stock"] is True
@@ -190,8 +196,12 @@ class TestIsLowStock:
     def test_false_when_quantity_equals_min(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="S1", category="alimento",
-            quantity=10, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="S1",
+            category="alimento",
+            quantity=10,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL)
         assert resp.data[0]["is_low_stock"] is False
@@ -199,8 +209,12 @@ class TestIsLowStock:
     def test_false_when_quantity_above_min(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="S1", category="alimento",
-            quantity=50, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="S1",
+            category="alimento",
+            quantity=50,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL)
         assert resp.data[0]["is_low_stock"] is False
@@ -221,12 +235,20 @@ class TestLowStockFilter:
     def test_low_stock_true_returns_only_low_supplies(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="Low", category="alimento",
-            quantity=2, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="Low",
+            category="alimento",
+            quantity=2,
+            min_quantity=10,
+            unit="kg",
         )
         Supply.objects.create(
-            tenant=tenant, name="OK", category="alimento",
-            quantity=20, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="OK",
+            category="alimento",
+            quantity=20,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL, {"low_stock": "true"})
         assert resp.status_code == 200
@@ -236,12 +258,20 @@ class TestLowStockFilter:
     def test_without_filter_returns_all(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="Low", category="alimento",
-            quantity=2, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="Low",
+            category="alimento",
+            quantity=2,
+            min_quantity=10,
+            unit="kg",
         )
         Supply.objects.create(
-            tenant=tenant, name="OK", category="alimento",
-            quantity=20, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="OK",
+            category="alimento",
+            quantity=20,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL)
         assert len(resp.data) == 2
@@ -249,8 +279,12 @@ class TestLowStockFilter:
     def test_low_stock_false_returns_all(self, tenant_admin):
         tenant, user = tenant_admin
         Supply.objects.create(
-            tenant=tenant, name="Low", category="alimento",
-            quantity=2, min_quantity=10, unit="kg",
+            tenant=tenant,
+            name="Low",
+            category="alimento",
+            quantity=2,
+            min_quantity=10,
+            unit="kg",
         )
         resp = _client(user).get(SUPPLIES_URL, {"low_stock": "false"})
         assert len(resp.data) == 1
@@ -333,8 +367,12 @@ STATS_URL = "/api/v1/inventory/supplies/stats/"
 class TestSupplyStats:
     def test_supplies_stats_endpoint_returns_categories_and_quantities(self, tenant_admin):
         tenant, user = tenant_admin
-        Supply.objects.create(tenant=tenant, name="S1", category="alimento", quantity=100, unit="kg")
-        Supply.objects.create(tenant=tenant, name="S2", category="medicamento", quantity=50, unit="unidad")
+        Supply.objects.create(
+            tenant=tenant, name="S1", category="alimento", quantity=100, unit="kg"
+        )
+        Supply.objects.create(
+            tenant=tenant, name="S2", category="medicamento", quantity=50, unit="unidad"
+        )
         resp = _client(user).get(STATS_URL)
         assert resp.status_code == 200
         assert "categories" in resp.data
@@ -344,7 +382,9 @@ class TestSupplyStats:
         tenant, user = tenant_admin
         Supply.objects.create(tenant=tenant, name="A1", category="alimento", quantity=60, unit="kg")
         Supply.objects.create(tenant=tenant, name="A2", category="alimento", quantity=40, unit="kg")
-        Supply.objects.create(tenant=tenant, name="M1", category="medicamento", quantity=25, unit="unidad")
+        Supply.objects.create(
+            tenant=tenant, name="M1", category="medicamento", quantity=25, unit="unidad"
+        )
         resp = _client(user).get(STATS_URL)
         assert resp.status_code == 200
         idx = resp.data["categories"].index("alimento")
@@ -355,8 +395,12 @@ class TestSupplyStats:
     def test_supplies_stats_filtered_by_tenant(self, tenant_admin, other_tenant_admin):
         tenant_a, user_a = tenant_admin
         tenant_b, _ = other_tenant_admin
-        Supply.objects.create(tenant=tenant_a, name="OwnSupply", category="alimento", quantity=120, unit="kg")
-        Supply.objects.create(tenant=tenant_b, name="OtherSupply", category="alimento", quantity=999, unit="kg")
+        Supply.objects.create(
+            tenant=tenant_a, name="OwnSupply", category="alimento", quantity=120, unit="kg"
+        )
+        Supply.objects.create(
+            tenant=tenant_b, name="OtherSupply", category="alimento", quantity=999, unit="kg"
+        )
         resp = _client(user_a).get(STATS_URL)
         assert resp.status_code == 200
         idx = resp.data["categories"].index("alimento")
@@ -370,8 +414,11 @@ MOVEMENTS_URL = "/api/v1/inventory/movements/"
 
 def _make_supply(tenant, quantity=100):
     return Supply.objects.create(
-        tenant=tenant, name="Insumo", category="alimento",
-        quantity=quantity, unit="kg",
+        tenant=tenant,
+        name="Insumo",
+        category="alimento",
+        quantity=quantity,
+        unit="kg",
     )
 
 
@@ -384,9 +431,13 @@ def _make_movement(tenant, user, supply, tipo="entrada", cantidad=20):
     supply.quantity = nueva
     supply.save(update_fields=["quantity"])
     return StockMovement.objects.create(
-        tenant=tenant, supply=supply, user=user,
-        tipo=tipo, cantidad=cantidad,
-        cantidad_anterior=ant, cantidad_nueva=nueva,
+        tenant=tenant,
+        supply=supply,
+        user=user,
+        tipo=tipo,
+        cantidad=cantidad,
+        cantidad_anterior=ant,
+        cantidad_nueva=nueva,
         reason=StockMovement.StockReason.AJUSTE_MANUAL,
     )
 
@@ -432,9 +483,13 @@ class TestStockMovementInvertir:
         supply = _make_supply(tenant, quantity=5)
         # Registramos movimiento de entrada de 20 directamente (sin afectar stock de nuevo)
         mov = StockMovement.objects.create(
-            tenant=tenant, supply=supply, user=user,
-            tipo="entrada", cantidad=20,
-            cantidad_anterior=0, cantidad_nueva=5,
+            tenant=tenant,
+            supply=supply,
+            user=user,
+            tipo="entrada",
+            cantidad=20,
+            cantidad_anterior=0,
+            cantidad_nueva=5,
             reason=StockMovement.StockReason.AJUSTE_MANUAL,
         )
         # Stock actual es 5, invertir requeriría sacar 20 → negativo
@@ -471,8 +526,10 @@ class TestStockMovementDeleteRoleWindow:
     def test_operador_puede_borrar_movimiento_reciente(self, tenant_admin):
         tenant, _ = tenant_admin
         operator = User.objects.create_user(
-            email="op_del@test.com", password="pass1234",
-            tenant=tenant, role=User.Role.OPERATOR,
+            email="op_del@test.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
         )
         supply = _make_supply(tenant, quantity=50)
         mov = _make_movement(tenant, operator, supply, tipo="entrada", cantidad=10)
@@ -486,8 +543,10 @@ class TestStockMovementDeleteRoleWindow:
 
         tenant, admin_user = tenant_admin
         operator = User.objects.create_user(
-            email="op_del2@test.com", password="pass1234",
-            tenant=tenant, role=User.Role.OPERATOR,
+            email="op_del2@test.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
         )
         supply = _make_supply(tenant, quantity=50)
         mov = _make_movement(tenant, operator, supply, tipo="entrada", cantidad=10)

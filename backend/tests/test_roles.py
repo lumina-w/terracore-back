@@ -124,9 +124,7 @@ class TestAnimalAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert (
-            _client(adm).post(ANIMALS_URL, _animal_payload("ADM1")).status_code == 201
-        )
+        assert _client(adm).post(ANIMALS_URL, _animal_payload("ADM1")).status_code == 201
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
@@ -165,9 +163,7 @@ class TestSupplyOperatorRole:
 
     def test_post_201(self, users):
         _, op, _ = users
-        assert (
-            _client(op).post(SUPPLIES_URL, _supply_payload("SupOp1")).status_code == 201
-        )
+        assert _client(op).post(SUPPLIES_URL, _supply_payload("SupOp1")).status_code == 201
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
@@ -186,10 +182,7 @@ class TestSupplyAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert (
-            _client(adm).post(SUPPLIES_URL, _supply_payload("SupAdm1")).status_code
-            == 201
-        )
+        assert _client(adm).post(SUPPLIES_URL, _supply_payload("SupAdm1")).status_code == 201
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
@@ -245,9 +238,7 @@ class TestToolAdminRole:
 
     def test_post_201(self, users):
         adm, _, _ = users
-        assert (
-            _client(adm).post(TOOLS_URL, _tool_payload("ToolAdm1")).status_code == 201
-        )
+        assert _client(adm).post(TOOLS_URL, _tool_payload("ToolAdm1")).status_code == 201
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants
@@ -341,10 +332,7 @@ class TestVaccineReadonlyRole:
         ta, _ = two_tenants
         _, _, ro = users
         animal = _make_animal(ta, "VA1")
-        assert (
-            _client(ro).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
-            == 403
-        )
+        assert _client(ro).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 403
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
@@ -370,10 +358,7 @@ class TestVaccineOperatorRole:
         ta, _ = two_tenants
         _, op, _ = users
         animal = _make_animal(ta, "VA2")
-        assert (
-            _client(op).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
-            == 201
-        )
+        assert _client(op).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 201
 
     def test_delete_403(self, users, two_tenants):
         ta, _ = two_tenants
@@ -399,10 +384,7 @@ class TestVaccineAdminRole:
         ta, _ = two_tenants
         adm, _, _ = users
         animal = _make_animal(ta, "VA3")
-        assert (
-            _client(adm).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code
-            == 201
-        )
+        assert _client(adm).post(VACCINES_URL, _vaccine_payload(animal.pk)).status_code == 201
 
     def test_delete_204(self, users, two_tenants):
         ta, _ = two_tenants

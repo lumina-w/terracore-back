@@ -40,8 +40,11 @@ def _api(user):
 def _user(plan=User.Plan.ENTERPRISE, tenant=None, role=User.Role.ADMIN):
     tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
     user = User.objects.create_user(
-        email=f"{plan}-{role}-{tenant.id}@test.com", password="pass1234",
-        tenant=tenant, role=role, plan=plan,
+        email=f"{plan}-{role}-{tenant.id}@test.com",
+        password="pass1234",
+        tenant=tenant,
+        role=role,
+        plan=plan,
     )
     return tenant, user
 
@@ -52,17 +55,27 @@ def _rows(data):
 
 def _animal(tenant, code, facility=None, price="1000.00"):
     return Animal.objects.create(
-        tenant=tenant, code=code, name=f"Animal {code}", type="bovino",
-        breed="Holstein", birth_date=date(2020, 1, 15),
-        weight_kg=Decimal("500.00"), location="establo",
-        purchase_price=Decimal(price), facility=facility,
+        tenant=tenant,
+        code=code,
+        name=f"Animal {code}",
+        type="bovino",
+        breed="Holstein",
+        birth_date=date(2020, 1, 15),
+        weight_kg=Decimal("500.00"),
+        location="establo",
+        purchase_price=Decimal(price),
+        facility=facility,
     )
 
 
 def _batch(tenant, facility=None, quantity="100.00", sale_price="2000.00"):
     return ProductionBatch.objects.create(
-        tenant=tenant, date=date.today().replace(day=1), product_type="leche",
-        quantity=Decimal(quantity), unit="L", sale_price=Decimal(sale_price),
+        tenant=tenant,
+        date=date.today().replace(day=1),
+        product_type="leche",
+        quantity=Decimal(quantity),
+        unit="L",
+        sale_price=Decimal(sale_price),
         facility=facility,
     )
 
@@ -73,16 +86,21 @@ def _supplier(tenant, name="Proveedor Único"):
 
 def _purchase(tenant, supplier, facility=None, invoice="", total="10000.00"):
     return Purchase.objects.create(
-        tenant=tenant, supplier=supplier, facility=facility,
-        date=date.today(), invoice_number=invoice,
+        tenant=tenant,
+        supplier=supplier,
+        facility=facility,
+        date=date.today(),
+        invoice_number=invoice,
         total_amount=Decimal(total),
     )
 
 
 def _loss(tenant, facility=None, cause=None, value="50000.00"):
     return LossRecord.objects.create(
-        tenant=tenant, cause=cause or LossRecord.Cause.OTRO,
-        estimated_value=Decimal(value), occurred_at=date.today(),
+        tenant=tenant,
+        cause=cause or LossRecord.Cause.OTRO,
+        estimated_value=Decimal(value),
+        occurred_at=date.today(),
         facility=facility,
     )
 
@@ -117,9 +135,7 @@ class TestFacilityParamValidation:
     def test_soft_deleted_facility_is_400(self, scoped):
         _, user, north, _ = scoped
         north.soft_delete()
-        assert _api(user).get(
-            ANIMALS_URL, {"facility": str(north.id)}
-        ).status_code == 400
+        assert _api(user).get(ANIMALS_URL, {"facility": str(north.id)}).status_code == 400
 
     def test_no_param_returns_every_facility(self, scoped):
         tenant, user, north, south = scoped
@@ -143,11 +159,21 @@ class TestListFiltering:
 
     def test_animal_serializer_exposes_and_accepts_facility(self, scoped):
         tenant, user, north, _ = scoped
-        resp = _api(user).post(ANIMALS_URL, {
-            "code": "A9", "name": "Nueva", "type": "bovino", "breed": "Holstein",
-            "birth_date": "2021-03-01", "weight_kg": "400.00", "location": "establo",
-            "purchase_price": "1500000.00", "facility": str(north.id),
-        }, format="json")
+        resp = _api(user).post(
+            ANIMALS_URL,
+            {
+                "code": "A9",
+                "name": "Nueva",
+                "type": "bovino",
+                "breed": "Holstein",
+                "birth_date": "2021-03-01",
+                "weight_kg": "400.00",
+                "location": "establo",
+                "purchase_price": "1500000.00",
+                "facility": str(north.id),
+            },
+            format="json",
+        )
         assert resp.status_code == 201
         assert str(resp.data["facility"]) == str(north.id)
 
@@ -155,11 +181,21 @@ class TestListFiltering:
         _, user, _, _ = scoped
         other_tenant, _ = _user(tenant=Tenant.objects.create(name="Ajena2"))
         alien = Facility.objects.create(tenant=other_tenant, name="Ajena 2")
-        resp = _api(user).post(ANIMALS_URL, {
-            "code": "A10", "name": "Nueva", "type": "bovino", "breed": "Holstein",
-            "birth_date": "2021-03-01", "weight_kg": "400.00", "location": "establo",
-            "purchase_price": "1500000.00", "facility": str(alien.id),
-        }, format="json")
+        resp = _api(user).post(
+            ANIMALS_URL,
+            {
+                "code": "A10",
+                "name": "Nueva",
+                "type": "bovino",
+                "breed": "Holstein",
+                "birth_date": "2021-03-01",
+                "weight_kg": "400.00",
+                "location": "establo",
+                "purchase_price": "1500000.00",
+                "facility": str(alien.id),
+            },
+            format="json",
+        )
         assert resp.status_code == 400
 
     def test_production_batches_scoped(self, scoped):
@@ -171,10 +207,24 @@ class TestListFiltering:
 
     def test_supplies_scoped(self, scoped):
         tenant, user, north, south = scoped
-        Supply.objects.create(tenant=tenant, name="Maíz", category="alimento",
-                              quantity=10, min_quantity=1, unit="kg", facility=north)
-        Supply.objects.create(tenant=tenant, name="Sal", category="alimento",
-                              quantity=10, min_quantity=1, unit="kg", facility=south)
+        Supply.objects.create(
+            tenant=tenant,
+            name="Maíz",
+            category="alimento",
+            quantity=10,
+            min_quantity=1,
+            unit="kg",
+            facility=north,
+        )
+        Supply.objects.create(
+            tenant=tenant,
+            name="Sal",
+            category="alimento",
+            quantity=10,
+            min_quantity=1,
+            unit="kg",
+            facility=south,
+        )
         rows = _rows(_api(user).get(SUPPLIES_URL, {"facility": str(north.id)}).data)
         assert [row["name"] for row in rows] == ["Maíz"]
 
@@ -183,8 +233,10 @@ class TestListFiltering:
         today = timezone.localdate()
         for facility, code in ((north, "A1"), (south, "A2")):
             VaccineRecord.objects.create(
-                tenant=tenant, animal=_animal(tenant, code, facility=facility),
-                vaccine_name="Vac", applied_at=timezone.now(),
+                tenant=tenant,
+                animal=_animal(tenant, code, facility=facility),
+                vaccine_name="Vac",
+                applied_at=timezone.now(),
                 expires_at=today + timedelta(days=90),
             )
         rows = _rows(_api(user).get(VACCINES_URL, {"facility": str(north.id)}).data)
@@ -207,10 +259,24 @@ class TestDashboardScope:
         _animal(tenant, "A3")
         _batch(tenant, facility=north, quantity="10.00")
         _batch(tenant, facility=south, quantity="99.00")
-        Supply.objects.create(tenant=tenant, name="Maíz", category="alimento",
-                              quantity=0, min_quantity=5, unit="kg", facility=north)
-        Supply.objects.create(tenant=tenant, name="Sal", category="alimento",
-                              quantity=0, min_quantity=5, unit="kg", facility=south)
+        Supply.objects.create(
+            tenant=tenant,
+            name="Maíz",
+            category="alimento",
+            quantity=0,
+            min_quantity=5,
+            unit="kg",
+            facility=north,
+        )
+        Supply.objects.create(
+            tenant=tenant,
+            name="Sal",
+            category="alimento",
+            quantity=0,
+            min_quantity=5,
+            unit="kg",
+            facility=south,
+        )
 
         resp = _api(user).get(DASHBOARD_URL, {"facility": str(north.id)})
         assert resp.status_code == 200
@@ -230,13 +296,17 @@ class TestDashboardScope:
         tenant, user, north, south = scoped
         today = timezone.localdate()
         VaccineRecord.objects.create(
-            tenant=tenant, animal=_animal(tenant, "A1", facility=north),
-            vaccine_name="Vac", applied_at=timezone.now(),
+            tenant=tenant,
+            animal=_animal(tenant, "A1", facility=north),
+            vaccine_name="Vac",
+            applied_at=timezone.now(),
             expires_at=today - timedelta(days=1),
         )
         VaccineRecord.objects.create(
-            tenant=tenant, animal=_animal(tenant, "A2", facility=south),
-            vaccine_name="Vac", applied_at=timezone.now(),
+            tenant=tenant,
+            animal=_animal(tenant, "A2", facility=south),
+            vaccine_name="Vac",
+            applied_at=timezone.now(),
             expires_at=today - timedelta(days=1),
         )
         resp = _api(user).get(DASHBOARD_URL, {"facility": str(north.id)})
@@ -244,9 +314,7 @@ class TestDashboardScope:
 
     def test_unknown_facility_is_400(self, scoped):
         _, user, _, _ = scoped
-        assert _api(user).get(
-            DASHBOARD_URL, {"facility": "0" * 32}
-        ).status_code == 400
+        assert _api(user).get(DASHBOARD_URL, {"facility": "0" * 32}).status_code == 400
 
 
 @pytest.mark.django_db
@@ -278,13 +346,17 @@ class TestFinanceScope:
     def test_losses_scoped_to_the_facility(self, scoped):
         tenant, user, north, south = scoped
         LossRecord.objects.create(
-            tenant=tenant, cause=LossRecord.Cause.MORTALIDAD,
-            estimated_value=Decimal("50000.00"), occurred_at=date.today(),
+            tenant=tenant,
+            cause=LossRecord.Cause.MORTALIDAD,
+            estimated_value=Decimal("50000.00"),
+            occurred_at=date.today(),
             facility=north,
         )
         LossRecord.objects.create(
-            tenant=tenant, cause=LossRecord.Cause.ROBO,
-            estimated_value=Decimal("90000.00"), occurred_at=date.today(),
+            tenant=tenant,
+            cause=LossRecord.Cause.ROBO,
+            estimated_value=Decimal("90000.00"),
+            occurred_at=date.today(),
             facility=south,
         )
         resp = _api(user).get(SUMMARY_URL, {"facility": str(north.id)})
@@ -331,9 +403,7 @@ class TestFinanceCrudScope:
 
     def test_purchases_unknown_facility_is_400(self, scoped):
         _, user, _, _ = scoped
-        assert _api(user).get(
-            PURCHASES_URL, {"facility": "0" * 32}
-        ).status_code == 400
+        assert _api(user).get(PURCHASES_URL, {"facility": "0" * 32}).status_code == 400
 
     def test_losses_list_scoped_to_one_facility(self, scoped):
         tenant, user, north, south = scoped
@@ -371,6 +441,4 @@ class TestPersistenceGuard:
         tenant, _, north, _ = scoped
         start, end = current_month_bounds()
         with pytest.raises(ValueError):
-            generate_statement(
-                tenant, start, end, "enterprise", persist=True, facility=north
-            )
+            generate_statement(tenant, start, end, "enterprise", persist=True, facility=north)

@@ -21,13 +21,19 @@ def _tenant_with_users(plan, total):
     """Create a tenant whose admin has `plan` and `total` users in total."""
     tenant = Tenant.objects.create(name=f"Farm-{plan}-{total}")
     admin = User.objects.create_user(
-        email=f"admin-{plan}-{total}@farm.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN, plan=plan,
+        email=f"admin-{plan}-{total}@farm.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan=plan,
     )
     for i in range(total - 1):
         User.objects.create_user(
-            email=f"op-{plan}-{total}-{i}@farm.com", password="pass1234",
-            tenant=tenant, role=User.Role.OPERATOR, plan=plan,
+            email=f"op-{plan}-{total}-{i}@farm.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
+            plan=plan,
         )
     return tenant, admin
 

@@ -19,7 +19,7 @@ from notifications.services import (
 )
 
 RECENT_URL = "/api/v1/notifications/recent/"
-LIST_URL   = "/api/v1/notifications/"
+LIST_URL = "/api/v1/notifications/"
 
 
 def _client(user):
@@ -42,17 +42,22 @@ def _make_notification(tenant, recipient, **kwargs):
 def farm(db):
     tenant = Tenant.objects.create(name="FarmNotif")
     admin = User.objects.create_user(
-        email="admin@notif.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        email="admin@notif.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
     )
     operator = User.objects.create_user(
-        email="op@notif.com", password="pass1234",
-        tenant=tenant, role=User.Role.OPERATOR,
+        email="op@notif.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
     )
     return tenant, admin, operator
 
 
 # ── Existing tests ──
+
 
 @pytest.mark.django_db
 def test_notification_created_on_animal_post_save(farm):
@@ -60,9 +65,14 @@ def test_notification_created_on_animal_post_save(farm):
     set_current_user(operator)
     try:
         Animal.objects.create(
-            tenant=tenant, code="N001", name="TestAnimal", type="bovino",
-            breed="Holstein", birth_date=date(2020, 1, 15),
-            weight_kg=Decimal("500.00"), location="establo_norte",
+            tenant=tenant,
+            code="N001",
+            name="TestAnimal",
+            type="bovino",
+            breed="Holstein",
+            birth_date=date(2020, 1, 15),
+            weight_kg=Decimal("500.00"),
+            location="establo_norte",
             purchase_price=Decimal("2000000.00"),
         )
     finally:
@@ -89,8 +99,10 @@ def test_notifications_filtered_by_tenant(farm):
     tenant, admin, _ = farm
     other_tenant = Tenant.objects.create(name="OtherFarm")
     other_admin = User.objects.create_user(
-        email="other@notif.com", password="pass1234",
-        tenant=other_tenant, role=User.Role.ADMIN,
+        email="other@notif.com",
+        password="pass1234",
+        tenant=other_tenant,
+        role=User.Role.ADMIN,
     )
     _make_notification(tenant, admin, message="Mine")
     _make_notification(other_tenant, other_admin, message="Theirs")
@@ -113,28 +125,40 @@ def test_notification_timestamp_ordering(farm):
 
 # ── New tests: scheduled generation ──
 
+
 @pytest.mark.django_db
 def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
     """_notificar_dosis_proximas creates vacuna_hoy for tomorrow's programmed doses."""
     tenant, admin, _ = farm
     from django.utils import timezone
+
     vacuna = Vacuna.objects.create(tenant=tenant, nombre="Antiparasitario")
     animal = Animal.objects.create(
-        tenant=tenant, code="A001", name="Vaca1", type="bovino",
-        breed="Holstein", birth_date=date(2020, 1, 1),
-        weight_kg=Decimal("450.00"), location="potrero",
+        tenant=tenant,
+        code="A001",
+        name="Vaca1",
+        type="bovino",
+        breed="Holstein",
+        birth_date=date(2020, 1, 1),
+        weight_kg=Decimal("450.00"),
+        location="potrero",
         purchase_price=Decimal("1500000.00"),
     )
     manana = timezone.localdate() + timedelta(days=1)
     dosis = DosisVacunacion.objects.create(
-        tenant=tenant, animal=animal, vacuna=vacuna,
-        fecha_programada=manana, estado=DosisVacunacion.Estado.PROGRAMADA,
+        tenant=tenant,
+        animal=animal,
+        vacuna=vacuna,
+        fecha_programada=manana,
+        estado=DosisVacunacion.Estado.PROGRAMADA,
     )
 
     _notificar_dosis_proximas()
 
     notifs = Notification.objects.filter(
-        tenant=tenant, recipient=admin, type=Notification.Type.VACUNA_HOY,
+        tenant=tenant,
+        recipient=admin,
+        type=Notification.Type.VACUNA_HOY,
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == dosis.id
@@ -145,23 +169,34 @@ def test_notificar_vacunas_vencidas_creates_notification(farm):
     """_notificar_vacunas_vencidas creates vacuna_vencida for overdue doses."""
     tenant, admin, _ = farm
     from django.utils import timezone
+
     vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa")
     animal = Animal.objects.create(
-        tenant=tenant, code="A002", name="Toro1", type="bovino",
-        breed="Angus", birth_date=date(2019, 6, 1),
-        weight_kg=Decimal("600.00"), location="potrero",
+        tenant=tenant,
+        code="A002",
+        name="Toro1",
+        type="bovino",
+        breed="Angus",
+        birth_date=date(2019, 6, 1),
+        weight_kg=Decimal("600.00"),
+        location="potrero",
         purchase_price=Decimal("3000000.00"),
     )
     ayer = timezone.localdate() - timedelta(days=1)
     dosis = DosisVacunacion.objects.create(
-        tenant=tenant, animal=animal, vacuna=vacuna,
-        fecha_programada=ayer, estado=DosisVacunacion.Estado.PROGRAMADA,
+        tenant=tenant,
+        animal=animal,
+        vacuna=vacuna,
+        fecha_programada=ayer,
+        estado=DosisVacunacion.Estado.PROGRAMADA,
     )
 
     _notificar_vacunas_vencidas()
 
     notifs = Notification.objects.filter(
-        tenant=tenant, recipient=admin, type=Notification.Type.VACUNA_VENCIDA,
+        tenant=tenant,
+        recipient=admin,
+        type=Notification.Type.VACUNA_VENCIDA,
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == dosis.id
@@ -172,15 +207,20 @@ def test_notificar_stock_critico_creates_notification(farm):
     """_notificar_stock_critico creates stock_critico when quantity < min_quantity."""
     tenant, admin, _ = farm
     supply = Supply.objects.create(
-        tenant=tenant, name="Vitamina E", category="medicamento",
-        quantity=Decimal("2.00"), min_quantity=Decimal("10.00"),
+        tenant=tenant,
+        name="Vitamina E",
+        category="medicamento",
+        quantity=Decimal("2.00"),
+        min_quantity=Decimal("10.00"),
         unit="litros",
     )
 
     _notificar_stock_critico()
 
     notifs = Notification.objects.filter(
-        tenant=tenant, recipient=admin, type=Notification.Type.STOCK_CRITICO,
+        tenant=tenant,
+        recipient=admin,
+        type=Notification.Type.STOCK_CRITICO,
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == supply.id
@@ -193,9 +233,14 @@ def test_animal_enfermo_signal(farm):
     set_current_user(operator)
     try:
         animal = Animal.objects.create(
-            tenant=tenant, code="E001", name="EnfermoTest", type="bovino",
-            breed="Criollo", birth_date=date(2021, 3, 1),
-            weight_kg=Decimal("300.00"), location="establo",
+            tenant=tenant,
+            code="E001",
+            name="EnfermoTest",
+            type="bovino",
+            breed="Criollo",
+            birth_date=date(2021, 3, 1),
+            weight_kg=Decimal("300.00"),
+            location="establo",
             purchase_price=Decimal("1000000.00"),
         )
         Notification.objects.all().delete()
@@ -206,7 +251,9 @@ def test_animal_enfermo_signal(farm):
         set_current_user(None)
 
     notifs = Notification.objects.filter(
-        tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_ENFERMO,
+        tenant=tenant,
+        recipient=admin,
+        type=Notification.Type.ANIMAL_ENFERMO,
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == animal.id
@@ -218,13 +265,20 @@ def test_dosis_completada_signal(farm):
     tenant, admin, operator = farm
     vacuna = Vacuna.objects.create(tenant=tenant, nombre="Brucelosis")
     animal = Animal.objects.create(
-        tenant=tenant, code="D001", name="DosisTester", type="bovino",
-        breed="Holstein", birth_date=date(2020, 5, 1),
-        weight_kg=Decimal("400.00"), location="potrero",
+        tenant=tenant,
+        code="D001",
+        name="DosisTester",
+        type="bovino",
+        breed="Holstein",
+        birth_date=date(2020, 5, 1),
+        weight_kg=Decimal("400.00"),
+        location="potrero",
         purchase_price=Decimal("2000000.00"),
     )
     dosis = DosisVacunacion.objects.create(
-        tenant=tenant, animal=animal, vacuna=vacuna,
+        tenant=tenant,
+        animal=animal,
+        vacuna=vacuna,
         fecha_programada=date(2026, 6, 1),
         estado=DosisVacunacion.Estado.PROGRAMADA,
     )
@@ -237,7 +291,9 @@ def test_dosis_completada_signal(farm):
         set_current_user(None)
 
     notifs = Notification.objects.filter(
-        tenant=tenant, recipient=admin, type=Notification.Type.DOSIS_COMPLETADA,
+        tenant=tenant,
+        recipient=admin,
+        type=Notification.Type.DOSIS_COMPLETADA,
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == dosis.id
@@ -248,25 +304,31 @@ def test_scheduled_generation_no_duplicates(farm):
     """Running _notificar_stock_critico twice does not duplicate notifications per user."""
     tenant, admin, operator = farm
     Supply.objects.create(
-        tenant=tenant, name="Calcio", category="suplementos",
-        quantity=Decimal("1.00"), min_quantity=Decimal("5.00"),
+        tenant=tenant,
+        name="Calcio",
+        category="suplementos",
+        quantity=Decimal("1.00"),
+        min_quantity=Decimal("5.00"),
         unit="kg",
     )
 
     _notificar_stock_critico()
     count_after_first = Notification.objects.filter(
-        tenant=tenant, type=Notification.Type.STOCK_CRITICO,
+        tenant=tenant,
+        type=Notification.Type.STOCK_CRITICO,
     ).count()
 
     _notificar_stock_critico()
     count_after_second = Notification.objects.filter(
-        tenant=tenant, type=Notification.Type.STOCK_CRITICO,
+        tenant=tenant,
+        type=Notification.Type.STOCK_CRITICO,
     ).count()
 
     assert count_after_second == count_after_first
 
 
 # ── New tests: endpoints ──
+
 
 @pytest.mark.django_db
 def test_patch_marcar_leida(farm):
@@ -422,13 +484,22 @@ class TestNotificationDetail:
     def test_enrich_metadata_fills_from_live_animal(self, farm):
         tenant, admin, operator = farm
         animal = Animal.objects.create(
-            tenant=tenant, code="A1", name="Lola", type="bovino", breed="Angus",
-            birth_date=date(2020, 1, 1), weight_kg=Decimal("400"),
-            location="Potrero", purchase_price=Decimal("1000"),
+            tenant=tenant,
+            code="A1",
+            name="Lola",
+            type="bovino",
+            breed="Angus",
+            birth_date=date(2020, 1, 1),
+            weight_kg=Decimal("400"),
+            location="Potrero",
+            purchase_price=Decimal("1000"),
         )
         n = Notification.objects.create(
-            tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_CREATED,
-            message="animal", metadata={"model": "animal", "id": str(animal.id)},
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.ANIMAL_CREATED,
+            message="animal",
+            metadata={"model": "animal", "id": str(animal.id)},
         )
 
         resp = _client(admin).get(_detail_url(n.id))
@@ -456,7 +527,8 @@ class TestLogCsvActivity:
     def test_invalid_action_returns_400(self, farm):
         tenant, admin, operator = farm
         resp = _client(operator).post(
-            LOG_CSV_URL, {"action": "nope", "module": "insumos", "row_count": 1},
+            LOG_CSV_URL,
+            {"action": "nope", "module": "insumos", "row_count": 1},
             format="json",
         )
         assert resp.status_code == 400
@@ -464,7 +536,8 @@ class TestLogCsvActivity:
     def test_invalid_module_returns_400(self, farm):
         tenant, admin, operator = farm
         resp = _client(operator).post(
-            LOG_CSV_URL, {"action": "exportacion", "module": "nope", "row_count": 1},
+            LOG_CSV_URL,
+            {"action": "exportacion", "module": "nope", "row_count": 1},
             format="json",
         )
         assert resp.status_code == 400
@@ -472,7 +545,8 @@ class TestLogCsvActivity:
     def test_negative_row_count_returns_400(self, farm):
         tenant, admin, operator = farm
         resp = _client(operator).post(
-            LOG_CSV_URL, {"action": "exportacion", "module": "insumos", "row_count": -1},
+            LOG_CSV_URL,
+            {"action": "exportacion", "module": "insumos", "row_count": -1},
             format="json",
         )
         assert resp.status_code == 400
@@ -483,22 +557,33 @@ class TestEnrichMetadataModels:
     def test_enrich_supply(self, farm):
         tenant, admin, operator = farm
         supply = Supply.objects.create(
-            tenant=tenant, name="Maíz", category="alimento",
-            quantity=Decimal("50"), min_quantity=Decimal("10"), unit="kg",
+            tenant=tenant,
+            name="Maíz",
+            category="alimento",
+            quantity=Decimal("50"),
+            min_quantity=Decimal("10"),
+            unit="kg",
         )
         n = Notification.objects.create(
-            tenant=tenant, recipient=admin, type=Notification.Type.STOCK_CRITICO,
-            message="s", metadata={"model": "supply", "id": str(supply.id)},
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.STOCK_CRITICO,
+            message="s",
+            metadata={"model": "supply", "id": str(supply.id)},
         )
         resp = _client(admin).get(_detail_url(n.id))
         assert resp.data["metadata"]["nombre"] == "Maíz"
 
     def test_enrich_missing_object_falls_back_to_metadata(self, farm):
         import uuid
+
         tenant, admin, operator = farm
         n = Notification.objects.create(
-            tenant=tenant, recipient=admin, type=Notification.Type.ANIMAL_CREATED,
-            message="gone", metadata={"model": "animal", "id": str(uuid.uuid4())},
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.ANIMAL_CREATED,
+            message="gone",
+            metadata={"model": "animal", "id": str(uuid.uuid4())},
         )
         resp = _client(admin).get(_detail_url(n.id))
         # Objeto borrado: devuelve la metadata escasa sin romper.

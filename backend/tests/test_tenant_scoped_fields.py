@@ -21,12 +21,18 @@ def two_farms(db):
     a = Tenant.objects.create(name="Finca A")
     b = Tenant.objects.create(name="Finca B")
     admin_a = User.objects.create_user(
-        email="a@a.com", password="Str0ng!passw0rd", tenant=a,
-        role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+        email="a@a.com",
+        password="Str0ng!passw0rd",
+        tenant=a,
+        role=User.Role.ADMIN,
+        plan=User.Plan.PROFESIONAL,
     )
     user_b = User.objects.create_user(
-        email="b@b.com", password="Str0ng!passw0rd", tenant=b,
-        role=User.Role.OPERATOR, plan=User.Plan.PROFESIONAL,
+        email="b@b.com",
+        password="Str0ng!passw0rd",
+        tenant=b,
+        role=User.Role.OPERATOR,
+        plan=User.Plan.PROFESIONAL,
     )
     return a, b, admin_a, user_b
 
@@ -97,9 +103,7 @@ class TestFinanceTenantFkFailsClosed:
         from finance.serializers import _validate_tenant_fk
 
         tenant_a, _, _, _ = two_farms
-        supply = Supply.objects.create(
-            tenant=tenant_a, name="Sal", quantity=1, unit="kg"
-        )
+        supply = Supply.objects.create(tenant=tenant_a, name="Sal", quantity=1, unit="kg")
 
         class _S:
             context = {"request": type("R", (), {"tenant": None})()}

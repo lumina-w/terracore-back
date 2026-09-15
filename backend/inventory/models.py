@@ -23,9 +23,7 @@ class Supply(SyncFieldsMixin, models.Model):
         OTRO = "otro", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="supplies"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="supplies")
     facility = models.ForeignKey(
         Facility,
         on_delete=models.PROTECT,
@@ -33,7 +31,7 @@ class Supply(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="supplies",
     )
-    code = models.CharField(max_length=50, blank=True, default='')
+    code = models.CharField(max_length=50, blank=True, default="")
     name = models.CharField(max_length=255)
     category = models.CharField(max_length=20, choices=Category.choices)
     quantity = models.DecimalField(max_digits=10, decimal_places=2, default=0)
@@ -42,10 +40,9 @@ class Supply(SyncFieldsMixin, models.Model):
     supplier = models.CharField(max_length=255, blank=True)
     last_purchase = models.DateField(null=True, blank=True)
     unit_cost = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
-        help_text='Costo por unidad (COP)'
+        max_digits=12, decimal_places=2, null=True, blank=True, help_text="Costo por unidad (COP)"
     )
-    nota = models.TextField(blank=True, default='')
+    nota = models.TextField(blank=True, default="")
 
     objects = TenantManager()
 
@@ -53,57 +50,57 @@ class Supply(SyncFieldsMixin, models.Model):
         db_table = "supplies"
         ordering = ["name"]
 
+    def __str__(self):
+        return self.name
+
     @property
     def is_low_stock(self):
         return self.quantity < self.min_quantity
 
-    def __str__(self):
-        return self.name
-
 
 class StockMovement(models.Model):
     class Tipo(models.TextChoices):
-        ENTRADA = 'entrada', 'Entrada'
-        SALIDA  = 'salida',  'Salida'
+        ENTRADA = "entrada", "Entrada"
+        SALIDA = "salida", "Salida"
 
     class StockReason(models.TextChoices):
-        INVENTARIO_INICIAL    = "Inventario inicial"
-        AJUSTE_MANUAL         = "Ajuste manual"
-        VACUNA_REGISTRADA     = "Vacuna registrada"
+        INVENTARIO_INICIAL = "Inventario inicial"
+        AJUSTE_MANUAL = "Ajuste manual"
+        VACUNA_REGISTRADA = "Vacuna registrada"
         PRODUCCION_REGISTRADA = "Producción registrada"
 
-    id               = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant           = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name='stock_movements')
-    supply           = models.ForeignKey(Supply, on_delete=models.CASCADE, related_name='movements')
-    user             = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True)
-    tipo             = models.CharField(max_length=10, choices=Tipo.choices)
-    cantidad         = models.DecimalField(max_digits=12, decimal_places=2)
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="stock_movements")
+    supply = models.ForeignKey(Supply, on_delete=models.CASCADE, related_name="movements")
+    user = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, blank=True)
+    tipo = models.CharField(max_length=10, choices=Tipo.choices)
+    cantidad = models.DecimalField(max_digits=12, decimal_places=2)
     cantidad_anterior = models.DecimalField(max_digits=12, decimal_places=2)
-    cantidad_nueva   = models.DecimalField(max_digits=12, decimal_places=2)
-    reason           = models.CharField(max_length=30, choices=StockReason.choices, blank=True, default='')
-    nota             = models.TextField(blank=True, default='')
-    created_at       = models.DateTimeField(auto_now_add=True)
+    cantidad_nueva = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.CharField(max_length=30, choices=StockReason.choices, blank=True, default="")
+    nota = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 
     class Meta:
-        db_table = 'stock_movements'
-        ordering = ['-created_at']
+        db_table = "stock_movements"
+        ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=['tenant', '-created_at'], name='stockmov_tenant_created_idx'),
+            models.Index(fields=["tenant", "-created_at"], name="stockmov_tenant_created_idx"),
             # The per-supply movement history endpoint filters on both.
-            models.Index(fields=['supply', '-created_at'], name='stockmov_supply_created_idx'),
+            models.Index(fields=["supply", "-created_at"], name="stockmov_supply_created_idx"),
         ]
 
     def __str__(self):
-        return f'{self.tipo} {self.cantidad} — {self.supply.name}'
+        return f"{self.tipo} {self.cantidad} — {self.supply.name}"
 
 
 class Tool(SyncFieldsMixin, models.Model):
     class Condition(models.TextChoices):
-        BUENO             = "bueno",             "Bueno"
-        REGULAR           = "regular",           "Regular"
-        EN_MANTENIMIENTO  = "en_mantenimiento",  "En mantenimiento"
+        BUENO = "bueno", "Bueno"
+        REGULAR = "regular", "Regular"
+        EN_MANTENIMIENTO = "en_mantenimiento", "En mantenimiento"
         FUERA_DE_SERVICIO = "fuera_de_servicio", "Fuera de servicio"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -115,20 +112,24 @@ class Tool(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="tools",
     )
-    code = models.CharField(max_length=50, blank=True, default='')
+    code = models.CharField(max_length=50, blank=True, default="")
     name = models.CharField(max_length=255)
-    condition = models.CharField(
-        max_length=20, choices=Condition.choices, default=Condition.BUENO
-    )
+    condition = models.CharField(max_length=20, choices=Condition.choices, default=Condition.BUENO)
     last_maintenance = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True)
     purchase_cost = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
-        help_text='Costo de adquisición (COP)'
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Costo de adquisición (COP)",
     )
     maintenance_cost = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True,
-        help_text='Costo de último mantenimiento (COP)'
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Costo de último mantenimiento (COP)",
     )
 
     objects = TenantManager()
