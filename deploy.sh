@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-REPO=/home/terracore
+REPO="${TERRACORE_REPO_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 BACKEND="$REPO/backend"
 COMPOSE="$BACKEND/docker-compose.prod.yml"
 
