@@ -2,7 +2,7 @@
 
 ## Deploy
 
-✅ Backend en producción: **https://terracoreapp.co** (Hostinger VPS, IP `2.24.66.223`)
+✅ Backend en producción: **https://terracoreapp.co** (Hostinger VPS, IP `77.37.49.224`)
 
 ## Stack
 
