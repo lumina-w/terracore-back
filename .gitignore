@@ -78,6 +78,7 @@ node_modules/
 # Environment
 .env
 .env.local
+.env.stg
 
 # Session reports (no son documentación de producto)
 CHANGES-*.md

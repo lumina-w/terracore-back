@@ -1,0 +1,157 @@
+name: terracore-stg
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: terracore-stg-db
+    env_file: .env.stg
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data_stg:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - terracore_stg_net
+
+  web:
+    container_name: terracore-stg-web
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    env_file: .env.stg
+    environment:
+      DB_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.staging
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - media_data_stg:/app/media
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:8000/api/v1/health/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    networks:
+      - terracore_stg_net
+
+  scheduler:
+    container_name: terracore-stg-scheduler
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    env_file: .env.stg
+    environment:
+      DB_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.staging
+    command: python manage.py runscheduler
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - terracore_stg_net
+
+  nginx:
+    container_name: terracore-stg-nginx
+    build:
+      context: .
+      dockerfile: Dockerfile.nginx
+    ports:
+      - "127.0.0.1:2053:443"
+    volumes:
+      - ./nginx/nginx.stg.conf:/etc/nginx/nginx.conf:ro
+      - /home/deploy/certs-stg:/etc/nginx-certs/stg:ro
+      - media_data_stg:/app/media:ro
+    depends_on:
+      web:
+        condition: service_healthy
+      front:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - terracore_stg_net
+
+  front:
+    container_name: terracore-stg-front
+    image: ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG_STG}
+    restart: unless-stopped
+    networks:
+      - terracore_stg_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: terracore-stg-redis
+    restart: unless-stopped
+    networks:
+      - terracore_stg_net
+
+  celery:
+    container_name: terracore-stg-celery
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    env_file: .env.stg
+    environment:
+      DB_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.staging
+    command: celery -A config worker -l info -Q default
+    depends_on:
+      - web
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    networks:
+      - terracore_stg_net
+
+  celery-beat:
+    container_name: terracore-stg-celery-beat
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    env_file: .env.stg
+    environment:
+      DB_HOST: db
+      DJANGO_SETTINGS_MODULE: config.settings.staging
+    command: celery -A config beat -l info --scheduler django_celery_beat.schedulers:DatabaseScheduler
+    depends_on:
+      - web
+      - redis
+    restart: unless-stopped
+    healthcheck:
+      # beat has no inspect/ping like a worker does, so this only proves the
+      # process is alive, not that it is actually ticking the schedule.
+      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - terracore_stg_net
+
+volumes:
+  postgres_data_stg:
+    name: terracore_stg_postgres_data
+  media_data_stg:
+    name: terracore_stg_media_data
+
+networks:
+  terracore_stg_net:
+    name: terracore_stg_net
+    driver: bridge
