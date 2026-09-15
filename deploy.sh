@@ -37,13 +37,13 @@ git reset --hard origin/main
 
 if [ "$FIRST_DEPLOY" = "1" ]; then
   echo "[2/5] First deploy: pulling and building every image..."
-  docker-compose -f "$COMPOSE" pull db redis front
-  docker-compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
+  docker compose -f "$COMPOSE" pull db redis front
+  docker compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
 
   echo "[3/5] First deploy has nothing to back up yet, skipping."
 
   echo "[4/5] Bringing up the full stack..."
-  docker-compose -f "$COMPOSE" up -d
+  docker compose -f "$COMPOSE" up -d
 
   echo "      waiting for web to report healthy..."
   attempt=1
@@ -59,7 +59,7 @@ if [ "$FIRST_DEPLOY" = "1" ]; then
   fi
 
   echo "[5/5] Running migrations..."
-  docker-compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
+  docker compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
 
 else
   # Tag the image currently serving traffic before the build overwrites it, so
@@ -73,7 +73,7 @@ else
   # Build while the old stack is still serving traffic. A failure here aborts
   # the deploy via set -e with production untouched.
   echo "[3/5] Building images (old stack still serving)..."
-  docker-compose -f "$COMPOSE" build web nginx
+  docker compose -f "$COMPOSE" build web nginx
 
   # Migrations are destructive and irreversible. Take a dump first, while the
   # current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to
@@ -86,22 +86,22 @@ else
   fi
 
   echo "[5/5] Restarting containers..."
-  docker-compose -f "$COMPOSE" up -d --no-deps db
+  docker compose -f "$COMPOSE" up -d --no-deps db
   sleep 10
-  docker-compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
+  docker compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
 
   # Targeted restart: only web (and nginx, but only if its image actually
   # changed) come down. db, redis, celery, celery-beat, scheduler and front
   # keep running untouched, so a code-only deploy no longer drops the
   # database connection or in-flight Celery tasks.
   PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-nginx 2>/dev/null || true)"
-  NEW_NGINX_IMAGE="$(docker-compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
+  NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
 
-  docker-compose -f "$COMPOSE" up -d --no-deps --build web
+  docker compose -f "$COMPOSE" up -d --no-deps --build web
 
   if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
     echo "      nginx image changed, restarting nginx too"
-    docker-compose -f "$COMPOSE" up -d --no-deps --build nginx
+    docker compose -f "$COMPOSE" up -d --no-deps --build nginx
   else
     echo "      nginx image unchanged, skipping restart"
   fi
@@ -123,8 +123,8 @@ done
 echo "" >&2
 echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
 echo "" >&2
-echo "   Logs:     docker-compose -f $COMPOSE logs --tail=50 web" >&2
-echo "   Rollback: docker tag terracore-web:previous \$(docker-compose -f $COMPOSE images -q web)" >&2
-echo "             docker-compose -f $COMPOSE up -d web" >&2
+echo "   Logs:     docker compose -f $COMPOSE logs --tail=50 web" >&2
+echo "   Rollback: docker tag terracore-web:previous \$(docker compose -f $COMPOSE images -q web)" >&2
+echo "             docker compose -f $COMPOSE up -d web" >&2
 echo "" >&2
 exit 1
