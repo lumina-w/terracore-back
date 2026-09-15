@@ -121,4 +121,7 @@ jobs:
           host: 2.24.66.223
           username: root
           password: ${{ secrets.HOSTINGER_PASSWORD }}
-          script: bash -c 'cd /home/terracore && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
+          envs: TERRACORE_REPO_PATH
+          script: bash -c 'cd "${TERRACORE_REPO_PATH:-/home/terracore}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
+        env:
+          TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
