@@ -294,6 +294,7 @@ terracore-back/
 │   │   │   ├── base.py         # Shared settings
 │   │   │   ├── local.py        # DEBUG=True, local PostgreSQL
 │   │   │   ├── production.py   # HSTS, secure cookies, proxy SSL
+│   │   │   ├── staging.py      # Same as production.py, stg.terracoreapp.co origin
 │   │   │   ├── ci.py           # CI: PostgreSQL service, checks + pytest
 │   │   │   └── test.py         # SQLite in-memory, logging disabled
 │   │   ├── urls.py
@@ -317,6 +318,7 @@ terracore-back/
 │   ├── docker-compose.yml      # Local dev (db + web + redis + celery)
 │   ├── docker-compose.prod.yml # Production (db, web, scheduler, nginx,
 │   │                           #             redis, celery, celery-beat)
+│   ├── docker-compose.stg.yml  # Staging, isolated network/volumes/containers
 │   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
 │   └── manage.py
 ├── docs/
