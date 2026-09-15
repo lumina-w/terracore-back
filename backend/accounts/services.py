@@ -8,7 +8,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 
 def _ascii_safe(text: str) -> str:
-    return unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('ascii')
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ def send_password_reset_email(user, token: str) -> None:
     )
     try:
         send_mail(
-            subject='Restablecer contrasena - TerraCore',
+            subject="Restablecer contrasena - TerraCore",
             message=text_body,
             from_email=settings.DEFAULT_FROM_EMAIL or None,
             recipient_list=[user.email],

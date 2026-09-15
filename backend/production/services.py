@@ -18,9 +18,7 @@ def get_filtered_batches(tenant, params, user=None) -> object:
     if params.get("product_type"):
         valid_types = ProductionBatch.ProductType.values
         if params["product_type"] not in valid_types:
-            raise ValidationError(
-                {"product_type": f"Valor inválido. Opciones: {valid_types}."}
-            )
+            raise ValidationError({"product_type": f"Valor inválido. Opciones: {valid_types}."})
         qs = qs.filter(product_type=params["product_type"])
 
     # Sin `category_group` se sigue devolviendo el consolidado de las dos
@@ -29,11 +27,9 @@ def get_filtered_batches(tenant, params, user=None) -> object:
     if params.get("category_group"):
         group = params["category_group"]
         if group not in CATEGORY_GROUPS:
-            raise ValidationError({
-                "category_group": (
-                    f"Valor inválido. Opciones: {sorted(CATEGORY_GROUPS)}."
-                )
-            })
+            raise ValidationError(
+                {"category_group": (f"Valor inválido. Opciones: {sorted(CATEGORY_GROUPS)}.")}
+            )
         qs = qs.filter(product_type__in=CATEGORY_GROUPS[group])
 
     for key in ("date__gte", "date__lte"):

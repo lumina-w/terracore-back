@@ -17,13 +17,10 @@ class TenantListView(OpsConsoleRequiredMixin, ListView):
     paginate_by = 50
 
     def get_queryset(self):
-        return (
-            Tenant.objects.annotate(
-                user_count=Count("users", distinct=True),
-                facility_count=Count("facilities", distinct=True),
-            )
-            .order_by("-created_at")
-        )
+        return Tenant.objects.annotate(
+            user_count=Count("users", distinct=True),
+            facility_count=Count("facilities", distinct=True),
+        ).order_by("-created_at")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

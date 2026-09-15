@@ -24,8 +24,10 @@ def _client(user):
 def tenant_admin(db):
     tenant = Tenant.objects.create(name="FarmX")
     user = User.objects.create_user(
-        email="admin@farmx.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        email="admin@farmx.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
     )
     return tenant, user
 
@@ -73,7 +75,13 @@ class TestCreateSupply:
         _, user = tenant_admin
         resp = _client(user).post(
             SUPPLIES_URL,
-            {"name": "X", "category": "alimento", "quantity": "10", "unit": "kg", "unit_cost": "-5"},
+            {
+                "name": "X",
+                "category": "alimento",
+                "quantity": "10",
+                "unit": "kg",
+                "unit_cost": "-5",
+            },
             format="json",
         )
         assert resp.status_code == 400
@@ -143,10 +151,13 @@ class TestSupplyFilters:
         tenant, user = tenant_admin
         _make_supply(tenant, name="Recent", last_purchase="2026-05-01")
         _make_supply(tenant, name="Old", last_purchase="2025-01-01")
-        resp = _client(user).get(SUPPLIES_URL, {
-            "last_purchase_after": "2026-01-01",
-            "last_purchase_before": "2026-12-31",
-        })
+        resp = _client(user).get(
+            SUPPLIES_URL,
+            {
+                "last_purchase_after": "2026-01-01",
+                "last_purchase_before": "2026-12-31",
+            },
+        )
         assert resp.status_code == 200
         assert len(resp.data) == 1
         assert resp.data[0]["name"] == "Recent"
@@ -205,9 +216,7 @@ class TestBulkDelete:
         tenant_a, user_a = tenant_admin
         tenant_b = Tenant.objects.create(name="FarmB2")
         supply_b = _make_supply(tenant_b, name="BSupply")
-        resp = _client(user_a).post(
-            BULK_DELETE_URL, {"ids": [str(supply_b.pk)]}, format="json"
-        )
+        resp = _client(user_a).post(BULK_DELETE_URL, {"ids": [str(supply_b.pk)]}, format="json")
         assert resp.status_code == 400
         assert Supply.objects.filter(pk=supply_b.pk).exists()
 
@@ -221,7 +230,9 @@ class TestDecreaseStock:
         tenant, user = tenant_admin
         supply = _make_supply(tenant, name="Vacuna", quantity=340, min_quantity=50)
         url = f"{SUPPLIES_URL}{supply.pk}/decrease-stock/"
-        resp = _client(user).post(url, {"quantity": 10, "reason": "vacuna_registrada"}, format="json")
+        resp = _client(user).post(
+            url, {"quantity": 10, "reason": "vacuna_registrada"}, format="json"
+        )
         assert resp.status_code == 200
         assert resp.data["cantidad_anterior"] == 340.0
         assert resp.data["cantidad_nueva"] == 330.0
@@ -231,10 +242,13 @@ class TestDecreaseStock:
 
     def test_decrease_stock_maps_reason_token_to_stockreason(self, tenant_admin):
         from inventory.models import StockMovement
+
         tenant, user = tenant_admin
         supply = _make_supply(tenant, name="Jeringa", quantity=100, min_quantity=10)
         url = f"{SUPPLIES_URL}{supply.pk}/decrease-stock/"
-        resp = _client(user).post(url, {"quantity": 5, "reason": "vacuna_registrada"}, format="json")
+        resp = _client(user).post(
+            url, {"quantity": 5, "reason": "vacuna_registrada"}, format="json"
+        )
         assert resp.status_code == 200
         movement = StockMovement.objects.get(supply=supply, tipo="salida")
         assert movement.reason == StockMovement.StockReason.VACUNA_REGISTRADA
@@ -269,8 +283,10 @@ class TestDecreaseStock:
         # Second recipient in the tenant: the post_save signal excludes the
         # actor, so it needs someone else to notify.
         other_admin = User.objects.create_user(
-            email="admin2@farmx.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN,
+            email="admin2@farmx.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
         )
         supply = _make_supply(tenant, name="BajoSupply", quantity=30, min_quantity=25)
         url = f"{SUPPLIES_URL}{supply.pk}/decrease-stock/"
@@ -308,8 +324,10 @@ MOVEMENTS_URL = "/api/v1/inventory/movements/"
 
 def _make_operator(tenant, email="op@farmx.com"):
     return User.objects.create_user(
-        email=email, password="pass1234",
-        tenant=tenant, role=User.Role.OPERATOR,
+        email=email,
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
     )
 
 
@@ -318,21 +336,32 @@ def farm_with_movement(db):
     from decimal import Decimal
 
     from inventory.models import StockMovement
+
     tenant = Tenant.objects.create(name="FarmMov")
     admin = User.objects.create_user(
-        email="admin@farmmov.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        email="admin@farmmov.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
     )
     operator = User.objects.create_user(
-        email="op@farmmov.com", password="pass1234",
-        tenant=tenant, role=User.Role.OPERATOR,
+        email="op@farmmov.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
     )
     supply = Supply.objects.create(
-        tenant=tenant, name="Sal Mineralizada", category="suplementos",
-        quantity=Decimal("100"), min_quantity=Decimal("10"), unit="kg",
+        tenant=tenant,
+        name="Sal Mineralizada",
+        category="suplementos",
+        quantity=Decimal("100"),
+        min_quantity=Decimal("10"),
+        unit="kg",
     )
     movement = StockMovement.objects.create(
-        tenant=tenant, supply=supply, user=admin,
+        tenant=tenant,
+        supply=supply,
+        user=admin,
         tipo=StockMovement.Tipo.ENTRADA,
         cantidad=Decimal("50"),
         cantidad_anterior=Decimal("50"),
@@ -345,7 +374,9 @@ def farm_with_movement(db):
 @pytest.mark.django_db
 def test_operator_can_patch_movement_within_window(farm_with_movement):
     _, _, operator, _, movement = farm_with_movement
-    resp = _client(operator).patch(f"{MOVEMENTS_URL}{movement.id}/", {"nota": "Corrección"}, format="json")
+    resp = _client(operator).patch(
+        f"{MOVEMENTS_URL}{movement.id}/", {"nota": "Corrección"}, format="json"
+    )
     assert resp.status_code == 200
     movement.refresh_from_db()
     assert movement.nota == "Corrección"
@@ -357,6 +388,7 @@ def test_operator_cannot_patch_movement_after_window(farm_with_movement):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, _, operator, _, movement = farm_with_movement
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -374,6 +406,7 @@ def test_admin_can_patch_movement_anytime(farm_with_movement):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, admin, _, _, movement = farm_with_movement
     future = timezone.now() + timedelta(hours=2)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -400,6 +433,7 @@ def test_operator_cannot_delete_movement_after_window(farm_with_movement):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, _, operator, _, movement = farm_with_movement
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -414,6 +448,7 @@ def test_admin_can_delete_movement_anytime(farm_with_movement):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, admin, _, supply, movement = farm_with_movement
     future = timezone.now() + timedelta(hours=5)
     with mock_patch("inventory.views.timezone") as mock_tz:
@@ -442,24 +477,36 @@ def farm_with_registro(db):
 
     from animals.models import Animal
     from health.models import RegistroVacunacion, Vacuna
+
     tenant = Tenant.objects.create(name="FarmReg")
     admin = User.objects.create_user(
-        email="admin@farmreg.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN,
+        email="admin@farmreg.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
     )
     operator = User.objects.create_user(
-        email="op@farmreg.com", password="pass1234",
-        tenant=tenant, role=User.Role.OPERATOR,
+        email="op@farmreg.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
     )
     vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa Test")
     animal = Animal.objects.create(
-        tenant=tenant, code="R001", name="RegAnimal", type="bovino",
-        breed="Holstein", birth_date=date(2020, 1, 1),
-        weight_kg=Decimal("400"), location="potrero",
+        tenant=tenant,
+        code="R001",
+        name="RegAnimal",
+        type="bovino",
+        breed="Holstein",
+        birth_date=date(2020, 1, 1),
+        weight_kg=Decimal("400"),
+        location="potrero",
         purchase_price=Decimal("2000000"),
     )
     registro = RegistroVacunacion.objects.create(
-        tenant=tenant, animal=animal, vacuna=vacuna,
+        tenant=tenant,
+        animal=animal,
+        vacuna=vacuna,
         fecha_aplicacion=date(2026, 5, 27),
     )
     return tenant, admin, operator, registro
@@ -482,6 +529,7 @@ def test_operator_cannot_patch_registro_after_window(farm_with_registro):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, _, operator, registro = farm_with_registro
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("health.views.timezone") as mock_tz:
@@ -500,6 +548,7 @@ def test_admin_can_patch_registro_anytime(farm_with_registro):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, admin, _, registro = farm_with_registro
     future = timezone.now() + timedelta(hours=3)
     with mock_patch("health.views.timezone") as mock_tz:
@@ -525,6 +574,7 @@ def test_operator_cannot_delete_registro_after_window(farm_with_registro):
     from unittest.mock import patch as mock_patch
 
     from django.utils import timezone
+
     _, _, operator, registro = farm_with_registro
     future = timezone.now() + timedelta(minutes=11)
     with mock_patch("health.views.timezone") as mock_tz:

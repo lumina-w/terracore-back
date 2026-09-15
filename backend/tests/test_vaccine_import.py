@@ -69,6 +69,7 @@ def _row(animal_code="ANI-001", **overrides):
 
 # ── Plantilla ─────────────────────────────────────────────────────────────────
 
+
 def test_template_lists_the_expected_columns(tenant_admin):
     _, admin = tenant_admin
 
@@ -93,6 +94,7 @@ def test_template_is_admin_only(tenant_admin):
 
 
 # ── Import ────────────────────────────────────────────────────────────────────
+
 
 def test_import_resolves_the_animal_by_code(tenant_admin, animal):
     tenant, admin = tenant_admin

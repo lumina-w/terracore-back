@@ -32,9 +32,9 @@ class CropSerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
     def validate_planting_date(self, value):
-        return validate_not_future(value, 'La fecha de siembra')
+        return validate_not_future(value, "La fecha de siembra")
 
     def validate_area_hectares(self, value):
         if value <= 0:
-            raise serializers.ValidationError('La superficie debe ser mayor a 0.')
+            raise serializers.ValidationError("La superficie debe ser mayor a 0.")
         return value

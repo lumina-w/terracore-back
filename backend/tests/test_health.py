@@ -208,7 +208,9 @@ class TestCrossTenantAnimalValidation:
 
 @pytest.mark.django_db
 class TestTenantIsolation:
-    def test_list_excludes_other_tenant_records(self, tenant_user, other_tenant_user, animal, other_animal):
+    def test_list_excludes_other_tenant_records(
+        self, tenant_user, other_tenant_user, animal, other_animal
+    ):
         _, user_a = tenant_user
         _, user_b = other_tenant_user
         _client(user_a).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
@@ -216,7 +218,9 @@ class TestTenantIsolation:
         assert resp.status_code == 200
         assert len(resp.data) == 0
 
-    def test_retrieve_other_tenant_record_returns_404(self, tenant_user, other_tenant_user, animal, other_animal):
+    def test_retrieve_other_tenant_record_returns_404(
+        self, tenant_user, other_tenant_user, animal, other_animal
+    ):
         _, user_a = tenant_user
         _, user_b = other_tenant_user
         create = _client(user_a).post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
@@ -277,8 +281,16 @@ class TestFilters:
         _, user = tenant_user
         c = _client(user)
         today = timezone.localdate()
-        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1))), format="json")
-        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))), format="json")
+        c.post(
+            VACCINES_URL,
+            _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1))),
+            format="json",
+        )
+        c.post(
+            VACCINES_URL,
+            _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))),
+            format="json",
+        )
         resp = c.get(VACCINES_URL, {"expired": "true"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
@@ -288,8 +300,16 @@ class TestFilters:
         _, user = tenant_user
         c = _client(user)
         today = timezone.localdate()
-        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=10))), format="json")
-        c.post(VACCINES_URL, _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))), format="json")
+        c.post(
+            VACCINES_URL,
+            _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=10))),
+            format="json",
+        )
+        c.post(
+            VACCINES_URL,
+            _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))),
+            format="json",
+        )
         resp = c.get(VACCINES_URL, {"due_soon": "true"})
         assert resp.status_code == 200
         assert len(resp.data) == 1
@@ -450,7 +470,9 @@ class TestSupplyDecrease:
         assert resp.status_code == 201
         assert "supply_decreased" not in resp.data
 
-    def test_vaccine_supply_from_other_tenant_returns_400(self, tenant_user, other_tenant_user, animal):
+    def test_vaccine_supply_from_other_tenant_returns_400(
+        self, tenant_user, other_tenant_user, animal
+    ):
         tenant_b, _ = other_tenant_user
         supply = _make_supply(tenant_b, "Vacuna Foranea", 10)
         _, user_a = tenant_user
@@ -494,7 +516,7 @@ class TestBulkImportPlanGate:
         from core.permissions import IsSemillaOrAbove
         from health.views import VaccineRecordViewSet
 
-        action_perms = VaccineRecordViewSet.bulk_import.kwargs['permission_classes']
+        action_perms = VaccineRecordViewSet.bulk_import.kwargs["permission_classes"]
         assert IsSemillaOrAbove in action_perms
 
     def test_import_creates_records(self, tenant_user, animal):

@@ -45,18 +45,14 @@ def _responses(tokeninfo, userinfo=None):
 @pytest.mark.django_db
 class TestGoogleAudienceValidation:
     def test_token_from_our_client_is_accepted(self, allowed_client):
-        tokeninfo = _Resp(
-            {"aud": OUR_CLIENT, "email": "ana@gmail.com", "email_verified": "true"}
-        )
+        tokeninfo = _Resp({"aud": OUR_CLIENT, "email": "ana@gmail.com", "email_verified": "true"})
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "t"})
         assert resp.status_code == 200
         assert "access" in resp.data
 
     def test_token_from_another_app_is_rejected(self, allowed_client):
-        tokeninfo = _Resp(
-            {"aud": OTHER_CLIENT, "email": "ana@gmail.com", "email_verified": "true"}
-        )
+        tokeninfo = _Resp({"aud": OTHER_CLIENT, "email": "ana@gmail.com", "email_verified": "true"})
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "stolen"})
         assert resp.status_code == 400
@@ -67,9 +63,7 @@ class TestGoogleAudienceValidation:
 @pytest.mark.django_db
 class TestGoogleEmailVerified:
     def test_unverified_email_is_rejected(self, allowed_client):
-        tokeninfo = _Resp(
-            {"aud": OUR_CLIENT, "email": "ana@corp.com", "email_verified": "false"}
-        )
+        tokeninfo = _Resp({"aud": OUR_CLIENT, "email": "ana@corp.com", "email_verified": "false"})
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "t"})
         assert resp.status_code == 400
@@ -79,9 +73,7 @@ class TestGoogleEmailVerified:
         victim = User.objects.create_user(
             email="ana@corp.com", password="Str0ng!passw0rd", tenant=tenant
         )
-        tokeninfo = _Resp(
-            {"aud": OUR_CLIENT, "email": "ana@corp.com", "email_verified": False}
-        )
+        tokeninfo = _Resp({"aud": OUR_CLIENT, "email": "ana@corp.com", "email_verified": False})
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "t"})
         assert resp.status_code == 400
@@ -93,9 +85,7 @@ class TestGoogleEmailVerified:
 @pytest.mark.django_db
 class TestGoogleFailsClosedWhenUnconfigured:
     def test_no_configured_client_id_rejects_login(self, no_allowed_client):
-        tokeninfo = _Resp(
-            {"aud": OUR_CLIENT, "email": "ana@gmail.com", "email_verified": "true"}
-        )
+        tokeninfo = _Resp({"aud": OUR_CLIENT, "email": "ana@gmail.com", "email_verified": "true"})
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "t"})
         assert resp.status_code == 400

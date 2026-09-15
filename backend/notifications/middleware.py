@@ -4,7 +4,7 @@ _local = threading.local()
 
 
 def get_current_user():
-    return getattr(_local, 'user', None)
+    return getattr(_local, "user", None)
 
 
 def set_current_user(user):

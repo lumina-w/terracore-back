@@ -17,12 +17,12 @@ from .serializers import CropSerializer
 from .services import get_filtered_crops
 
 _FIELD_LABELS = {
-    'code': 'Código',
-    'type': 'Tipo',
-    'variety': 'Variedad',
-    'area_hectares': 'Superficie (ha)',
-    'planting_date': 'Fecha de siembra',
-    'status': 'Estado',
+    "code": "Código",
+    "type": "Tipo",
+    "variety": "Variedad",
+    "area_hectares": "Superficie (ha)",
+    "planting_date": "Fecha de siembra",
+    "status": "Estado",
 }
 
 _TYPE_DISPLAY = [label for _, label in Crop.Type.choices]
@@ -34,28 +34,28 @@ def _format_import_errors(serializer_errors, record):
     fields = {}
     for field, field_errors in serializer_errors.items():
         label = _FIELD_LABELS.get(field, field)
-        value = record.get(field, '')
+        value = record.get(field, "")
         messages = []
         for error in field_errors:
-            code = getattr(error, 'code', 'invalid')
-            if code in ('required', 'null', 'blank'):
+            code = getattr(error, "code", "invalid")
+            if code in ("required", "null", "blank"):
                 detail = f"Campo '{label}' es requerido"
-            elif code == 'invalid_choice':
-                if field == 'type':
-                    accepted = ', '.join(_TYPE_DISPLAY)
-                elif field == 'status':
-                    accepted = ', '.join(_STATUS_DISPLAY)
+            elif code == "invalid_choice":
+                if field == "type":
+                    accepted = ", ".join(_TYPE_DISPLAY)
+                elif field == "status":
+                    accepted = ", ".join(_STATUS_DISPLAY)
                 else:
                     accepted = str(error)
                 detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
-            elif code == 'invalid':
-                if field == 'planting_date':
-                    if value == '':
+            elif code == "invalid":
+                if field == "planting_date":
+                    if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field == 'area_hectares':
-                    if value == '':
+                elif field == "area_hectares":
+                    if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es un número decimal válido"
@@ -72,10 +72,18 @@ def _format_import_errors(serializer_errors, record):
     list=extend_schema(
         tags=["Crops"],
         parameters=[
-            OpenApiParameter("type", OpenApiTypes.STR, required=False,
-                enum=["platano", "cacao", "maiz", "cafe", "otro"]),
-            OpenApiParameter("status", OpenApiTypes.STR, required=False,
-                enum=["activo", "cosechado", "perdido", "otro"]),
+            OpenApiParameter(
+                "type",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["platano", "cacao", "maiz", "cafe", "otro"],
+            ),
+            OpenApiParameter(
+                "status",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["activo", "cosechado", "perdido", "otro"],
+            ),
             OpenApiParameter("search", OpenApiTypes.STR, required=False),
             OpenApiParameter("facility", OpenApiTypes.UUID, required=False),
             OpenApiParameter("planting_date_min", OpenApiTypes.DATE, required=False),
@@ -122,24 +130,27 @@ class CropViewSet(viewsets.ModelViewSet):
         instance.soft_delete()
 
     @extend_schema(tags=["Crops"])
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
+    )
     def bulk_import(self, request):
-        records = request.data.get('records', [])
+        records = request.data.get("records", [])
         if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
+            return Response({"detail": "Se requiere una lista de registros."}, status=400)
 
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        csv_codes = [r.get('code', '') for r in records if r.get('code', '')]
+        csv_codes = [r.get("code", "") for r in records if r.get("code", "")]
         code_counts = Counter(csv_codes)
         csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
 
         existing_codes = set(
-            Crop.objects.filter(tenant=tenant, code__in=csv_codes)
-            .values_list('code', flat=True)
+            Crop.objects.filter(tenant=tenant, code__in=csv_codes).values_list("code", flat=True)
         )
 
         # Fase 1: validar todas las filas sin crear nada
@@ -152,29 +163,32 @@ class CropViewSet(viewsets.ModelViewSet):
             if not serializer.is_valid():
                 row_fields = _format_import_errors(serializer.errors, record)
 
-            code = record.get('code', '')
-            if 'code' not in row_fields:
+            code = record.get("code", "")
+            if "code" not in row_fields:
                 if code in existing_codes:
-                    row_fields['code'] = [f"Campo 'Código': '{code}' ya existe"]
+                    row_fields["code"] = [f"Campo 'Código': '{code}' ya existe"]
                 elif code in csv_code_duplicates:
-                    row_fields['code'] = [f"Campo 'Código': '{code}' está duplicado en el archivo"]
+                    row_fields["code"] = [f"Campo 'Código': '{code}' está duplicado en el archivo"]
 
             if row_fields:
-                errors.append({'row': row, 'fields': row_fields})
+                errors.append({"row": row, "fields": row_fields})
 
         # Fase 2: un solo error tumba el archivo entero
         if errors:
-            return Response({
-                'status': 'VALIDATION_FAILED',
-                'total_rows': len(records),
-                'error_count': len(errors),
-                'error_rows': [e['row'] for e in errors],
-                'errors': errors,
-                'message': (
-                    f"Archivo contiene errores en {len(errors)} filas. "
-                    "Por favor corrige y vuelve a intentar."
-                ),
-            }, status=400)
+            return Response(
+                {
+                    "status": "VALIDATION_FAILED",
+                    "total_rows": len(records),
+                    "error_count": len(errors),
+                    "error_rows": [e["row"] for e in errors],
+                    "errors": errors,
+                    "message": (
+                        f"Archivo contiene errores en {len(errors)} filas. "
+                        "Por favor corrige y vuelve a intentar."
+                    ),
+                },
+                status=400,
+            )
 
         # Fase 3: todas válidas, se crean de forma atómica
         with transaction.atomic():
@@ -184,8 +198,11 @@ class CropViewSet(viewsets.ModelViewSet):
                 serializer.is_valid(raise_exception=True)
                 created.append(serializer.save(tenant=tenant))
 
-        return Response({
-            'status': 'SUCCESS',
-            'created': len(created),
-            'message': f"{len(created)} cultivos importados exitosamente",
-        }, status=201)
+        return Response(
+            {
+                "status": "SUCCESS",
+                "created": len(created),
+                "message": f"{len(created)} cultivos importados exitosamente",
+            },
+            status=201,
+        )

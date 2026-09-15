@@ -23,6 +23,7 @@ from facilities.services import (
     resolve_facility,
     scope_to_permitted_facilities,
 )
+
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
 from .serializers import (
     FinancialStatementSerializer,
@@ -66,8 +67,13 @@ class FinanceSummaryView(APIView):
         level = tenant_plan_level(tenant)
         facility = resolve_facility(tenant, request.query_params)
         stmt = generate_statement(
-            tenant, period_start, period_end, level,
-            persist=False, facility=facility, user=request.user,
+            tenant,
+            period_start,
+            period_end,
+            level,
+            persist=False,
+            facility=facility,
+            user=request.user,
         )
 
         payload = {
@@ -77,9 +83,7 @@ class FinanceSummaryView(APIView):
             "plan_level": level,
             "facility": str(facility.id) if facility else None,
             "ingresos_mes": _f(stmt.revenue_total),
-            "ingresos_detalle": {
-                k: float(v) for k, v in stmt.revenue_by_product.items()
-            },
+            "ingresos_detalle": {k: float(v) for k, v in stmt.revenue_by_product.items()},
             "gastos_salud_mes": _f(stmt.health_expenses),
             "utilidad_estimada": _f(stmt.net_profit),
             "valor_inventario": _f(stmt.inventory_value),
@@ -238,9 +242,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
     queryset = Supplier.objects.none()
 
     def get_queryset(self):
-        return Supplier.objects.for_tenant(self._tenant()).filter(
-            deleted_at__isnull=True
-        )
+        return Supplier.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True)
 
     def perform_create(self, serializer):
         try:
@@ -298,8 +300,7 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
     def get_queryset(self):
         tenant = self._tenant()
         qs = (
-            LossRecord.objects.for_tenant(tenant)
-            .filter(deleted_at__isnull=True)
+            LossRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
             # LossRecordSerializer exposes recorded_by.full_name; without this
             # the list view issues one extra query per row.
             .select_related("recorded_by")
@@ -311,7 +312,5 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
         return qs
 
     def perform_create(self, serializer):
-        instance = serializer.save(
-            tenant=self._tenant(), recorded_by=self.request.user
-        )
+        instance = serializer.save(tenant=self._tenant(), recorded_by=self.request.user)
         log_action(self.request.user, "CREATE", "LossRecord", instance.pk)

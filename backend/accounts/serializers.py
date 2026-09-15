@@ -31,17 +31,17 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         try:
             data = super().validate(attrs)
-            data['must_change_password'] = self.user.must_change_password
+            data["must_change_password"] = self.user.must_change_password
             return data
-        except (AuthenticationFailed, serializers.ValidationError):
+        except AuthenticationFailed, serializers.ValidationError:
             raise serializers.ValidationError(_GENERIC_AUTH_ERROR) from None
 
 
 class CompanySerializer(serializers.ModelSerializer):
     class Meta:
         model = Company
-        fields = ['id', 'nit', 'nombre_legal', 'direction', 'codigo_licencia', 'created_at']
-        read_only_fields = ['id', 'created_at']
+        fields = ["id", "nit", "nombre_legal", "direction", "codigo_licencia", "created_at"]
+        read_only_fields = ["id", "created_at"]
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -53,29 +53,25 @@ class RegisterSerializer(serializers.Serializer):
     referral_code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, write_only=True, default=None
     )
-    phone     = serializers.CharField(required=False, allow_blank=True, default='')
-    position  = serializers.CharField(required=False, allow_blank=True, default='')
-    documento = serializers.CharField(required=False, allow_blank=True, default='')
+    phone = serializers.CharField(required=False, allow_blank=True, default="")
+    position = serializers.CharField(required=False, allow_blank=True, default="")
+    documento = serializers.CharField(required=False, allow_blank=True, default="")
     # Company fields
-    farm_name    = serializers.CharField(max_length=255)
-    nit          = serializers.CharField(required=False, allow_blank=True, default='', max_length=30)
-    nombre_legal = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
-    company_direction = serializers.CharField(required=False, allow_blank=True, default='')
+    farm_name = serializers.CharField(max_length=255)
+    nit = serializers.CharField(required=False, allow_blank=True, default="", max_length=30)
+    nombre_legal = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=255
+    )
+    company_direction = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate_password(self, value):
         if len(value) < 10:
-            raise serializers.ValidationError(
-                "La contraseña debe tener al menos 10 caracteres."
-            )
-        if not re.search(r'[A-Z]', value):
-            raise serializers.ValidationError(
-                "La contraseña debe contener al menos una mayúscula."
-            )
-        if not re.search(r'[a-z]', value):
-            raise serializers.ValidationError(
-                "La contraseña debe contener al menos una minúscula."
-            )
-        if not re.search(r'[^A-Za-z0-9]', value):
+            raise serializers.ValidationError("La contraseña debe tener al menos 10 caracteres.")
+        if not re.search(r"[A-Z]", value):
+            raise serializers.ValidationError("La contraseña debe contener al menos una mayúscula.")
+        if not re.search(r"[a-z]", value):
+            raise serializers.ValidationError("La contraseña debe contener al menos una minúscula.")
+        if not re.search(r"[^A-Za-z0-9]", value):
             raise serializers.ValidationError(
                 "La contraseña debe contener al menos un carácter especial."
             )
@@ -93,20 +89,24 @@ class RegisterSerializer(serializers.Serializer):
         if not value:
             return value
         if User.objects.filter(documento=value).exists():
-            raise serializers.ValidationError({
-                "code": "document_already_exists",
-                "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
-            })
+            raise serializers.ValidationError(
+                {
+                    "code": "document_already_exists",
+                    "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
+                }
+            )
         return value
 
     def validate_nit(self, value):
         if not value:
             return value
         if Tenant.objects.filter(nit=value).exists():
-            raise serializers.ValidationError({
-                "code": "nit_already_exists",
-                "mensaje": "Ya existe una empresa registrada con este NIT.",
-            })
+            raise serializers.ValidationError(
+                {
+                    "code": "nit_already_exists",
+                    "mensaje": "Ya existe una empresa registrada con este NIT.",
+                }
+            )
         return value
 
     def create(self, validated_data):
@@ -117,24 +117,24 @@ class RegisterSerializer(serializers.Serializer):
 
         from billing.models import LicenseCode
 
-        code_str     = validated_data.pop('license_code', '').strip().upper()
-        ref_code     = validated_data.pop('referral_code', None)
-        farm_name    = validated_data.pop('farm_name')
-        nit          = validated_data.pop('nit', '')
-        nombre_legal = validated_data.pop('nombre_legal', '') or farm_name
+        code_str = validated_data.pop("license_code", "").strip().upper()
+        ref_code = validated_data.pop("referral_code", None)
+        farm_name = validated_data.pop("farm_name")
+        nit = validated_data.pop("nit", "")
+        nombre_legal = validated_data.pop("nombre_legal", "") or farm_name
 
         with transaction.atomic():
             tenant = Tenant.objects.create(name=farm_name)
 
             if ref_code:
                 tenant.referral_code = ref_code.strip().upper()
-                tenant.save(update_fields=['referral_code'])
+                tenant.save(update_fields=["referral_code"])
 
             if code_str:
                 try:
                     license = LicenseCode.objects.get(code=code_str, is_used=False)
                     tenant.plan = license.plan
-                    tenant.billing_status = 'active'
+                    tenant.billing_status = "active"
                     tenant.save()
                     license.is_used = True
                     license.used_by = tenant
@@ -142,10 +142,10 @@ class RegisterSerializer(serializers.Serializer):
                     license.save()
                 except LicenseCode.DoesNotExist:
                     raise serializers.ValidationError(
-                        {'license_code': 'Código de licencia inválido o ya utilizado.'}
+                        {"license_code": "Código de licencia inválido o ya utilizado."}
                     ) from None
             else:
-                tenant.plan = 'semilla'
+                tenant.plan = "semilla"
                 tenant.save()
 
             now = timezone.now()
@@ -156,9 +156,9 @@ class RegisterSerializer(serializers.Serializer):
                 tenant=tenant,
                 role=User.Role.ADMIN,
                 is_active=False,
-                phone=validated_data.get('phone', ''),
-                position=validated_data.get('position', ''),
-                documento=validated_data.get('documento', ''),
+                phone=validated_data.get("phone", ""),
+                position=validated_data.get("position", ""),
+                documento=validated_data.get("documento", ""),
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=14),
                 # El plan del usuario es el que compró el tenant, no `trial`:
@@ -176,7 +176,7 @@ class RegisterSerializer(serializers.Serializer):
                 owner=user,
                 nit=nit,
                 nombre_legal=nombre_legal,
-                direction=validated_data.get('company_direction', ''),
+                direction=validated_data.get("company_direction", ""),
             )
 
             token = EmailConfirmationToken.create_for_user(user)
@@ -243,7 +243,9 @@ class ResetPasswordSerializer(serializers.Serializer):
         try:
             reset_token = PasswordResetToken.objects.select_related("user").get(token=token_str)
         except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({"token": "El enlace es inválido o expiró."}) from None
+            raise serializers.ValidationError(
+                {"token": "El enlace es inválido o expiró."}
+            ) from None
 
         if not reset_token.is_valid():
             raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
@@ -257,15 +259,13 @@ class ResetPasswordSerializer(serializers.Serializer):
         return attrs
 
 
-
-
-GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo'
-GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo'
+GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 
 def _google_truthy(value):
     """tokeninfo devuelve los booleanos como strings ("true"/"false")."""
-    return value is True or (isinstance(value, str) and value.lower() == 'true')
+    return value is True or (isinstance(value, str) and value.lower() == "true")
 
 
 class GoogleOAuthSerializer(serializers.Serializer):
@@ -276,16 +276,16 @@ class GoogleOAuthSerializer(serializers.Serializer):
             return http_requests.get(url, timeout=5, **kwargs)
         except http_requests.exceptions.Timeout:
             raise serializers.ValidationError(
-                'Tiempo de espera agotado al contactar Google. Intenta de nuevo.'
+                "Tiempo de espera agotado al contactar Google. Intenta de nuevo."
             ) from None
         except http_requests.exceptions.ConnectionError:
             raise serializers.ValidationError(
-                'Error de conexión al contactar Google. Verifica tu red.'
+                "Error de conexión al contactar Google. Verifica tu red."
             ) from None
         except http_requests.exceptions.RequestException:
             logger.exception("Google OAuth request to %s failed", url)
             raise serializers.ValidationError(
-                'Error al contactar Google. Intenta de nuevo.'
+                "Error al contactar Google. Intenta de nuevo."
             ) from None
 
     def validate_access_token(self, value):
@@ -295,48 +295,46 @@ class GoogleOAuthSerializer(serializers.Serializer):
         # de sus propios usuarios puede suplantarlos en TerraCore.
         allowed = settings.GOOGLE_OAUTH_ALLOWED_CLIENT_IDS
         if not allowed:
-            logger.error(
-                "GOOGLE_OAUTH_ALLOWED_CLIENT_IDS vacío: se rechaza el login con Google"
-            )
+            logger.error("GOOGLE_OAUTH_ALLOWED_CLIENT_IDS vacío: se rechaza el login con Google")
             raise serializers.ValidationError(
-                'El login con Google no está configurado. Usa email y contraseña.'
+                "El login con Google no está configurado. Usa email y contraseña."
             )
 
-        info = self._google_get(GOOGLE_TOKENINFO_URL, params={'access_token': value})
+        info = self._google_get(GOOGLE_TOKENINFO_URL, params={"access_token": value})
         if info.status_code != 200:
-            raise serializers.ValidationError('Token de Google inválido.')
+            raise serializers.ValidationError("Token de Google inválido.")
         token_info = info.json()
 
-        if token_info.get('aud') not in allowed:
+        if token_info.get("aud") not in allowed:
             logger.warning(
                 "Google OAuth: token emitido para una app ajena (aud=%s)",
-                token_info.get('aud'),
+                token_info.get("aud"),
             )
-            raise serializers.ValidationError('Token de Google inválido.')
+            raise serializers.ValidationError("Token de Google inválido.")
 
-        email = (token_info.get('email') or '').strip().lower()
+        email = (token_info.get("email") or "").strip().lower()
         if not email:
             raise serializers.ValidationError(
-                'Tu cuenta de Google no expone un email. Usa email y contraseña.'
+                "Tu cuenta de Google no expone un email. Usa email y contraseña."
             )
 
         # Sin esta comprobación, una cuenta de Google con un email no
         # verificado puede reclamar el email de un usuario ya existente y
         # quedarse con su cuenta sin saber la contraseña.
-        if not _google_truthy(token_info.get('email_verified')):
+        if not _google_truthy(token_info.get("email_verified")):
             raise serializers.ValidationError(
-                'Tu email de Google no está verificado. Verifícalo e intenta de nuevo.'
+                "Tu email de Google no está verificado. Verifícalo e intenta de nuevo."
             )
 
         profile = self._google_get(
-            GOOGLE_USERINFO_URL, headers={'Authorization': f'Bearer {value}'}
+            GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {value}"}
         )
-        name = profile.json().get('name') if profile.status_code == 200 else None
+        name = profile.json().get("name") if profile.status_code == 200 else None
 
-        return {'email': email, 'name': name or email.split('@')[0]}
+        return {"email": email, "name": name or email.split("@")[0]}
 
     def create(self, validated_data):
-        payload = validated_data['access_token']
+        payload = validated_data["access_token"]
         email = payload["email"]
         full_name = payload.get("name", email.split("@")[0])
 
@@ -347,8 +345,9 @@ class GoogleOAuthSerializer(serializers.Serializer):
             from datetime import timedelta
 
             from django.utils import timezone
+
             tenant = Tenant.objects.create(name=full_name)
-            tenant.plan = 'semilla'
+            tenant.plan = "semilla"
             tenant.save()
             now = timezone.now()
             user = User.objects.create_user(
@@ -372,6 +371,5 @@ class GoogleOAuthSerializer(serializers.Serializer):
             is_new = True
 
         tokens = generate_tokens_for_user(user)
-        tokens['is_new_user'] = is_new
+        tokens["is_new_user"] = is_new
         return tokens
-

@@ -117,9 +117,7 @@ class TestConsoleContent:
 
     def test_detail_lists_users_facilities_and_payments(self, tenant):
         _user("member@a.com", tenant=tenant, role=User.Role.OPERATOR)
-        Facility.objects.create(
-            tenant=tenant, name="Finca Central", type=Facility.Type.FARM
-        )
+        Facility.objects.create(tenant=tenant, name="Finca Central", type=Facility.Type.FARM)
         Payment.objects.create(
             tenant=tenant,
             amount_in_cents=1_800_000_00,

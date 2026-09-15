@@ -8,13 +8,20 @@ from facilities.services import resolve_facility, scope_to_permitted_facilities
 from .models import Crop
 
 ALLOWED_ORDERING = {
-    "code", "-code",
-    "type", "-type",
-    "variety", "-variety",
-    "area_hectares", "-area_hectares",
-    "planting_date", "-planting_date",
-    "status", "-status",
-    "created_at", "-created_at",
+    "code",
+    "-code",
+    "type",
+    "-type",
+    "variety",
+    "-variety",
+    "area_hectares",
+    "-area_hectares",
+    "planting_date",
+    "-planting_date",
+    "status",
+    "-status",
+    "created_at",
+    "-created_at",
 }
 
 
@@ -26,9 +33,7 @@ def get_filtered_crops(tenant, params, user=None) -> object:
     search = params.get("search", "").strip()
     if search:
         qs = qs.filter(
-            Q(code__icontains=search)
-            | Q(variety__icontains=search)
-            | Q(note__icontains=search)
+            Q(code__icontains=search) | Q(variety__icontains=search) | Q(note__icontains=search)
         )
 
     # ── facility ──────────────────────────────────────────────────────────────
@@ -53,7 +58,9 @@ def get_filtered_crops(tenant, params, user=None) -> object:
         valid_statuses = Crop.Status.values
         invalid = [s for s in statuses if s not in valid_statuses]
         if invalid:
-            raise ValidationError({"detail": f"Estado inválido: {invalid}. Opciones: {valid_statuses}."})
+            raise ValidationError(
+                {"detail": f"Estado inválido: {invalid}. Opciones: {valid_statuses}."}
+            )
         qs = qs.filter(status__in=statuses)
 
     # ── planting_date ─────────────────────────────────────────────────────────
@@ -64,9 +71,7 @@ def get_filtered_crops(tenant, params, user=None) -> object:
             try:
                 datetime.strptime(params[key], "%Y-%m-%d")
             except ValueError:
-                raise ValidationError(
-                    {"detail": f"{key} debe tener formato YYYY-MM-DD."}
-                ) from None
+                raise ValidationError({"detail": f"{key} debe tener formato YYYY-MM-DD."}) from None
 
     planting_min = params.get("planting_date_min")
     if planting_min:
@@ -81,21 +86,23 @@ def get_filtered_crops(tenant, params, user=None) -> object:
     if area_min:
         try:
             qs = qs.filter(area_hectares__gte=float(area_min))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             raise ValidationError({"detail": "area_min debe ser un número válido."}) from None
 
     area_max = params.get("area_max")
     if area_max:
         try:
             qs = qs.filter(area_hectares__lte=float(area_max))
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             raise ValidationError({"detail": "area_max debe ser un número válido."}) from None
 
     # ── ordering ──────────────────────────────────────────────────────────────
     ordering = params.get("ordering")
     if ordering:
         if ordering not in ALLOWED_ORDERING:
-            raise ValidationError({"detail": f"Ordenamiento inválido. Opciones: {sorted(ALLOWED_ORDERING)}."})
+            raise ValidationError(
+                {"detail": f"Ordenamiento inválido. Opciones: {sorted(ALLOWED_ORDERING)}."}
+            )
         qs = qs.order_by(ordering)
 
     return qs

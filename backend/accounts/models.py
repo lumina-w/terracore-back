@@ -36,19 +36,19 @@ class User(AbstractBaseUser, PermissionsMixin):
         READONLY = "readonly", "Solo lectura"
 
     class TrialStatus(models.TextChoices):
-        ACTIVE  = 'active',  'Activo'
-        EXPIRED = 'expired', 'Expirado'
+        ACTIVE = "active", "Activo"
+        EXPIRED = "expired", "Expirado"
 
     class Plan(models.TextChoices):
-        TRIAL       = 'trial',       'Trial'
-        SEMILLA     = 'semilla',     'Semilla'
-        PROFESIONAL = 'profesional', 'Profesional'
-        ENTERPRISE  = 'enterprise',  'Enterprise'
+        TRIAL = "trial", "Trial"
+        SEMILLA = "semilla", "Semilla"
+        PROFESIONAL = "profesional", "Profesional"
+        ENTERPRISE = "enterprise", "Enterprise"
 
     class SubscriptionStatus(models.TextChoices):
-        ACTIVE    = 'active',    'Activo'
-        INACTIVE  = 'inactive',  'Inactivo'
-        CANCELLED = 'cancelled', 'Cancelado'
+        ACTIVE = "active", "Activo"
+        INACTIVE = "inactive", "Inactivo"
+        CANCELLED = "cancelled", "Cancelado"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
@@ -59,17 +59,21 @@ class User(AbstractBaseUser, PermissionsMixin):
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.READONLY)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
-    phone = models.CharField(max_length=50, blank=True, default='')
-    position  = models.CharField(max_length=100, blank=True, default='')
-    documento = models.CharField(max_length=50,  blank=True, default='')
-    avatar = models.ImageField(upload_to='avatars/', null=True, blank=True)
+    phone = models.CharField(max_length=50, blank=True, default="")
+    position = models.CharField(max_length=100, blank=True, default="")
+    documento = models.CharField(max_length=50, blank=True, default="")
+    avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
     date_joined = models.DateTimeField(default=timezone.now)
-    code = models.CharField(max_length=20, blank=True, default='')
-    trial_start_date    = models.DateTimeField(null=True, blank=True)
-    trial_end_date      = models.DateTimeField(null=True, blank=True)
-    trial_status        = models.CharField(max_length=10, choices=TrialStatus.choices, default=TrialStatus.ACTIVE)
-    plan                = models.CharField(max_length=20, choices=Plan.choices, default=Plan.TRIAL)
-    subscription_status = models.CharField(max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE)
+    code = models.CharField(max_length=20, blank=True, default="")
+    trial_start_date = models.DateTimeField(null=True, blank=True)
+    trial_end_date = models.DateTimeField(null=True, blank=True)
+    trial_status = models.CharField(
+        max_length=10, choices=TrialStatus.choices, default=TrialStatus.ACTIVE
+    )
+    plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.TRIAL)
+    subscription_status = models.CharField(
+        max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE
+    )
     must_change_password = models.BooleanField(default=False)
 
     USERNAME_FIELD = "email"
@@ -105,10 +109,13 @@ class PasswordResetToken(models.Model):
     class Meta:
         indexes = [models.Index(fields=["user", "used_at"])]
 
+    def __str__(self):
+        return f"PasswordResetToken({self.user.email}, {self.created_at:%Y-%m-%d})"
+
     def is_valid(self) -> bool:
         from datetime import timedelta
-        return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
 
+        return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
 
 
 class EmailConfirmationToken(models.Model):
@@ -128,6 +135,9 @@ class EmailConfirmationToken(models.Model):
 
     class Meta:
         db_table = "email_confirmation_tokens"
+
+    def __str__(self):
+        return f"EmailConfirmationToken({self.user.email})"
 
     def is_valid(self):
         return self.expires_at > timezone.now() and self.attempts < self.MAX_ATTEMPTS

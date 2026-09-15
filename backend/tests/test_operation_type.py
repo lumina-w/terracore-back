@@ -49,9 +49,7 @@ def test_defaults_to_mixta(tenant_users):
 def test_admin_changes_it_and_status_reflects_it(tenant_users):
     tenant, admin, _ = tenant_users
 
-    patch = _client(admin).patch(
-        STATUS_URL, {"operation_type": "agricola"}, format="json"
-    )
+    patch = _client(admin).patch(STATUS_URL, {"operation_type": "agricola"}, format="json")
 
     assert patch.status_code == 200
     assert patch.data["operation_type"] == "agricola"
@@ -64,9 +62,7 @@ def test_admin_changes_it_and_status_reflects_it(tenant_users):
 def test_non_admin_cannot_change_it(tenant_users):
     tenant, _, operator = tenant_users
 
-    response = _client(operator).patch(
-        STATUS_URL, {"operation_type": "ganadera"}, format="json"
-    )
+    response = _client(operator).patch(STATUS_URL, {"operation_type": "ganadera"}, format="json")
 
     assert response.status_code == 403
     tenant.refresh_from_db()
@@ -85,9 +81,7 @@ def test_non_admin_still_reads_it(tenant_users):
 def test_invalid_value_is_rejected(tenant_users):
     tenant, admin, _ = tenant_users
 
-    response = _client(admin).patch(
-        STATUS_URL, {"operation_type": "piscicola"}, format="json"
-    )
+    response = _client(admin).patch(STATUS_URL, {"operation_type": "piscicola"}, format="json")
 
     assert response.status_code == 400
     tenant.refresh_from_db()

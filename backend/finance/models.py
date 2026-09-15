@@ -20,15 +20,15 @@ class FinancialStatement(models.Model):
     """
 
     class PeriodType(models.TextChoices):
-        MENSUAL       = "mensual",       "Mensual"
-        TRIMESTRAL    = "trimestral",    "Trimestral"
-        ANUAL         = "anual",         "Anual"
+        MENSUAL = "mensual", "Mensual"
+        TRIMESTRAL = "trimestral", "Trimestral"
+        ANUAL = "anual", "Anual"
         PERSONALIZADO = "personalizado", "Personalizado"
 
     class PlanLevel(models.TextChoices):
-        SEMILLA     = "semilla",     "Semilla"
+        SEMILLA = "semilla", "Semilla"
         PROFESIONAL = "profesional", "Profesional"
-        ENTERPRISE  = "enterprise",  "Enterprise"
+        ENTERPRISE = "enterprise", "Enterprise"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
@@ -87,9 +87,7 @@ class LoteCost(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="lote_costs"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="lote_costs")
     batch = models.OneToOneField(
         ProductionBatch, on_delete=models.CASCADE, related_name="cost_detail"
     )
@@ -100,9 +98,7 @@ class LoteCost(models.Model):
     total_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     revenue = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     margin = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    margin_pct = models.DecimalField(
-        max_digits=9, decimal_places=2, null=True, blank=True
-    )
+    margin_pct = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
     is_over_budget = models.BooleanField(default=False)
     computed_at = models.DateTimeField(auto_now=True)
 
@@ -120,19 +116,20 @@ class LossRecord(SyncFieldsMixin, models.Model):
     """Registro de pérdidas (Enterprise): CRUD del usuario, con soft-delete."""
 
     class Cause(models.TextChoices):
-        ENFERMEDAD  = "enfermedad",  "Enfermedad"
-        MORTALIDAD  = "mortalidad",  "Mortalidad"
+        ENFERMEDAD = "enfermedad", "Enfermedad"
+        MORTALIDAD = "mortalidad", "Mortalidad"
         DESPERDICIO = "desperdicio", "Desperdicio"
-        ROBO        = "robo",        "Robo"
-        CLIMA       = "clima",       "Clima"
-        OTRO        = "otro",        "Otro"
+        ROBO = "robo", "Robo"
+        CLIMA = "clima", "Clima"
+        OTRO = "otro", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="loss_records"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="loss_records")
     facility = models.ForeignKey(
-        Facility, on_delete=models.PROTECT, null=True, blank=True,
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="loss_records",
     )
     cause = models.CharField(max_length=20, choices=Cause.choices)
@@ -140,22 +137,32 @@ class LossRecord(SyncFieldsMixin, models.Model):
     estimated_value = models.DecimalField(max_digits=14, decimal_places=2)
     occurred_at = models.DateField()
     animal = models.ForeignKey(
-        Animal, on_delete=models.SET_NULL, null=True, blank=True,
+        Animal,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="loss_records",
     )
     batch = models.ForeignKey(
-        ProductionBatch, on_delete=models.SET_NULL, null=True, blank=True,
+        ProductionBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="loss_records",
     )
     supply = models.ForeignKey(
-        Supply, on_delete=models.SET_NULL, null=True, blank=True,
+        Supply,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="loss_records",
     )
-    quantity = models.DecimalField(
-        max_digits=12, decimal_places=2, null=True, blank=True
-    )
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     recorded_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="loss_records",
     )
     created_at = models.DateTimeField(auto_now_add=True)
@@ -174,9 +181,7 @@ class Supplier(SyncFieldsMixin, models.Model):
     """Proveedor (Profesional): CRUD del usuario, con soft-delete."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="suppliers"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="suppliers")
     name = models.CharField(max_length=255)
     nit = models.CharField(max_length=50, blank=True, default="")
     contact_name = models.CharField(max_length=255, blank=True, default="")
@@ -203,30 +208,30 @@ class Purchase(SyncFieldsMixin, models.Model):
 
     class Status(models.TextChoices):
         PENDIENTE = "pendiente", "Pendiente"
-        RECIBIDA  = "recibida",  "Recibida"
-        PAGADA    = "pagada",    "Pagada"
+        RECIBIDA = "recibida", "Recibida"
+        PAGADA = "pagada", "Pagada"
         CANCELADA = "cancelada", "Cancelada"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="purchases"
-    )
-    supplier = models.ForeignKey(
-        Supplier, on_delete=models.PROTECT, related_name="purchases"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="purchases")
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchases")
     facility = models.ForeignKey(
-        Facility, on_delete=models.PROTECT, null=True, blank=True,
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="purchases",
     )
     date = models.DateField()
     invoice_number = models.CharField(max_length=100, blank=True, default="")
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDIENTE
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDIENTE)
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     notes = models.TextField(blank=True, default="")
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="purchases",
     )
 
@@ -244,14 +249,13 @@ class PurchaseItem(models.Model):
     """Línea de compra. No participa del sync offline por sí sola (parte de Purchase)."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="purchase_items"
-    )
-    purchase = models.ForeignKey(
-        Purchase, on_delete=models.CASCADE, related_name="items"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="purchase_items")
+    purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="items")
     supply = models.ForeignKey(
-        Supply, on_delete=models.SET_NULL, null=True, blank=True,
+        Supply,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="purchase_items",
     )
     description = models.CharField(max_length=255, blank=True, default="")

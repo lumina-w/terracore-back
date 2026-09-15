@@ -1,10 +1,5 @@
 import logging
 
-from core.audit import log_action
-
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-
-logger = logging.getLogger(__name__)
 from django.db import IntegrityError, transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
@@ -14,30 +9,50 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.audit import log_action
 from inventory.models import Supply
 from inventory.services import decrease_supply_stock
 
 from .models import ProductionBatch
+from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import ProductionBatchSerializer
 from .services import get_filtered_batches
+
+logger = logging.getLogger(__name__)
 
 
 @extend_schema_view(
     list=extend_schema(
         tags=["Production"],
         parameters=[
-            OpenApiParameter("product_type", OpenApiTypes.STR, required=False,
-                enum=["leche", "carne", "huevo", "miel", "lana", "otro"]),
-            OpenApiParameter("category_group", OpenApiTypes.STR, required=False,
+            OpenApiParameter(
+                "product_type",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["leche", "carne", "huevo", "miel", "lana", "otro"],
+            ),
+            OpenApiParameter(
+                "category_group",
+                OpenApiTypes.STR,
+                required=False,
                 enum=["ganaderia", "cultivos"],
                 description=(
                     "Half of the operation the batch belongs to. Omitting it "
                     "returns both, which is the historical behaviour."
-                )),
-            OpenApiParameter("date__gte", OpenApiTypes.DATE, required=False,
-                description="Batches on or after this date (YYYY-MM-DD)."),
-            OpenApiParameter("date__lte", OpenApiTypes.DATE, required=False,
-                description="Batches on or before this date (YYYY-MM-DD)."),
+                ),
+            ),
+            OpenApiParameter(
+                "date__gte",
+                OpenApiTypes.DATE,
+                required=False,
+                description="Batches on or after this date (YYYY-MM-DD).",
+            ),
+            OpenApiParameter(
+                "date__lte",
+                OpenApiTypes.DATE,
+                required=False,
+                description="Batches on or before this date (YYYY-MM-DD).",
+            ),
         ],
     ),
     create=extend_schema(tags=["Production"]),
@@ -68,12 +83,12 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        supplies_used = serializer.validated_data.get('supplies_used', [])
+        supplies_used = serializer.validated_data.get("supplies_used", [])
 
         # Collect supply instances for items that specify a supply_id
         supply_items = []
         for item in supplies_used:
-            supply_id = item.get('supply_id')
+            supply_id = item.get("supply_id")
             if supply_id:
                 try:
                     supply = Supply.objects.for_tenant(tenant).get(pk=supply_id)
@@ -81,19 +96,21 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                     raise ValidationError(
                         {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
                     ) from None
-                supply_items.append((supply, float(item['quantity'])))
+                supply_items.append((supply, float(item["quantity"])))
 
         # Pre-validate all stocks before entering the transaction
         if supply_items:
             insufficient = []
             for supply, qty in supply_items:
                 if float(supply.quantity) < qty:
-                    insufficient.append({
-                        "supply_id": str(supply.id),
-                        "supply_name": supply.name,
-                        "available": float(supply.quantity),
-                        "requested": qty,
-                    })
+                    insufficient.append(
+                        {
+                            "supply_id": str(supply.id),
+                            "supply_name": supply.name,
+                            "available": float(supply.quantity),
+                            "requested": qty,
+                        }
+                    )
             if insufficient:
                 return Response(
                     {
@@ -122,13 +139,13 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             supply_decreases = []
             for supply, qty in supply_items:
                 info = decrease_supply_stock(
-                    tenant, supply, qty, 'produccion_registrada', request.user
+                    tenant, supply, qty, "produccion_registrada", request.user
                 )
                 supply_decreases.append(info)
 
         response_data = dict(serializer.data)
         if supply_decreases:
-            response_data['insumos_descuentos'] = supply_decreases
+            response_data["insumos_descuentos"] = supply_decreases
 
         return Response(response_data, status=status.HTTP_201_CREATED)
 
@@ -142,13 +159,13 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
         instance.soft_delete()
 
     @extend_schema(tags=["Production"])
-    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        ids = request.data.get('ids', [])
+        ids = request.data.get("ids", [])
         if not isinstance(ids, list) or not ids:
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
@@ -165,21 +182,27 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             for instance in instances:
                 instance.soft_delete()
 
-        return Response({
-            "deleted_count": len(instances),
-            "message": f"{len(instances)} lote(s) eliminado(s) exitosamente.",
-        })
+        return Response(
+            {
+                "deleted_count": len(instances),
+                "message": f"{len(instances)} lote(s) eliminado(s) exitosamente.",
+            }
+        )
 
     @extend_schema(tags=["Production"])
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
     def bulk_import(self, request):
-        records = request.data.get('records', [])
+        records = request.data.get("records", [])
         if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
+            return Response({"detail": "Se requiere una lista de registros."}, status=400)
 
         created = 0
-        errors  = []
+        errors = []
 
         with transaction.atomic():
             savepoint = transaction.savepoint()
@@ -190,21 +213,29 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                         serializer.save(tenant=request.tenant)
                         created += 1
                     except IntegrityError:
-                        errors.append({'row': i + 1, 'detail': 'Código de lote duplicado o restricción de unicidad.'})
+                        errors.append(
+                            {
+                                "row": i + 1,
+                                "detail": "Código de lote duplicado o restricción de unicidad.",
+                            }
+                        )
                     except Exception as e:
                         logger.exception("Production bulk import error at row %d", i + 1)
-                        errors.append({'row': i + 1, 'detail': str(e)})
+                        errors.append({"row": i + 1, "detail": str(e)})
                 else:
-                    first_error = next(iter(serializer.errors.values()), ['Error'])[0]
-                    errors.append({'row': i + 1, 'detail': str(first_error)})
+                    first_error = next(iter(serializer.errors.values()), ["Error"])[0]
+                    errors.append({"row": i + 1, "detail": str(first_error)})
 
             if errors and created == 0:
                 transaction.savepoint_rollback(savepoint)
             else:
                 transaction.savepoint_commit(savepoint)
 
-        return Response({
-            'created': created,
-            'errors':  errors,
-            'total':   len(records),
-        }, status=201 if created > 0 else 400)
+        return Response(
+            {
+                "created": created,
+                "errors": errors,
+                "total": len(records),
+            },
+            status=201 if created > 0 else 400,
+        )

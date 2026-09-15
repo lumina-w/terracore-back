@@ -12,6 +12,7 @@ Uso:
 
 En producción corre como servicio Docker separado (ver docker-compose.prod.yml).
 """
+
 import logging
 
 from apscheduler.schedulers.blocking import BlockingScheduler

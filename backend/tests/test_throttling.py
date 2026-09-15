@@ -23,9 +23,7 @@ class TestPasswordResetThrottle:
 @pytest.mark.django_db
 class TestEmailConfirmThrottle:
     def test_brute_force_is_cut_off(self):
-        statuses = _hammer(
-            CONFIRM_URL, {"email": "victima@t.com", "code": "000000"}, 21
-        )
+        statuses = _hammer(CONFIRM_URL, {"email": "victima@t.com", "code": "000000"}, 21)
         assert 429 in statuses
         # El límite del scope es 20/hora: el intento 21 ya no pasa.
         assert statuses[20] == 429

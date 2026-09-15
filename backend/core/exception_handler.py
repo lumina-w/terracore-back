@@ -41,12 +41,8 @@ _TRANSLATIONS: dict[str, str] = {
     "User not found": "Usuario no encontrado.",
     "Token is invalid or expired": "Tu sesión expiró. Inicia sesión de nuevo.",
     "Token is blacklisted": "La sesión fue cerrada. Inicia sesión de nuevo.",
-    "Given token not valid for any token type": (
-        "Token inválido. Inicia sesión de nuevo."
-    ),
-    "No active account found with the given credentials": (
-        "Email o contraseña incorrectos."
-    ),
+    "Given token not valid for any token type": ("Token inválido. Inicia sesión de nuevo."),
+    "No active account found with the given credentials": ("Email o contraseña incorrectos."),
     # Permissions
     "You do not have permission to perform this action.": (
         "No tienes permiso para realizar esta acción."

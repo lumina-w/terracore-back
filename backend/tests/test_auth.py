@@ -14,31 +14,21 @@ LOGOUT_URL = "/api/v1/auth/logout/"
 class TestLogin:
     def test_valid_credentials_returns_tokens(self):
         tenant = Tenant.objects.create(name="T1")
-        User.objects.create_user(
-            email="valid@t.com", password="pass1234", tenant=tenant
-        )
-        resp = APIClient().post(
-            LOGIN_URL, {"email": "valid@t.com", "password": "pass1234"}
-        )
+        User.objects.create_user(email="valid@t.com", password="pass1234", tenant=tenant)
+        resp = APIClient().post(LOGIN_URL, {"email": "valid@t.com", "password": "pass1234"})
         assert resp.status_code == 200
         assert "access" in resp.data
         assert "refresh" in resp.data
 
     def test_invalid_credentials_returns_400_generic(self):
-        resp = APIClient().post(
-            LOGIN_URL, {"email": "ghost@x.com", "password": "wrong"}
-        )
+        resp = APIClient().post(LOGIN_URL, {"email": "ghost@x.com", "password": "wrong"})
         assert resp.status_code == 400
         assert "access" not in resp.data
         assert "refresh" not in resp.data
 
     def test_tenantless_user_returns_400_generic(self):
-        User.objects.create_user(
-            email="notenant@x.com", password="pass1234", tenant=None
-        )
-        resp = APIClient().post(
-            LOGIN_URL, {"email": "notenant@x.com", "password": "pass1234"}
-        )
+        User.objects.create_user(email="notenant@x.com", password="pass1234", tenant=None)
+        resp = APIClient().post(LOGIN_URL, {"email": "notenant@x.com", "password": "pass1234"})
         assert resp.status_code == 400
         # must not leak tenant-specific info — generic message only
         assert "access" not in resp.data
@@ -49,12 +39,8 @@ class TestLogin:
 class TestRefresh:
     def test_valid_refresh_returns_200(self):
         tenant = Tenant.objects.create(name="T2")
-        User.objects.create_user(
-            email="refresh@t.com", password="pass1234", tenant=tenant
-        )
-        login = APIClient().post(
-            LOGIN_URL, {"email": "refresh@t.com", "password": "pass1234"}
-        )
+        User.objects.create_user(email="refresh@t.com", password="pass1234", tenant=tenant)
+        login = APIClient().post(LOGIN_URL, {"email": "refresh@t.com", "password": "pass1234"})
         resp = APIClient().post(REFRESH_URL, {"refresh": login.data["refresh"]})
         assert resp.status_code == 200
 
@@ -115,9 +101,7 @@ class TestResendConfirmation:
         resp = client.post(RESEND_URL, {"email": user.email}, format="json")
         assert resp.status_code == 429
 
-    def test_resend_confirmation_does_not_reveal_account_state(
-        self, clear_cache, mailoutbox
-    ):
+    def test_resend_confirmation_does_not_reveal_account_state(self, clear_cache, mailoutbox):
         """Cuenta ya confirmada, cuenta inexistente y cuenta pendiente deben
         responder igual: si no, este endpoint público dice qué correos tienen
         cuenta en TerraCore."""
@@ -126,12 +110,8 @@ class TestResendConfirmation:
             email="confirmed@t.com", password="pass1234", tenant=tenant, is_active=True
         )
 
-        already = APIClient().post(
-            RESEND_URL, {"email": confirmed.email}, format="json"
-        )
-        unknown = APIClient().post(
-            RESEND_URL, {"email": "ghost@nowhere.com"}, format="json"
-        )
+        already = APIClient().post(RESEND_URL, {"email": confirmed.email}, format="json")
+        unknown = APIClient().post(RESEND_URL, {"email": "ghost@nowhere.com"}, format="json")
 
         assert already.status_code == unknown.status_code == 200
         assert already.data == unknown.data
@@ -155,8 +135,10 @@ class TestDocumentoUnique:
     def _existing_user_with_doc(self, doc="12345678"):
         tenant = Tenant.objects.create(name="Empresa Existente")
         return User.objects.create_user(
-            email="existing@t.com", password="pass1234",
-            tenant=tenant, documento=doc,
+            email="existing@t.com",
+            password="pass1234",
+            tenant=tenant,
+            documento=doc,
         )
 
     def test_duplicate_documento_rejected(self, mailoutbox):
@@ -214,8 +196,10 @@ class TestMeIncludesPosition:
     def test_position_in_me_response(self, auth_client):
         tenant = Tenant.objects.create(name="T-Position")
         user = User.objects.create_user(
-            email="position@t.com", password="pass1234",
-            tenant=tenant, position="Gerente de Operaciones",
+            email="position@t.com",
+            password="pass1234",
+            tenant=tenant,
+            position="Gerente de Operaciones",
         )
         resp = auth_client(user).get("/api/v1/auth/users/me/")
         assert resp.status_code == 200

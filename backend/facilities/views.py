@@ -39,17 +39,15 @@ class FacilityViewSet(viewsets.ModelViewSet):
         return tenant
 
     def get_queryset(self):
-        return Facility.objects.for_tenant(self._tenant()).filter(
-            deleted_at__isnull=True
-        )
+        return Facility.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True)
 
     def create(self, request, *args, **kwargs):
         plan = request.user.plan
         limit = FACILITY_LIMITS.get(plan)
         if limit is not None:
-            count = Facility.objects.for_tenant(self._tenant()).filter(
-                deleted_at__isnull=True
-            ).count()
+            count = (
+                Facility.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True).count()
+            )
             if count >= limit:
                 return Response(
                     {
@@ -113,9 +111,7 @@ class UserFacilityPermissionViewSet(
         try:
             instance = serializer.save(tenant=self._tenant())
         except IntegrityError:
-            raise ValidationError(
-                {"detail": "Este usuario ya tiene acceso a esta sede."}
-            ) from None
+            raise ValidationError({"detail": "Este usuario ya tiene acceso a esta sede."}) from None
         log_action(self.request.user, "CREATE", "UserFacilityPermission", instance.pk)
 
     def perform_destroy(self, instance):

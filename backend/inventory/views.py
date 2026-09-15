@@ -1,13 +1,5 @@
 import logging
 from datetime import timedelta
-
-from core.audit import log_action
-from core.permissions import IsProfessionalOrEnterprise
-from facilities.services import scope_to_permitted_facilities
-
-from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-
-logger = logging.getLogger(__name__)
 from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
@@ -20,9 +12,16 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core.audit import log_action
+from core.permissions import IsProfessionalOrEnterprise
+from facilities.services import scope_to_permitted_facilities
+
 from .models import StockMovement, Supply, Tool
+from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
 from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
+
+logger = logging.getLogger(__name__)
 
 DECREASE_REASON_MAP = {
     "vacuna_registrada": StockMovement.StockReason.VACUNA_REGISTRADA,
@@ -35,12 +34,18 @@ DECREASE_REASON_MAP = {
     list=extend_schema(
         tags=["Inventory"],
         parameters=[
-            OpenApiParameter("low_stock", OpenApiTypes.STR, required=False,
-                enum=["true"], description="Return only supplies below min_quantity."),
+            OpenApiParameter(
+                "low_stock",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["true"],
+                description="Return only supplies below min_quantity.",
+            ),
             OpenApiParameter("name", OpenApiTypes.STR, required=False),
             OpenApiParameter("category", OpenApiTypes.STR, required=False),
-            OpenApiParameter("status", OpenApiTypes.STR, required=False,
-                enum=["ok", "bajo", "critico"]),
+            OpenApiParameter(
+                "status", OpenApiTypes.STR, required=False, enum=["ok", "bajo", "critico"]
+            ),
             OpenApiParameter("supplier", OpenApiTypes.STR, required=False),
             OpenApiParameter("quantity_min", OpenApiTypes.NUMBER, required=False),
             OpenApiParameter("quantity_max", OpenApiTypes.NUMBER, required=False),
@@ -92,9 +97,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                         reason=StockMovement.StockReason.INVENTARIO_INICIAL,
                     )
         except IntegrityError:
-            raise ValidationError(
-                {"code": "Ya existe un insumo con este código."}
-            ) from None
+            raise ValidationError({"code": "Ya existe un insumo con este código."}) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
 
     def perform_destroy(self, instance):
@@ -102,15 +105,19 @@ class SupplyViewSet(viewsets.ModelViewSet):
         instance.soft_delete()
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
     def bulk_import(self, request):
-        records = request.data.get('records', [])
+        records = request.data.get("records", [])
         if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
+            return Response({"detail": "Se requiere una lista de registros."}, status=400)
 
         created = 0
-        errors  = []
+        errors = []
 
         with transaction.atomic():
             savepoint = transaction.savepoint()
@@ -121,64 +128,70 @@ class SupplyViewSet(viewsets.ModelViewSet):
                         serializer.save(tenant=request.tenant)
                         created += 1
                     except IntegrityError:
-                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
+                        errors.append(
+                            {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
+                        )
                     except Exception as e:
                         logger.exception("Supply bulk import error at row %d", i + 1)
-                        errors.append({'row': i + 1, 'detail': str(e)})
+                        errors.append({"row": i + 1, "detail": str(e)})
                 else:
-                    first_error = next(iter(serializer.errors.values()), ['Error'])[0]
-                    errors.append({'row': i + 1, 'detail': str(first_error)})
+                    first_error = next(iter(serializer.errors.values()), ["Error"])[0]
+                    errors.append({"row": i + 1, "detail": str(first_error)})
 
             if errors and created == 0:
                 transaction.savepoint_rollback(savepoint)
             else:
                 transaction.savepoint_commit(savepoint)
 
-        return Response({
-            'created': created,
-            'errors':  errors,
-            'total':   len(records),
-        }, status=201 if created > 0 else 400)
+        return Response(
+            {
+                "created": created,
+                "errors": errors,
+                "total": len(records),
+            },
+            status=201 if created > 0 else 400,
+        )
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=True, methods=['post'], url_path='adjust-stock')
+    @action(detail=True, methods=["post"], url_path="adjust-stock")
     def adjust_stock(self, request, pk=None):
         instance = self.get_object()
         tenant = request.tenant
 
-        tipo = request.data.get('tipo')
-        if tipo not in ('entrada', 'salida'):
-            raise ValidationError({'tipo': 'Debe ser entrada o salida.'})
+        tipo = request.data.get("tipo")
+        if tipo not in ("entrada", "salida"):
+            raise ValidationError({"tipo": "Debe ser entrada o salida."})
 
         try:
-            cantidad = Decimal(str(request.data.get('cantidad', '')))
-        except (InvalidOperation, ValueError):
-            raise ValidationError({'cantidad': 'Debe ser un número válido.'}) from None
+            cantidad = Decimal(str(request.data.get("cantidad", "")))
+        except InvalidOperation, ValueError:
+            raise ValidationError({"cantidad": "Debe ser un número válido."}) from None
 
         if cantidad <= 0:
-            raise ValidationError({'cantidad': 'Debe ser mayor a 0.'})
+            raise ValidationError({"cantidad": "Debe ser mayor a 0."})
 
-        nota = request.data.get('nota', '') or ''
+        nota = request.data.get("nota", "") or ""
 
         with transaction.atomic():
             locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
             cantidad_anterior = locked.quantity
 
-            if tipo == 'entrada':
+            if tipo == "entrada":
                 cantidad_nueva = cantidad_anterior + cantidad
             else:
                 cantidad_nueva = cantidad_anterior - cantidad
                 if cantidad_nueva < 0:
-                    raise ValidationError({
-                        'cantidad': f'Stock insuficiente. Disponible: {float(cantidad_anterior)}.'
-                    })
+                    raise ValidationError(
+                        {"cantidad": f"Stock insuficiente. Disponible: {float(cantidad_anterior)}."}
+                    )
 
             locked.quantity = cantidad_nueva
-            update_fields = ['quantity']
-            if tipo == 'entrada':
+            update_fields = ["quantity"]
+            if tipo == "entrada":
                 from django.utils import timezone
+
                 locked.last_purchase = timezone.now().date()
-                update_fields.append('last_purchase')
+                update_fields.append("last_purchase")
             locked.save(update_fields=update_fields)
 
             movement = StockMovement.objects.create(
@@ -193,27 +206,32 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 nota=nota,
             )
 
-            log_action(request.user, 'UPDATE', 'Supply', locked.pk)
+            log_action(request.user, "UPDATE", "Supply", locked.pk)
 
-        return Response({
-            'supply': SupplySerializer(locked, context={'request': request}).data,
-            'movement': StockMovementSerializer(movement).data,
-        })
+        return Response(
+            {
+                "supply": SupplySerializer(locked, context={"request": request}).data,
+                "movement": StockMovementSerializer(movement).data,
+            }
+        )
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=True, methods=['get'], url_path='movements')
+    @action(detail=True, methods=["get"], url_path="movements")
     def movements(self, request, pk=None):
         from core.pagination import FlexiblePageNumberPagination
+
         instance = self.get_object()
-        qs = StockMovement.objects.filter(
-            supply=instance, tenant=request.tenant
-        ).select_related('user').order_by('-created_at')
+        qs = (
+            StockMovement.objects.filter(supply=instance, tenant=request.tenant)
+            .select_related("user")
+            .order_by("-created_at")
+        )
         paginator = FlexiblePageNumberPagination()
         page = paginator.paginate_queryset(qs, request)
         return paginator.get_paginated_response(StockMovementSerializer(page, many=True).data)
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=False, methods=['get'], url_path='stats')
+    @action(detail=False, methods=["get"], url_path="stats")
     def stats(self, request):
         tenant = request.tenant
         if tenant is None:
@@ -221,13 +239,13 @@ class SupplyViewSet(viewsets.ModelViewSet):
         return Response(get_supply_stats(tenant, request.user))
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=False, methods=['post'], url_path='bulk-delete')
+    @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        ids = request.data.get('ids', [])
+        ids = request.data.get("ids", [])
         if not isinstance(ids, list) or not ids:
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
@@ -244,13 +262,15 @@ class SupplyViewSet(viewsets.ModelViewSet):
             for instance in instances:
                 instance.soft_delete()
 
-        return Response({
-            "deleted_count": len(instances),
-            "message": f"{len(instances)} insumo(s) eliminado(s) exitosamente.",
-        })
+        return Response(
+            {
+                "deleted_count": len(instances),
+                "message": f"{len(instances)} insumo(s) eliminado(s) exitosamente.",
+            }
+        )
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=True, methods=['post'], url_path='decrease-stock')
+    @action(detail=True, methods=["post"], url_path="decrease-stock")
     def decrease_stock(self, request, pk=None):
         tenant = request.tenant
         if tenant is None:
@@ -258,8 +278,8 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
         instance = self.get_object()
 
-        quantity = request.data.get('quantity')
-        reason = request.data.get('reason')
+        quantity = request.data.get("quantity")
+        reason = request.data.get("reason")
 
         if quantity is None:
             raise ValidationError({"quantity": "Este campo es requerido."})
@@ -267,16 +287,16 @@ class SupplyViewSet(viewsets.ModelViewSet):
         try:
             quantity = int(quantity) if isinstance(quantity, str) else quantity
             quantity = float(quantity)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ValidationError({"quantity": "Debe ser un número válido."}) from None
 
         if quantity <= 0:
             raise ValidationError({"quantity": "Debe ser mayor a 0."})
 
         if reason not in DECREASE_REASON_MAP:
-            raise ValidationError({
-                "reason": f"Razón inválida. Opciones: {sorted(DECREASE_REASON_MAP)}"
-            })
+            raise ValidationError(
+                {"reason": f"Razón inválida. Opciones: {sorted(DECREASE_REASON_MAP)}"}
+            )
 
         with transaction.atomic():
             locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
@@ -298,13 +318,13 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 )
 
             locked.quantity = cantidad_nueva
-            locked.save(update_fields=['quantity'])
+            locked.save(update_fields=["quantity"])
 
             movement = StockMovement.objects.create(
                 tenant=tenant,
                 supply=locked,
                 user=request.user,
-                tipo='salida',
+                tipo="salida",
                 cantidad=Decimal(str(quantity)),
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
@@ -313,14 +333,16 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
             log_action(request.user, "UPDATE", "Supply", locked.pk)
 
-        return Response({
-            "id": str(locked.id),
-            "cantidad_anterior": float(cantidad_anterior),
-            "cantidad_nueva": float(locked.quantity),
-            "quantity_decreased": quantity,
-            "movement": StockMovementSerializer(movement).data,
-            "message": "Stock descontado exitosamente",
-        })
+        return Response(
+            {
+                "id": str(locked.id),
+                "cantidad_anterior": float(cantidad_anterior),
+                "cantidad_nueva": float(locked.quantity),
+                "quantity_decreased": quantity,
+                "movement": StockMovementSerializer(movement).data,
+                "message": "Stock descontado exitosamente",
+            }
+        )
 
 
 @extend_schema_view(
@@ -353,9 +375,7 @@ class ToolViewSet(viewsets.ModelViewSet):
         try:
             instance = serializer.save(tenant=tenant)
         except IntegrityError:
-            raise ValidationError(
-                {"code": "Ya existe una herramienta con este código."}
-            ) from None
+            raise ValidationError({"code": "Ya existe una herramienta con este código."}) from None
         log_action(self.request.user, "CREATE", "Tool", instance.pk)
 
     def perform_destroy(self, instance):
@@ -363,15 +383,19 @@ class ToolViewSet(viewsets.ModelViewSet):
         instance.soft_delete()
 
     @extend_schema(tags=["Inventory"])
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
+    )
     def bulk_import(self, request):
-        records = request.data.get('records', [])
+        records = request.data.get("records", [])
         if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
+            return Response({"detail": "Se requiere una lista de registros."}, status=400)
 
         created = 0
-        errors  = []
+        errors = []
 
         with transaction.atomic():
             savepoint = transaction.savepoint()
@@ -382,24 +406,29 @@ class ToolViewSet(viewsets.ModelViewSet):
                         serializer.save(tenant=request.tenant)
                         created += 1
                     except IntegrityError:
-                        errors.append({'row': i + 1, 'detail': 'Código duplicado o restricción de unicidad.'})
+                        errors.append(
+                            {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
+                        )
                     except Exception as e:
                         logger.exception("Tool bulk import error at row %d", i + 1)
-                        errors.append({'row': i + 1, 'detail': str(e)})
+                        errors.append({"row": i + 1, "detail": str(e)})
                 else:
-                    first_error = next(iter(serializer.errors.values()), ['Error'])[0]
-                    errors.append({'row': i + 1, 'detail': str(first_error)})
+                    first_error = next(iter(serializer.errors.values()), ["Error"])[0]
+                    errors.append({"row": i + 1, "detail": str(first_error)})
 
             if errors and created == 0:
                 transaction.savepoint_rollback(savepoint)
             else:
                 transaction.savepoint_commit(savepoint)
 
-        return Response({
-            'created': created,
-            'errors':  errors,
-            'total':   len(records),
-        }, status=201 if created > 0 else 400)
+        return Response(
+            {
+                "created": created,
+                "errors": errors,
+                "total": len(records),
+            },
+            status=201 if created > 0 else 400,
+        )
 
 
 @extend_schema_view(
@@ -415,6 +444,7 @@ class StockMovementViewSet(viewsets.ModelViewSet):
     DELETE: reverses the stock delta and removes the record.
     Operators: 10-minute edit window. Admins: unrestricted.
     """
+
     serializer_class = StockMovementSerializer
     permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
@@ -426,8 +456,7 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         # El movimiento no guarda sede: la hereda del insumo que mueve.
         return scope_to_permitted_facilities(
-            StockMovement.objects
-            .filter(tenant=tenant)
+            StockMovement.objects.filter(tenant=tenant)
             .select_related("user", "supply")
             .order_by("-created_at"),
             self.request.user,
@@ -461,12 +490,14 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             if instance.tipo == StockMovement.Tipo.ENTRADA:
                 nueva_cantidad = supply.quantity - instance.cantidad
                 if nueva_cantidad < 0:
-                    raise ValidationError({
-                        "detail": (
-                            f"No se puede eliminar: el stock resultante sería negativo "
-                            f"({nueva_cantidad} {supply.unit})."
-                        )
-                    })
+                    raise ValidationError(
+                        {
+                            "detail": (
+                                f"No se puede eliminar: el stock resultante sería negativo "
+                                f"({nueva_cantidad} {supply.unit})."
+                            )
+                        }
+                    )
             else:
                 nueva_cantidad = supply.quantity + instance.cantidad
             supply.quantity = nueva_cantidad
@@ -491,23 +522,23 @@ class StockMovementViewSet(viewsets.ModelViewSet):
         )
 
         with transaction.atomic():
-            supply = Supply.objects.select_for_update().get(
-                pk=original.supply_id, tenant=tenant
-            )
+            supply = Supply.objects.select_for_update().get(pk=original.supply_id, tenant=tenant)
             cantidad_anterior = supply.quantity
 
             if tipo_inverso == StockMovement.Tipo.SALIDA:
                 cantidad_nueva = cantidad_anterior - original.cantidad
                 if cantidad_nueva < 0:
-                    raise ValidationError({
-                        "detail": (
-                            f"Stock insuficiente para invertir: disponible "
-                            f"{float(cantidad_anterior)} {supply.unit}, "
-                            f"se requieren {float(original.cantidad)} {supply.unit}."
-                        ),
-                        "available": float(cantidad_anterior),
-                        "requested": float(original.cantidad),
-                    })
+                    raise ValidationError(
+                        {
+                            "detail": (
+                                f"Stock insuficiente para invertir: disponible "
+                                f"{float(cantidad_anterior)} {supply.unit}, "
+                                f"se requieren {float(original.cantidad)} {supply.unit}."
+                            ),
+                            "available": float(cantidad_anterior),
+                            "requested": float(original.cantidad),
+                        }
+                    )
             else:
                 cantidad_nueva = cantidad_anterior + original.cantidad
 

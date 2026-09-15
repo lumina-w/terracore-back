@@ -6,8 +6,8 @@ from .models import Payment, PaymentMethod
 class PaymentMethodSerializer(serializers.ModelSerializer):
     class Meta:
         model = PaymentMethod
-        fields = ['last_four', 'card_brand', 'created_at']
-        read_only_fields = ['last_four', 'card_brand', 'created_at']
+        fields = ["last_four", "card_brand", "created_at"]
+        read_only_fields = ["last_four", "card_brand", "created_at"]
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -16,8 +16,14 @@ class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
         fields = [
-            'id', 'amount_in_cents', 'amount_cop', 'status',
-            'wompi_reference', 'period_start', 'period_end', 'created_at',
+            "id",
+            "amount_in_cents",
+            "amount_cop",
+            "status",
+            "wompi_reference",
+            "period_start",
+            "period_end",
+            "created_at",
         ]
         read_only_fields = fields
 

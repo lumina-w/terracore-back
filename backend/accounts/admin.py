@@ -19,9 +19,12 @@ class UserAdmin(BaseUserAdmin):
         ("Fechas", {"fields": ("last_login",)}),
     )
     add_fieldsets = (
-        (None, {
-            "classes": ("wide",),
-            "fields": ("email", "password1", "password2", "tenant", "role"),
-        }),
+        (
+            None,
+            {
+                "classes": ("wide",),
+                "fields": ("email", "password1", "password2", "tenant", "role"),
+            },
+        ),
     )
     filter_horizontal = ()

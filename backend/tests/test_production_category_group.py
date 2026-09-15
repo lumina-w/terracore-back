@@ -116,6 +116,7 @@ def test_invalid_group_is_a_400(tenant_user):
 
 # ── FK al cultivo ─────────────────────────────────────────────────────────────
 
+
 def _crop(tenant, code="CUL-001"):
     return Crop.objects.create(
         tenant=tenant,
@@ -130,13 +131,17 @@ def test_crop_batch_can_point_at_its_crop(tenant_user):
     tenant, user = tenant_user
     crop = _crop(tenant)
 
-    response = _client(user).post(BATCHES_URL, {
-        "date": "2026-05-03",
-        "product_type": "cultivo",
-        "quantity": "500.00",
-        "unit": "kg",
-        "crop": str(crop.id),
-    }, format="json")
+    response = _client(user).post(
+        BATCHES_URL,
+        {
+            "date": "2026-05-03",
+            "product_type": "cultivo",
+            "quantity": "500.00",
+            "unit": "kg",
+            "crop": str(crop.id),
+        },
+        format="json",
+    )
 
     assert response.status_code == 201
     assert response.data["crop"] == crop.id
@@ -146,13 +151,17 @@ def test_livestock_batch_cannot_point_at_a_crop(tenant_user):
     tenant, user = tenant_user
     crop = _crop(tenant)
 
-    response = _client(user).post(BATCHES_URL, {
-        "date": "2026-05-03",
-        "product_type": "leche",
-        "quantity": "100.00",
-        "unit": "L",
-        "crop": str(crop.id),
-    }, format="json")
+    response = _client(user).post(
+        BATCHES_URL,
+        {
+            "date": "2026-05-03",
+            "product_type": "leche",
+            "quantity": "100.00",
+            "unit": "L",
+            "crop": str(crop.id),
+        },
+        format="json",
+    )
 
     assert response.status_code == 400
 
@@ -162,13 +171,17 @@ def test_crop_of_another_tenant_is_not_reachable(tenant_user):
     other = Tenant.objects.create(name="Otra finca")
     foreign_crop = _crop(other, "AJENO-001")
 
-    response = _client(user).post(BATCHES_URL, {
-        "date": "2026-05-03",
-        "product_type": "cultivo",
-        "quantity": "500.00",
-        "unit": "kg",
-        "crop": str(foreign_crop.id),
-    }, format="json")
+    response = _client(user).post(
+        BATCHES_URL,
+        {
+            "date": "2026-05-03",
+            "product_type": "cultivo",
+            "quantity": "500.00",
+            "unit": "kg",
+            "crop": str(foreign_crop.id),
+        },
+        format="json",
+    )
 
     assert response.status_code == 400
 
@@ -176,12 +189,16 @@ def test_crop_of_another_tenant_is_not_reachable(tenant_user):
 def test_crop_is_optional(tenant_user):
     _, user = tenant_user
 
-    response = _client(user).post(BATCHES_URL, {
-        "date": "2026-05-03",
-        "product_type": "cultivo",
-        "quantity": "500.00",
-        "unit": "kg",
-    }, format="json")
+    response = _client(user).post(
+        BATCHES_URL,
+        {
+            "date": "2026-05-03",
+            "product_type": "cultivo",
+            "quantity": "500.00",
+            "unit": "kg",
+        },
+        format="json",
+    )
 
     assert response.status_code == 201
     assert response.data["crop"] is None

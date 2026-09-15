@@ -23,60 +23,62 @@ admin.site.index_title = "Panel de administración"
 
 @csrf_exempt
 def waitlist(request):
-    if request.method != 'POST':
-        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    if request.method != "POST":
+        return JsonResponse({"error": "Method not allowed"}, status=405)
 
     try:
         body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
-        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+    except json.JSONDecodeError, ValueError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
 
-    email = (body.get('email') or '').strip().lower()
-    if not email or '@' not in email or '.' not in email.split('@')[-1]:
-        return JsonResponse({'error': 'Invalid email'}, status=400)
+    email = (body.get("email") or "").strip().lower()
+    if not email or "@" not in email or "." not in email.split("@")[-1]:
+        return JsonResponse({"error": "Invalid email"}, status=400)
 
-    api_key = os.environ.get('BREVO_API_KEY', '')
-    list_id_str = os.environ.get('BREVO_LIST_ID', '')
+    api_key = os.environ.get("BREVO_API_KEY", "")
+    list_id_str = os.environ.get("BREVO_LIST_ID", "")
 
     if not api_key or not list_id_str:
-        return JsonResponse({'error': 'Service not configured'}, status=503)
+        return JsonResponse({"error": "Service not configured"}, status=503)
 
     try:
         list_id = int(list_id_str)
     except ValueError:
-        return JsonResponse({'error': 'Service not configured'}, status=503)
+        return JsonResponse({"error": "Service not configured"}, status=503)
 
-    payload = json.dumps({
-        'email': email,
-        'listIds': [list_id],
-        'updateEnabled': True,
-    }).encode('utf-8')
+    payload = json.dumps(
+        {
+            "email": email,
+            "listIds": [list_id],
+            "updateEnabled": True,
+        }
+    ).encode("utf-8")
 
     req = urllib.request.Request(
-        'https://api.brevo.com/v3/contacts',
+        "https://api.brevo.com/v3/contacts",
         data=payload,
         headers={
-            'Content-Type': 'application/json',
-            'api-key': api_key,
+            "Content-Type": "application/json",
+            "api-key": api_key,
         },
-        method='POST',
+        method="POST",
     )
 
     try:
         with urllib.request.urlopen(req, timeout=10):
-            return JsonResponse({'success': True})
+            return JsonResponse({"success": True})
     except urllib.error.HTTPError:
-        return JsonResponse({'error': 'Failed to add contact'}, status=502)
+        return JsonResponse({"error": "Failed to add contact"}, status=502)
     except Exception:
-        return JsonResponse({'error': 'Service error'}, status=502)
+        return JsonResponse({"error": "Service error"}, status=502)
 
 
 urlpatterns = [
     path("lw-console/", admin.site.urls),
     path("console/", include("console.urls")),
-    path('api/v1/finance/', include('finance.urls')),
-    path('api/v1/facilities/', include('facilities.urls')),
-    path('api/v1/sync/', include('sync.urls')),
+    path("api/v1/finance/", include("finance.urls")),
+    path("api/v1/facilities/", include("facilities.urls")),
+    path("api/v1/sync/", include("sync.urls")),
     path("api/v1/health/", HealthCheckView.as_view(), name="health"),
     path("api/v1/waitlist/", waitlist, name="waitlist"),
     path("api/v1/auth/", include("accounts.urls")),

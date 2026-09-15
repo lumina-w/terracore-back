@@ -9,8 +9,16 @@ class NotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
         fields = [
-            'id', 'type', 'titulo', 'message', 'read', 'leida_at',
-            'referencia_id', 'created_at', 'actor', 'metadata',
+            "id",
+            "type",
+            "titulo",
+            "message",
+            "read",
+            "leida_at",
+            "referencia_id",
+            "created_at",
+            "actor",
+            "metadata",
         ]
 
     def get_actor(self, obj):

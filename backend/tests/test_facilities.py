@@ -85,28 +85,20 @@ class TestAnimalFacilityFK:
 class TestUserFacilityPermission:
     def _setup(self):
         tenant = Tenant.objects.create(name="T")
-        user = User.objects.create_user(
-            email="u@a.com", password="pass1234", tenant=tenant
-        )
+        user = User.objects.create_user(email="u@a.com", password="pass1234", tenant=tenant)
         facility = Facility.objects.create(tenant=tenant, name="Finca 1")
         return tenant, user, facility
 
     def test_create_defaults_role_readonly(self):
         tenant, user, facility = self._setup()
-        perm = UserFacilityPermission.objects.create(
-            tenant=tenant, user=user, facility=facility
-        )
+        perm = UserFacilityPermission.objects.create(tenant=tenant, user=user, facility=facility)
         assert perm.role == User.Role.READONLY
 
     def test_unique_user_facility(self):
         tenant, user, facility = self._setup()
-        UserFacilityPermission.objects.create(
-            tenant=tenant, user=user, facility=facility
-        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=user, facility=facility)
         with pytest.raises(IntegrityError):
-            UserFacilityPermission.objects.create(
-                tenant=tenant, user=user, facility=facility
-            )
+            UserFacilityPermission.objects.create(tenant=tenant, user=user, facility=facility)
 
     def test_reverse_relations(self):
         tenant, user, facility = self._setup()

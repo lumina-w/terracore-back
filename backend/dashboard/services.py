@@ -23,9 +23,7 @@ def get_dashboard_metrics(tenant: object, facility: object = None, user=None) ->
 
     return {
         "animals_active": _count_active_animals(tenant, facility, user),
-        "animals_this_month": _count_animals_this_month(
-            tenant, first_this_month, facility, user
-        ),
+        "animals_this_month": _count_animals_this_month(tenant, first_this_month, facility, user),
         "supplies_low_stock": _count_low_stock(tenant, facility, user),
         "vaccines_expired": _count_expired_vaccines(tenant, today, facility, user),
         "vaccines_due_soon": _count_vaccines_due_soon(tenant, today, facility, user),
@@ -45,9 +43,7 @@ def _scope(qs, facility, field="facility", user=None):
 
 def _count_active_animals(tenant, facility=None, user=None) -> int:
     return _scope(
-        Animal.objects.filter(tenant=tenant).exclude(
-            health_status=Animal.HealthStatus.FALLECIDO
-        ),
+        Animal.objects.filter(tenant=tenant).exclude(health_status=Animal.HealthStatus.FALLECIDO),
         facility,
         user=user,
     ).count()
@@ -106,9 +102,7 @@ def _count_vaccines_due_soon(tenant, today, facility=None, user=None) -> int:
 def _production_by_type(tenant, date_gte, date_lte, facility=None, user=None) -> dict:
     rows = (
         _scope(
-            ProductionBatch.objects.filter(
-                tenant=tenant, date__gte=date_gte, date__lte=date_lte
-            ),
+            ProductionBatch.objects.filter(tenant=tenant, date__gte=date_gte, date__lte=date_lte),
             facility,
             user=user,
         )

@@ -30,7 +30,7 @@ class TenantStatusView(APIView):
     """
 
     def get_permissions(self):
-        if self.request.method == 'PATCH':
+        if self.request.method == "PATCH":
             return [IsAuthenticated(), IsAdminRole()]
         return [IsAuthenticated()]
 
@@ -38,50 +38,50 @@ class TenantStatusView(APIView):
         tenant = request.tenant
         now = timezone.now()
         trial_ends = tenant.trial_ends_at
-        is_trial   = trial_ends is not None
-        expired    = is_trial and now > trial_ends
-        days_left  = max(0, (trial_ends - now).days) if is_trial and not expired else None
+        is_trial = trial_ends is not None
+        expired = is_trial and now > trial_ends
+        days_left = max(0, (trial_ends - now).days) if is_trial and not expired else None
 
         has_pm = PaymentMethod.objects.filter(tenant=tenant).exists()
-        recent = Payment.objects.filter(tenant=tenant).order_by('-created_at')[:3]
+        recent = Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
 
-        return Response({
-            'plan':               tenant.plan,
-            'operation_type':     tenant.operation_type,
-            'is_trial':           is_trial,
-            'trial_ends_at':      trial_ends,
-            'trial_expired':      expired,
-            'days_remaining':     days_left,
-            'active':             tenant.active,
-            'billing_status':     tenant.billing_status,
-            'next_billing_date':  tenant.next_billing_date,
-            'has_payment_method': has_pm,
-            'cancellation_requested_at': tenant.cancellation_requested_at,
-            'cancellation_effective_at': tenant.cancellation_effective_at,
-            'recent_payments':    PaymentSerializer(recent, many=True).data,
-        })
+        return Response(
+            {
+                "plan": tenant.plan,
+                "operation_type": tenant.operation_type,
+                "is_trial": is_trial,
+                "trial_ends_at": trial_ends,
+                "trial_expired": expired,
+                "days_remaining": days_left,
+                "active": tenant.active,
+                "billing_status": tenant.billing_status,
+                "next_billing_date": tenant.next_billing_date,
+                "has_payment_method": has_pm,
+                "cancellation_requested_at": tenant.cancellation_requested_at,
+                "cancellation_effective_at": tenant.cancellation_effective_at,
+                "recent_payments": PaymentSerializer(recent, many=True).data,
+            }
+        )
 
     def patch(self, request):
         tenant = request.tenant
-        operation_type = request.data.get('operation_type')
+        operation_type = request.data.get("operation_type")
 
         if operation_type is None:
-            return Response(
-                {'detail': 'Debes enviar el campo "operation_type".'}, status=400
-            )
+            return Response({"detail": 'Debes enviar el campo "operation_type".'}, status=400)
 
         valid = Tenant.OperationType.values
         if operation_type not in valid:
             return Response(
-                {'detail': f'Tipo de operación inválido. Opciones: {", ".join(valid)}.'},
+                {"detail": f'Tipo de operación inválido. Opciones: {", ".join(valid)}.'},
                 status=400,
             )
 
         tenant.operation_type = operation_type
-        tenant.save(update_fields=['operation_type'])
-        log_action(request.user, 'UPDATE', 'Tenant', tenant.pk)
+        tenant.save(update_fields=["operation_type"])
+        log_action(request.user, "UPDATE", "Tenant", tenant.pk)
 
-        return Response({'operation_type': tenant.operation_type})
+        return Response({"operation_type": tenant.operation_type})
 
 
 @extend_schema(tags=["Billing"])
@@ -89,17 +89,19 @@ class ActivateLicenseView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        if request.user.role != 'admin':
-            return Response({'detail': 'Solo el administrador puede activar licencias.'}, status=403)
+        if request.user.role != "admin":
+            return Response(
+                {"detail": "Solo el administrador puede activar licencias."}, status=403
+            )
 
-        code_str = request.data.get('license_code', '').strip().upper()
+        code_str = request.data.get("license_code", "").strip().upper()
         if not code_str:
-            return Response({'detail': 'Código requerido.'}, status=400)
+            return Response({"detail": "Código requerido."}, status=400)
 
         try:
             license = LicenseCode.objects.get(code=code_str, is_used=False)
         except LicenseCode.DoesNotExist:
-            return Response({'detail': 'Código inválido o ya utilizado.'}, status=400)
+            return Response({"detail": "Código inválido o ya utilizado."}, status=400)
 
         tenant = request.tenant
         tenant.plan = license.plan
@@ -113,19 +115,22 @@ class ActivateLicenseView(APIView):
         license.save()
 
         from accounts.models import User
-        services.sync_users_plan(tenant)
-        User.objects.filter(tenant=tenant).update(subscription_status='active')
 
-        return Response({
-            'detail': f'Plan {license.plan} activado correctamente.',
-            'plan':   license.plan,
-        })
+        services.sync_users_plan(tenant)
+        User.objects.filter(tenant=tenant).update(subscription_status="active")
+
+        return Response(
+            {
+                "detail": f"Plan {license.plan} activado correctamente.",
+                "plan": license.plan,
+            }
+        )
 
 
 @extend_schema(tags=["Billing"])
 class PaymentMethodView(APIView):
     def get_permissions(self):
-        if self.request.method == 'GET':
+        if self.request.method == "GET":
             return [IsAuthenticated()]
         return [IsAuthenticated(), IsAdminRole()]
 
@@ -133,23 +138,23 @@ class PaymentMethodView(APIView):
         try:
             pm = request.tenant.payment_method
         except PaymentMethod.DoesNotExist:
-            return Response({'detail': 'No tienes método de pago registrado.'}, status=404)
+            return Response({"detail": "No tienes método de pago registrado."}, status=404)
         return Response(PaymentMethodSerializer(pm).data)
 
     def post(self, request):
-        wompi_token = request.data.get('wompi_token', '').strip()
-        last_four   = request.data.get('last_four', '').strip()
-        card_brand  = request.data.get('card_brand', '').strip()
+        wompi_token = request.data.get("wompi_token", "").strip()
+        last_four = request.data.get("last_four", "").strip()
+        card_brand = request.data.get("card_brand", "").strip()
 
         errors = {}
         if not wompi_token:
-            errors['wompi_token'] = 'Este campo es requerido.'
+            errors["wompi_token"] = "Este campo es requerido."
         if not last_four or len(last_four) != 4:
-            errors['last_four'] = 'Debe tener exactamente 4 dígitos.'
+            errors["last_four"] = "Debe tener exactamente 4 dígitos."
         if not card_brand:
-            errors['card_brand'] = 'Este campo es requerido.'
+            errors["card_brand"] = "Este campo es requerido."
         if errors:
-            return Response({'detail': 'Datos de tarjeta inválidos.', 'errors': errors}, status=400)
+            return Response({"detail": "Datos de tarjeta inválidos.", "errors": errors}, status=400)
 
         pm = services.save_payment_method(request.tenant, wompi_token, last_four, card_brand)
         return Response(PaymentMethodSerializer(pm).data, status=201)
@@ -159,7 +164,7 @@ class PaymentMethodView(APIView):
         try:
             pm = tenant.payment_method
         except PaymentMethod.DoesNotExist:
-            return Response({'detail': 'No tienes método de pago registrado.'}, status=404)
+            return Response({"detail": "No tienes método de pago registrado."}, status=404)
         pm.delete()
 
         # Quitar la tarjeta es la cancelación de facto que intenta un cliente.
@@ -167,7 +172,7 @@ class PaymentMethodView(APIView):
         # 'active' y el servicio quedaba gratis de forma indefinida. Se marca
         # moroso salvo que ya haya una cancelación programada, que tiene su
         # propio calendario y no debe degradarse antes de tiempo.
-        if tenant.billing_status == 'active' and not tenant.has_scheduled_cancellation:
+        if tenant.billing_status == "active" and not tenant.has_scheduled_cancellation:
             services.mark_past_due(tenant)
 
         return Response(status=204)
@@ -186,38 +191,40 @@ class SubscriptionCancelView(APIView):
     def post(self, request):
         tenant = request.tenant
 
-        if tenant.billing_status == 'cancelled':
-            return Response(
-                {'detail': 'Tu suscripción ya está cancelada.'}, status=400
-            )
+        if tenant.billing_status == "cancelled":
+            return Response({"detail": "Tu suscripción ya está cancelada."}, status=400)
 
         already_scheduled = tenant.has_scheduled_cancellation
         services.schedule_cancellation(tenant)
 
-        return Response({
-            'detail': (
-                'Tu suscripción ya estaba programada para cancelarse.'
-                if already_scheduled else
-                'Cancelación programada. Conservas el servicio hasta la fecha indicada.'
-            ),
-            'cancellation_requested_at': tenant.cancellation_requested_at,
-            'cancellation_effective_at': tenant.cancellation_effective_at,
-            'notice_days': services.CANCELLATION_NOTICE_DAYS,
-        }, status=200)
+        return Response(
+            {
+                "detail": (
+                    "Tu suscripción ya estaba programada para cancelarse."
+                    if already_scheduled
+                    else "Cancelación programada. Conservas el servicio hasta la fecha indicada."
+                ),
+                "cancellation_requested_at": tenant.cancellation_requested_at,
+                "cancellation_effective_at": tenant.cancellation_effective_at,
+                "notice_days": services.CANCELLATION_NOTICE_DAYS,
+            },
+            status=200,
+        )
 
     def delete(self, request):
         tenant = request.tenant
 
         if not tenant.has_scheduled_cancellation:
-            return Response(
-                {'detail': 'No tienes ninguna cancelación programada.'}, status=404
-            )
+            return Response({"detail": "No tienes ninguna cancelación programada."}, status=404)
 
         services.revoke_cancellation(tenant)
-        return Response({
-            'detail': 'Cancelación revocada. Tu suscripción continúa con normalidad.',
-            'next_billing_date': tenant.next_billing_date,
-        }, status=200)
+        return Response(
+            {
+                "detail": "Cancelación revocada. Tu suscripción continúa con normalidad.",
+                "next_billing_date": tenant.next_billing_date,
+            },
+            status=200,
+        )
 
 
 class _PaymentPagination(PageNumberPagination):
@@ -230,7 +237,7 @@ class PaymentListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = Payment.objects.filter(tenant=request.tenant).order_by('-created_at')
+        qs = Payment.objects.filter(tenant=request.tenant).order_by("-created_at")
         paginator = _PaymentPagination()
         page = paginator.paginate_queryset(qs, request)
         serializer = PaymentSerializer(page, many=True)
@@ -243,47 +250,47 @@ class WompiWebhookView(APIView):
     permission_classes = []
 
     def post(self, request):
-        signature = request.headers.get('X-Event-Checksum', '')
+        signature = request.headers.get("X-Event-Checksum", "")
         if not wompi_service.verify_webhook_signature(signature, request.body):
-            logger.warning('Wompi webhook: invalid signature')
-            return Response({'detail': 'Firma inválida.'}, status=400)
+            logger.warning("Wompi webhook: invalid signature")
+            return Response({"detail": "Firma inválida."}, status=400)
 
         event = request.data
-        if event.get('event') != 'transaction.updated':
-            return Response({'detail': 'Evento ignorado.'}, status=200)
+        if event.get("event") != "transaction.updated":
+            return Response({"detail": "Evento ignorado."}, status=200)
 
         try:
-            tx = event['data']['transaction']
-            reference = tx['reference']
-            wompi_status = tx['status']
-            wompi_tx_id  = tx.get('id', '')
-        except (KeyError, TypeError):
-            logger.warning('Wompi webhook: malformed payload')
-            return Response({'detail': 'Payload inválido.'}, status=200)
+            tx = event["data"]["transaction"]
+            reference = tx["reference"]
+            wompi_status = tx["status"]
+            wompi_tx_id = tx.get("id", "")
+        except KeyError, TypeError:
+            logger.warning("Wompi webhook: malformed payload")
+            return Response({"detail": "Payload inválido."}, status=200)
 
         try:
-            payment = Payment.objects.select_related('tenant').get(wompi_reference=reference)
+            payment = Payment.objects.select_related("tenant").get(wompi_reference=reference)
         except Payment.DoesNotExist:
-            logger.warning('Wompi webhook: payment not found for reference %s', reference)
-            return Response({'detail': 'Pago no encontrado.'}, status=200)
+            logger.warning("Wompi webhook: payment not found for reference %s", reference)
+            return Response({"detail": "Pago no encontrado."}, status=200)
 
         tenant = payment.tenant
-        today  = timezone.localdate()
+        today = timezone.localdate()
 
-        if wompi_status == 'APPROVED':
+        if wompi_status == "APPROVED":
             payment.status = Payment.Status.APPROVED
             payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
-            tenant.billing_status     = 'active'
-            tenant.next_billing_date  = today + timedelta(days=30)
-            tenant.trial_ends_at      = None
-            tenant.save(update_fields=['billing_status', 'next_billing_date', 'trial_ends_at'])
+            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+            tenant.billing_status = "active"
+            tenant.next_billing_date = today + timedelta(days=30)
+            tenant.trial_ends_at = None
+            tenant.save(update_fields=["billing_status", "next_billing_date", "trial_ends_at"])
 
-        elif wompi_status in ('DECLINED', 'VOIDED'):
+        elif wompi_status in ("DECLINED", "VOIDED"):
             payment.status = Payment.Status.DECLINED
             payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=['status', 'wompi_transaction_id', 'updated_at'])
-            tenant.billing_status = 'past_due'
-            tenant.save(update_fields=['billing_status'])
+            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+            tenant.billing_status = "past_due"
+            tenant.save(update_fields=["billing_status"])
 
-        return Response({'detail': 'OK.'}, status=200)
+        return Response({"detail": "OK."}, status=200)

@@ -80,7 +80,9 @@ class TestFinancialStatement:
 class TestLoteCost:
     def test_one_to_one_auto_created_by_signal(self, tenant):
         batch = _batch(
-            tenant, quantity=Decimal("10"), sale_price=Decimal("1000"),
+            tenant,
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
             supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 100}],
         )
         cost = batch.cost_detail
@@ -90,12 +92,16 @@ class TestLoteCost:
 
     def test_ordering_by_margin_pct_desc(self, tenant):
         _batch(
-            tenant, product_type="leche", quantity=Decimal("10"),
+            tenant,
+            product_type="leche",
+            quantity=Decimal("10"),
             sale_price=Decimal("1000"),
             supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}],
         )
         _batch(
-            tenant, product_type="carne", quantity=Decimal("10"),
+            tenant,
+            product_type="carne",
+            quantity=Decimal("10"),
             sale_price=Decimal("1000"),
             supplies_used=[{"name": "b", "quantity": 1, "unit": "u", "unit_cost": 100}],
         )
@@ -126,12 +132,17 @@ class TestCrudModels:
     def test_purchase_with_items(self, tenant):
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         purchase = Purchase.objects.create(
-            tenant=tenant, supplier=supplier, date=date(2026, 7, 3),
+            tenant=tenant,
+            supplier=supplier,
+            date=date(2026, 7, 3),
             total_amount=Decimal("150000.00"),
         )
         PurchaseItem.objects.create(
-            tenant=tenant, purchase=purchase, description="Sal mineral",
-            quantity=Decimal("10.00"), unit_cost=Decimal("15000.00"),
+            tenant=tenant,
+            purchase=purchase,
+            description="Sal mineral",
+            quantity=Decimal("10.00"),
+            unit_cost=Decimal("15000.00"),
             subtotal=Decimal("150000.00"),
         )
         assert purchase.items.count() == 1
@@ -193,8 +204,11 @@ def _api(user):
 def _user(plan, tenant=None):
     tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
     user = User.objects.create_user(
-        email=f"{plan}-{tenant.id}@test.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN, plan=plan,
+        email=f"{plan}-{tenant.id}@test.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan=plan,
     )
     return tenant, user
 
@@ -202,8 +216,12 @@ def _user(plan, tenant=None):
 def _this_month_batch(tenant):
     today = date.today()
     return ProductionBatch.objects.create(
-        tenant=tenant, date=today.replace(day=1), product_type="leche",
-        quantity=Decimal("100.00"), unit="L", sale_price=Decimal("2000.00"),
+        tenant=tenant,
+        date=today.replace(day=1),
+        product_type="leche",
+        quantity=Decimal("100.00"),
+        unit="L",
+        sale_price=Decimal("2000.00"),
     )
 
 
@@ -226,15 +244,21 @@ class TestSummaryByPlan:
         assert resp.status_code == 200
         assert "gastos" in resp.data
         assert set(resp.data["gastos"]) == {
-            "salud", "insumos", "produccion", "herramientas", "total"
+            "salud",
+            "insumos",
+            "produccion",
+            "herramientas",
+            "total",
         }
         assert "costos_fijos" not in resp.data
 
     def test_enterprise_payload_has_losses(self):
         tenant, user = _user(User.Plan.ENTERPRISE)
         LossRecord.objects.create(
-            tenant=tenant, cause=LossRecord.Cause.MORTALIDAD,
-            estimated_value=Decimal("50000.00"), occurred_at=date.today(),
+            tenant=tenant,
+            cause=LossRecord.Cause.MORTALIDAD,
+            estimated_value=Decimal("50000.00"),
+            occurred_at=date.today(),
         )
         resp = _api(user).get(SUMMARY_URL)
         assert resp.status_code == 200
@@ -336,14 +360,19 @@ class TestLoteCostService:
         from inventory.models import Supply
 
         supply = Supply.objects.create(
-            tenant=tenant, name="Concentrado", category="alimento",
-            quantity=Decimal("100"), min_quantity=Decimal("0"), unit="kg",
+            tenant=tenant,
+            name="Concentrado",
+            category="alimento",
+            quantity=Decimal("100"),
+            min_quantity=Decimal("0"),
+            unit="kg",
             unit_cost=Decimal("300"),
         )
         batch = _batch(
             tenant,
-            supplies_used=[{"name": "Concentrado", "quantity": 4, "unit": "kg",
-                            "supply_id": str(supply.id)}],
+            supplies_used=[
+                {"name": "Concentrado", "quantity": 4, "unit": "kg", "supply_id": str(supply.id)}
+            ],
         )
         data = compute_lote_cost(batch)
         assert data["supplies_cost"] == Decimal("1200")
@@ -357,12 +386,20 @@ class TestLoteCostEndpoint:
 
     def test_profesional_ranking(self):
         tenant, user = _user(User.Plan.PROFESIONAL)
-        _batch(tenant, product_type="leche", quantity=Decimal("10"),
-               sale_price=Decimal("1000"),
-               supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}])
-        _batch(tenant, product_type="carne", quantity=Decimal("10"),
-               sale_price=Decimal("1000"),
-               supplies_used=[{"name": "b", "quantity": 1, "unit": "u", "unit_cost": 100}])
+        _batch(
+            tenant,
+            product_type="leche",
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
+            supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}],
+        )
+        _batch(
+            tenant,
+            product_type="carne",
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
+            supplies_used=[{"name": "b", "quantity": 1, "unit": "u", "unit_cost": 100}],
+        )
         resp = _api(user).get(LOTE_COSTS_URL)
         assert resp.status_code == 200
         rows = resp.data["results"] if isinstance(resp.data, dict) else resp.data
@@ -378,9 +415,13 @@ class TestLoteCostEndpoint:
         from django.test.utils import CaptureQueriesContext
 
         tenant, user = _user(User.Plan.PROFESIONAL)
-        _batch(tenant, product_type="leche", quantity=Decimal("10"),
-               sale_price=Decimal("1000"),
-               supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}])
+        _batch(
+            tenant,
+            product_type="leche",
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
+            supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 900}],
+        )
 
         with CaptureQueriesContext(connection) as ctx:
             _api(user).get(LOTE_COSTS_URL)
@@ -388,7 +429,8 @@ class TestLoteCostEndpoint:
         # Escrituras sobre lote_costs concretamente (ignora el INSERT del token
         # JWT que hace la autenticación de la request).
         writes = [
-            q["sql"] for q in ctx.captured_queries
+            q["sql"]
+            for q in ctx.captured_queries
             if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE"))
             and "lote_costs" in q["sql"]
         ]
@@ -403,7 +445,9 @@ class TestBackfillLoteCostsCommand:
         from finance.models import LoteCost
 
         batch = _batch(
-            tenant, quantity=Decimal("10"), sale_price=Decimal("1000"),
+            tenant,
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
             supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 100}],
         )
         # Simula un lote previo a la señal / una señal perdida.
@@ -420,7 +464,9 @@ class TestBackfillLoteCostsCommand:
         from finance.models import LoteCost
 
         batch = _batch(
-            tenant, quantity=Decimal("10"), sale_price=Decimal("1000"),
+            tenant,
+            quantity=Decimal("10"),
+            sale_price=Decimal("1000"),
             supplies_used=[{"name": "a", "quantity": 1, "unit": "u", "unit_cost": 100}],
         )
         LoteCost.objects.filter(batch=batch).delete()
@@ -456,8 +502,11 @@ class TestSupplierEndpoint:
     def test_readonly_cannot_write(self):
         tenant = Tenant.objects.create(name="FarmRO")
         ro = User.objects.create_user(
-            email="ro@farmro.com", password="pass1234", tenant=tenant,
-            role=User.Role.READONLY, plan=User.Plan.PROFESIONAL,
+            email="ro@farmro.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.READONLY,
+            plan=User.Plan.PROFESIONAL,
         )
         assert _api(ro).post(SUPPLIERS_URL, {"name": "X"}, format="json").status_code == 403
 
@@ -497,9 +546,7 @@ class TestPurchaseEndpoint:
     def test_create_syncs_total(self):
         tenant, user = _user(User.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
-        resp = _api(user).post(
-            PURCHASES_URL, self._payload(supplier.id), format="json"
-        )
+        resp = _api(user).post(PURCHASES_URL, self._payload(supplier.id), format="json")
         assert resp.status_code == 201
         assert Purchase.objects.get(pk=resp.data["id"]).total_amount == Decimal("15000.00")
 
@@ -507,9 +554,7 @@ class TestPurchaseEndpoint:
         tenant_a, _ = _user(User.Plan.PROFESIONAL)
         _tenant_b, user_b = _user(User.Plan.PROFESIONAL)
         supplier_a = Supplier.objects.create(tenant=tenant_a, name="ProvA")
-        resp = _api(user_b).post(
-            PURCHASES_URL, self._payload(supplier_a.id), format="json"
-        )
+        resp = _api(user_b).post(PURCHASES_URL, self._payload(supplier_a.id), format="json")
         assert resp.status_code == 400
 
     def test_purchase_feeds_supply_expenses(self):
@@ -543,8 +588,11 @@ class TestLossEndpoint:
 class TestOverBudgetSignal:
     def _admin(self, tenant):
         return User.objects.create_user(
-            email=f"admin-{tenant.id}@sig.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.PROFESIONAL,
+            email=f"admin-{tenant.id}@sig.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan=User.Plan.PROFESIONAL,
         )
 
     def test_over_budget_creates_notification(self, tenant):
@@ -552,49 +600,69 @@ class TestOverBudgetSignal:
 
         self._admin(tenant)
         batch = _batch(
-            tenant, quantity=Decimal("1"), sale_price=Decimal("100"),
+            tenant,
+            quantity=Decimal("1"),
+            sale_price=Decimal("100"),
             supplies_used=[{"name": "x", "quantity": 1, "unit": "u", "unit_cost": 5000}],
         )
         assert batch.cost_detail.is_over_budget is True
-        assert Notification.objects.filter(
-            tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
-        ).count() == 1
+        assert (
+            Notification.objects.filter(
+                tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
+            ).count()
+            == 1
+        )
 
     def test_no_duplicate_while_still_over(self, tenant):
         from notifications.models import Notification
 
         self._admin(tenant)
         batch = _batch(
-            tenant, quantity=Decimal("1"), sale_price=Decimal("100"),
+            tenant,
+            quantity=Decimal("1"),
+            sale_price=Decimal("100"),
             supplies_used=[{"name": "x", "quantity": 1, "unit": "u", "unit_cost": 5000}],
         )
         batch.notes = "touched"
         batch.save()
-        assert Notification.objects.filter(
-            tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
-        ).count() == 1
+        assert (
+            Notification.objects.filter(
+                tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
+            ).count()
+            == 1
+        )
 
     def test_healthy_batch_no_notification(self, tenant):
         from notifications.models import Notification
 
         self._admin(tenant)
         _batch(tenant, quantity=Decimal("10"), sale_price=Decimal("1000"))
-        assert Notification.objects.filter(
-            tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
-        ).count() == 0
+        assert (
+            Notification.objects.filter(
+                tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
+            ).count()
+            == 0
+        )
 
     def test_semilla_tenant_gets_no_alert(self, tenant):
         from notifications.models import Notification
 
         User.objects.create_user(
-            email=f"semilla-{tenant.id}@sig.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan=User.Plan.SEMILLA,
+            email=f"semilla-{tenant.id}@sig.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan=User.Plan.SEMILLA,
         )
         _batch(
-            tenant, quantity=Decimal("1"), sale_price=Decimal("100"),
+            tenant,
+            quantity=Decimal("1"),
+            sale_price=Decimal("100"),
             supplies_used=[{"name": "x", "quantity": 1, "unit": "u", "unit_cost": 5000}],
         )
-        assert Notification.objects.filter(
-            tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
-        ).count() == 0
-
+        assert (
+            Notification.objects.filter(
+                tenant=tenant, type=Notification.Type.LOTE_SOBRECOSTO
+            ).count()
+            == 0
+        )

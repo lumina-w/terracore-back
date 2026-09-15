@@ -41,7 +41,7 @@ class SupplySerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
     def validate_last_purchase(self, value):
-        return validate_not_future(value, 'La fecha de última compra')
+        return validate_not_future(value, "La fecha de última compra")
 
     def validate_quantity(self, value):
         if value is not None and value < 0:
@@ -66,19 +66,27 @@ class StockMovementSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockMovement
         fields = [
-            'id', 'tipo', 'cantidad', 'cantidad_anterior', 'cantidad_nueva',
-            'reason', 'nota', 'user_name', 'user_full_name', 'created_at',
+            "id",
+            "tipo",
+            "cantidad",
+            "cantidad_anterior",
+            "cantidad_nueva",
+            "reason",
+            "nota",
+            "user_name",
+            "user_full_name",
+            "created_at",
         ]
         read_only_fields = fields
 
     def get_user_name(self, obj):
         if obj.user:
-            return getattr(obj.user, 'get_full_name', lambda: None)() or obj.user.email
+            return getattr(obj.user, "get_full_name", lambda: None)() or obj.user.email
         return None
 
     def get_user_full_name(self, obj):
         if obj.user:
-            return getattr(obj.user, 'full_name', None) or obj.user.email
+            return getattr(obj.user, "full_name", None) or obj.user.email
         return None
 
 

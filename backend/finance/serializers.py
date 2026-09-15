@@ -28,13 +28,29 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
     class Meta:
         model = FinancialStatement
         fields = [
-            "id", "period_start", "period_end", "period_type", "plan_level",
-            "revenue_total", "revenue_by_product", "health_expenses",
-            "expenses_total", "net_profit",
-            "inventory_value", "tools_value", "livestock_value", "estimated_equity",
-            "supply_expenses", "production_costs", "tool_expenses",
-            "fixed_costs", "variable_costs", "loss_total", "cost_structure",
-            "is_closed", "generated_at",
+            "id",
+            "period_start",
+            "period_end",
+            "period_type",
+            "plan_level",
+            "revenue_total",
+            "revenue_by_product",
+            "health_expenses",
+            "expenses_total",
+            "net_profit",
+            "inventory_value",
+            "tools_value",
+            "livestock_value",
+            "estimated_equity",
+            "supply_expenses",
+            "production_costs",
+            "tool_expenses",
+            "fixed_costs",
+            "variable_costs",
+            "loss_total",
+            "cost_structure",
+            "is_closed",
+            "generated_at",
         ]
         read_only_fields = fields
 
@@ -59,9 +75,19 @@ class LoteCostSerializer(serializers.ModelSerializer):
     class Meta:
         model = LoteCost
         fields = [
-            "id", "batch", "batch_code", "product_type",
-            "supplies_cost", "labor_cost", "health_cost", "other_cost",
-            "total_cost", "revenue", "margin", "margin_pct", "is_over_budget",
+            "id",
+            "batch",
+            "batch_code",
+            "product_type",
+            "supplies_cost",
+            "labor_cost",
+            "health_cost",
+            "other_cost",
+            "total_cost",
+            "revenue",
+            "margin",
+            "margin_pct",
+            "is_over_budget",
             "computed_at",
         ]
 
@@ -82,16 +108,24 @@ def _validate_tenant_fk(serializer, value):
 
 
 class LossRecordSerializer(serializers.ModelSerializer):
-    recorded_by_name = serializers.CharField(
-        source="recorded_by.full_name", read_only=True
-    )
+    recorded_by_name = serializers.CharField(source="recorded_by.full_name", read_only=True)
 
     class Meta:
         model = LossRecord
         fields = [
-            "id", "cause", "description", "estimated_value", "occurred_at",
-            "facility", "animal", "batch", "supply", "quantity",
-            "recorded_by", "recorded_by_name", "created_at",
+            "id",
+            "cause",
+            "description",
+            "estimated_value",
+            "occurred_at",
+            "facility",
+            "animal",
+            "batch",
+            "supply",
+            "quantity",
+            "recorded_by",
+            "recorded_by_name",
+            "created_at",
         ]
         read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at"]
 
@@ -112,8 +146,16 @@ class SupplierSerializer(serializers.ModelSerializer):
     class Meta:
         model = Supplier
         fields = [
-            "id", "name", "nit", "contact_name", "phone", "email",
-            "address", "notes", "is_active", "created_at",
+            "id",
+            "name",
+            "nit",
+            "contact_name",
+            "phone",
+            "email",
+            "address",
+            "notes",
+            "is_active",
+            "created_at",
         ]
         read_only_fields = ["id", "created_at"]
 
@@ -122,7 +164,12 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseItem
         fields = [
-            "id", "supply", "description", "quantity", "unit_cost", "subtotal",
+            "id",
+            "supply",
+            "description",
+            "quantity",
+            "unit_cost",
+            "subtotal",
         ]
         read_only_fields = ["id", "subtotal"]
 
@@ -137,8 +184,17 @@ class PurchaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = Purchase
         fields = [
-            "id", "supplier", "supplier_name", "facility", "date", "invoice_number",
-            "status", "total_amount", "notes", "created_by", "items",
+            "id",
+            "supplier",
+            "supplier_name",
+            "facility",
+            "date",
+            "invoice_number",
+            "status",
+            "total_amount",
+            "notes",
+            "created_by",
+            "items",
         ]
         read_only_fields = ["id", "total_amount", "created_by"]
 
@@ -154,9 +210,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
         return value
 
     def _sync_total(self, purchase):
-        total = sum(
-            (item.subtotal for item in purchase.items.all()), Decimal("0")
-        )
+        total = sum((item.subtotal for item in purchase.items.all()), Decimal("0"))
         purchase.total_amount = total
         purchase.save(update_fields=["total_amount"])
 
@@ -181,8 +235,10 @@ class PurchaseSerializer(serializers.ModelSerializer):
             for item in items_data:
                 subtotal = item["quantity"] * item["unit_cost"]
                 PurchaseItem.objects.create(
-                    tenant=instance.tenant, purchase=instance,
-                    subtotal=subtotal, **item,
+                    tenant=instance.tenant,
+                    purchase=instance,
+                    subtotal=subtotal,
+                    **item,
                 )
             self._sync_total(instance)
         return instance
