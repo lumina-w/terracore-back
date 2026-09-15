@@ -11,8 +11,8 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | OS | Ubuntu 24 LTS |
 | Domain | `terracoreapp.co` / `app.terracoreapp.co` |
 | Docker Compose | `backend/docker-compose.prod.yml` |
-| Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat` |
-| Frontend | The `frontend` submodule, built by `deploy.sh` and mounted from `./frontend/dist` into Nginx as `/usr/share/nginx/html` |
+| Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat`, `front` (static SPA server) |
+| Frontend | `ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}`, pulled by `deploy.sh`. Nginx proxies `/` to it over the compose network |
 
 ## One-time Setup
 
@@ -233,7 +233,7 @@ docker compose -f backend/docker-compose.prod.yml restart nginx
 ```
 Internet → Nginx (:80/:443)
               ↓ proxy_pass
-           web (Gunicorn :8000)
+           web (Gunicorn :8000)         front (SPA :80)
               ↓
            db (PostgreSQL :5432, internal only)
               ↑
@@ -251,7 +251,7 @@ still runs alongside it.
 Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
 - `/static/*` → WhiteNoise via `web:8000`
-- `/` → frontend SPA from `/usr/share/nginx/html`
+- `/` → proxied to `front:80` (the `terracore-front` image, pulled from GHCR)
 
 ## Troubleshooting
 

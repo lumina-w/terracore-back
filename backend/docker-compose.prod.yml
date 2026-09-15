@@ -66,11 +66,18 @@ services:
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
-      - ./frontend/dist:/usr/share/nginx/html:ro
       - /home/terracore/landing/dist:/usr/share/nginx/landing:ro
       - media_data:/app/media:ro
     depends_on:
-      - web
+      web:
+        condition: service_healthy
+      front:
+        condition: service_started
+    restart: unless-stopped
+
+  front:
+    container_name: terracore-front
+    image: ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}
     restart: unless-stopped
 
   redis:
@@ -92,6 +99,12 @@ services:
       - web
       - redis
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
   celery-beat:
     container_name: terracore-celery-beat
@@ -107,6 +120,14 @@ services:
       - web
       - redis
     restart: unless-stopped
+    healthcheck:
+      # beat has no inspect/ping like a worker does, so this only proves the
+      # process is alive, not that it is actually ticking the schedule.
+      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
 volumes:
   postgres_data:
