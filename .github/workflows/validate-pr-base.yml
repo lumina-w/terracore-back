@@ -6,16 +6,24 @@ on:
 
 jobs:
   validate-base:
-    name: PR base must be dev
+    name: PR base must follow dev -> stg -> main
     runs-on: ubuntu-latest
     steps:
-      - name: Check base branch for feature/fix/chore PRs
+      - name: Check base/head branch pair
         env:
-          HEAD_REF: ${{ github.head_ref }}
-          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          if [[ "$HEAD_REF" =~ ^(feature|fix|chore)/ ]] && [[ "$BASE_REF" != "dev" ]]; then
-            echo "::error::PRs from '$HEAD_REF' must target 'dev', not '$BASE_REF'. This repo's flow is dev -> stg -> main."
+          if [[ "$BASE_REF" == "stg" && "$HEAD_REF" != "dev" ]]; then
+            echo "::error::PR targets base 'stg' but head is '$HEAD_REF' (expected 'dev'). This repo's flow is dev -> stg -> main."
             exit 1
           fi
-          echo "OK: base branch '$BASE_REF' is valid for head '$HEAD_REF'."
+          if [[ "$BASE_REF" == "main" && "$HEAD_REF" != "stg" ]]; then
+            echo "::error::PR targets base 'main' but head is '$HEAD_REF' (expected 'stg'). This repo's flow is dev -> stg -> main."
+            exit 1
+          fi
+          if [[ "$BASE_REF" != "dev" && "$BASE_REF" != "stg" && "$BASE_REF" != "main" ]]; then
+            echo "::error::PR base '$BASE_REF' is not an allowed target (expected one of: dev, stg, main)."
+            exit 1
+          fi
+          echo "OK: head '$HEAD_REF' -> base '$BASE_REF' is a valid PR direction."
