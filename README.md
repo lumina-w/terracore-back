@@ -294,6 +294,7 @@ terracore-back/
 │   │   │   ├── base.py         # Shared settings
 │   │   │   ├── local.py        # DEBUG=True, local PostgreSQL
 │   │   │   ├── production.py   # HSTS, secure cookies, proxy SSL
+│   │   │   ├── staging.py      # Same as production.py, stg.terracoreapp.co origin
 │   │   │   ├── ci.py           # CI: PostgreSQL service, checks + pytest
 │   │   │   └── test.py         # SQLite in-memory, logging disabled
 │   │   ├── urls.py
@@ -317,6 +318,7 @@ terracore-back/
 │   ├── docker-compose.yml      # Local dev (db + web + redis + celery)
 │   ├── docker-compose.prod.yml # Production (db, web, scheduler, nginx,
 │   │                           #             redis, celery, celery-beat)
+│   ├── docker-compose.stg.yml  # Staging, isolated network/volumes/containers
 │   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
 │   └── manage.py
 ├── docs/
@@ -411,7 +413,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full guide.
 **Quick deploy (from VPS):**
 
 ```bash
-cd /home/terracore/backend
+cd <repo-clone>/backend   # /home/terracore/backend on the current VPS
 git pull origin main
 docker compose -f docker-compose.prod.yml down
 docker compose -f docker-compose.prod.yml up -d --build

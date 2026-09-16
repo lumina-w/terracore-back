@@ -62,7 +62,9 @@ def test_forgot_password_existing_email_returns_200_and_creates_token(client, ac
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
     mail.outbox = []
-    resp = client.post(f"{BASE_URL}/forgot-password/", {"email": "nobody@example.com"}, format="json")
+    resp = client.post(
+        f"{BASE_URL}/forgot-password/", {"email": "nobody@example.com"}, format="json"
+    )
     assert resp.status_code == 200
     assert resp.data["detail"] == "Si el email existe, te enviamos un enlace de recuperación."
     assert PasswordResetToken.objects.count() == 0
@@ -73,7 +75,9 @@ def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 def test_forgot_password_inactive_user_returns_200_no_token_created(client, inactive_user):
     mail.outbox = []
-    resp = client.post(f"{BASE_URL}/forgot-password/", {"email": inactive_user.email}, format="json")
+    resp = client.post(
+        f"{BASE_URL}/forgot-password/", {"email": inactive_user.email}, format="json"
+    )
     assert resp.status_code == 200
     assert PasswordResetToken.objects.count() == 0
     assert len(mail.outbox) == 0

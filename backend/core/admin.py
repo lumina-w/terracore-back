@@ -12,8 +12,25 @@ _MRR = {
 
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
-    list_display = ("name", "plan", "billing_status", "referral_code", "active", "cancellation_effective_at", "created_at", "user_count", "last_activity", "estimated_mrr")
-    list_filter = ("plan", "billing_status", "referral_code", "active", ("created_at", admin.DateFieldListFilter))
+    list_display = (
+        "name",
+        "plan",
+        "billing_status",
+        "referral_code",
+        "active",
+        "cancellation_effective_at",
+        "created_at",
+        "user_count",
+        "last_activity",
+        "estimated_mrr",
+    )
+    list_filter = (
+        "plan",
+        "billing_status",
+        "referral_code",
+        "active",
+        ("created_at", admin.DateFieldListFilter),
+    )
     search_fields = ("name", "referral_code", "users__email")
     # cancellation_requested_at is an audit stamp: the action below writes it,
     # nobody edits it by hand. cancellation_effective_at stays editable so the
@@ -23,9 +40,13 @@ class TenantAdmin(admin.ModelAdmin):
     actions = ["schedule_cancellation"]
 
     def get_queryset(self, request):
-        return super().get_queryset(request).annotate(
-            _user_count=Count("users"),
-            _last_activity=Max("users__last_login"),
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                _user_count=Count("users"),
+                _last_activity=Max("users__last_login"),
+            )
         )
 
     @admin.display(description="Usuarios", ordering="_user_count")

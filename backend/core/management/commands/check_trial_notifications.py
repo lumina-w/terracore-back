@@ -17,11 +17,7 @@ class Command(BaseCommand):
         from accounts.models import User
         from notifications.models import Notification
 
-        ntype = (
-            Notification.Type.TRIAL_10_DAYS
-            if days == 10
-            else Notification.Type.TRIAL_5_DAYS
-        )
+        ntype = Notification.Type.TRIAL_10_DAYS if days == 10 else Notification.Type.TRIAL_5_DAYS
         now = timezone.now()
         window_center = now + timedelta(days=days)
         # Estar en prueba lo dicen `trial_status` y `trial_end_date`, no el
@@ -37,9 +33,7 @@ class Command(BaseCommand):
         for user in users:
             if user.tenant is None:
                 continue
-            already_notified = Notification.objects.filter(
-                recipient=user, type=ntype
-            ).exists()
+            already_notified = Notification.objects.filter(recipient=user, type=ntype).exists()
             if already_notified:
                 continue
             Notification.objects.create(
@@ -86,7 +80,10 @@ class Command(BaseCommand):
                 recipient=user,
                 type=Notification.Type.PLAN_RECOMMENDED,
                 message=f"Basado en tu uso, te recomendamos el plan {plan_rec}.",
-                metadata={"recommend_plan": plan_rec, "redirect": "https://terracoreapp.co/#precios"},
+                metadata={
+                    "recommend_plan": plan_rec,
+                    "redirect": "https://terracoreapp.co/#precios",
+                },
             )
 
     def _recommend_plan(self, user) -> str:

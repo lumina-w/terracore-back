@@ -12,22 +12,22 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from billing.models import Payment, PaymentMethod
 from core.models import Tenant
 
-PAYMENT_METHOD_URL = '/api/v1/billing/payment-method/'
-PAYMENTS_URL       = '/api/v1/billing/payments/'
-STATUS_URL         = '/api/v1/billing/status/'
-WEBHOOK_URL        = '/api/v1/billing/webhook/'
+PAYMENT_METHOD_URL = "/api/v1/billing/payment-method/"
+PAYMENTS_URL = "/api/v1/billing/payments/"
+STATUS_URL = "/api/v1/billing/status/"
+WEBHOOK_URL = "/api/v1/billing/webhook/"
 
-WOMPI_TEST_SECRET = 'test_events_secret'
+WOMPI_TEST_SECRET = "test_events_secret"
 # Rutas relativas a `data`, tal como las manda Wompi de verdad: el objeto
 # signature del body las lista como "transaction.id", no "data.transaction.id".
-WOMPI_PROPERTIES = ['transaction.id', 'transaction.status']
+WOMPI_PROPERTIES = ["transaction.id", "transaction.status"]
 
 
 def _make_tenant_admin():
-    tenant = Tenant.objects.create(name='BillingTest')
+    tenant = Tenant.objects.create(name="BillingTest")
     user = User.objects.create_user(
-        email='billing_admin@test.co',
-        password='pass1234',
+        email="billing_admin@test.co",
+        password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
     )
@@ -37,7 +37,7 @@ def _make_tenant_admin():
 def _auth_client(user):
     token = CustomTokenObtainPairSerializer.get_token(user)
     client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token.access_token)}')
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
     return client
 
 
@@ -47,36 +47,48 @@ class TestPaymentMethodSave:
         tenant, user = _make_tenant_admin()
         client = _auth_client(user)
 
-        resp = client.post(PAYMENT_METHOD_URL, {
-            'wompi_token': 'tok_test_abc123',
-            'last_four':   '4242',
-            'card_brand':  'VISA',
-        }, format='json')
+        resp = client.post(
+            PAYMENT_METHOD_URL,
+            {
+                "wompi_token": "tok_test_abc123",
+                "last_four": "4242",
+                "card_brand": "VISA",
+            },
+            format="json",
+        )
 
         assert resp.status_code == 201
-        assert resp.data['last_four'] == '4242'
-        assert resp.data['card_brand'] == 'VISA'
+        assert resp.data["last_four"] == "4242"
+        assert resp.data["card_brand"] == "VISA"
         assert PaymentMethod.objects.filter(tenant=tenant).exists()
 
     def test_wompi_token_not_in_response(self):
         tenant, user = _make_tenant_admin()
         client = _auth_client(user)
 
-        resp = client.post(PAYMENT_METHOD_URL, {
-            'wompi_token': 'tok_secret_never_expose',
-            'last_four':   '1234',
-            'card_brand':  'MASTERCARD',
-        }, format='json')
+        resp = client.post(
+            PAYMENT_METHOD_URL,
+            {
+                "wompi_token": "tok_secret_never_expose",
+                "last_four": "1234",
+                "card_brand": "MASTERCARD",
+            },
+            format="json",
+        )
 
         assert resp.status_code == 201
-        assert 'wompi_token' not in resp.data
+        assert "wompi_token" not in resp.data
 
     def test_post_requires_auth(self):
-        resp = APIClient().post(PAYMENT_METHOD_URL, {
-            'wompi_token': 'tok',
-            'last_four':   '1234',
-            'card_brand':  'VISA',
-        }, format='json')
+        resp = APIClient().post(
+            PAYMENT_METHOD_URL,
+            {
+                "wompi_token": "tok",
+                "last_four": "1234",
+                "card_brand": "VISA",
+            },
+            format="json",
+        )
         assert resp.status_code == 401
 
 
@@ -95,16 +107,16 @@ class TestPaymentMethodGet:
         tenant, user = _make_tenant_admin()
         PaymentMethod.objects.create(
             tenant=tenant,
-            wompi_token='tok_existing',
-            last_four='9999',
-            card_brand='AMEX',
+            wompi_token="tok_existing",
+            last_four="9999",
+            card_brand="AMEX",
         )
         resp = _auth_client(user).get(PAYMENT_METHOD_URL)
         assert resp.status_code == 200
-        assert resp.data['last_four'] == '9999'
+        assert resp.data["last_four"] == "9999"
 
 
-def _pending_payment(tenant, reference='TC-TEST-REF-1'):
+def _pending_payment(tenant, reference="TC-TEST-REF-1"):
     today = timezone.localdate()
     return Payment.objects.create(
         tenant=tenant,
@@ -116,18 +128,16 @@ def _pending_payment(tenant, reference='TC-TEST-REF-1'):
     )
 
 
-def _tx_event(reference, status, tx_id='wompi-tx-1'):
+def _tx_event(reference, status, tx_id="wompi-tx-1"):
     return {
-        'event': 'transaction.updated',
-        'data': {
-            'transaction': {'id': tx_id, 'reference': reference, 'status': status},
+        "event": "transaction.updated",
+        "data": {
+            "transaction": {"id": tx_id, "reference": reference, "status": status},
         },
     }
 
 
-def _signed_post(
-    body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES, timestamp=None
-):
+def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES, timestamp=None):
     """Postea al webhook firmándolo como lo hace Wompi de verdad.
 
     Wompi mete la firma DENTRO del body, en un objeto `signature` con
@@ -140,38 +150,36 @@ def _signed_post(
     request.body (crudo) para la firma y request.data (parseado) para el
     payload, así que se serializa aquí y se postea ese string tal cual.
     """
-    data = body.get('data', {})
+    data = body.get("data", {})
 
-    prop_values = ''
+    prop_values = ""
     for key in properties:
         val = data
-        for segment in key.split('.'):
-            val = val.get(segment, '') if isinstance(val, dict) else ''
+        for segment in key.split("."):
+            val = val.get(segment, "") if isinstance(val, dict) else ""
         prop_values += str(val)
 
     # Timestamp actual, no uno fijo: verify_webhook_signature rechaza eventos
     # fuera de la ventana anti-replay.
     if timestamp is None:
         timestamp = int(time.time())
-    checksum = hashlib.sha256(
-        f'{prop_values}{timestamp}{secret}'.encode()
-    ).hexdigest()
+    checksum = hashlib.sha256(f"{prop_values}{timestamp}{secret}".encode()).hexdigest()
 
     signed = {
         **body,
-        'signature': {
-            'properties': properties,
-            'checksum': checksum,
-            'timestamp': timestamp,
+        "signature": {
+            "properties": properties,
+            "checksum": checksum,
+            "timestamp": timestamp,
         },
-        'timestamp': timestamp,
+        "timestamp": timestamp,
     }
     raw = json.dumps(signed)
 
     return APIClient().post(
         WEBHOOK_URL,
         data=raw,
-        content_type='application/json',
+        content_type="application/json",
         HTTP_X_EVENT_CHECKSUM=checksum,
     )
 
@@ -183,12 +191,12 @@ class TestWompiWebhookApproved:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        resp = _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+        resp = _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
 
         assert resp.status_code == 200
         payment.refresh_from_db()
         assert payment.status == Payment.Status.APPROVED
-        assert payment.wompi_transaction_id == 'wompi-tx-1'
+        assert payment.wompi_transaction_id == "wompi-tx-1"
 
     def test_activates_tenant_and_advances_billing_date_30_days(self, settings):
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
@@ -196,20 +204,20 @@ class TestWompiWebhookApproved:
         payment = _pending_payment(tenant)
         today = timezone.localdate()
 
-        _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'active'
+        assert tenant.billing_status == "active"
         assert tenant.next_billing_date == today + timedelta(days=30)
 
     def test_clears_trial_ends_at(self, settings):
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
         tenant.trial_ends_at = timezone.now() + timedelta(days=5)
-        tenant.save(update_fields=['trial_ends_at'])
+        tenant.save(update_fields=["trial_ends_at"])
         payment = _pending_payment(tenant)
 
-        _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
 
         tenant.refresh_from_db()
         assert tenant.trial_ends_at is None
@@ -222,13 +230,13 @@ class TestWompiWebhookDeclined:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        resp = _signed_post(_tx_event(payment.wompi_reference, 'DECLINED'))
+        resp = _signed_post(_tx_event(payment.wompi_reference, "DECLINED"))
 
         assert resp.status_code == 200
         payment.refresh_from_db()
         assert payment.status == Payment.Status.DECLINED
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
     def test_voided_is_treated_exactly_like_declined(self, settings):
         """views.py:183 agrupa DECLINED y VOIDED en el mismo `elif`.
@@ -240,20 +248,20 @@ class TestWompiWebhookDeclined:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        resp = _signed_post(_tx_event(payment.wompi_reference, 'VOIDED'))
+        resp = _signed_post(_tx_event(payment.wompi_reference, "VOIDED"))
 
         assert resp.status_code == 200
         payment.refresh_from_db()
         assert payment.status == Payment.Status.DECLINED
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
     def test_declined_does_not_advance_billing_date(self, settings):
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        _signed_post(_tx_event(payment.wompi_reference, 'DECLINED'))
+        _signed_post(_tx_event(payment.wompi_reference, "DECLINED"))
 
         tenant.refresh_from_db()
         assert tenant.next_billing_date is None
@@ -271,7 +279,7 @@ class TestWompiWebhookOtherStatuses:
         payment = _pending_payment(tenant)
         original_status = tenant.billing_status
 
-        resp = _signed_post(_tx_event(payment.wompi_reference, 'PENDING'))
+        resp = _signed_post(_tx_event(payment.wompi_reference, "PENDING"))
 
         assert resp.status_code == 200
         payment.refresh_from_db()
@@ -285,28 +293,28 @@ class TestWompiWebhookOtherStatuses:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        body = _tx_event(payment.wompi_reference, 'APPROVED')
-        body['event'] = 'nequi_token.updated'
+        body = _tx_event(payment.wompi_reference, "APPROVED")
+        body["event"] = "nequi_token.updated"
         resp = _signed_post(body)
 
         assert resp.status_code == 200
-        assert resp.data['detail'] == 'Evento ignorado.'
+        assert resp.data["detail"] == "Evento ignorado."
         payment.refresh_from_db()
         assert payment.status == Payment.Status.PENDING
 
     def test_malformed_payload_returns_200_without_crashing(self, settings):
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
-        resp = _signed_post({'event': 'transaction.updated', 'data': {}})
+        resp = _signed_post({"event": "transaction.updated", "data": {}})
 
         assert resp.status_code == 200
-        assert resp.data['detail'] == 'Payload inválido.'
+        assert resp.data["detail"] == "Payload inválido."
 
     def test_unknown_reference_returns_200(self, settings):
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
-        resp = _signed_post(_tx_event('TC-DOES-NOT-EXIST', 'APPROVED'))
+        resp = _signed_post(_tx_event("TC-DOES-NOT-EXIST", "APPROVED"))
 
         assert resp.status_code == 200
-        assert resp.data['detail'] == 'Pago no encontrado.'
+        assert resp.data["detail"] == "Pago no encontrado."
 
 
 @pytest.mark.django_db
@@ -318,8 +326,8 @@ class TestWompiWebhookSignature:
 
         # Firma con un secreto distinto: el checksum no cuadra.
         resp = _signed_post(
-            _tx_event(payment.wompi_reference, 'APPROVED'),
-            secret='secreto-equivocado',
+            _tx_event(payment.wompi_reference, "APPROVED"),
+            secret="secreto-equivocado",
         )
 
         assert resp.status_code == 400
@@ -333,26 +341,26 @@ class TestWompiWebhookSignature:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        body = _tx_event(payment.wompi_reference, 'DECLINED')
-        data = body['data']
+        body = _tx_event(payment.wompi_reference, "DECLINED")
+        data = body["data"]
 
-        prop_values = data['transaction']['id'] + data['transaction']['status']
+        prop_values = data["transaction"]["id"] + data["transaction"]["status"]
         timestamp = int(time.time())
         checksum = hashlib.sha256(
-            f'{prop_values}{timestamp}{WOMPI_TEST_SECRET}'.encode()
+            f"{prop_values}{timestamp}{WOMPI_TEST_SECRET}".encode()
         ).hexdigest()
 
         # Firmado como DECLINED, pero se altera a APPROVED antes de enviar.
-        body['data']['transaction']['status'] = 'APPROVED'
-        body['signature'] = {
-            'properties': WOMPI_PROPERTIES,
-            'checksum': checksum,
-            'timestamp': timestamp,
+        body["data"]["transaction"]["status"] = "APPROVED"
+        body["signature"] = {
+            "properties": WOMPI_PROPERTIES,
+            "checksum": checksum,
+            "timestamp": timestamp,
         }
         resp = APIClient().post(
             WEBHOOK_URL,
             data=json.dumps(body),
-            content_type='application/json',
+            content_type="application/json",
             HTTP_X_EVENT_CHECKSUM=checksum,
         )
 
@@ -367,9 +375,7 @@ class TestWompiWebhookSignature:
         payment = _pending_payment(tenant)
 
         old = int(time.time()) - 3600  # una hora atrás
-        resp = _signed_post(
-            _tx_event(payment.wompi_reference, 'APPROVED'), timestamp=old
-        )
+        resp = _signed_post(_tx_event(payment.wompi_reference, "APPROVED"), timestamp=old)
 
         assert resp.status_code == 400
         payment.refresh_from_db()
@@ -381,23 +387,25 @@ class TestWompiWebhookSignature:
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        body = _tx_event(payment.wompi_reference, 'APPROVED')
-        data = body['data']
-        prop_values = data['transaction']['id'] + data['transaction']['status']
+        body = _tx_event(payment.wompi_reference, "APPROVED")
+        data = body["data"]
+        prop_values = data["transaction"]["id"] + data["transaction"]["status"]
         timestamp = int(time.time())
-        checksum = hashlib.sha256(
-            f'{prop_values}{timestamp}{WOMPI_TEST_SECRET}'.encode()
-        ).hexdigest().upper()
+        checksum = (
+            hashlib.sha256(f"{prop_values}{timestamp}{WOMPI_TEST_SECRET}".encode())
+            .hexdigest()
+            .upper()
+        )
 
-        body['signature'] = {
-            'properties': WOMPI_PROPERTIES,
-            'checksum': checksum,
-            'timestamp': timestamp,
+        body["signature"] = {
+            "properties": WOMPI_PROPERTIES,
+            "checksum": checksum,
+            "timestamp": timestamp,
         }
         resp = APIClient().post(
             WEBHOOK_URL,
             data=json.dumps(body),
-            content_type='application/json',
+            content_type="application/json",
             HTTP_X_EVENT_CHECKSUM=checksum,
         )
 
@@ -407,11 +415,11 @@ class TestWompiWebhookSignature:
 
     def test_missing_secret_rejects_everything(self, settings):
         """Falla cerrado: sin WOMPI_EVENTS_SECRET no se acepta ningún webhook."""
-        settings.WOMPI_EVENTS_SECRET = ''
+        settings.WOMPI_EVENTS_SECRET = ""
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
 
-        resp = _signed_post(_tx_event(payment.wompi_reference, 'APPROVED'))
+        resp = _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
 
         assert resp.status_code == 400
         payment.refresh_from_db()
@@ -421,8 +429,8 @@ class TestWompiWebhookSignature:
         """El webhook no debe exigir Authorization."""
         resp = APIClient().post(
             WEBHOOK_URL,
-            data={'event': 'transaction.updated'},
-            format='json',
+            data={"event": "transaction.updated"},
+            format="json",
         )
         # 400 por firma ausente/ inválida, no 401: no requiere auth.
         assert resp.status_code != 401
@@ -435,16 +443,16 @@ class TestBillingStatus:
         resp = _auth_client(user).get(STATUS_URL)
 
         assert resp.status_code == 200
-        assert 'billing_status' in resp.data
-        assert 'has_payment_method' in resp.data
-        assert 'next_billing_date' in resp.data
-        assert 'recent_payments' in resp.data
-        assert isinstance(resp.data['recent_payments'], list)
+        assert "billing_status" in resp.data
+        assert "has_payment_method" in resp.data
+        assert "next_billing_date" in resp.data
+        assert "recent_payments" in resp.data
+        assert isinstance(resp.data["recent_payments"], list)
 
     def test_status_has_payment_method_false_by_default(self):
         _, user = _make_tenant_admin()
         resp = _auth_client(user).get(STATUS_URL)
-        assert resp.data['has_payment_method'] is False
+        assert resp.data["has_payment_method"] is False
 
     def test_status_requires_auth(self):
         resp = APIClient().get(STATUS_URL)

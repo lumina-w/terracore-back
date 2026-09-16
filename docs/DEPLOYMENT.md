@@ -24,14 +24,21 @@ ssh root@2.24.66.223
 
 ### 2. Clone the repo
 
-The deploy pipeline assumes the repo root is `/home/terracore` (see `deploy.sh`
-and the `deploy` job in `.github/workflows/ci.yml`). Cloning anywhere else, or
-into a subdirectory, breaks it.
+`deploy.sh` self-locates: it resolves `$REPO` from its own file location, so
+the repo can be cloned anywhere on the VPS.
 
 ```bash
 git clone git@github.com:lumina-w/terracore-back.git /home/terracore
 cd /home/terracore/backend
 ```
+
+The path above (`/home/terracore`) is just this VPS's convention, not a
+requirement. If `deploy.sh` is ever invoked from outside the repo directory
+(for example a cron job with its own working directory), set
+`TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
+`.github/workflows/ci.yml` reads the same override from the
+`TERRACORE_REPO_PATH` GitHub Actions variable, defaulting to `/home/terracore`
+when it is unset.
 
 ### 3. Configure environment
 
@@ -112,7 +119,9 @@ curl https://terracoreapp.co/api/v1/health/
 ### Deploy updates (automated via GitHub Actions)
 
 Push to `main` triggers the `deploy` job in `.github/workflows/ci.yml`, which
-SSH-executes `/home/terracore/deploy.sh`. That job only runs if `pytest` passed.
+SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
+Actions variable, default `/home/terracore`). That job only runs if `pytest`
+passed.
 
 For manual deploy:
 
@@ -252,6 +261,14 @@ Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
 - `/static/*` → WhiteNoise via `web:8000`
 - `/` → proxied to `front:80` (the `terracore-front` image, pulled from GHCR)
+
+> **Pending assumption:** `docker-compose.prod.yml` also bind-mounts
+> `/home/terracore/landing/dist` into the nginx container, for a separate
+> landing-page project that lives alongside this repo on the VPS rather than
+> inside it. Unlike `deploy.sh`, this path is static YAML and does not
+> self-locate or follow `TERRACORE_REPO_PATH`; it still assumes
+> `/home/terracore` is the parent directory of both projects. Out of scope
+> for this change, left as a known limitation.
 
 ## Troubleshooting
 

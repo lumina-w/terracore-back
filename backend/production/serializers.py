@@ -55,26 +55,23 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             return user
         tenant = self.context["request"].tenant
         if user.tenant_id != tenant.id:
-            raise serializers.ValidationError(
-                "El usuario no pertenece al tenant autenticado."
-            )
+            raise serializers.ValidationError("El usuario no pertenece al tenant autenticado.")
         return user
 
     def validate_date(self, value):
-        return validate_not_future(value, 'La fecha del lote')
+        return validate_not_future(value, "La fecha del lote")
 
     def validate(self, data):
-        crop = data.get('crop', getattr(self.instance, 'crop', None))
-        product_type = data.get(
-            'product_type', getattr(self.instance, 'product_type', None)
-        )
-        if crop is not None and product_type not in CATEGORY_GROUPS['cultivos']:
-            raise serializers.ValidationError({
-                "crop": (
-                    "Solo los lotes de la familia de cultivos pueden apuntar a "
-                    "un cultivo."
-                )
-            })
+        crop = data.get("crop", getattr(self.instance, "crop", None))
+        product_type = data.get("product_type", getattr(self.instance, "product_type", None))
+        if crop is not None and product_type not in CATEGORY_GROUPS["cultivos"]:
+            raise serializers.ValidationError(
+                {
+                    "crop": (
+                        "Solo los lotes de la familia de cultivos pueden apuntar a " "un cultivo."
+                    )
+                }
+            )
         return data
 
     def validate_supplies_used(self, value):
@@ -82,9 +79,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("supplies_used debe ser una lista.")
         for i, item in enumerate(value):
             if not isinstance(item, dict):
-                raise serializers.ValidationError(
-                    f"El elemento {i} debe ser un objeto."
-                )
+                raise serializers.ValidationError(f"El elemento {i} debe ser un objeto.")
             name = item.get("name")
             if not isinstance(name, str) or not name.strip():
                 raise serializers.ValidationError(

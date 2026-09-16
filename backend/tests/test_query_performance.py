@@ -22,17 +22,17 @@ from production.models import ProductionBatch
 
 pytestmark = pytest.mark.django_db
 
-LOSS_RECORDS_URL = '/api/v1/finance/losses/'
+LOSS_RECORDS_URL = "/api/v1/finance/losses/"
 
 
 def _enterprise_tenant_admin():
-    tenant = Tenant.objects.create(name='PerfTest', plan='enterprise')
+    tenant = Tenant.objects.create(name="PerfTest", plan="enterprise")
     user = User.objects.create_user(
-        email='perf_admin@test.co',
-        password='pass1234',
+        email="perf_admin@test.co",
+        password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan='enterprise',
+        plan="enterprise",
     )
     return tenant, user
 
@@ -40,7 +40,7 @@ def _enterprise_tenant_admin():
 def _auth_client(user):
     token = CustomTokenObtainPairSerializer.get_token(user)
     client = APIClient()
-    client.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token.access_token)}')
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
     return client
 
 
@@ -49,7 +49,7 @@ def _loss_records(tenant, user, count):
         LossRecord.objects.create(
             tenant=tenant,
             cause=LossRecord.Cause.MORTALIDAD,
-            description=f'perdida {i}',
+            description=f"perdida {i}",
             estimated_value=1000,
             occurred_at=date.today(),
             recorded_by=user,
@@ -79,9 +79,9 @@ class TestLossRecordListQueryCount:
         assert second.status_code == 200
         # Same query count for 3 rows and for 20. Before select_related this
         # was baseline + 17.
-        assert len(many) == len(few), (
-            f'{len(few)} queries for 3 rows vs {len(many)} for 20: N+1 is back'
-        )
+        assert len(many) == len(
+            few
+        ), f"{len(few)} queries for 3 rows vs {len(many)} for 20: N+1 is back"
 
 
 class TestSuppliesCostQueryCount:
@@ -95,10 +95,10 @@ class TestSuppliesCostQueryCount:
         supplies = [
             Supply.objects.create(
                 tenant=tenant,
-                name=f'insumo {i}',
+                name=f"insumo {i}",
                 category=Supply.Category.ALIMENTO,
                 quantity=100,
-                unit='kg',
+                unit="kg",
                 unit_cost=10,
             )
             for i in range(n_supplies)
@@ -108,10 +108,8 @@ class TestSuppliesCostQueryCount:
             date=date.today(),
             product_type=ProductionBatch.ProductType.LECHE,
             quantity=10,
-            unit='L',
-            supplies_used=[
-                {'supply_id': str(s.id), 'quantity': 2} for s in supplies
-            ],
+            unit="L",
+            supplies_used=[{"supply_id": str(s.id), "quantity": 2} for s in supplies],
         )
 
     def test_resolves_all_supplies_in_one_query(self, django_assert_num_queries):
@@ -138,8 +136,8 @@ class TestSuppliesCostQueryCount:
             date=date.today() - timedelta(days=1),
             product_type=ProductionBatch.ProductType.HUEVO,
             quantity=1,
-            unit='u',
-            supplies_used=[{'quantity': 3, 'unit_cost': 7}],
+            unit="u",
+            supplies_used=[{"quantity": 3, "unit_cost": 7}],
         )
 
         with django_assert_num_queries(0):

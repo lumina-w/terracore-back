@@ -94,7 +94,9 @@ def _dosis_payload(animal_id, vacuna_id, **overrides):
 class TestVacunaCRUD:
     def test_create_vacuna_returns_201(self):
         tenant, user = _make_tenant_user("admin1", "FarmA")
-        resp = _client(user).post(VACUNAS_URL, {"nombre": "Aftosa", "descripcion": "Fiebre aftosa"}, format="json")
+        resp = _client(user).post(
+            VACUNAS_URL, {"nombre": "Aftosa", "descripcion": "Fiebre aftosa"}, format="json"
+        )
         assert resp.status_code == 201
         assert resp.data["nombre"] == "Aftosa"
 
@@ -140,7 +142,9 @@ class TestRegistroVacunacion:
         tenant, user = _make_tenant_user("rv1", "FarmRV1")
         animal = _make_animal(tenant)
         vacuna = _make_vacuna(tenant)
-        resp = _client(user).post(VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id), format="json")
+        resp = _client(user).post(
+            VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id), format="json"
+        )
         assert resp.status_code == 201
         assert "id" in resp.data
 
@@ -150,7 +154,9 @@ class TestRegistroVacunacion:
         vacuna = _make_vacuna(tenant)
         c = _client(user)
         c.post(VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id), format="json")
-        c.post(VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id, lote="L002"), format="json")
+        c.post(
+            VACUNACIONES_URL, _registro_payload(animal.id, vacuna.id, lote="L002"), format="json"
+        )
         resp = c.get(VACUNACIONES_URL)
         assert resp.status_code == 200
         assert len(resp.data) == 2
@@ -219,7 +225,9 @@ class TestRegistroVacunacion:
         tenant_b, user_b = _make_tenant_user("rti2", "FarmTI2")
         animal_a = _make_animal(tenant_a)
         vacuna_a = _make_vacuna(tenant_a)
-        _client(user_a).post(VACUNACIONES_URL, _registro_payload(animal_a.id, vacuna_a.id), format="json")
+        _client(user_a).post(
+            VACUNACIONES_URL, _registro_payload(animal_a.id, vacuna_a.id), format="json"
+        )
         resp = _client(user_b).get(VACUNACIONES_URL)
         assert len(resp.data) == 0
 
@@ -241,8 +249,10 @@ class TestRegistroVacunacion:
 
         tenant, _ = _make_tenant_user("rv7", "FarmRV7")
         operator = User.objects.create_user(
-            email="op_rv7@test.com", password="pass1234",
-            tenant=tenant, role=User.Role.OPERATOR,
+            email="op_rv7@test.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
         )
         animal = _make_animal(tenant)
         vacuna = _make_vacuna(tenant)
@@ -255,7 +265,9 @@ class TestRegistroVacunacion:
             created_at=timezone.now() - timedelta(minutes=11)
         )
 
-        resp = c_op.patch(f"{VACUNACIONES_URL}{create.data['id']}/", {"lote": "L999"}, format="json")
+        resp = c_op.patch(
+            f"{VACUNACIONES_URL}{create.data['id']}/", {"lote": "L999"}, format="json"
+        )
         assert resp.status_code == 403
         assert "Ventana de edición cerrada" in str(resp.data)
 
@@ -282,7 +294,9 @@ class TestDosisVacunacion:
         vacuna = _make_vacuna(tenant)
         c = _client(user)
         c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id), format="json")
-        c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id, tipo_dosis="refuerzo"), format="json")
+        c.post(
+            DOSIS_URL, _dosis_payload(animal.id, vacuna.id, tipo_dosis="refuerzo"), format="json"
+        )
         resp = c.get(DOSIS_URL)
         assert resp.status_code == 200
         assert len(resp.data) == 2
@@ -293,8 +307,16 @@ class TestDosisVacunacion:
         vacuna = _make_vacuna(tenant)
         today = timezone.localdate()
         c = _client(user)
-        c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id, fecha_programada=str(today + timedelta(days=10))), format="json")
-        c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id, fecha_programada=str(today + timedelta(days=60))), format="json")
+        c.post(
+            DOSIS_URL,
+            _dosis_payload(animal.id, vacuna.id, fecha_programada=str(today + timedelta(days=10))),
+            format="json",
+        )
+        c.post(
+            DOSIS_URL,
+            _dosis_payload(animal.id, vacuna.id, fecha_programada=str(today + timedelta(days=60))),
+            format="json",
+        )
         resp = c.get(DOSIS_URL, {"fecha_hasta": str(today + timedelta(days=30))})
         assert resp.status_code == 200
         assert len(resp.data) == 1
@@ -347,7 +369,9 @@ class TestDosisVacunacion:
         vacuna = _make_vacuna(tenant)
         c = _client(user)
         create = c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id), format="json")
-        c.post(DOSIS_URL, _dosis_payload(animal.id, vacuna.id, tipo_dosis="refuerzo"), format="json")
+        c.post(
+            DOSIS_URL, _dosis_payload(animal.id, vacuna.id, tipo_dosis="refuerzo"), format="json"
+        )
         c.patch(f"{DOSIS_URL}{create.data['id']}/", {"estado": "aplicada"}, format="json")
         resp = c.get(DOSIS_URL, {"estado": "programada"})
         assert resp.status_code == 200

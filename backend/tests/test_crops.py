@@ -62,6 +62,7 @@ def _make_crop(tenant, code, **kwargs):
 
 # ── CRUD ──────────────────────────────────────────────────────────────────────
 
+
 def test_admin_creates_crop(tenant_admin):
     tenant, admin = tenant_admin
     response = _client(admin).post(CROPS_URL, _payload(), format="json")
@@ -84,9 +85,7 @@ def test_planting_date_cannot_be_in_the_future(tenant_admin):
     _, admin = tenant_admin
     future = (date.today().replace(year=date.today().year + 1)).isoformat()
 
-    response = _client(admin).post(
-        CROPS_URL, _payload(planting_date=future), format="json"
-    )
+    response = _client(admin).post(CROPS_URL, _payload(planting_date=future), format="json")
 
     assert response.status_code == 400
 
@@ -94,9 +93,7 @@ def test_planting_date_cannot_be_in_the_future(tenant_admin):
 def test_area_must_be_positive(tenant_admin):
     _, admin = tenant_admin
 
-    response = _client(admin).post(
-        CROPS_URL, _payload(area_hectares="0"), format="json"
-    )
+    response = _client(admin).post(CROPS_URL, _payload(area_hectares="0"), format="json")
 
     assert response.status_code == 400
 
@@ -114,6 +111,7 @@ def test_delete_is_soft(tenant_admin):
 
 
 # ── Aislamiento y permisos ────────────────────────────────────────────────────
+
 
 def test_crops_of_another_tenant_are_invisible(tenant_admin):
     _, admin = tenant_admin
@@ -170,6 +168,7 @@ def test_semilla_plan_has_access(tenant_admin):
 
 # ── Filtros ───────────────────────────────────────────────────────────────────
 
+
 def test_filter_by_type_and_status(tenant_admin):
     tenant, admin = tenant_admin
     _make_crop(tenant, "CUL-001", type="platano", status="activo")
@@ -204,6 +203,7 @@ def test_facility_filter_leaves_out_unassigned_crops(tenant_admin):
 
 
 # ── Import ────────────────────────────────────────────────────────────────────
+
 
 def test_import_creates_every_row(tenant_admin):
     tenant, admin = tenant_admin
@@ -250,9 +250,7 @@ def test_import_flags_codes_that_already_exist(tenant_admin):
     tenant, admin = tenant_admin
     _make_crop(tenant, "CUL-001")
 
-    response = _client(admin).post(
-        IMPORT_URL, {"records": [_payload("CUL-001")]}, format="json"
-    )
+    response = _client(admin).post(IMPORT_URL, {"records": [_payload("CUL-001")]}, format="json")
 
     assert response.status_code == 400
     assert "ya existe" in response.data["errors"][0]["fields"]["code"][0]
@@ -267,8 +265,6 @@ def test_import_is_admin_only(tenant_admin):
         role=User.Role.OPERATOR,
     )
 
-    response = _client(operator).post(
-        IMPORT_URL, {"records": [_payload()]}, format="json"
-    )
+    response = _client(operator).post(IMPORT_URL, {"records": [_payload()]}, format="json")
 
     assert response.status_code == 403

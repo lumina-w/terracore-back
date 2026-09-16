@@ -27,7 +27,17 @@ class RegistroVacunacionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RegistroVacunacion
-        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_aplicacion", "lote", "observaciones", "created_at", "can_edit"]
+        fields = [
+            "id",
+            "animal",
+            "vacuna",
+            "vacuna_nombre",
+            "fecha_aplicacion",
+            "lote",
+            "observaciones",
+            "created_at",
+            "can_edit",
+        ]
         read_only_fields = ["id", "vacuna_nombre", "created_at", "can_edit"]
 
     def get_can_edit(self, obj):
@@ -37,7 +47,7 @@ class RegistroVacunacionSerializer(serializers.ModelSerializer):
         return timezone.now() - obj.created_at <= timedelta(minutes=10)
 
     def validate_fecha_aplicacion(self, value):
-        return validate_not_future(value, 'La fecha de aplicación')
+        return validate_not_future(value, "La fecha de aplicación")
 
     def validate_animal(self, animal):
         tenant = self.context["request"].tenant
@@ -57,7 +67,16 @@ class DosisVacunacionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DosisVacunacion
-        fields = ["id", "animal", "vacuna", "vacuna_nombre", "fecha_programada", "tipo_dosis", "estado", "created_at"]
+        fields = [
+            "id",
+            "animal",
+            "vacuna",
+            "vacuna_nombre",
+            "fecha_programada",
+            "tipo_dosis",
+            "estado",
+            "created_at",
+        ]
         read_only_fields = ["id", "vacuna_nombre", "created_at"]
 
     def validate_animal(self, animal):
@@ -93,7 +112,7 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False,
         allow_null=True,
-        min_value=Decimal('0.01'),
+        min_value=Decimal("0.01"),
     )
 
     class Meta:
@@ -117,14 +136,12 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
     def validate_applied_at(self, value):
-        return validate_not_future(value, 'La fecha de aplicación')
+        return validate_not_future(value, "La fecha de aplicación")
 
     def validate_animal(self, animal):
         tenant = self.context["request"].tenant
         if animal.tenant_id != tenant.id:
-            raise serializers.ValidationError(
-                "Animal no pertenece al tenant autenticado."
-            )
+            raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
         return animal
 
     def validate_responsible(self, user):
@@ -132,9 +149,7 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             return user
         tenant = self.context["request"].tenant
         if user.tenant_id != tenant.id:
-            raise serializers.ValidationError(
-                "El usuario no pertenece al tenant autenticado."
-            )
+            raise serializers.ValidationError("El usuario no pertenece al tenant autenticado.")
         return user
 
     def validate_supply_used(self, supply):
@@ -146,8 +161,8 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         return supply
 
     def validate(self, data):
-        supply_used = data.get('supply_used')
-        quantity_used = data.get('quantity_used')
+        supply_used = data.get("supply_used")
+        quantity_used = data.get("quantity_used")
         if supply_used and not quantity_used:
             raise serializers.ValidationError(
                 {"quantity_used": "Requerido cuando se especifica supply_used."}

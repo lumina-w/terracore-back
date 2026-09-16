@@ -1,40 +1,6 @@
 import logging
 from datetime import timedelta
 
-from drf_spectacular.utils import extend_schema
-from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from core.audit import log_action
-
-from .permissions import (
-    IsAdminOrOperator,
-    IsAdminRole,
-    IsOperatorOrAbove,
-    IsSafeMethodOnly,
-    IsSemillaOrAbove,
-)
-
-
-# "System", not "Health": this is the infrastructure liveness probe that nginx and
-# the deploy poll, not an animal-health resource like VaccineRecord.
-@extend_schema(tags=["System"])
-class HealthCheckView(APIView):
-    permission_classes = [AllowAny]
-
-    def get(self, request):
-        from django.db import connection
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                cursor.fetchone()
-        except Exception:
-            logger.exception("Health check: base de datos no disponible")
-            return Response({"status": "db_error"}, status=503)
-        return Response({"status": "ok"})
-
-logger = logging.getLogger(__name__)
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils import timezone
@@ -43,10 +9,21 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from animals.models import Animal
+from core.audit import log_action
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
+from .permissions import (
+    IsAdminOrOperator,
+    IsAdminRole,
+    IsOperatorOrAbove,
+    IsSafeMethodOnly,
+    IsSemillaOrAbove,
+)
 from .serializers import (
     DosisVacunacionSerializer,
     RegistroVacunacionSerializer,
@@ -59,39 +36,61 @@ from .services import (
     get_filtered_vaccine_records,
 )
 
+logger = logging.getLogger(__name__)
+
+
+# "System", not "Health": this is the infrastructure liveness probe that nginx and
+# the deploy poll, not an animal-health resource like VaccineRecord.
+@extend_schema(tags=["System"])
+class HealthCheckView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from django.db import connection
+
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        except Exception:
+            logger.exception("Health check: base de datos no disponible")
+            return Response({"status": "db_error"}, status=503)
+        return Response({"status": "ok"})
+
+
 # Columnas del CSV de historiales sanitarios. El animal viaja por código, no por
 # UUID: es el único identificador que quien llena la plantilla tiene a la vista.
 IMPORT_COLUMNS = [
-    'animal_code',
-    'vaccine_name',
-    'applied_at',
-    'expires_at',
-    'dose',
-    'unit',
-    'result',
-    'treatment_cost',
+    "animal_code",
+    "vaccine_name",
+    "applied_at",
+    "expires_at",
+    "dose",
+    "unit",
+    "result",
+    "treatment_cost",
 ]
 
 IMPORT_EXAMPLE_ROW = [
-    'ANI-001',
-    'Aftosa',
-    '2025-03-14',
-    '2026-03-14',
-    '2',
-    'ml',
-    'exitoso',
-    '25000',
+    "ANI-001",
+    "Aftosa",
+    "2025-03-14",
+    "2026-03-14",
+    "2",
+    "ml",
+    "exitoso",
+    "25000",
 ]
 
 _FIELD_LABELS = {
-    'animal': 'Animal',
-    'vaccine_name': 'Vacuna',
-    'applied_at': 'Fecha de aplicación',
-    'expires_at': 'Fecha de vencimiento',
-    'dose': 'Dosis',
-    'unit': 'Unidad',
-    'result': 'Resultado',
-    'treatment_cost': 'Costo',
+    "animal": "Animal",
+    "vaccine_name": "Vacuna",
+    "applied_at": "Fecha de aplicación",
+    "expires_at": "Fecha de vencimiento",
+    "dose": "Dosis",
+    "unit": "Unidad",
+    "result": "Resultado",
+    "treatment_cost": "Costo",
 }
 
 _RESULT_DISPLAY = [label for _, label in VaccineRecord.Result.choices]
@@ -102,23 +101,23 @@ def _format_import_errors(serializer_errors, record):
     fields = {}
     for field, field_errors in serializer_errors.items():
         label = _FIELD_LABELS.get(field, field)
-        value = record.get(field, '')
+        value = record.get(field, "")
         messages = []
         for error in field_errors:
-            code = getattr(error, 'code', 'invalid')
-            if code in ('required', 'null', 'blank'):
+            code = getattr(error, "code", "invalid")
+            if code in ("required", "null", "blank"):
                 detail = f"Campo '{label}' es requerido"
-            elif code == 'invalid_choice':
-                accepted = ', '.join(_RESULT_DISPLAY) if field == 'result' else str(error)
+            elif code == "invalid_choice":
+                accepted = ", ".join(_RESULT_DISPLAY) if field == "result" else str(error)
                 detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
-            elif code == 'invalid':
-                if field in ('applied_at', 'expires_at'):
-                    if value == '':
+            elif code == "invalid":
+                if field in ("applied_at", "expires_at"):
+                    if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field in ('dose', 'treatment_cost'):
-                    if value == '':
+                elif field in ("dose", "treatment_cost"):
+                    if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es un número decimal válido"
@@ -135,12 +134,23 @@ def _format_import_errors(serializer_errors, record):
     list=extend_schema(
         tags=["Health"],
         parameters=[
-            OpenApiParameter("expired", OpenApiTypes.STR, required=False,
-                enum=["true"], description="Return only expired vaccine records."),
-            OpenApiParameter("due_soon", OpenApiTypes.STR, required=False,
-                enum=["true"], description="Return records expiring within 30 days."),
-            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
-                description="Filter by animal UUID."),
+            OpenApiParameter(
+                "expired",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["true"],
+                description="Return only expired vaccine records.",
+            ),
+            OpenApiParameter(
+                "due_soon",
+                OpenApiTypes.STR,
+                required=False,
+                enum=["true"],
+                description="Return records expiring within 30 days.",
+            ),
+            OpenApiParameter(
+                "animal_id", OpenApiTypes.UUID, required=False, description="Filter by animal UUID."
+            ),
         ],
     ),
     create=extend_schema(tags=["Health"]),
@@ -171,8 +181,8 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        quantity_used = serializer.validated_data.pop('quantity_used', None)
-        supply_used = serializer.validated_data.get('supply_used')
+        quantity_used = serializer.validated_data.pop("quantity_used", None)
+        supply_used = serializer.validated_data.get("supply_used")
 
         save_kwargs = {"tenant": tenant}
         if request.user.role != "admin":
@@ -188,13 +198,14 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             supply_info = None
             if supply_used and quantity_used:
                 from inventory.services import decrease_supply_stock
+
                 supply_info = decrease_supply_stock(
-                    tenant, supply_used, quantity_used, 'vacuna_registrada', request.user
+                    tenant, supply_used, quantity_used, "vacuna_registrada", request.user
                 )
 
         response_data = dict(serializer.data)
         if supply_info:
-            response_data['supply_decreased'] = supply_info
+            response_data["supply_decreased"] = supply_info
 
         return Response(response_data, status=status.HTTP_201_CREATED)
 
@@ -209,29 +220,37 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
 
     @extend_schema(
         tags=["Health"],
-        responses={(200, 'text/csv'): OpenApiTypes.STR},
+        responses={(200, "text/csv"): OpenApiTypes.STR},
         description=(
             "CSV template with the columns the vaccine-record import expects, "
             "plus one example row."
         ),
     )
-    @action(detail=False, methods=['get'], url_path='import-template',
-            permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="import-template",
+        permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
+    )
     def import_template(self, request):
-        body = ','.join(IMPORT_COLUMNS) + '\n' + ','.join(IMPORT_EXAMPLE_ROW) + '\n'
-        response = HttpResponse(body, content_type='text/csv; charset=utf-8')
-        response['Content-Disposition'] = (
+        body = ",".join(IMPORT_COLUMNS) + "\n" + ",".join(IMPORT_EXAMPLE_ROW) + "\n"
+        response = HttpResponse(body, content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = (
             'attachment; filename="plantilla_historiales_sanitarios.csv"'
         )
         return response
 
     @extend_schema(tags=["Health"])
-    @action(detail=False, methods=['post'], url_path='import',
-            permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="import",
+        permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
+    )
     def bulk_import(self, request):
-        records = request.data.get('records', [])
+        records = request.data.get("records", [])
         if not isinstance(records, list) or not records:
-            return Response({'detail': 'Se requiere una lista de registros.'}, status=400)
+            return Response({"detail": "Se requiere una lista de registros."}, status=400)
 
         tenant = request.tenant
         if tenant is None:
@@ -240,9 +259,7 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
         # El animal se identifica por su código, que es lo que un CSV llenado a
         # mano puede traer. El UUID se acepta igual para quien exporte y
         # reimporte sin editar.
-        animal_codes = {
-            r.get('animal_code', '') for r in records if isinstance(r, dict)
-        }
+        animal_codes = {r.get("animal_code", "") for r in records if isinstance(r, dict)}
         animals_by_code = {
             a.code: a
             for a in Animal.objects.filter(
@@ -257,56 +274,59 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
             row = i + 1
 
             if not isinstance(record, dict):
-                errors.append({'row': row, 'fields': {'detail': ['La fila no es un objeto.']}})
+                errors.append({"row": row, "fields": {"detail": ["La fila no es un objeto."]}})
                 prepared.append(None)
                 continue
 
             row_fields = {}
-            payload = {k: v for k, v in record.items() if k != 'animal_code'}
+            payload = {k: v for k, v in record.items() if k != "animal_code"}
 
             # Importar historiales no puede mover el stock de hoy: ese consumo
             # ya ocurrió y descontarlo ahora falsearía el inventario actual.
-            if any(record.get(f) for f in ('supply_used', 'quantity_used')):
-                row_fields['supply_used'] = [
+            if any(record.get(f) for f in ("supply_used", "quantity_used")):
+                row_fields["supply_used"] = [
                     "La importación de historiales no descuenta insumos. "
                     "Quita las columnas 'supply_used' y 'quantity_used'."
                 ]
 
-            animal_code = record.get('animal_code', '')
+            animal_code = record.get("animal_code", "")
             if animal_code:
                 animal = animals_by_code.get(animal_code)
                 if animal is None:
-                    row_fields['animal'] = [
+                    row_fields["animal"] = [
                         f"Campo 'Animal': '{animal_code}' no existe en tu finca"
                     ]
                 else:
-                    payload['animal'] = str(animal.pk)
-            elif not payload.get('animal'):
-                row_fields['animal'] = ["Campo 'Animal' es requerido"]
+                    payload["animal"] = str(animal.pk)
+            elif not payload.get("animal"):
+                row_fields["animal"] = ["Campo 'Animal' es requerido"]
 
             serializer = self.get_serializer(data=payload)
             if not serializer.is_valid():
                 row_fields.update(_format_import_errors(serializer.errors, record))
 
             if row_fields:
-                errors.append({'row': row, 'fields': row_fields})
+                errors.append({"row": row, "fields": row_fields})
                 prepared.append(None)
             else:
                 prepared.append(payload)
 
         # Fase 2: un solo error tumba el archivo entero
         if errors:
-            return Response({
-                'status': 'VALIDATION_FAILED',
-                'total_rows': len(records),
-                'error_count': len(errors),
-                'error_rows': [e['row'] for e in errors],
-                'errors': errors,
-                'message': (
-                    f"Archivo contiene errores en {len(errors)} filas. "
-                    "Por favor corrige y vuelve a intentar."
-                ),
-            }, status=400)
+            return Response(
+                {
+                    "status": "VALIDATION_FAILED",
+                    "total_rows": len(records),
+                    "error_count": len(errors),
+                    "error_rows": [e["row"] for e in errors],
+                    "errors": errors,
+                    "message": (
+                        f"Archivo contiene errores en {len(errors)} filas. "
+                        "Por favor corrige y vuelve a intentar."
+                    ),
+                },
+                status=400,
+            )
 
         # Fase 3: todas válidas, se crean de forma atómica
         with transaction.atomic():
@@ -316,11 +336,14 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
                 serializer.is_valid(raise_exception=True)
                 created.append(serializer.save(tenant=tenant))
 
-        return Response({
-            'status': 'SUCCESS',
-            'created': len(created),
-            'message': f"{len(created)} registros sanitarios importados exitosamente",
-        }, status=201)
+        return Response(
+            {
+                "status": "SUCCESS",
+                "created": len(created),
+                "message": f"{len(created)} registros sanitarios importados exitosamente",
+            },
+            status=201,
+        )
 
 
 @extend_schema_view(
@@ -369,8 +392,12 @@ class VacunaViewSet(viewsets.ModelViewSet):
     list=extend_schema(
         tags=["Vaccination (Legacy)"],
         parameters=[
-            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
-                description="Filtrar por UUID de animal."),
+            OpenApiParameter(
+                "animal_id",
+                OpenApiTypes.UUID,
+                required=False,
+                description="Filtrar por UUID de animal.",
+            ),
         ],
     ),
     create=extend_schema(tags=["Vaccination (Legacy)"]),
@@ -430,15 +457,31 @@ class RegistroVacunacionViewSet(viewsets.ModelViewSet):
     list=extend_schema(
         tags=["Vaccination (Legacy)"],
         parameters=[
-            OpenApiParameter("animal_id", OpenApiTypes.UUID, required=False,
-                description="Filtrar por UUID de animal."),
-            OpenApiParameter("fecha_desde", OpenApiTypes.DATE, required=False,
-                description="Fecha programada desde (YYYY-MM-DD)."),
-            OpenApiParameter("fecha_hasta", OpenApiTypes.DATE, required=False,
-                description="Fecha programada hasta (YYYY-MM-DD)."),
-            OpenApiParameter("estado", OpenApiTypes.STR, required=False,
+            OpenApiParameter(
+                "animal_id",
+                OpenApiTypes.UUID,
+                required=False,
+                description="Filtrar por UUID de animal.",
+            ),
+            OpenApiParameter(
+                "fecha_desde",
+                OpenApiTypes.DATE,
+                required=False,
+                description="Fecha programada desde (YYYY-MM-DD).",
+            ),
+            OpenApiParameter(
+                "fecha_hasta",
+                OpenApiTypes.DATE,
+                required=False,
+                description="Fecha programada hasta (YYYY-MM-DD).",
+            ),
+            OpenApiParameter(
+                "estado",
+                OpenApiTypes.STR,
+                required=False,
                 enum=["programada", "aplicada", "cancelada"],
-                description="Filtrar por estado."),
+                description="Filtrar por estado.",
+            ),
         ],
     ),
     create=extend_schema(tags=["Vaccination (Legacy)"]),

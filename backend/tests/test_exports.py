@@ -21,8 +21,11 @@ def _client(user):
 def _admin(plan):
     tenant = Tenant.objects.create(name=f"Farm-{plan}")
     user = User.objects.create_user(
-        email=f"admin-{plan}@farm.com", password="pass1234",
-        tenant=tenant, role=User.Role.ADMIN, plan=plan,
+        email=f"admin-{plan}@farm.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        plan=plan,
     )
     return tenant, user
 
@@ -71,8 +74,11 @@ CONSUME_URL = "/api/v1/exports/{pk}/consume/"
 
 def _operator(tenant, plan=User.Plan.PROFESIONAL):
     return User.objects.create_user(
-        email=f"op-{tenant.id}@farm.com", password="pass1234",
-        tenant=tenant, role=User.Role.OPERATOR, plan=plan,
+        email=f"op-{tenant.id}@farm.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
+        plan=plan,
     )
 
 
@@ -91,12 +97,16 @@ class TestExportRequestValidation:
 
     def test_negative_row_count_returns_400(self):
         _, user = _admin(User.Plan.PROFESIONAL)
-        resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": -1}, format="json")
+        resp = _client(user).post(
+            REQUEST_URL, {"module": "insumos", "row_count": -1}, format="json"
+        )
         assert resp.status_code == 400
 
     def test_non_numeric_row_count_returns_400(self):
         _, user = _admin(User.Plan.PROFESIONAL)
-        resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": "x"}, format="json")
+        resp = _client(user).post(
+            REQUEST_URL, {"module": "insumos", "row_count": "x"}, format="json"
+        )
         assert resp.status_code == 400
 
 
@@ -153,6 +163,7 @@ class TestExportApprovalFlow:
 
     def test_approve_missing_request_returns_404(self):
         import uuid
+
         _, admin = _admin(User.Plan.PROFESIONAL)
         resp = _client(admin).patch(APPROVE_URL.format(pk=uuid.uuid4()))
         assert resp.status_code == 404

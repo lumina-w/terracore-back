@@ -32,16 +32,18 @@ def _body(tx_id="tx-1", status="APPROVED", timestamp=None, checksum=None):
     timestamp = int(time.time()) if timestamp is None else timestamp
     if checksum is None:
         checksum = _checksum(tx_id, status, timestamp)
-    return json.dumps({
-        "event": "transaction.updated",
-        "data": {"transaction": {"id": tx_id, "status": status}},
-        "signature": {
-            "properties": PROPERTIES,
-            "checksum": checksum,
+    return json.dumps(
+        {
+            "event": "transaction.updated",
+            "data": {"transaction": {"id": tx_id, "status": status}},
+            "signature": {
+                "properties": PROPERTIES,
+                "checksum": checksum,
+                "timestamp": timestamp,
+            },
             "timestamp": timestamp,
-        },
-        "timestamp": timestamp,
-    }).encode()
+        }
+    ).encode()
 
 
 def _header_of(body_bytes):
@@ -88,28 +90,32 @@ class TestTamperedPayload:
         APPROVED."""
         timestamp = int(time.time())
         checksum = _checksum("tx-1", "DECLINED", timestamp)
-        tampered = json.dumps({
-            "event": "transaction.updated",
-            "data": {"transaction": {"id": "tx-1", "status": "APPROVED"}},
-            "signature": {
-                "properties": PROPERTIES,
-                "checksum": checksum,
-                "timestamp": timestamp,
-            },
-        }).encode()
+        tampered = json.dumps(
+            {
+                "event": "transaction.updated",
+                "data": {"transaction": {"id": "tx-1", "status": "APPROVED"}},
+                "signature": {
+                    "properties": PROPERTIES,
+                    "checksum": checksum,
+                    "timestamp": timestamp,
+                },
+            }
+        ).encode()
         assert wompi_service.verify_webhook_signature(checksum, tampered) is False
 
     def test_changing_the_transaction_id_is_rejected(self):
         timestamp = int(time.time())
         checksum = _checksum("tx-1", "APPROVED", timestamp)
-        tampered = json.dumps({
-            "data": {"transaction": {"id": "otra-tx", "status": "APPROVED"}},
-            "signature": {
-                "properties": PROPERTIES,
-                "checksum": checksum,
-                "timestamp": timestamp,
-            },
-        }).encode()
+        tampered = json.dumps(
+            {
+                "data": {"transaction": {"id": "otra-tx", "status": "APPROVED"}},
+                "signature": {
+                    "properties": PROPERTIES,
+                    "checksum": checksum,
+                    "timestamp": timestamp,
+                },
+            }
+        ).encode()
         assert wompi_service.verify_webhook_signature(checksum, tampered) is False
 
     def test_wrong_checksum_is_rejected(self):
@@ -128,9 +134,9 @@ class TestMalformedInput:
         assert wompi_service.verify_webhook_signature("", body) is False
 
     def test_missing_data_object_is_rejected(self):
-        body = json.dumps({
-            "signature": {"properties": PROPERTIES, "checksum": "x", "timestamp": 1}
-        }).encode()
+        body = json.dumps(
+            {"signature": {"properties": PROPERTIES, "checksum": "x", "timestamp": 1}}
+        ).encode()
         assert wompi_service.verify_webhook_signature("", body) is False
 
     def test_non_json_body_is_rejected(self):
@@ -138,10 +144,12 @@ class TestMalformedInput:
 
     def test_empty_properties_list_is_rejected(self):
         timestamp = int(time.time())
-        body = json.dumps({
-            "data": {"transaction": {"id": "x", "status": "APPROVED"}},
-            "signature": {"properties": [], "checksum": "x", "timestamp": timestamp},
-        }).encode()
+        body = json.dumps(
+            {
+                "data": {"transaction": {"id": "x", "status": "APPROVED"}},
+                "signature": {"properties": [], "checksum": "x", "timestamp": timestamp},
+            }
+        ).encode()
         assert wompi_service.verify_webhook_signature("", body) is False
 
 

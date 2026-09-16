@@ -93,9 +93,7 @@ DATABASES = {
 }
 
 AUTH_PASSWORD_VALIDATORS = [
-    {
-        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
-    },
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -107,8 +105,8 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
-MEDIA_URL  = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_URL = "/media/"
+MEDIA_ROOT = os.path.join(BASE_DIR, "media")
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -183,43 +181,43 @@ LOGGING = {
 }
 
 # Email configuration
-EMAIL_BACKEND = config('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
-EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com')
-EMAIL_PORT = config('EMAIL_PORT', cast=int, default=587)
-EMAIL_USE_TLS = config('EMAIL_USE_TLS', cast=bool, default=True)
-EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
-EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
-DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='noreply@terracoreapp.co')
-FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173')
+EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
+EMAIL_PORT = config("EMAIL_PORT", cast=int, default=587)
+EMAIL_USE_TLS = config("EMAIL_USE_TLS", cast=bool, default=True)
+EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@terracoreapp.co")
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:5173")
 
 # Celery
 from celery.schedules import crontab  # noqa: E402
 
-CELERY_BROKER_URL = config('CELERY_BROKER_URL', default='redis://localhost:6379/0')
-CELERY_RESULT_BACKEND = config('CELERY_RESULT_BACKEND', default='redis://localhost:6379/0')
-CELERY_ACCEPT_CONTENT = ['json']
-CELERY_TASK_SERIALIZER = 'json'
+CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://localhost:6379/0")
+CELERY_RESULT_BACKEND = config("CELERY_RESULT_BACKEND", default="redis://localhost:6379/0")
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_SERIALIZER = "json"
 CELERY_BEAT_SCHEDULE = {
-    'charge-monthly-subscriptions': {
-        'task': 'billing.tasks.charge_monthly_subscriptions',
-        'schedule': crontab(hour=2, minute=0),
+    "charge-monthly-subscriptions": {
+        "task": "billing.tasks.charge_monthly_subscriptions",
+        "schedule": crontab(hour=2, minute=0),
     },
-    'check-expired-trials': {
-        'task': 'billing.tasks.check_expired_trials',
-        'schedule': crontab(hour=1, minute=0),
+    "check-expired-trials": {
+        "task": "billing.tasks.check_expired_trials",
+        "schedule": crontab(hour=1, minute=0),
     },
-    'apply-scheduled-cancellations': {
-        'task': 'billing.tasks.apply_scheduled_cancellations',
-        'schedule': crontab(hour=3, minute=0),
+    "apply-scheduled-cancellations": {
+        "task": "billing.tasks.apply_scheduled_cancellations",
+        "schedule": crontab(hour=3, minute=0),
     },
 }
 
 # Wompi
-WOMPI_PUBLIC_KEY = config('WOMPI_PUBLIC_KEY', default='')
-WOMPI_PRIVATE_KEY = config('WOMPI_PRIVATE_KEY', default='')
-WOMPI_EVENTS_SECRET = config('WOMPI_EVENTS_SECRET', default='')
-WOMPI_BASE_URL = config('WOMPI_BASE_URL', default='https://sandbox.wompi.co/v1')
-GOOGLE_OAUTH_CLIENT_ID = config('GOOGLE_OAUTH_CLIENT_ID', default='')
+WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
+WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
+WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")
+WOMPI_BASE_URL = config("WOMPI_BASE_URL", default="https://sandbox.wompi.co/v1")
+GOOGLE_OAUTH_CLIENT_ID = config("GOOGLE_OAUTH_CLIENT_ID", default="")
 
 # Client IDs cuyos access_token aceptamos en /auth/google/. Un token emitido
 # para otra app no vale aquí. Si hay clientes nativos (Android/iOS) con su
@@ -227,11 +225,11 @@ GOOGLE_OAUTH_CLIENT_ID = config('GOOGLE_OAUTH_CLIENT_ID', default='')
 GOOGLE_OAUTH_ALLOWED_CLIENT_IDS = [
     client_id
     for client_id in config(
-        'GOOGLE_OAUTH_ALLOWED_CLIENT_IDS',
+        "GOOGLE_OAUTH_ALLOWED_CLIENT_IDS",
         cast=Csv(),
         default=GOOGLE_OAUTH_CLIENT_ID,
     )
     if client_id
 ]
 
-GOOGLE_OAUTH_CLIENT_SECRET = config('GOOGLE_OAUTH_CLIENT_SECRET', default='')
+GOOGLE_OAUTH_CLIENT_SECRET = config("GOOGLE_OAUTH_CLIENT_SECRET", default="")

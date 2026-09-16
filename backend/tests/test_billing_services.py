@@ -23,10 +23,10 @@ SEMILLA_CENTS = 250_000_000
 
 def _tenant(**overrides):
     defaults = {
-        'name': 'ChargeTest',
-        'plan': 'semilla',
-        'billing_status': 'trial',
-        'active': True,
+        "name": "ChargeTest",
+        "plan": "semilla",
+        "billing_status": "trial",
+        "active": True,
     }
     defaults.update(overrides)
     return Tenant.objects.create(**defaults)
@@ -35,17 +35,17 @@ def _tenant(**overrides):
 def _payment_method(tenant):
     return PaymentMethod.objects.create(
         tenant=tenant,
-        wompi_token='tok_test',
-        last_four='4242',
-        card_brand='VISA',
+        wompi_token="tok_test",
+        last_four="4242",
+        card_brand="VISA",
     )
 
 
-def _wompi_returns(status, tx_id='wompi-tx-1'):
+def _wompi_returns(status, tx_id="wompi-tx-1"):
     return patch.object(
         services.wompi_service,
-        'charge_card',
-        return_value={'id': tx_id, 'status': status},
+        "charge_card",
+        return_value={"id": tx_id, "status": status},
     )
 
 
@@ -54,37 +54,37 @@ class TestProcessChargeApproved:
         tenant = _tenant()
         _payment_method(tenant)
 
-        with _wompi_returns('APPROVED') as charge:
+        with _wompi_returns("APPROVED") as charge:
             payment = services.process_charge(tenant)
 
         charge.assert_called_once()
         assert payment.status == Payment.Status.APPROVED
-        assert payment.wompi_transaction_id == 'wompi-tx-1'
+        assert payment.wompi_transaction_id == "wompi-tx-1"
         assert payment.amount_in_cents == SEMILLA_CENTS
-        assert payment.wompi_reference.startswith(f'TC-{tenant.id}-')
+        assert payment.wompi_reference.startswith(f"TC-{tenant.id}-")
 
         payment.refresh_from_db()
         assert payment.status == Payment.Status.APPROVED
 
     def test_activates_tenant_and_advances_billing_date_30_days(self):
-        tenant = _tenant(billing_status='trial')
+        tenant = _tenant(billing_status="trial")
         _payment_method(tenant)
         today = date.today()
 
-        with _wompi_returns('APPROVED'):
+        with _wompi_returns("APPROVED"):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'active'
+        assert tenant.billing_status == "active"
         assert tenant.next_billing_date == today + timedelta(days=30)
 
     def test_clears_trial_end_on_approval(self):
-        tenant = _tenant(billing_status='trial')
+        tenant = _tenant(billing_status="trial")
         tenant.trial_ends_at = timezone.now() + timedelta(days=3)
-        tenant.save(update_fields=['trial_ends_at'])
+        tenant.save(update_fields=["trial_ends_at"])
         _payment_method(tenant)
 
-        with _wompi_returns('APPROVED'):
+        with _wompi_returns("APPROVED"):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
@@ -95,7 +95,7 @@ class TestProcessChargeApproved:
         _payment_method(tenant)
         today = date.today()
 
-        with _wompi_returns('APPROVED'):
+        with _wompi_returns("APPROVED"):
             payment = services.process_charge(tenant)
 
         assert payment.period_start == today
@@ -104,31 +104,31 @@ class TestProcessChargeApproved:
 
 class TestProcessChargeDeclined:
     def test_marks_payment_declined_and_tenant_past_due(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         _payment_method(tenant)
 
-        with _wompi_returns('DECLINED', tx_id='wompi-tx-2'):
+        with _wompi_returns("DECLINED", tx_id="wompi-tx-2"):
             payment = services.process_charge(tenant)
 
         assert payment.status == Payment.Status.DECLINED
-        assert payment.wompi_transaction_id == 'wompi-tx-2'
+        assert payment.wompi_transaction_id == "wompi-tx-2"
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
     def test_does_not_advance_billing_date_on_decline(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         _payment_method(tenant)
 
-        with _wompi_returns('DECLINED'):
+        with _wompi_returns("DECLINED"):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
         assert tenant.next_billing_date is None
 
     def test_declined_and_voided_and_error_mark_past_due(self):
-        for status in ('DECLINED', 'VOIDED', 'ERROR'):
-            tenant = _tenant(billing_status='active')
+        for status in ("DECLINED", "VOIDED", "ERROR"):
+            tenant = _tenant(billing_status="active")
             _payment_method(tenant)
 
             with _wompi_returns(status):
@@ -136,39 +136,40 @@ class TestProcessChargeDeclined:
 
             assert payment.status == Payment.Status.DECLINED, status
             tenant.refresh_from_db()
-            assert tenant.billing_status == 'past_due', status
+            assert tenant.billing_status == "past_due", status
 
     def test_pending_is_not_terminal_and_changes_nothing(self):
         """PENDING (cobro en curso, típico de PSE) deja el pago en PENDING y no
         toca al tenant: el webhook traerá el estado final. Coincide con
         WompiWebhookView. Antes marcaba past_due, dejando moroso a quien tenía un
         cobro en proceso."""
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         _payment_method(tenant)
 
-        with _wompi_returns('PENDING'):
+        with _wompi_returns("PENDING"):
             payment = services.process_charge(tenant)
 
         assert payment.status == Payment.Status.PENDING
-        assert payment.wompi_transaction_id == 'wompi-tx-1'
+        assert payment.wompi_transaction_id == "wompi-tx-1"
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'active'
+        assert tenant.billing_status == "active"
 
 
 class TestProcessChargeWompiError:
     def test_network_error_marks_payment_error_and_tenant_past_due(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         _payment_method(tenant)
 
         with patch.object(
-            services.wompi_service, 'charge_card',
-            side_effect=RuntimeError('Wompi connection error'),
+            services.wompi_service,
+            "charge_card",
+            side_effect=RuntimeError("Wompi connection error"),
         ):
             payment = services.process_charge(tenant)
 
         assert payment.status == Payment.Status.ERROR
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
 
 class TestProcessChargeWithoutPaymentMethod:
@@ -181,24 +182,24 @@ class TestProcessChargeWithoutPaymentMethod:
     """
 
     def test_raises_value_error(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         assert not PaymentMethod.objects.filter(tenant=tenant).exists()
 
-        with pytest.raises(ValueError, match='no tiene método de pago'):
+        with pytest.raises(ValueError, match="no tiene método de pago"):
             services.process_charge(tenant)
 
     def test_marks_tenant_past_due(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
 
         with pytest.raises(ValueError):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
     def test_no_payment_row_is_created(self):
         """No hubo intento de cobro, así que no debe quedar un Payment huérfano."""
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
 
         with pytest.raises(ValueError):
             services.process_charge(tenant)
@@ -206,18 +207,18 @@ class TestProcessChargeWithoutPaymentMethod:
         assert Payment.objects.filter(tenant=tenant).count() == 0
 
     def test_is_idempotent_when_already_past_due(self):
-        tenant = _tenant(billing_status='past_due')
+        tenant = _tenant(billing_status="past_due")
 
         with pytest.raises(ValueError):
             services.process_charge(tenant)
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'past_due'
+        assert tenant.billing_status == "past_due"
 
 
 class TestScheduleCancellation:
     def test_keeps_service_running_for_30_days(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
 
         services.schedule_cancellation(tenant)
 
@@ -225,11 +226,11 @@ class TestScheduleCancellation:
         assert tenant.cancellation_effective_at == date.today() + timedelta(days=30)
         assert tenant.cancellation_requested_at is not None
         # Sigue activo: la cancelación es futura, no inmediata.
-        assert tenant.billing_status == 'active'
+        assert tenant.billing_status == "active"
 
     def test_is_idempotent_and_does_not_extend_the_window(self):
         """Repetir la petición no debe correr la fecha hacia adelante."""
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
 
         services.schedule_cancellation(tenant)
         first_date = tenant.cancellation_effective_at
@@ -240,7 +241,7 @@ class TestScheduleCancellation:
         assert tenant.cancellation_effective_at == first_date
 
     def test_revoke_clears_the_schedule(self):
-        tenant = _tenant(billing_status='active')
+        tenant = _tenant(billing_status="active")
         services.schedule_cancellation(tenant)
 
         services.revoke_cancellation(tenant)
@@ -255,12 +256,12 @@ class TestApplyCancellation:
     def test_leaves_tenant_readable_but_not_billable(self):
         """Cancelado es solo lectura, no bloqueo total: los datos se conservan
         y el cliente todavía puede consultarlos y exportarlos."""
-        tenant = _tenant(billing_status='active', next_billing_date=date.today())
+        tenant = _tenant(billing_status="active", next_billing_date=date.today())
 
         services.apply_cancellation(tenant)
 
         tenant.refresh_from_db()
-        assert tenant.billing_status == 'cancelled'
+        assert tenant.billing_status == "cancelled"
         assert tenant.next_billing_date is None
         # active=True a propósito: TenantMiddleware seguiría resolviendo el
         # tenant, y TrialExpiredMiddleware bloquea solo las escrituras.

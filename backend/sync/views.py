@@ -26,19 +26,23 @@ logger = logging.getLogger(__name__)
 PAGE_SIZE = 500
 
 _MODELS = [
-    ('animals',            Animal,          AnimalSyncSerializer),
-    ('supplies',           Supply,          SupplySyncSerializer),
-    ('tools',              Tool,            ToolSyncSerializer),
-    ('production_batches', ProductionBatch, ProductionBatchSyncSerializer),
-    ('vaccine_records',    VaccineRecord,   VaccineRecordSyncSerializer),
+    ("animals", Animal, AnimalSyncSerializer),
+    ("supplies", Supply, SupplySyncSerializer),
+    ("tools", Tool, ToolSyncSerializer),
+    ("production_batches", ProductionBatch, ProductionBatchSyncSerializer),
+    ("vaccine_records", VaccineRecord, VaccineRecordSyncSerializer),
 ]
 
 
 def _parse_last_sync(raw):
     if not raw:
         return None
-    for fmt in ('%Y-%m-%dT%H:%M:%S.%fZ', '%Y-%m-%dT%H:%M:%SZ',
-                '%Y-%m-%dT%H:%M:%S', '%Y-%m-%dT%H:%M:%S.%f'):
+    for fmt in (
+        "%Y-%m-%dT%H:%M:%S.%fZ",
+        "%Y-%m-%dT%H:%M:%SZ",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S.%f",
+    ):
         try:
             dt = datetime.strptime(raw, fmt)
             return dt.replace(tzinfo=UTC)
@@ -61,22 +65,22 @@ class SyncView(APIView):
 
     def get(self, request):
         tenant = self._tenant(request)
-        last_sync = _parse_last_sync(request.query_params.get('last_sync'))
+        last_sync = _parse_last_sync(request.query_params.get("last_sync"))
 
-        payload = {'server_timestamp': timezone.now().isoformat()}
+        payload = {"server_timestamp": timezone.now().isoformat()}
 
         for key, Model, Serializer in _MODELS:
             qs = Model.objects.filter(tenant=tenant)
             if last_sync:
                 qs = qs.filter(updated_at__gt=last_sync)
-            qs = qs.order_by('updated_at')
+            qs = qs.order_by("updated_at")
 
             has_more = qs.count() > PAGE_SIZE
             page = qs[:PAGE_SIZE]
 
             payload[key] = Serializer(page, many=True).data
             if has_more:
-                payload[f'{key}_has_more'] = True
+                payload[f"{key}_has_more"] = True
 
         return Response(payload)
 
@@ -92,12 +96,12 @@ class SyncView(APIView):
                 continue
 
             for record in records:
-                record_id = record.get('id')
+                record_id = record.get("id")
                 if not record_id:
                     continue
 
-                client_version = record.get('version', 1)
-                client_deleted_at = record.get('deleted_at')
+                client_version = record.get("version", 1)
+                client_deleted_at = record.get("deleted_at")
 
                 try:
                     instance = Model.objects.get(pk=record_id, tenant=tenant)
@@ -108,10 +112,14 @@ class SyncView(APIView):
                             obj = serializer.save(tenant=tenant)
                             accepted.append(str(obj.pk))
                         else:
-                            logger.warning('Sync create validation failed for %s %s: %s',
-                                           key, record_id, serializer.errors)
+                            logger.warning(
+                                "Sync create validation failed for %s %s: %s",
+                                key,
+                                record_id,
+                                serializer.errors,
+                            )
                     except Exception:
-                        logger.exception('Sync create error for %s %s', key, record_id)
+                        logger.exception("Sync create error for %s %s", key, record_id)
                     continue
 
                 server_version = instance.version
@@ -125,19 +133,25 @@ class SyncView(APIView):
                             if serializer.is_valid():
                                 obj = serializer.save()
                                 obj.version = server_version + 1
-                                obj.save(update_fields=['version'])
+                                obj.save(update_fields=["version"])
                             else:
-                                logger.warning('Sync update validation failed for %s %s: %s',
-                                               key, record_id, serializer.errors)
+                                logger.warning(
+                                    "Sync update validation failed for %s %s: %s",
+                                    key,
+                                    record_id,
+                                    serializer.errors,
+                                )
                                 continue
                         accepted.append(str(instance.pk))
                     except Exception:
-                        logger.exception('Sync update error for %s %s', key, record_id)
+                        logger.exception("Sync update error for %s %s", key, record_id)
                 else:
                     conflicts.append(Serializer(instance).data)
 
-        return Response({
-            'server_timestamp': server_timestamp,
-            'conflicts': conflicts,
-            'accepted': accepted,
-        })
+        return Response(
+            {
+                "server_timestamp": server_timestamp,
+                "conflicts": conflicts,
+                "accepted": accepted,
+            }
+        )

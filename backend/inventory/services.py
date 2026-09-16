@@ -7,13 +7,20 @@ from facilities.services import resolve_facility, scope_to_permitted_facilities
 from .models import Supply, Tool
 
 VALID_SUPPLY_ORDER_FIELDS = {
-    'name', '-name',
-    'category', '-category',
-    'quantity', '-quantity',
-    'min_quantity', '-min_quantity',
-    'unit_cost', '-unit_cost',
-    'last_purchase', '-last_purchase',
-    'supplier', '-supplier',
+    "name",
+    "-name",
+    "category",
+    "-category",
+    "quantity",
+    "-quantity",
+    "min_quantity",
+    "-min_quantity",
+    "unit_cost",
+    "-unit_cost",
+    "last_purchase",
+    "-last_purchase",
+    "supplier",
+    "-supplier",
 }
 
 
@@ -107,19 +114,21 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
     cantidad_nueva = cantidad_anterior - float(quantity)
 
     if cantidad_nueva < 0:
-        raise ValidationError({
-            "error": "Stock insuficiente",
-            "available": cantidad_anterior,
-            "requested": float(quantity),
-        })
+        raise ValidationError(
+            {
+                "error": "Stock insuficiente",
+                "available": cantidad_anterior,
+                "requested": float(quantity),
+            }
+        )
 
     locked.quantity = cantidad_nueva
-    locked.save(update_fields=['quantity'])
+    locked.save(update_fields=["quantity"])
     log_action(user, "UPDATE", "Supply", locked.pk)
 
     return {
-        'supply_id': str(locked.id),
-        'supply_name': locked.name,
-        'quantity_decreased': float(quantity),
-        'remaining': float(locked.quantity),
+        "supply_id": str(locked.id),
+        "supply_name": locked.name,
+        "quantity_decreased": float(quantity),
+        "remaining": float(locked.quantity),
     }

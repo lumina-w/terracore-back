@@ -73,8 +73,11 @@ class TestInvitedUserInheritsTenantPlan:
     def test_invited_user_gets_the_tenant_plan_not_the_model_default(self):
         tenant = Tenant.objects.create(name="Finca Pro", plan="profesional")
         admin = User.objects.create_user(
-            email="admin@pro.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan="profesional",
+            email="admin@pro.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan="profesional",
         )
 
         resp = _auth(admin).post(
@@ -117,8 +120,11 @@ class TestSyncUsersPlan:
 
         tenant = Tenant.objects.create(name="Finca Idem", plan="profesional")
         User.objects.create_user(
-            email="idem@sync.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan="profesional",
+            email="idem@sync.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan="profesional",
         )
         assert sync_users_plan(tenant) == 0
 
@@ -145,12 +151,18 @@ class TestLicenseActivationSyncsPlan:
     def test_activate_endpoint_promotes_all_users(self):
         tenant = Tenant.objects.create(name="Finca Activate", plan="semilla")
         admin = User.objects.create_user(
-            email="admin@activate.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan="semilla",
+            email="admin@activate.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan="semilla",
         )
         operator = User.objects.create_user(
-            email="op@activate.com", password="pass1234",
-            tenant=tenant, role=User.Role.OPERATOR, plan="semilla",
+            email="op@activate.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
+            plan="semilla",
         )
         license = LicenseCode.generate(LicenseCode.Plan.ENTERPRISE)
 
@@ -174,8 +186,10 @@ class TestApprovedChargeSyncsPlan:
 
         tenant = Tenant.objects.create(name="Finca Paga", plan="profesional")
         user = User.objects.create_user(
-            email="paga@charge.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN,
+            email="paga@charge.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
             # Estado real de un tenant que se registró antes de pagar.
             plan="trial",
         )
@@ -185,7 +199,8 @@ class TestApprovedChargeSyncsPlan:
 
         monkeypatch.setattr(wompi_service, "get_plan_amount_cents", lambda plan: 500000000)
         monkeypatch.setattr(
-            wompi_service, "charge_card",
+            wompi_service,
+            "charge_card",
             lambda *a, **kw: {"status": "APPROVED", "id": "txn_test"},
         )
 
@@ -200,8 +215,11 @@ class TestApprovedChargeSyncsPlan:
 
         tenant = Tenant.objects.create(name="Finca Rechazada", plan="profesional")
         user = User.objects.create_user(
-            email="rechazada@charge.com", password="pass1234",
-            tenant=tenant, role=User.Role.ADMIN, plan="trial",
+            email="rechazada@charge.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+            plan="trial",
         )
         PaymentMethod.objects.create(
             tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
@@ -209,7 +227,8 @@ class TestApprovedChargeSyncsPlan:
 
         monkeypatch.setattr(wompi_service, "get_plan_amount_cents", lambda plan: 500000000)
         monkeypatch.setattr(
-            wompi_service, "charge_card",
+            wompi_service,
+            "charge_card",
             lambda *a, **kw: {"status": "DECLINED", "id": "txn_test"},
         )
 

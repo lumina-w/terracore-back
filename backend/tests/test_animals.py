@@ -234,13 +234,17 @@ class TestFilters:
 class TestFreeFormLocation:
     def test_location_free_form(self, tenant_admin):
         _, user = tenant_admin
-        resp = _client(user).post(ANIMALS_URL, _full_payload(location="Establo norte"), format="json")
+        resp = _client(user).post(
+            ANIMALS_URL, _full_payload(location="Establo norte"), format="json"
+        )
         assert resp.status_code == 201
         assert resp.data["location"] == "Establo norte"
 
     def test_location_free_form_custom(self, tenant_admin):
         _, user = tenant_admin
-        resp = _client(user).post(ANIMALS_URL, _full_payload(code="C2", location="Potrero ovejas"), format="json")
+        resp = _client(user).post(
+            ANIMALS_URL, _full_payload(code="C2", location="Potrero ovejas"), format="json"
+        )
         assert resp.status_code == 201
         assert resp.data["location"] == "Potrero ovejas"
 

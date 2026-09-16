@@ -23,13 +23,9 @@ class Facility(SyncFieldsMixin, models.Model):
         OTHER = "other", "Otro"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(
-        Tenant, on_delete=models.CASCADE, related_name="facilities"
-    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="facilities")
     name = models.CharField(max_length=255)
-    type = models.CharField(
-        max_length=20, choices=Type.choices, default=Type.FARM
-    )
+    type = models.CharField(max_length=20, choices=Type.choices, default=Type.FARM)
     address = models.CharField(max_length=255, blank=True, default="")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

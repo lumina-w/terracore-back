@@ -4,8 +4,8 @@ from notifications.services import generar_notificaciones_diarias
 
 
 class Command(BaseCommand):
-    help = 'Genera notificaciones diarias y limpia notificaciones antiguas'
+    help = "Genera notificaciones diarias y limpia notificaciones antiguas"
 
     def handle(self, *args, **options):
         generar_notificaciones_diarias()
-        self.stdout.write(self.style.SUCCESS('Notificaciones generadas correctamente.'))
+        self.stdout.write(self.style.SUCCESS("Notificaciones generadas correctamente."))

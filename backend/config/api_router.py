@@ -12,9 +12,7 @@ router.register("crops", CropViewSet, basename="crop")
 router.register("inventory/supplies", SupplyViewSet, basename="supply")
 router.register("inventory/tools", ToolViewSet, basename="tool")
 router.register("inventory/movements", StockMovementViewSet, basename="stock-movement")
-router.register(
-    "production/batches", ProductionBatchViewSet, basename="production-batch"
-)
+router.register("production/batches", ProductionBatchViewSet, basename="production-batch")
 router.register("health/vaccines", VaccineRecordViewSet, basename="vaccine-record")
 
 # `salud-animal/vacunas`, `salud-animal/vacunaciones` and `salud-animal/dosis`

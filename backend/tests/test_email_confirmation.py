@@ -21,9 +21,7 @@ class TestConfirmEmailRequiresEmail:
 
     def test_correct_email_and_code_activates_and_returns_tokens(self):
         user, token = _pending_user()
-        resp = APIClient().post(
-            CONFIRM_URL, {"email": user.email, "code": token.code}
-        )
+        resp = APIClient().post(CONFIRM_URL, {"email": user.email, "code": token.code})
         assert resp.status_code == 200
         assert "access" in resp.data and "refresh" in resp.data
         user.refresh_from_db()
@@ -38,9 +36,7 @@ class TestConfirmEmailRequiresEmail:
     def test_valid_code_of_another_account_is_rejected(self):
         victim, victim_token = _pending_user("victim@t.com")
         attacker, _ = _pending_user("attacker@t.com")
-        resp = APIClient().post(
-            CONFIRM_URL, {"email": attacker.email, "code": victim_token.code}
-        )
+        resp = APIClient().post(CONFIRM_URL, {"email": attacker.email, "code": victim_token.code})
         assert resp.status_code == 400
         victim.refresh_from_db()
         assert victim.is_active is False
@@ -54,9 +50,7 @@ class TestConfirmEmailBruteForce:
         wrong = "000000" if token.code != "000000" else "111111"
 
         for _ in range(EmailConfirmationToken.MAX_ATTEMPTS):
-            assert client.post(
-                CONFIRM_URL, {"email": user.email, "code": wrong}
-            ).status_code == 400
+            assert client.post(CONFIRM_URL, {"email": user.email, "code": wrong}).status_code == 400
 
         # El código correcto ya no sirve: el token quedó quemado.
         resp = client.post(CONFIRM_URL, {"email": user.email, "code": token.code})
@@ -77,12 +71,8 @@ class TestConfirmEmailDoesNotLeak:
     def test_unknown_email_same_error_as_wrong_code(self):
         user, token = _pending_user()
         wrong = "000000" if token.code != "000000" else "111111"
-        unknown = APIClient().post(
-            CONFIRM_URL, {"email": "ghost@nowhere.com", "code": wrong}
-        )
-        bad_code = APIClient().post(
-            CONFIRM_URL, {"email": user.email, "code": wrong}
-        )
+        unknown = APIClient().post(CONFIRM_URL, {"email": "ghost@nowhere.com", "code": wrong})
+        bad_code = APIClient().post(CONFIRM_URL, {"email": user.email, "code": wrong})
         assert unknown.status_code == bad_code.status_code == 400
         assert unknown.data == bad_code.data
 

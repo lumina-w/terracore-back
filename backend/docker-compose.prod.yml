@@ -77,7 +77,7 @@ services:
 
   front:
     container_name: terracore-front
-    image: ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}
+    image: ghcr.io/lumina-w/terracore-front@${FRONT_IMAGE_TAG}
     restart: unless-stopped
 
   redis:

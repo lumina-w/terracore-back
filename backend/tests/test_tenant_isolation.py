@@ -23,7 +23,10 @@ def _client(user):
 
 def _admin(tenant, email):
     return User.objects.create_user(
-        email=email, password="pass1234", tenant=tenant, role=User.Role.ADMIN,
+        email=email,
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
         plan=User.Plan.PROFESIONAL,
     )
 

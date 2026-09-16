@@ -37,9 +37,7 @@ class TestJobs:
             getattr(runscheduler, job_name)()
 
     def test_delete_old_job_executions_delegates(self):
-        with patch.object(
-            runscheduler, "DjangoJobExecution"
-        ) as model:
+        with patch.object(runscheduler, "DjangoJobExecution") as model:
             runscheduler.delete_old_job_executions(123)
         model.objects.delete_old_job_executions.assert_called_once_with(123)
 
@@ -48,16 +46,16 @@ class TestHandleRegistersJobs:
     def test_registers_all_jobs_without_blocking(self):
         # start() bloquearía; se mockea todo el scheduler para inspeccionar los
         # jobs añadidos sin arrancarlo.
-        with patch.object(runscheduler, "BlockingScheduler") as SchedulerCls, \
-             patch.object(runscheduler, "DjangoJobStore"):
+        with (
+            patch.object(runscheduler, "BlockingScheduler") as SchedulerCls,
+            patch.object(runscheduler, "DjangoJobStore"),
+        ):
             scheduler = SchedulerCls.return_value
             scheduler.get_jobs.return_value = []
 
             call_command("runscheduler")
 
-        added_ids = {
-            call.kwargs["id"] for call in scheduler.add_job.call_args_list
-        }
+        added_ids = {call.kwargs["id"] for call in scheduler.add_job.call_args_list}
         assert added_ids == {
             "vacuna_hoy",
             "vacuna_vencida",
