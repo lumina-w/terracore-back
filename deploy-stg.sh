@@ -1,0 +1,106 @@
+#!/bin/bash
+set -e
+
+REPO="${TERRACORE_STG_REPO_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+BACKEND="$REPO/backend"
+COMPOSE="$BACKEND/docker-compose.stg.yml"
+
+# Health check target. nginx.stg.conf publishes on 127.0.0.1:2053, not the
+# standard 443 prod uses, so both container and port differ from deploy.sh.
+HEALTH_HOST="stg.terracoreapp.co"
+HEALTH_PATH="/api/v1/health/"
+HEALTH_PORT=2053
+HEALTH_RETRIES=30
+HEALTH_INTERVAL=5
+
+# --first-deploy forces the empty-VPS path below. Without it, the same path
+# is still used automatically when terracore-stg-web doesn't exist yet.
+FIRST_DEPLOY=0
+for arg in "$@"; do
+  case "$arg" in
+    --first-deploy) FIRST_DEPLOY=1 ;;
+  esac
+done
+if [ "$FIRST_DEPLOY" = "0" ] && ! docker inspect terracore-stg-web >/dev/null 2>&1; then
+  echo "      no terracore-stg-web container found, treating this as a first deploy"
+  FIRST_DEPLOY=1
+fi
+
+cd "$REPO"
+
+echo "🚀 TerraCore Deploy from GitHub (staging)"
+
+echo "[1/4] Pulling backend..."
+git fetch origin stg
+git reset --hard origin/stg
+
+if [ "$FIRST_DEPLOY" = "1" ]; then
+  echo "[2/4] First deploy: pulling and building every image..."
+  docker compose -f "$COMPOSE" pull db redis front
+  docker compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
+
+  echo "[3/4] Bringing up the full stack..."
+  docker compose -f "$COMPOSE" up -d
+
+  echo "      waiting for web to report healthy..."
+  attempt=1
+  while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
+    status="$(docker inspect --format '{{.State.Health.Status}}' terracore-stg-web 2>/dev/null || true)"
+    [ "$status" = "healthy" ] && break
+    attempt=$((attempt + 1))
+    sleep "$HEALTH_INTERVAL"
+  done
+  if [ "$status" != "healthy" ]; then
+    echo "❌ web never became healthy after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
+    exit 1
+  fi
+
+  echo "[4/4] Running migrations..."
+  docker compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
+
+else
+  # Staging has no pre-migration backup step: unlike deploy.sh, ops/backup-pg.sh
+  # is hardcoded to the production DB container and .env, so it can't back up
+  # the stg database. Staging data is disposable by design.
+  echo "[2/4] Building images (old stack still serving)..."
+  docker compose -f "$COMPOSE" build web nginx
+
+  echo "[3/4] Restarting containers and migrating..."
+  docker compose -f "$COMPOSE" up -d --no-deps db
+  sleep 10
+  docker compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
+
+  PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-stg-nginx 2>/dev/null || true)"
+  NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
+
+  docker compose -f "$COMPOSE" up -d --no-deps --build web
+
+  if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
+    echo "      nginx image changed, restarting nginx too"
+    docker compose -f "$COMPOSE" up -d --no-deps --build nginx
+  else
+    echo "      nginx image unchanged, skipping restart"
+  fi
+
+  echo "[4/4] Restart complete."
+fi
+
+echo "Waiting for the service to answer..."
+attempt=1
+while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
+  if curl -fsS -k --max-time 5 \
+       -H "Host: $HEALTH_HOST" \
+       "https://127.0.0.1:$HEALTH_PORT$HEALTH_PATH" >/dev/null 2>&1; then
+    echo "✅ Deploy complete — health check passed after ${attempt} attempt(s)."
+    exit 0
+  fi
+  attempt=$((attempt + 1))
+  sleep "$HEALTH_INTERVAL"
+done
+
+echo "" >&2
+echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
+echo "" >&2
+echo "   Logs: docker compose -f $COMPOSE logs --tail=50 web" >&2
+echo "" >&2
+exit 1
