@@ -1,4 +1,4 @@
-name: CD
+name: CD Production
 
 # Deploy pipeline: separate from ci.yml (pull_request-only) so production
 # deploys keep triggering on push to main regardless of the PR-check trigger.
@@ -67,9 +67,6 @@ jobs:
   deploy:
     name: Deploy to Production
     needs: [test]
-    # Producción solo desde main. Un workflow_dispatch desde otra rama corre
-    # `test` y salta este job, que es la forma segura de probar el pipeline.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     # deploy.sh alone can take ~10 min (npm build + image build + health wait).
     timeout-minutes: 25

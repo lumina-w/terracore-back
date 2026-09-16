@@ -336,8 +336,10 @@ terracore-back/
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
-│   └── cd.yml                  # push to main: pytest gate, then deploy job
-│                               # (SSH to Hostinger, gated on needs: [test])
+│   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
+│   │                           # (SSH to Hostinger, deploy-stg.sh)
+│   └── cd-production.yml       # push to main: pytest gate, then deploy job
+│                               # (SSH to Hostinger, deploy.sh)
 └── README.md
 ```
 
