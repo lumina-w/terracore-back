@@ -1,5 +1,8 @@
 # TerraCore • API
 
+<!-- org-secret smoke test, no functional change -->
+
+
 > Production-grade Django REST API for agricultural management in Colombia.
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
