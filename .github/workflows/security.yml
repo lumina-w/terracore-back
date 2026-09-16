@@ -4,9 +4,9 @@ name: Security
 # pipeline de test ni del de deploy, y así ambos evolucionan sin pisarse.
 on:
   push:
-    branches: [main]
+    branches: [main, stg, dev]
   pull_request:
-    branches: [main]
+    branches: [main, stg, dev]
   schedule:
     # Lunes 6:00 UTC. Una vulnerabilidad publicada el miércoles no debería
     # esperar al siguiente push para aparecer.
