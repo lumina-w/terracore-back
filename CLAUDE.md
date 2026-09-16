@@ -57,6 +57,60 @@ backend/
   console/       # panel interno de solo lectura (ops)
 ```
 
+## Estructura del Repositorio
+
+```
+terracore-back/
+  backend/           # proyecto Django — ver "Estructura de Apps" abajo
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
+  ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
+  deploy.sh           # script de deploy invocado por el job `deploy` de .github/workflows/ci.yml
+  .github/workflows/  # ci.yml (test+lint+docker build+deploy a main), security.yml (pip-audit), validate-pr-base.yml
+```
+
+## Convención de Branches
+
+Flujo `dev -> stg -> main`. Todo trabajo nuevo parte de `dev`, nunca de `stg` ni `main`.
+`.github/workflows/validate-pr-base.yml` bloquea en CI cualquier PR cuya rama empiece con
+`feature/`, `fix/` o `chore/` y cuyo base no sea `dev`.
+
+Formato de nombre: `<tipo>/<descripción-corta-en-kebab-case>`. Tipos vistos en el historial:
+`feature/`, `fix/`, `chore/`, `docs/`, `build/`, `ci/`, más las ramas automáticas de `dependabot/`.
+
+`dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
+es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas sin pedir confirmación primero.
+
+## Convención de Commits
+
+Conventional Commits: `<tipo>(<scope opcional>): <resumen en imperativo>`, minúscula tras los
+dos puntos, sin punto final. Tipos vistos en el historial: `feat`, `fix`, `chore`, `docs`,
+`build`, `ci`, `style`.
+
+## Migraciones
+
+- Viven en `backend/<app>/migrations/`, una carpeta por app Django.
+- Se generan con `python manage.py makemigrations <app>` y deben llevar nombre descriptivo
+  (no dejar el autogenerado `0007_auto_...`).
+- CI corre `makemigrations --check --dry-run`: un PR que cambia modelos sin generar la
+  migración correspondiente falla el build.
+- `deploy.sh` corre `manage.py migrate --no-input` contra producción automáticamente en cada
+  deploy a `main` — no hay paso manual aparte.
+
+## Comandos (desde `backend/`, con el venv activo)
+
+| Qué | Comando |
+|---|---|
+| Tests | `make test` (equivale a `python3 -m pytest --tb=short -q`) |
+| Lint | `ruff check .` (desde la raíz del repo, no desde `backend/`) |
+| Formato | `black --check .` (desde la raíz del repo) — `black .` para aplicar |
+| Django system check | `python manage.py check` (equivale a `make check`) |
+| Migraciones pendientes | `python manage.py makemigrations --check --dry-run` |
+| Dev server | `make dev` |
+| Auditoría de dependencias | `pip-audit --requirement requirements/base.txt --strict` |
+
+No hay typecheck configurado (sin mypy/django-stubs en `requirements/`) — `ruff` + el
+Django system check cubren ese rol. No inventes un paso de typecheck que no existe.
+
 ## Convenciones de Código
 
 - Snake_case en Python
@@ -114,11 +168,32 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
     `facilities.services.scope_to_permitted_facilities(qs, user)` además del
     filtro de tenant. Sin él, un usuario acotado a una sede ve todas
 
-## Restricciones del Agente
+## Comandos permitidos sin confirmación
 
-- No modificar modelos sin migración
-- No eliminar campos existentes sin instrucción explícita
-- No cambiar la estrategia de multitenancy
-- No instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto; `local.txt` solo hace `-r base.txt`)
-- No escribir lógica de negocio en views ni en serializers
-- No crear endpoints que omitan el filtro de `tenant_id`
+Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch -a`,
+`make test`, `make check`, `ruff check .`, `black --check .`,
+`python manage.py makemigrations --check --dry-run`, `python manage.py check`.
+
+## Nunca Hacer
+
+- Push directo o merge directo a `dev`, `stg` o `main` — siempre PR (`dev` es la única base
+  válida para ramas `feature/`, `fix/`, `chore/`)
+- Tocar `.env`, secretos, `HOSTINGER_SSH_KEY` u otro valor de `secrets.*` de GitHub Actions
+- Ejecutar `deploy.sh` o disparar el job `deploy` de `ci.yml` fuera de push a `main`
+- Correr `restore-pg.sh` u otro comando destructivo de `ops/` contra una base que no sea local
+- Modificar modelos sin migración
+- Eliminar campos existentes sin instrucción explícita
+- Cambiar la estrategia de multitenancy
+- Instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto;
+  `local.txt` solo hace `-r base.txt`)
+- Escribir lógica de negocio en views ni en serializers
+- Crear endpoints que omitan el filtro de `tenant_id`
+
+## Criterios de Tarea Terminada
+
+- `ruff check .` y `black --check .` sin hallazgos, corridos desde la raíz del repo
+- `make test` (pytest) en verde
+- `python manage.py makemigrations --check --dry-run` sin cambios pendientes si se tocaron modelos
+- `python manage.py check` sin errores
+- Si el cambio toca dependencias, migraciones, modelos, endpoints, rutas, variables de entorno,
+  comandos o CI: este `CLAUDE.md` y `docs/API.md`/`docs/DEPLOYMENT.md` reflejan el cambio
