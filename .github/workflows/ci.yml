@@ -1,15 +1,19 @@
-name: CI / CD
+name: CI
 
 on:
-  push:
-    branches: [main, stg, dev]
   pull_request:
-    branches: [main, stg, dev]
-  workflow_dispatch:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  test:
-    name: pytest
+  lint-and-test:
+    name: Lint & test (pytest)
     runs-on: ubuntu-latest
     # The suite runs in ~5 min; this only catches a hung runner.
     timeout-minutes: 20
@@ -122,31 +126,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
-
-  deploy:
-    name: Deploy to Production
-    needs: [test]
-    # Producción solo desde main. Un workflow_dispatch desde otra rama corre
-    # `test` y salta este job, que es la forma segura de probar el pipeline.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    # deploy.sh alone can take ~10 min (npm build + image build + health wait).
-    timeout-minutes: 25
-
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Deploy to Hostinger
-        uses: appleboy/ssh-action@master
-        with:
-          host: 77.37.49.224
-          username: deploy
-          key: ${{ secrets.HOSTINGER_SSH_KEY }}
-          envs: TERRACORE_REPO_PATH
-          script: bash -c 'cd "${TERRACORE_REPO_PATH:-/home/terracore}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
-        env:
-          TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
