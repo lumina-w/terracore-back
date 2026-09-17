@@ -21,7 +21,6 @@ import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from google.oauth2 import service_account
 from google.auth.transport.requests import Request
@@ -122,7 +121,7 @@ def get_or_create_doc(drive_service, folder_id: str, doc_name: str) -> str:
         raise
 
 
-def get_merged_commits_since(gh: Github, repo_name: str, hours: int = 12) -> List[Dict]:
+def get_merged_commits_since(gh: Github, repo_name: str, hours: int = 12) -> list[dict]:
     """Get commits merged to main in the last N hours."""
     try:
         repo = gh.get_repo(repo_name)
@@ -155,7 +154,7 @@ def get_merged_commits_since(gh: Github, repo_name: str, hours: int = 12) -> Lis
         return []
 
 
-def get_closed_prs_since(gh: Github, repo_name: str, hours: int = 12) -> List[Dict]:
+def get_closed_prs_since(gh: Github, repo_name: str, hours: int = 12) -> list[dict]:
     """Get closed pull requests in the last N hours."""
     try:
         repo = gh.get_repo(repo_name)
@@ -194,7 +193,7 @@ def get_closed_prs_since(gh: Github, repo_name: str, hours: int = 12) -> List[Di
         return []
 
 
-def find_files_in_paths(repo_path: str, path_patterns: List[str], file_pattern: str) -> List[str]:
+def find_files_in_paths(repo_path: str, path_patterns: list[str], file_pattern: str) -> list[str]:
     """Find files matching pattern in given paths."""
     found = []
     repo_path = Path(repo_path)
@@ -208,7 +207,7 @@ def find_files_in_paths(repo_path: str, path_patterns: List[str], file_pattern: 
     return found
 
 
-def extract_adr_files(repo_path: str, repo_name: str) -> List[Dict]:
+def extract_adr_files(repo_path: str, repo_name: str) -> list[dict]:
     """Extract ADR (Architecture Decision Record) files."""
     adr_files = find_files_in_paths(repo_path, ["docs/adr", "adr"], "*.md")
 
@@ -233,7 +232,7 @@ def extract_adr_files(repo_path: str, repo_name: str) -> List[Dict]:
     return result
 
 
-def extract_content_files(repo_path: str, repo_name: str, patterns: List[str]) -> List[Dict]:
+def extract_content_files(repo_path: str, repo_name: str, patterns: list[str]) -> list[dict]:
     """Extract content files matching patterns."""
     content_files = find_files_in_paths(
         repo_path,
@@ -262,7 +261,7 @@ def extract_content_files(repo_path: str, repo_name: str, patterns: List[str]) -
     return result
 
 
-def format_architecture_doc_content(backend_data: Dict, frontend_data: Dict, adr_files: List[Dict]) -> str:
+def format_architecture_doc_content(backend_data: dict, frontend_data: dict, adr_files: list[dict]) -> str:
     """Format architecture documentation content."""
     timestamp = datetime.utcnow().isoformat()
 
@@ -312,7 +311,7 @@ Generated: {timestamp}
     return content
 
 
-def format_product_doc_content(content_files: List[Dict]) -> str:
+def format_product_doc_content(content_files: list[dict]) -> str:
     """Format product documentation content."""
     timestamp = datetime.utcnow().isoformat()
 
