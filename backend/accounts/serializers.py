@@ -90,10 +90,7 @@ class RegisterSerializer(serializers.Serializer):
             return value
         if User.objects.filter(documento=value).exists():
             raise serializers.ValidationError(
-                {
-                    "code": "document_already_exists",
-                    "mensaje": "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda.",
-                }
+                "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda."
             )
         return value
 
@@ -101,12 +98,7 @@ class RegisterSerializer(serializers.Serializer):
         if not value:
             return value
         if Tenant.objects.filter(nit=value).exists():
-            raise serializers.ValidationError(
-                {
-                    "code": "nit_already_exists",
-                    "mensaje": "Ya existe una empresa registrada con este NIT.",
-                }
-            )
+            raise serializers.ValidationError("Ya existe una empresa registrada con este NIT.")
         return value
 
     def create(self, validated_data):
