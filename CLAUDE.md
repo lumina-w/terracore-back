@@ -65,7 +65,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # script de deploy invocado por el job `deploy` de .github/workflows/ci.yml
-  .github/workflows/  # ci.yml (test+lint+docker build+deploy a main), security.yml (pip-audit), validate-pr-base.yml
+  .github/workflows/  # ci.yml (test+lint+docker build+deploy a main), security.yml (pip-audit), validate-pr-base.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h)
 ```
 
 ## Convención de Branches
