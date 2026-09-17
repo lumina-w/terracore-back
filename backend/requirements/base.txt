@@ -1,15 +1,11 @@
-<<<<<<< HEAD
-Django==6.0.8
-=======
 Django==6.1.1
->>>>>>> origin/main
 djangorestframework==3.18.1
 psycopg2-binary==2.9.13
 python-decouple==3.8
 djangorestframework-simplejwt==5.5.1
 PyJWT==2.14.0
 django-cors-headers==4.9.0
-drf-spectacular==0.30.0
+drf-spectacular==0.28.0
 pytest==9.1.1
 pytest-django==4.14.0
 model-bakery==1.24.0
