@@ -26,10 +26,7 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 # Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
 
 # Configuration
@@ -55,7 +52,7 @@ REPOS = {
     },
 }
 
-SCOPES = ['https://www.googleapis.com/auth/drive']
+SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 results = {"architecture": [], "product": [], "errors": []}
 
@@ -93,12 +90,11 @@ def get_or_create_doc(drive_service, folder_id: str, doc_name: str) -> str:
     try:
         # Search for existing document
         query = f"name='{doc_name}' and '{folder_id}' in parents and trashed=false"
-        results = drive_service.files().list(
-            q=query,
-            spaces="drive",
-            fields="files(id, name)",
-            pageSize=1
-        ).execute()
+        results = (
+            drive_service.files()
+            .list(q=query, spaces="drive", fields="files(id, name)", pageSize=1)
+            .execute()
+        )
 
         files = results.get("files", [])
         if files:
@@ -125,19 +121,18 @@ def get_merged_commits_since(gh: Github, repo_name: str, hours: int = 12) -> lis
         repo = gh.get_repo(repo_name)
         since = datetime.utcnow() - timedelta(hours=hours)
 
-        commits = repo.get_commits(
-            sha="main",
-            since=since
-        )
+        commits = repo.get_commits(sha="main", since=since)
 
         result = []
         for commit in commits:
-            result.append({
-                "sha": commit.sha[:7],
-                "message": commit.commit.message.split('\n')[0],
-                "author": commit.commit.author.name,
-                "date": commit.commit.author.date.isoformat(),
-            })
+            result.append(
+                {
+                    "sha": commit.sha[:7],
+                    "message": commit.commit.message.split("\n")[0],
+                    "author": commit.commit.author.name,
+                    "date": commit.commit.author.date.isoformat(),
+                }
+            )
         logger.info(f"Found {len(result)} commits in {repo_name} since {since}")
         return result
     except GithubException as e:
@@ -158,22 +153,20 @@ def get_closed_prs_since(gh: Github, repo_name: str, hours: int = 12) -> list[di
         repo = gh.get_repo(repo_name)
         since = datetime.utcnow() - timedelta(hours=hours)
 
-        prs = repo.get_pulls(
-            state="closed",
-            sort="updated",
-            direction="desc"
-        )
+        prs = repo.get_pulls(state="closed", sort="updated", direction="desc")
 
         result = []
         for pr in prs:
             if pr.updated_at >= since:
-                result.append({
-                    "number": pr.number,
-                    "title": pr.title,
-                    "author": pr.user.login,
-                    "closed_at": pr.closed_at.isoformat(),
-                    "merged": pr.merged,
-                })
+                result.append(
+                    {
+                        "number": pr.number,
+                        "title": pr.title,
+                        "author": pr.user.login,
+                        "closed_at": pr.closed_at.isoformat(),
+                        "merged": pr.merged,
+                    }
+                )
             else:
                 break
 
@@ -217,12 +210,14 @@ def extract_adr_files(repo_path: str, repo_name: str) -> list[dict]:
                 content = f.read()
                 # Extract title from first line or filename
                 title = adr_file.split("/")[-1].replace(".md", "")
-                result.append({
-                    "repo": repo_name,
-                    "file": adr_file,
-                    "title": title,
-                    "preview": content[:200],
-                })
+                result.append(
+                    {
+                        "repo": repo_name,
+                        "file": adr_file,
+                        "title": title,
+                        "preview": content[:200],
+                    }
+                )
         except Exception as e:
             logger.warning(f"Could not read ADR file {adr_file}: {e}")
 
@@ -232,11 +227,7 @@ def extract_adr_files(repo_path: str, repo_name: str) -> list[dict]:
 
 def extract_content_files(repo_path: str, repo_name: str, patterns: list[str]) -> list[dict]:
     """Extract content files matching patterns."""
-    content_files = find_files_in_paths(
-        repo_path,
-        ["src/content", "content", "docs"],
-        "*.md"
-    )
+    content_files = find_files_in_paths(repo_path, ["src/content", "content", "docs"], "*.md")
 
     result = []
     for content_file in content_files:
@@ -246,12 +237,14 @@ def extract_content_files(repo_path: str, repo_name: str, patterns: list[str]) -
             try:
                 with open(full_path, encoding="utf-8") as f:
                     content = f.read()
-                    result.append({
-                        "repo": repo_name,
-                        "file": content_file,
-                        "title": content_file.split("/")[-1].replace(".md", ""),
-                        "preview": content[:200],
-                    })
+                    result.append(
+                        {
+                            "repo": repo_name,
+                            "file": content_file,
+                            "title": content_file.split("/")[-1].replace(".md", ""),
+                            "preview": content[:200],
+                        }
+                    )
             except Exception as e:
                 logger.warning(f"Could not read content file {content_file}: {e}")
 
@@ -259,7 +252,9 @@ def extract_content_files(repo_path: str, repo_name: str, patterns: list[str]) -
     return result
 
 
-def format_architecture_doc_content(backend_data: dict, frontend_data: dict, adr_files: list[dict]) -> str:
+def format_architecture_doc_content(
+    backend_data: dict, frontend_data: dict, adr_files: list[dict]
+) -> str:
     """Format architecture documentation content."""
     timestamp = datetime.utcnow().isoformat()
 
@@ -334,6 +329,7 @@ def update_google_doc(drive_service, doc_id: str, content: str) -> bool:
     """Update Google Doc content using Docs API."""
     try:
         from googleapiclient.discovery import build as build_docs
+
         docs_service = build_docs("docs", "v1", credentials=drive_service.auth)
 
         requests = [
@@ -350,12 +346,11 @@ def update_google_doc(drive_service, doc_id: str, content: str) -> bool:
                     "text": content,
                     "location": {"index": 1},
                 }
-            }
+            },
         ]
 
         docs_service.documents().batchUpdate(
-            documentId=doc_id,
-            body={"requests": requests}
+            documentId=doc_id, body={"requests": requests}
         ).execute()
 
         logger.info(f"Updated document {doc_id}")
@@ -399,9 +394,7 @@ def main():
         landing_path = "repos/terracore-page"
         if Path(landing_path).exists():
             content_files = extract_content_files(
-                landing_path,
-                REPOS["landing"]["name"],
-                REPOS["landing"]["content_patterns"]
+                landing_path, REPOS["landing"]["name"], REPOS["landing"]["content_patterns"]
             )
 
         # Format and update architecture document
