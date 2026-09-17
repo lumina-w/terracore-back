@@ -36,9 +36,11 @@ The path above (`/home/terracore`) is just this VPS's convention, not a
 requirement. If `deploy.sh` is ever invoked from outside the repo directory
 (for example a cron job with its own working directory), set
 `TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
-`.github/workflows/ci.yml` reads the same override from the
+`.github/workflows/cd-production.yml` reads the same override from the
 `TERRACORE_REPO_PATH` GitHub Actions variable, defaulting to `/home/terracore`
-when it is unset.
+when it is unset. The staging equivalent (`deploy-stg.sh`, triggered by
+`.github/workflows/cd-staging.yml` on push to `stg`) reads
+`TERRACORE_STG_REPO_PATH` the same way, with no default.
 
 ### 3. Configure environment
 
@@ -118,10 +120,12 @@ curl https://terracoreapp.co/api/v1/health/
 
 ### Deploy updates (automated via GitHub Actions)
 
-Push to `main` triggers the `deploy` job in `.github/workflows/ci.yml`, which
-SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
+Push to `main` triggers the `deploy` job in `.github/workflows/cd-production.yml`,
+which SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
 Actions variable, default `/home/terracore`). That job only runs if `pytest`
-passed.
+passed. Push to `stg` triggers the equivalent `deploy` job in
+`.github/workflows/cd-staging.yml`, which SSH-executes `deploy-stg.sh` from
+`TERRACORE_STG_REPO_PATH`.
 
 For manual deploy:
 
