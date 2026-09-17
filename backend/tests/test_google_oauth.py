@@ -99,3 +99,42 @@ class TestGoogleInvalidToken:
         with patch("accounts.serializers.http_requests.get", _responses(tokeninfo)):
             resp = APIClient().post(GOOGLE_URL, {"access_token": "garbage"})
         assert resp.status_code == 400
+
+
+@pytest.mark.django_db
+class TestGoogleInvalidJSON:
+    def test_tokeninfo_invalid_json_returns_400(self, allowed_client):
+        class BadResp:
+            status_code = 200
+
+            def json(self):
+                raise ValueError("Invalid JSON")
+
+        def _bad_get(url, **kwargs):
+            return BadResp()
+
+        with patch("accounts.serializers.http_requests.get", _bad_get):
+            resp = APIClient().post(GOOGLE_URL, {"access_token": "token"})
+        assert resp.status_code == 400
+        assert "access" not in resp.data
+        assert "errors" in resp.data
+        assert "access_token" in resp.data["errors"]
+
+    def test_userinfo_invalid_json_returns_200(self, allowed_client):
+        class BadUserinfoResp:
+            status_code = 200
+
+            def json(self):
+                raise ValueError("Invalid JSON")
+
+        tokeninfo = _Resp({"aud": OUR_CLIENT, "email": "ana@gmail.com", "email_verified": "true"})
+
+        def _get_with_bad_userinfo(url, **kwargs):
+            if "tokeninfo" in url:
+                return tokeninfo
+            return BadUserinfoResp()
+
+        with patch("accounts.serializers.http_requests.get", _get_with_bad_userinfo):
+            resp = APIClient().post(GOOGLE_URL, {"access_token": "t"})
+        assert resp.status_code == 200
+        assert "access" in resp.data
