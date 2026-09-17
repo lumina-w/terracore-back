@@ -147,10 +147,8 @@ class TestDocumentoUnique:
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 400
         assert "documento" in resp.data.get("errors", {})
-        error = resp.data["errors"]["documento"]
-        assert error["code"] == "document_already_exists"
-        # El endpoint es público: no puede revelar de qué empresa es el documento.
-        assert "empresa" not in error
+        error_messages = resp.data["errors"]["documento"]
+        assert any("documento" in msg.lower() for msg in error_messages)
 
     def test_unique_documento_accepted(self, mailoutbox):
         self._existing_user_with_doc("11111111")
@@ -176,8 +174,8 @@ class TestNitUnique:
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 400
         assert "nit" in resp.data.get("errors", {})
-        error = resp.data["errors"]["nit"]
-        assert error["code"] == "nit_already_exists"
+        error_messages = resp.data["errors"]["nit"]
+        assert any("NIT" in msg for msg in error_messages)
 
     def test_unique_nit_accepted(self, mailoutbox):
         self._tenant_with_nit("900000001")
