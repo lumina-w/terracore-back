@@ -1,0 +1,76 @@
+name: Deploy on Front Image Update
+
+# Triggered by terracore-front's docker-publish job via repository_dispatch,
+# once the CI-side secret with cross-repo permissions exists there.
+on:
+  repository_dispatch:
+    types: [front-image-updated]
+
+jobs:
+  deploy:
+    name: Deploy updated front image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Same group as cd-staging.yml/cd-production.yml's `deploy` job, so a
+    # repository_dispatch from front and a direct push to stg/main can never
+    # run concurrently against the same VPS path.
+    concurrency:
+      group: ${{ github.event.client_payload.environment == 'stg' && 'staging-deploy' || 'production-deploy' }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Validate payload
+        env:
+          ENVIRONMENT: ${{ github.event.client_payload.environment }}
+          DIGEST: ${{ github.event.client_payload.image_digest }}
+        run: |
+          if [[ "$ENVIRONMENT" != "stg" && "$ENVIRONMENT" != "main" ]]; then
+            echo "::error::Unknown client_payload.environment '$ENVIRONMENT' (expected 'stg' or 'main')"
+            exit 1
+          fi
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::client_payload.image_digest is not a valid sha256 digest: '$DIGEST'"
+            exit 1
+          fi
+
+      - name: Deploy to Hostinger
+        uses: appleboy/ssh-action@master
+        with:
+          host: 77.37.49.224
+          username: deploy
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          envs: TERRACORE_REPO_PATH,TERRACORE_STG_REPO_PATH,ENVIRONMENT,DIGEST
+          # environment "main" maps to the prod stack (.env / docker-compose.prod.yml,
+          # var FRONT_IMAGE_TAG) and "stg" maps to the stg stack (.env.stg /
+          # docker-compose.stg.yml, var FRONT_IMAGE_TAG_STG) - the front repo's
+          # branch names ("main"/"stg") don't match the back repo's stack names
+          # ("prod"/"stg") one to one.
+          script: |
+            set -euo pipefail
+            case "$ENVIRONMENT" in
+              main)
+                cd "${TERRACORE_REPO_PATH:-/home/terracore}"
+                sed -i "s|^FRONT_IMAGE_TAG=.*|FRONT_IMAGE_TAG=${DIGEST}|" .env
+                docker compose -f docker-compose.prod.yml up -d
+                ;;
+              stg)
+                cd "$TERRACORE_STG_REPO_PATH"
+                sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
+                docker compose -f docker-compose.stg.yml up -d
+                ;;
+            esac
+        env:
+          TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
+          TERRACORE_STG_REPO_PATH: ${{ vars.TERRACORE_STG_REPO_PATH }}
+          ENVIRONMENT: ${{ github.event.client_payload.environment }}
+          DIGEST: ${{ github.event.client_payload.image_digest }}
+
+      - name: Summary
+        run: |
+          {
+            echo "### Front image deployed"
+            echo ""
+            echo "- **Environment:** ${{ github.event.client_payload.environment }}"
+            echo "- **Digest:** \`${{ github.event.client_payload.image_digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

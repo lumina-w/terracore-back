@@ -138,6 +138,16 @@ Running `deploy.sh` is preferred over raw compose commands: it builds before
 tearing the old stack down, tags the previous image for rollback, dumps the
 database before migrating, and verifies the health endpoint at the end.
 
+### Front image deploys (automated via repository_dispatch)
+
+`.github/workflows/deploy-on-dispatch.yml` listens for a `repository_dispatch`
+event of type `front-image-updated` sent by `terracore-front`'s
+`docker-publish` job. It writes the received digest into `FRONT_IMAGE_TAG`
+(prod, `.env`, path from `TERRACORE_REPO_PATH`) or `FRONT_IMAGE_TAG_STG` (stg,
+`.env.stg`, path from the `TERRACORE_STG_REPO_PATH` GitHub Actions variable),
+then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
+`docker restart`, since that would not reload the env file).
+
 ### Backups
 
 One cron entry drives everything. Install or repair it with:
