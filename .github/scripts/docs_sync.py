@@ -17,7 +17,6 @@ Writes to Google Drive folders:
 import json
 import logging
 import os
-import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
