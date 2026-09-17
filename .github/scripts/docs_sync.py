@@ -215,7 +215,7 @@ def extract_adr_files(repo_path: str, repo_name: str) -> list[dict]:
     for adr_file in adr_files:
         full_path = Path(repo_path) / adr_file
         try:
-            with open(full_path, "r", encoding="utf-8") as f:
+            with open(full_path, encoding="utf-8") as f:
                 content = f.read()
                 # Extract title from first line or filename
                 title = adr_file.split("/")[-1].replace(".md", "")
@@ -246,7 +246,7 @@ def extract_content_files(repo_path: str, repo_name: str, patterns: list[str]) -
         if any(pattern.lower() in content_file.lower() for pattern in patterns):
             full_path = Path(repo_path) / content_file
             try:
-                with open(full_path, "r", encoding="utf-8") as f:
+                with open(full_path, encoding="utf-8") as f:
                     content = f.read()
                     result.append({
                         "repo": repo_name,
