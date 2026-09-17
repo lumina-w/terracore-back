@@ -1,0 +1,89 @@
+name: CD Staging
+
+# Deploy pipeline: separate from ci.yml (pull_request-only) so staging
+# deploys keep triggering on push to stg regardless of the PR-check trigger.
+on:
+  push:
+    branches: [stg]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: backend
+
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.ci
+      SECRET_KEY: ci-only-not-used-in-production
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost
+      DB_NAME: test_db
+      DB_USER: test_user
+      DB_PASSWORD: test_pass
+      DB_HOST: localhost
+      DB_PORT: 5432
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements/base.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements/base.txt
+
+      - name: Django system check
+        run: python3 -m django check --settings=config.settings.ci
+
+      - name: Run tests
+        run: python3 -m pytest --tb=short -q
+
+  deploy:
+    name: Deploy to Staging
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    concurrency:
+      group: staging-deploy
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy to Hostinger (staging)
+        uses: appleboy/ssh-action@master
+        with:
+          host: 77.37.49.224
+          username: deploy
+          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          envs: TERRACORE_STG_REPO_PATH
+          script: bash -c 'cd "$TERRACORE_STG_REPO_PATH" && git fetch origin stg && git reset --hard origin/stg && bash deploy-stg.sh'
+        env:
+          TERRACORE_STG_REPO_PATH: ${{ vars.TERRACORE_STG_REPO_PATH }}
