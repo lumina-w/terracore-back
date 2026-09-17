@@ -338,8 +338,11 @@ terracore-back/
 │   │                           # build validation, gitleaks
 │   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
 │   │                           # (SSH to Hostinger, deploy-stg.sh)
-│   └── cd-production.yml       # push to main: pytest gate, then deploy job
-│                               # (SSH to Hostinger, deploy.sh)
+│   ├── cd-production.yml       # push to main: pytest gate, then deploy job
+│   │                           # (SSH to Hostinger, deploy.sh)
+│   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
+│                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
+│                               # and runs docker compose up -d for that stack
 └── README.md
 ```
 
