@@ -295,7 +295,14 @@ class GoogleOAuthSerializer(serializers.Serializer):
         info = self._google_get(GOOGLE_TOKENINFO_URL, params={"access_token": value})
         if info.status_code != 200:
             raise serializers.ValidationError("Token de Google inválido.")
-        token_info = info.json()
+
+        try:
+            token_info = info.json()
+        except ValueError:
+            logger.exception("Google tokeninfo endpoint returned invalid JSON")
+            raise serializers.ValidationError(
+                "Error al validar el token. Intenta de nuevo."
+            ) from None
 
         if token_info.get("aud") not in allowed:
             logger.warning(
@@ -321,7 +328,12 @@ class GoogleOAuthSerializer(serializers.Serializer):
         profile = self._google_get(
             GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {value}"}
         )
-        name = profile.json().get("name") if profile.status_code == 200 else None
+        name = None
+        if profile.status_code == 200:
+            try:
+                name = profile.json().get("name")
+            except ValueError:
+                logger.exception("Google userinfo endpoint returned invalid JSON")
 
         return {"email": email, "name": name or email.split("@")[0]}
 
