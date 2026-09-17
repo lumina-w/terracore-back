@@ -85,7 +85,7 @@ services:
 
   front:
     container_name: terracore-stg-front
-    image: ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG_STG}
+    image: ghcr.io/lumina-w/terracore-front@${FRONT_IMAGE_TAG_STG}
     restart: unless-stopped
     networks:
       - terracore_stg_net
