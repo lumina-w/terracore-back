@@ -63,12 +63,17 @@ if [ "$FIRST_DEPLOY" = "1" ]; then
 
 else
   # Tag the image currently serving traffic before the build overwrites it, so
-  # a rollback is `docker tag terracore-web:previous <current> && up -d`
+  # a rollback is `docker tag <web image>:previous <web image>:latest && up -d`
   # instead of reverting the commit and re-running this whole script.
+  # web has no `image:` in the compose file, so compose names it <project>-web
+  # (backend-web today); reading it off the running container keeps the tag on
+  # the name compose actually runs. The source is the running image ID, not
+  # :latest, which may already point at a build that was never deployed.
   echo "[2/5] Tagging current image for rollback..."
-  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web 2>/dev/null || true)"
-  docker tag "$PREV_IMAGE" terracore-web:previous
-  echo "      terracore-web:previous -> $PREV_IMAGE"
+  WEB_IMAGE="$(docker inspect --format '{{.Config.Image}}' terracore-web)"
+  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web)"
+  docker tag "$PREV_IMAGE" "$WEB_IMAGE:previous"
+  echo "      $WEB_IMAGE:previous -> $PREV_IMAGE"
 
   # Build while the old stack is still serving traffic. A failure here aborts
   # the deploy via set -e with production untouched. scheduler/celery/celery-beat
@@ -130,7 +135,9 @@ echo "" >&2
 echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
 echo "" >&2
 echo "   Logs:     docker compose -f $COMPOSE logs --tail=50 web" >&2
-echo "   Rollback: docker tag terracore-web:previous \$(docker compose -f $COMPOSE images -q web)" >&2
-echo "             docker compose -f $COMPOSE up -d web" >&2
+if [ -n "${WEB_IMAGE:-}" ]; then
+  echo "   Rollback: docker tag $WEB_IMAGE:previous $WEB_IMAGE:latest" >&2
+  echo "             docker compose -f $COMPOSE up -d --no-deps web" >&2
+fi
 echo "" >&2
 exit 1
