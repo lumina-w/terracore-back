@@ -1,0 +1,55 @@
+name: CodeQL
+
+# Análisis semántico de código (SAST nativo de GitHub). Informativo: los
+# hallazgos aparecen en la pestaña Security → Code scanning, no bloquean el PR.
+# Complementa a security.yml (pip-audit + bandit) sin tocarlo.
+on:
+  push:
+    branches: [main, stg, dev]
+  pull_request:
+    branches: [main, stg, dev]
+  schedule:
+    # Mismo horario que pip-audit en security.yml (lunes 6:00 UTC) para no
+    # generar un patrón de carga distinto sin razón.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  analyze:
+    name: analyze
+    runs-on: ubuntu-latest
+    # Informativo, NO bloqueante a nivel de workflow run: aunque el job falle,
+    # el run global no se marca en rojo.
+    continue-on-error: true
+
+    permissions:
+      # security-events: write es lo único imprescindible para publicar los
+      # resultados en Code scanning; los otros dos los pide la propia action.
+      security-events: write
+      actions: read
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+
+      # continue-on-error a nivel de step: es lo que deja el CHECK RUN de este
+      # job en verde (no solo el workflow run). Si el repo aún no tiene "Code
+      # scanning" habilitado (Settings → Code security), la subida del SARIF
+      # sale con error de configuración; al marcar el paso como no-bloqueante,
+      # el check no queda rojo y el PR no se frena. Una vez habilitado, la
+      # subida funciona y los hallazgos aparecen en la pestaña Security.
+      - name: Perform CodeQL Analysis
+        continue-on-error: true
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
