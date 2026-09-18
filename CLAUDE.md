@@ -8,7 +8,7 @@
 
 | Capa | Tecnología |
 |---|---|
-| Backend | Python 3.14, Django 6.0, Django REST Framework 3.17 |
+| Backend | Python 3.14, Django 6.0, Django REST Framework 3.18 |
 | Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto en prod) |
 | Auth | JWT stateless (access + refresh token) — `djangorestframework-simplejwt` |
 | Email | SMTP Gmail |
@@ -147,6 +147,11 @@ return Response({"errors": {"detail": "..."}})    # anidado
 ```
 
 **Errores de campo via `raise ValidationError({campo: msg})`** — el handler los convierte a `{"detail": "...", "errors": {campo: [msg]}}` automáticamente.
+
+**Serializers anidados con `many=True`**: desde DRF 3.18 sus errores salen como objeto indexado
+por la posición del elemento inválido (`{"items": {"1": {"unit_cost": [...]}}}`), no como array de
+strings. Es la única excepción a `campo -> [mensajes]`; está documentada en `docs/API.md § Caso 2b`.
+No fijes `LIST_SERIALIZER_ERRORS_AS_DICT = False` para revertirlo: queda deprecado y DRF lo elimina en 3.20.
 
 **Contexto adicional al mismo nivel que `detail`** (no anidado):
 ```python

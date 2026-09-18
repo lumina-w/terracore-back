@@ -53,8 +53,47 @@ Aplica a: auth, permisos, recursos no encontrados, errores de negocio sin contex
 }
 ```
 
-`errors` solo aparece cuando hay errores a nivel de campo. Cada campo mapea a un array de strings.
+`errors` solo aparece cuando hay errores a nivel de campo. Cada campo mapea a un array de strings,
+salvo los campos de lista anidada descritos en el Caso 2b.
 El frontend puede mostrar `detail` como mensaje global y usar `errors[campo]` para destacar campos individuales.
+
+#### Caso 2b — Errores dentro de una lista anidada
+
+Cuando el campo inválido es una colección de objetos anidados (hoy solo `items` en
+`POST`/`PUT /api/v1/finance/purchases/`), `errors[campo]` **no** es un array de strings: es un
+objeto indexado por la posición del elemento que falló. Los elementos válidos no aparecen.
+
+```json
+{
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": {
+    "items": {
+      "1": {
+        "unit_cost": ["Se requiere un número válido."]
+      }
+    }
+  }
+}
+```
+
+El índice es la posición en el array que envió el cliente, empezando en `0`. En el ejemplo falló
+el segundo ítem; el primero y el tercero eran válidos y por eso se omiten.
+
+Esta forma la impone Django REST Framework 3.18 en adelante. Hasta 3.17 el mismo error salía como
+un array con una entrada por ítem enviado y objetos vacíos en los válidos, que este backend
+terminaba serializando como reprs de Python inservibles para el frontend.
+
+Un error que valide la lista **completa** (por ejemplo, una compra sin ningún ítem) no pasa por
+esta forma indexada y conserva el array plano del Caso 2:
+
+```json
+{
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": {
+    "items": ["La compra debe tener al menos un ítem."]
+  }
+}
+```
 
 #### Caso 3 — Error de negocio con contexto
 
@@ -132,8 +171,17 @@ showToast(typeof err.detail === 'string' ? err.detail : err.detail.message);
 
 // Si hay errores de campo:
 if (err.errors) {
-  Object.entries(err.errors).forEach(([field, msgs]) => {
-    highlightField(field, msgs[0]);
+  Object.entries(err.errors).forEach(([field, value]) => {
+    if (Array.isArray(value)) {
+      highlightField(field, value[0]);
+    } else {
+      // Caso 2b: lista anidada. `value` es { indice: { subcampo: [mensajes] } }.
+      Object.entries(value).forEach(([index, itemErrors]) => {
+        Object.entries(itemErrors).forEach(([subfield, msgs]) => {
+          highlightField(`${field}[${index}].${subfield}`, msgs[0]);
+        });
+      });
+    }
   });
 }
 
