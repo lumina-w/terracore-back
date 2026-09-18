@@ -82,7 +82,7 @@ jobs:
         with:
           host: 77.37.49.224
           username: deploy
-          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY_STG }}
           envs: TERRACORE_STG_REPO_PATH
           script: bash -c 'cd "$TERRACORE_STG_REPO_PATH" && git fetch origin stg && git reset --hard origin/stg && bash deploy-stg.sh'
         env:
