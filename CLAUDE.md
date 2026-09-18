@@ -71,8 +71,19 @@ terracore-back/
 ## Convención de Branches
 
 Flujo `dev -> stg -> main`. Todo trabajo nuevo parte de `dev`, nunca de `stg` ni `main`.
-`.github/workflows/validate-pr-base.yml` bloquea en CI cualquier PR cuya rama empiece con
-`feature/`, `fix/` o `chore/` y cuyo base no sea `dev`.
+`.github/workflows/validate-pr-base.yml` enforces the PR direction: base `stg` only accepts
+head `dev`, base `main` only accepts head `stg`, and any base other than `dev`/`stg`/`main`
+fails. With base `dev` it accepts any head branch name.
+
+Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
+(0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
+`PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`,
+`Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. CodeQL, bandit and
+pip-audit are informational and never required. The `pytest` check comes from the CD workflows
+(push only), not from PRs: never mark it as required.
+
+Since nobody can push to `dev`, bring `stg`/`main` back into `dev` through a temporary branch
+cut from `dev` with them merged in, opened as a PR against `dev`.
 
 Formato de nombre: `<tipo>/<descripción-corta-en-kebab-case>`. Tipos vistos en el historial:
 `feature/`, `fix/`, `chore/`, `docs/`, `build/`, `ci/`, más las ramas automáticas de `dependabot/`.
