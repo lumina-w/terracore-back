@@ -28,25 +28,31 @@ ssh root@2.24.66.223
 the repo can be cloned anywhere on the VPS.
 
 ```bash
-git clone git@github.com:lumina-w/terracore-back.git /home/terracore
-cd /home/terracore/backend
+git clone git@github.com:lumina-w/terracore-back.git /home/deploy/terracore-back
+cd /home/deploy/terracore-back/backend
 ```
 
-The path above (`/home/terracore`) is just this VPS's convention, not a
-requirement. If `deploy.sh` is ever invoked from outside the repo directory
-(for example a cron job with its own working directory), set
+The path above (`/home/deploy/terracore-back`) is just this VPS's convention,
+not a requirement. If `deploy.sh` is ever invoked from outside the repo
+directory (for example a cron job with its own working directory), set
 `TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
 `.github/workflows/cd-production.yml` reads the same override from the
-`TERRACORE_REPO_PATH` GitHub Actions variable, defaulting to `/home/terracore`
-when it is unset. The staging equivalent (`deploy-stg.sh`, triggered by
+`TERRACORE_REPO_PATH` GitHub Actions variable, with no default: if the variable
+is unset or empty the job fails explicitly instead of falling back to a guessed
+path. The staging equivalent (`deploy-stg.sh`, triggered by
 `.github/workflows/cd-staging.yml` on push to `stg`) reads
-`TERRACORE_STG_REPO_PATH` the same way, with no default.
+`TERRACORE_STG_REPO_PATH` the same way, also with no default.
+
+Both variables point at the **repo root**, not at `backend/`. The `.env` /
+`.env.stg` files and the compose files live under `backend/`, so anything
+reading them (`deploy.sh`, `deploy-stg.sh`,
+`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself.
 
 ### 3. Configure environment
 
 ```bash
-cp /home/terracore/backend/.env.example /home/terracore/backend/.env
-nano /home/terracore/backend/.env
+cp /home/deploy/terracore-back/backend/.env.example /home/deploy/terracore-back/backend/.env
+nano /home/deploy/terracore-back/backend/.env
 ```
 
 Required production values:
@@ -97,7 +103,7 @@ Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 ### 5. Build and start
 
 ```bash
-cd /home/terracore/backend
+cd /home/deploy/terracore-back/backend
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -122,7 +128,7 @@ curl https://terracoreapp.co/api/v1/health/
 
 Push to `main` triggers the `deploy` job in `.github/workflows/cd-production.yml`,
 which SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
-Actions variable, default `/home/terracore`). That job only runs if `pytest`
+Actions variable, required — no default). That job only runs if `pytest`
 passed. Push to `stg` triggers the equivalent `deploy` job in
 `.github/workflows/cd-staging.yml`, which SSH-executes `deploy-stg.sh` from
 `TERRACORE_STG_REPO_PATH`. `deploy-stg.sh` passes `backend/.env.stg` to every
@@ -133,13 +139,34 @@ touching Docker if that file is missing or `FRONT_IMAGE_TAG_STG` is empty.
 For manual deploy:
 
 ```bash
-cd /home/terracore
+cd /home/deploy/terracore-back
 bash deploy.sh
 ```
 
 Running `deploy.sh` is preferred over raw compose commands: it builds before
 tearing the old stack down, tags the previous image for rollback, dumps the
 database before migrating, and verifies the health endpoint at the end.
+
+On a normal redeploy (an existing `terracore-web` container is present),
+`deploy.sh` rebuilds `web`, `nginx`, `scheduler`, `celery` and `celery-beat`
+(the last three build from the same `Dockerfile.prod` as `web`, so they need
+their own rebuild) and then recreates `web`, `scheduler`, `celery` and
+`celery-beat` so they pick up the freshly built image and the current `.env`;
+`nginx` is recreated only when its image actually changed. `db`, `redis` and
+`front` keep running untouched. Recreating the Celery containers and the
+scheduler on every deploy is deliberate: previously they were left running and
+could keep serving a stale image or `.env` until someone recreated them by
+hand.
+
+> **Trade-off:** recreating `celery`/`celery-beat`/`scheduler` on every deploy
+> interrupts any in-flight Celery task. The two charge workers
+> (`charge_single_tenant`, `process_expired_trial`) run with `acks_late=True`,
+> so on a graceful stop (SIGTERM) the task is redelivered from Redis, and both
+> re-check eligibility before charging — a redelivery is a no-op, not a double
+> charge. The residual gap is a hard `SIGKILL`/worker-lost mid-task, which the
+> default `task_reject_on_worker_lost=False` does not redeliver; for the billing
+> tasks that only delays a charge to the next nightly run, since the date
+> filters re-select it.
 
 ### Front image deploys (automated via repository_dispatch)
 
@@ -156,7 +183,7 @@ then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
 One cron entry drives everything. Install or repair it with:
 
 ```bash
-cd /home/terracore
+cd /home/deploy/terracore-back
 ./ops/install-cron.sh --dry-run   # preview the resulting crontab
 ./ops/install-cron.sh             # apply (idempotent, safe to re-run)
 ```
@@ -216,7 +243,7 @@ apt install -y rclone
 rclone config                     # create a remote, e.g. named "b2"
 ```
 
-Then in `/home/terracore/backend/.env`:
+Then in `/home/deploy/terracore-back/backend/.env`:
 
 ```env
 BACKUP_OFFSITE_ENABLED=true
@@ -278,14 +305,6 @@ Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
 - `/static/*` → WhiteNoise via `web:8000`
 - `/` → proxied to `front:80` (the `terracore-front` image, pulled from GHCR)
-
-> **Pending assumption:** `docker-compose.prod.yml` also bind-mounts
-> `/home/terracore/landing/dist` into the nginx container, for a separate
-> landing-page project that lives alongside this repo on the VPS rather than
-> inside it. Unlike `deploy.sh`, this path is static YAML and does not
-> self-locate or follow `TERRACORE_REPO_PATH`; it still assumes
-> `/home/terracore` is the parent directory of both projects. Out of scope
-> for this change, left as a known limitation.
 
 ## Troubleshooting
 

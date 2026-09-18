@@ -41,6 +41,9 @@ jobs:
           username: deploy
           key: ${{ secrets.HOSTINGER_SSH_KEY }}
           envs: TERRACORE_REPO_PATH,TERRACORE_STG_REPO_PATH,ENVIRONMENT,DIGEST
+          # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
+          # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
+          # the compose files live under backend/ - hence the "/backend" suffix.
           # environment "main" maps to the prod stack (.env / docker-compose.prod.yml,
           # var FRONT_IMAGE_TAG) and "stg" maps to the stg stack (.env.stg /
           # docker-compose.stg.yml, var FRONT_IMAGE_TAG_STG) - the front repo's
@@ -50,12 +53,12 @@ jobs:
             set -euo pipefail
             case "$ENVIRONMENT" in
               main)
-                cd "${TERRACORE_REPO_PATH:-/home/terracore}"
+                cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}/backend"
                 sed -i "s|^FRONT_IMAGE_TAG=.*|FRONT_IMAGE_TAG=${DIGEST}|" .env
                 docker compose -f docker-compose.prod.yml up -d
                 ;;
               stg)
-                cd "$TERRACORE_STG_REPO_PATH"
+                cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
                 sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
                 docker compose -f docker-compose.stg.yml up -d
                 ;;
