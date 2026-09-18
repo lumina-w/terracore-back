@@ -30,7 +30,7 @@
 | Layer | Technology |
 |-------|-----------|
 | **Language** | Python 3.14 |
-| **Framework** | Django 6.1 + Django REST Framework 3.18 |
+| **Framework** | Django 6.0 + Django REST Framework 3.17 |
 | **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
 | **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
@@ -333,6 +333,8 @@ terracore-back/
 │   └── restore-pg.sh
 ├── .env.example
 ├── .github/workflows/
+│   ├── commit-lint.yml         # push to any branch: commitlint on the pushed
+│   │                           # commits (.commitlintrc.json)
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
@@ -419,7 +421,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full guide.
 **Quick deploy (from VPS):**
 
 ```bash
-cd <repo-clone>/backend   # /home/terracore/backend on the current VPS
+cd <repo-clone>/backend   # /home/deploy/terracore-back/backend on the current VPS
 git pull origin main
 docker compose -f docker-compose.prod.yml down
 docker compose -f docker-compose.prod.yml up -d --build
