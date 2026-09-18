@@ -276,14 +276,6 @@ Nginx serves:
 - `/static/*` → WhiteNoise via `web:8000`
 - `/` → proxied to `front:80` (the `terracore-front` image, pulled from GHCR)
 
-> **Pending assumption:** `docker-compose.prod.yml` also bind-mounts
-> `/home/terracore/landing/dist` into the nginx container, for a separate
-> landing-page project that lives alongside this repo on the VPS rather than
-> inside it. Unlike `deploy.sh`, this path is static YAML and does not
-> self-locate or follow `TERRACORE_REPO_PATH`; it still assumes
-> `/home/terracore` is the parent directory of both projects. Out of scope
-> for this change, left as a known limitation.
-
 ## Troubleshooting
 
 **Migrations fail on startup:** Run `docker compose exec web python manage.py showmigrations` — check for unapplied migrations.
