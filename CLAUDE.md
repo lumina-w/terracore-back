@@ -148,6 +148,11 @@ return Response({"errors": {"detail": "..."}})    # anidado
 
 **Errores de campo via `raise ValidationError({campo: msg})`** — el handler los convierte a `{"detail": "...", "errors": {campo: [msg]}}` automáticamente.
 
+**Serializers anidados con `many=True`**: desde DRF 3.18 sus errores salen como objeto indexado
+por la posición del elemento inválido (`{"items": {"1": {"unit_cost": [...]}}}`), no como array de
+strings. Es la única excepción a `campo -> [mensajes]`; está documentada en `docs/API.md § Caso 2b`.
+No fijes `LIST_SERIALIZER_ERRORS_AS_DICT = False` para revertirlo: queda deprecado y DRF lo elimina en 3.20.
+
 **Contexto adicional al mismo nivel que `detail`** (no anidado):
 ```python
 return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested": 10.0}, status=400)

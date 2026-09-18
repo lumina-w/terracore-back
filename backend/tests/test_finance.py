@@ -564,6 +564,43 @@ class TestPurchaseEndpoint:
         summary = _api(user).get(SUMMARY_URL)
         assert summary.data["gastos"]["insumos"] == 15000.0
 
+    def test_invalid_item_errors_are_keyed_by_index(self):
+        # DRF >= 3.18 devuelve los errores de un serializer `many=True` como un
+        # objeto indexado por la posición del ítem inválido, y omite los válidos.
+        # Hasta 3.17 era una lista con una entrada por ítem y `{}` en los buenos.
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        supplier = Supplier.objects.create(tenant=tenant, name="Prov")
+        payload = self._payload(
+            supplier.id,
+            items=[
+                {"description": "Bueno", "quantity": "10.00", "unit_cost": "1500.00"},
+                {"description": "Malo", "quantity": "5.00", "unit_cost": "no-es-un-numero"},
+                {"description": "Bueno 2", "quantity": "1.00", "unit_cost": "100.00"},
+            ],
+        )
+
+        resp = _api(user).post(PURCHASES_URL, payload, format="json")
+
+        assert resp.status_code == 400
+        body = resp.json()
+        assert isinstance(body["detail"], str)
+        item_errors = body["errors"]["items"]
+        assert isinstance(item_errors, dict)
+        assert list(item_errors) == ["1"]
+        assert "unit_cost" in item_errors["1"]
+        assert Purchase.objects.for_tenant(tenant).count() == 0
+
+    def test_items_validation_error_stays_a_flat_list(self):
+        # El error de `validate_items` no pasa por el ListSerializer, así que
+        # conserva la forma plana `campo -> [mensajes]` del contrato general.
+        tenant, user = _user(User.Plan.PROFESIONAL)
+        supplier = Supplier.objects.create(tenant=tenant, name="Prov")
+
+        resp = _api(user).post(PURCHASES_URL, self._payload(supplier.id, items=[]), format="json")
+
+        assert resp.status_code == 400
+        assert resp.json()["errors"]["items"] == ["La compra debe tener al menos un ítem."]
+
 
 @pytest.mark.django_db
 class TestLossEndpoint:
