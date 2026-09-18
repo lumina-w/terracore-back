@@ -144,6 +144,27 @@ Running `deploy.sh` is preferred over raw compose commands: it builds before
 tearing the old stack down, tags the previous image for rollback, dumps the
 database before migrating, and verifies the health endpoint at the end.
 
+On a normal redeploy (an existing `terracore-web` container is present),
+`deploy.sh` rebuilds `web`, `nginx`, `scheduler`, `celery` and `celery-beat`
+(the last three build from the same `Dockerfile.prod` as `web`, so they need
+their own rebuild) and then recreates `web`, `scheduler`, `celery` and
+`celery-beat` so they pick up the freshly built image and the current `.env`;
+`nginx` is recreated only when its image actually changed. `db`, `redis` and
+`front` keep running untouched. Recreating the Celery containers and the
+scheduler on every deploy is deliberate: previously they were left running and
+could keep serving a stale image or `.env` until someone recreated them by
+hand.
+
+> **Trade-off:** recreating `celery`/`celery-beat`/`scheduler` on every deploy
+> interrupts any in-flight Celery task. The two charge workers
+> (`charge_single_tenant`, `process_expired_trial`) run with `acks_late=True`,
+> so on a graceful stop (SIGTERM) the task is redelivered from Redis, and both
+> re-check eligibility before charging — a redelivery is a no-op, not a double
+> charge. The residual gap is a hard `SIGKILL`/worker-lost mid-task, which the
+> default `task_reject_on_worker_lost=False` does not redeliver; for the billing
+> tasks that only delays a charge to the next nightly run, since the date
+> filters re-select it.
+
 ### Front image deploys (automated via repository_dispatch)
 
 `.github/workflows/deploy-on-dispatch.yml` listens for a `repository_dispatch`
