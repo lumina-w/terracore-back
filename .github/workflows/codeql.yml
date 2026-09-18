@@ -18,6 +18,12 @@ jobs:
   analyze:
     name: analyze
     runs-on: ubuntu-latest
+    # Informativo, NO bloqueante: si el repo aún no tiene "Code scanning"
+    # habilitado (Settings → Code security), la subida del SARIF sale con
+    # error de configuración; continue-on-error deja el check en neutral en
+    # lugar de rojo, sin frenar el PR. Una vez habilitado, CodeQL publica los
+    # hallazgos en la pestaña Security con normalidad.
+    continue-on-error: true
 
     permissions:
       # security-events: write es lo único imprescindible para publicar los
