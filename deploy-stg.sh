@@ -4,6 +4,11 @@ set -e
 REPO="${TERRACORE_STG_REPO_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 BACKEND="$REPO/backend"
 COMPOSE="$BACKEND/docker-compose.stg.yml"
+ENV_FILE="$BACKEND/.env.stg"
+# docker-compose.stg.yml interpolates ${DB_*} and ${FRONT_IMAGE_TAG_STG} in the
+# YAML itself. Compose only reads backend/.env for that unless told otherwise;
+# env_file: .env.stg feeds the containers, not the interpolation.
+DC=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE")
 
 # Health check target. nginx.stg.conf publishes on 127.0.0.1:2053, not the
 # standard 443 prod uses, so both container and port differ from deploy.sh.
@@ -26,6 +31,16 @@ if [ "$FIRST_DEPLOY" = "0" ] && ! docker inspect terracore-stg-web >/dev/null 2>
   FIRST_DEPLOY=1
 fi
 
+if [ ! -f "$ENV_FILE" ]; then
+  echo "❌ $ENV_FILE not found. Create it from backend/.env.stg.example." >&2
+  exit 1
+fi
+if ! grep -qE '^FRONT_IMAGE_TAG_STG=.+' "$ENV_FILE"; then
+  echo "❌ FRONT_IMAGE_TAG_STG is empty in $ENV_FILE. Set it to the front image" >&2
+  echo "   digest (sha256:...) or trigger a stg front-image-updated dispatch." >&2
+  exit 1
+fi
+
 cd "$REPO"
 
 echo "🚀 TerraCore Deploy from GitHub (staging)"
@@ -36,11 +51,11 @@ git reset --hard origin/stg
 
 if [ "$FIRST_DEPLOY" = "1" ]; then
   echo "[2/4] First deploy: pulling and building every image..."
-  docker compose -f "$COMPOSE" pull db redis front
-  docker compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
+  "${DC[@]}" pull db redis front
+  "${DC[@]}" build web scheduler celery celery-beat nginx
 
   echo "[3/4] Bringing up the full stack..."
-  docker compose -f "$COMPOSE" up -d
+  "${DC[@]}" up -d
 
   echo "      waiting for web to report healthy..."
   attempt=1
@@ -56,28 +71,28 @@ if [ "$FIRST_DEPLOY" = "1" ]; then
   fi
 
   echo "[4/4] Running migrations..."
-  docker compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
+  "${DC[@]}" exec -T web python manage.py migrate --no-input
 
 else
   # Staging has no pre-migration backup step: unlike deploy.sh, ops/backup-pg.sh
   # is hardcoded to the production DB container and .env, so it can't back up
   # the stg database. Staging data is disposable by design.
   echo "[2/4] Building images (old stack still serving)..."
-  docker compose -f "$COMPOSE" build web nginx
+  "${DC[@]}" build web nginx
 
   echo "[3/4] Restarting containers and migrating..."
-  docker compose -f "$COMPOSE" up -d --no-deps db
+  "${DC[@]}" up -d --no-deps db
   sleep 10
-  docker compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
+  "${DC[@]}" run --rm web python manage.py migrate --no-input
 
   PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-stg-nginx 2>/dev/null || true)"
-  NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
+  NEW_NGINX_IMAGE="$("${DC[@]}" images -q nginx 2>/dev/null || true)"
 
-  docker compose -f "$COMPOSE" up -d --no-deps --build web
+  "${DC[@]}" up -d --no-deps --build web
 
   if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
     echo "      nginx image changed, restarting nginx too"
-    docker compose -f "$COMPOSE" up -d --no-deps --build nginx
+    "${DC[@]}" up -d --no-deps --build nginx
   else
     echo "      nginx image unchanged, skipping restart"
   fi
@@ -101,6 +116,6 @@ done
 echo "" >&2
 echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
 echo "" >&2
-echo "   Logs: docker compose -f $COMPOSE logs --tail=50 web" >&2
+echo "   Logs: docker compose --env-file $ENV_FILE -f $COMPOSE logs --tail=50 web" >&2
 echo "" >&2
 exit 1
