@@ -18,11 +18,8 @@ jobs:
   analyze:
     name: analyze
     runs-on: ubuntu-latest
-    # Informativo, NO bloqueante: si el repo aún no tiene "Code scanning"
-    # habilitado (Settings → Code security), la subida del SARIF sale con
-    # error de configuración; continue-on-error deja el check en neutral en
-    # lugar de rojo, sin frenar el PR. Una vez habilitado, CodeQL publica los
-    # hallazgos en la pestaña Security con normalidad.
+    # Informativo, NO bloqueante a nivel de workflow run: aunque el job falle,
+    # el run global no se marca en rojo.
     continue-on-error: true
 
     permissions:
@@ -45,7 +42,14 @@ jobs:
         with:
           languages: ${{ matrix.language }}
 
+      # continue-on-error a nivel de step: es lo que deja el CHECK RUN de este
+      # job en verde (no solo el workflow run). Si el repo aún no tiene "Code
+      # scanning" habilitado (Settings → Code security), la subida del SARIF
+      # sale con error de configuración; al marcar el paso como no-bloqueante,
+      # el check no queda rojo y el PR no se frena. Una vez habilitado, la
+      # subida funciona y los hallazgos aparecen en la pestaña Security.
       - name: Perform CodeQL Analysis
+        continue-on-error: true
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
