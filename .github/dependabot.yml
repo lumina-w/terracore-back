@@ -31,6 +31,11 @@ updates:
       # comportamiento y hay que mover CI, Dockerfile y settings a la vez.
       - dependency-name: Django
         update-types: [version-update:semver-major]
+      # django-celery-beat 2.9.0 requires Django<6.1, so a 6.1 bump makes
+      # requirements/base.txt unresolvable and breaks every CD run. Drop this
+      # once a django-celery-beat release supports Django 6.1.
+      - dependency-name: Django
+        versions: [">=6.1"]
       # redis-py is not used directly: it is the transport for the Celery
       # broker, and kombu[redis] declares support for `>=4.5.2,<6.5` only.
       # Anything past that ceiling is untestable here (no test touches the
