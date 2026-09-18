@@ -333,6 +333,8 @@ terracore-back/
 │   └── restore-pg.sh
 ├── .env.example
 ├── .github/workflows/
+│   ├── commit-lint.yml         # push to any branch: commitlint on the pushed
+│   │                           # commits (.commitlintrc.json)
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
