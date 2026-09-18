@@ -28,25 +28,31 @@ ssh root@2.24.66.223
 the repo can be cloned anywhere on the VPS.
 
 ```bash
-git clone git@github.com:lumina-w/terracore-back.git /home/terracore
-cd /home/terracore/backend
+git clone git@github.com:lumina-w/terracore-back.git /home/deploy/terracore-back
+cd /home/deploy/terracore-back/backend
 ```
 
-The path above (`/home/terracore`) is just this VPS's convention, not a
-requirement. If `deploy.sh` is ever invoked from outside the repo directory
-(for example a cron job with its own working directory), set
+The path above (`/home/deploy/terracore-back`) is just this VPS's convention,
+not a requirement. If `deploy.sh` is ever invoked from outside the repo
+directory (for example a cron job with its own working directory), set
 `TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
 `.github/workflows/cd-production.yml` reads the same override from the
-`TERRACORE_REPO_PATH` GitHub Actions variable, defaulting to `/home/terracore`
-when it is unset. The staging equivalent (`deploy-stg.sh`, triggered by
+`TERRACORE_REPO_PATH` GitHub Actions variable, with no default: if the variable
+is unset or empty the job fails explicitly instead of falling back to a guessed
+path. The staging equivalent (`deploy-stg.sh`, triggered by
 `.github/workflows/cd-staging.yml` on push to `stg`) reads
-`TERRACORE_STG_REPO_PATH` the same way, with no default.
+`TERRACORE_STG_REPO_PATH` the same way, also with no default.
+
+Both variables point at the **repo root**, not at `backend/`. The `.env` /
+`.env.stg` files and the compose files live under `backend/`, so anything
+reading them (`deploy.sh`, `deploy-stg.sh`,
+`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself.
 
 ### 3. Configure environment
 
 ```bash
-cp /home/terracore/backend/.env.example /home/terracore/backend/.env
-nano /home/terracore/backend/.env
+cp /home/deploy/terracore-back/backend/.env.example /home/deploy/terracore-back/backend/.env
+nano /home/deploy/terracore-back/backend/.env
 ```
 
 Required production values:
@@ -97,7 +103,7 @@ Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 ### 5. Build and start
 
 ```bash
-cd /home/terracore/backend
+cd /home/deploy/terracore-back/backend
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -122,7 +128,7 @@ curl https://terracoreapp.co/api/v1/health/
 
 Push to `main` triggers the `deploy` job in `.github/workflows/cd-production.yml`,
 which SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
-Actions variable, default `/home/terracore`). That job only runs if `pytest`
+Actions variable, required — no default). That job only runs if `pytest`
 passed. Push to `stg` triggers the equivalent `deploy` job in
 `.github/workflows/cd-staging.yml`, which SSH-executes `deploy-stg.sh` from
 `TERRACORE_STG_REPO_PATH`.
@@ -130,7 +136,7 @@ passed. Push to `stg` triggers the equivalent `deploy` job in
 For manual deploy:
 
 ```bash
-cd /home/terracore
+cd /home/deploy/terracore-back
 bash deploy.sh
 ```
 
@@ -153,7 +159,7 @@ then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
 One cron entry drives everything. Install or repair it with:
 
 ```bash
-cd /home/terracore
+cd /home/deploy/terracore-back
 ./ops/install-cron.sh --dry-run   # preview the resulting crontab
 ./ops/install-cron.sh             # apply (idempotent, safe to re-run)
 ```
@@ -213,7 +219,7 @@ apt install -y rclone
 rclone config                     # create a remote, e.g. named "b2"
 ```
 
-Then in `/home/terracore/backend/.env`:
+Then in `/home/deploy/terracore-back/backend/.env`:
 
 ```env
 BACKUP_OFFSITE_ENABLED=true
