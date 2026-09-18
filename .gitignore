@@ -14,8 +14,8 @@ build/
 .eggs/
 
 # Virtual environment
-venv/
-.venv/
+venv
+.venv
 env/
 
 # Django
