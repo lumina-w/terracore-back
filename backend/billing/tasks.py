@@ -12,7 +12,7 @@ from .models import PaymentMethod
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name="billing.tasks.charge_single_tenant")
+@shared_task(name="billing.tasks.charge_single_tenant", acks_late=True)
 def charge_single_tenant(tenant_id):
     # Re-check eligibility inside the worker: the dispatcher may have queued
     # this tenant moments ago, but state can change (or the task can be
@@ -38,7 +38,7 @@ def charge_single_tenant(tenant_id):
     return {"tenant_id": str(tenant_id), "status": payment.status}
 
 
-@shared_task(name="billing.tasks.process_expired_trial")
+@shared_task(name="billing.tasks.process_expired_trial", acks_late=True)
 def process_expired_trial(tenant_id):
     # Same idempotency guard as charge_single_tenant: process_charge flips
     # billing_status to 'active' on approval and the cancel branch flips it
