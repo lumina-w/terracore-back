@@ -11,6 +11,11 @@ concurrency:
 jobs:
   review:
     name: Claude Code Review
+    # claude-code-action rechaza los PRs abiertos por un bot ("Workflow
+    # initiated by non-human actor") y el job queda rojo. Un bump de versión de
+    # Dependabot no necesita review de código, así que se salta en lugar de
+    # permitir el bot: el check no es required en branch protection.
+    if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

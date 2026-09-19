@@ -8,10 +8,16 @@ version: 2
 #
 # Los parches de seguridad quedan fuera de los grupos: Dependabot los abre
 # igualmente por separado y así no se quedan esperando a la tanda semanal.
+#
+# Sin `target-branch` a propósito: Dependabot lee este archivo de la default
+# branch del repo y, sin esa clave, abre los PRs contra esa misma rama. La
+# default branch es `dev`, así que todo PR de Dependabot nace con base `dev` y
+# pasa `validate-pr-base.yml`. Fijar `target-branch: dev` sería redundante y
+# tiene un costo: GitHub desactiva los security updates de todo manifiesto que
+# la declare, porque solo los abre contra la default branch.
 updates:
   - package-ecosystem: pip
     directory: /backend/requirements
-    target-branch: dev
     schedule:
       interval: weekly
       day: monday
@@ -46,7 +52,6 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
     schedule:
       interval: monthly
     labels:
@@ -61,7 +66,6 @@ updates:
 
   - package-ecosystem: docker
     directory: /backend
-    target-branch: dev
     schedule:
       interval: monthly
     labels:
