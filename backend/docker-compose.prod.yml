@@ -66,7 +66,6 @@ services:
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
-      - /home/terracore/landing/dist:/usr/share/nginx/landing:ro
       - media_data:/app/media:ro
     depends_on:
       web:
@@ -123,7 +122,10 @@ services:
     healthcheck:
       # beat has no inspect/ping like a worker does, so this only proves the
       # process is alive, not that it is actually ticking the schedule.
-      test: ["CMD-SHELL", "pgrep -f 'celery.*beat' || exit 1"]
+      # python:3.14-slim ships no procps, so there is no pgrep here: read
+      # PID 1's cmdline instead, which is beat itself because compose runs
+      # `command` in exec form, with no shell in between.
+      test: ["CMD-SHELL", "grep -qa beat /proc/1/cmdline"]
       interval: 30s
       timeout: 10s
       retries: 5
