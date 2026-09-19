@@ -131,7 +131,10 @@ which SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
 Actions variable, required — no default). That job only runs if `pytest`
 passed. Push to `stg` triggers the equivalent `deploy` job in
 `.github/workflows/cd-staging.yml`, which SSH-executes `deploy-stg.sh` from
-`TERRACORE_STG_REPO_PATH`.
+`TERRACORE_STG_REPO_PATH`. `deploy-stg.sh` passes `backend/.env.stg` to every
+`docker compose` call as `--env-file`, since `docker-compose.stg.yml`
+interpolates `DB_*` and `FRONT_IMAGE_TAG_STG` from it. The script stops before
+touching Docker if that file is missing or `FRONT_IMAGE_TAG_STG` is empty.
 
 For manual deploy:
 
