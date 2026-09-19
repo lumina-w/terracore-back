@@ -85,6 +85,6 @@ jobs:
           username: deploy
           key: ${{ secrets.HOSTINGER_SSH_KEY }}
           envs: TERRACORE_REPO_PATH
-          script: bash -c 'cd "${TERRACORE_REPO_PATH:-/home/terracore}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
+          script: bash -c 'cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
         env:
           TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}

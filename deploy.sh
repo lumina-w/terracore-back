@@ -63,17 +63,25 @@ if [ "$FIRST_DEPLOY" = "1" ]; then
 
 else
   # Tag the image currently serving traffic before the build overwrites it, so
-  # a rollback is `docker tag terracore-web:previous <current> && up -d`
+  # a rollback is `docker tag <web image>:previous <web image>:latest && up -d`
   # instead of reverting the commit and re-running this whole script.
+  # web has no `image:` in the compose file, so compose names it <project>-web
+  # (backend-web today); reading it off the running container keeps the tag on
+  # the name compose actually runs. The source is the running image ID, not
+  # :latest, which may already point at a build that was never deployed.
   echo "[2/5] Tagging current image for rollback..."
-  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web 2>/dev/null || true)"
-  docker tag "$PREV_IMAGE" terracore-web:previous
-  echo "      terracore-web:previous -> $PREV_IMAGE"
+  WEB_IMAGE="$(docker inspect --format '{{.Config.Image}}' terracore-web)"
+  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web)"
+  docker tag "$PREV_IMAGE" "$WEB_IMAGE:previous"
+  echo "      $WEB_IMAGE:previous -> $PREV_IMAGE"
 
   # Build while the old stack is still serving traffic. A failure here aborts
-  # the deploy via set -e with production untouched.
+  # the deploy via set -e with production untouched. scheduler/celery/celery-beat
+  # build from the same Dockerfile.prod as web (see docker-compose.prod.yml) but
+  # get their own images, so they must be rebuilt too or they keep running stale
+  # code after a deploy.
   echo "[3/5] Building images (old stack still serving)..."
-  docker compose -f "$COMPOSE" build web nginx
+  docker compose -f "$COMPOSE" build web nginx scheduler celery celery-beat
 
   # Migrations are destructive and irreversible. Take a dump first, while the
   # current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to
@@ -90,14 +98,17 @@ else
   sleep 10
   docker compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
 
-  # Targeted restart: only web (and nginx, but only if its image actually
-  # changed) come down. db, redis, celery, celery-beat, scheduler and front
-  # keep running untouched, so a code-only deploy no longer drops the
-  # database connection or in-flight Celery tasks.
+  # Targeted restart: web plus the Celery workers and the scheduler come down so
+  # they pick up the freshly built image and the current .env; nginx only when
+  # its image actually changed. db, redis and front keep running untouched.
+  # Recreating celery/celery-beat/scheduler interrupts any in-flight task, but
+  # queued work stays in Redis and is redelivered on restart, and this is the
+  # only way these containers stop running a stale image/.env after a deploy
+  # (`docker restart` would not reload the env file).
   PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-nginx 2>/dev/null || true)"
   NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
 
-  docker compose -f "$COMPOSE" up -d --no-deps --build web
+  docker compose -f "$COMPOSE" up -d --no-deps --build web scheduler celery celery-beat
 
   if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
     echo "      nginx image changed, restarting nginx too"
@@ -124,7 +135,9 @@ echo "" >&2
 echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
 echo "" >&2
 echo "   Logs:     docker compose -f $COMPOSE logs --tail=50 web" >&2
-echo "   Rollback: docker tag terracore-web:previous \$(docker compose -f $COMPOSE images -q web)" >&2
-echo "             docker compose -f $COMPOSE up -d web" >&2
+if [ -n "${WEB_IMAGE:-}" ]; then
+  echo "   Rollback: docker tag $WEB_IMAGE:previous $WEB_IMAGE:latest" >&2
+  echo "             docker compose -f $COMPOSE up -d --no-deps web" >&2
+fi
 echo "" >&2
 exit 1
