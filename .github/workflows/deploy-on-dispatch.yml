@@ -6,11 +6,55 @@ on:
   repository_dispatch:
     types: [front-image-updated]
 
+permissions:
+  contents: read
+
 jobs:
+  # Valida el payload y traduce el nombre interno del front ("stg"/"main")
+  # al nombre del GitHub Environment de este repo ("staging"/"production").
+  # Va aparte del deploy porque `environment:` no admite expresiones que
+  # dependan de pasos del propio job: tiene que venir de `needs`.
+  validate:
+    name: Validate dispatch payload
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    outputs:
+      environment: ${{ steps.resolve.outputs.environment }}
+
+    steps:
+      - name: Validate payload and resolve environment
+        id: resolve
+        env:
+          ENVIRONMENT: ${{ github.event.client_payload.environment }}
+          DIGEST: ${{ github.event.client_payload.image_digest }}
+        run: |
+          set -euo pipefail
+          case "$ENVIRONMENT" in
+            main) resolved=production ;;
+            stg)  resolved=staging ;;
+            *)
+              echo "::error::Unknown client_payload.environment '$ENVIRONMENT' (expected 'stg' or 'main')"
+              exit 1
+              ;;
+          esac
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::client_payload.image_digest is not a valid sha256 digest: '$DIGEST'"
+            exit 1
+          fi
+          echo "environment=$resolved" >> "$GITHUB_OUTPUT"
+          echo "Payload valido: $ENVIRONMENT -> environment '$resolved'"
+
   deploy:
     name: Deploy updated front image
+    needs: [validate]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
+    # Ata el job al GitHub Environment que resolvio `validate`: sus secrets/vars
+    # y sus reglas de proteccion aplican a este job, y el deploy queda
+    # registrado ahi igual que los de cd-staging.yml / cd-production.yml.
+    environment: ${{ needs.validate.outputs.environment }}
 
     # Same group as cd-staging.yml/cd-production.yml's `deploy` job, so a
     # repository_dispatch from front and a direct push to stg/main can never
@@ -20,26 +64,48 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - name: Validate payload
+      # Comprueba que el secret del entorno resuelto existe e imprime solo su
+      # fingerprint SHA256, nunca la llave. Sirve para contrastarlo contra las
+      # llaves autorizadas en ~deploy/.ssh/authorized_keys del VPS cuando un
+      # deploy falla por auth, y para confirmar que staging y production no
+      # estan usando la misma llave.
+      #
+      # La seleccion se hace aqui en bash, con los dos secrets pasados por
+      # separado: la expresion ternaria del paso siguiente cae a la llave de
+      # produccion si la de staging viniera vacia, asi que este paso tiene que
+      # fallar primero en ese caso.
+      - name: SSH key fingerprint (diagnostico)
         env:
-          ENVIRONMENT: ${{ github.event.client_payload.environment }}
-          DIGEST: ${{ github.event.client_payload.image_digest }}
+          ENVIRONMENT: ${{ needs.validate.outputs.environment }}
+          SSH_KEY_STG: ${{ secrets.HOSTINGER_SSH_KEY_STG }}
+          SSH_KEY_PROD: ${{ secrets.HOSTINGER_SSH_KEY }}
         run: |
-          if [[ "$ENVIRONMENT" != "stg" && "$ENVIRONMENT" != "main" ]]; then
-            echo "::error::Unknown client_payload.environment '$ENVIRONMENT' (expected 'stg' or 'main')"
+          set -euo pipefail
+          case "$ENVIRONMENT" in
+            staging)    secret_name=HOSTINGER_SSH_KEY_STG; key_value="${SSH_KEY_STG:-}" ;;
+            production) secret_name=HOSTINGER_SSH_KEY;     key_value="${SSH_KEY_PROD:-}" ;;
+            *)
+              echo "::error::Environment resuelto inesperado: '$ENVIRONMENT'"
+              exit 1
+              ;;
+          esac
+          if [[ -z "$key_value" ]]; then
+            echo "::error::El secret $secret_name esta vacio o no existe"
             exit 1
           fi
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::client_payload.image_digest is not a valid sha256 digest: '$DIGEST'"
-            exit 1
-          fi
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$key_value" > "$key_file"
+          echo "Fingerprint de $secret_name (environment '$ENVIRONMENT'):"
+          ssh-keygen -lf "$key_file"
 
       - name: Deploy to Hostinger
         uses: appleboy/ssh-action@master
         with:
           host: 77.37.49.224
           username: deploy
-          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          key: ${{ needs.validate.outputs.environment == 'staging' && secrets.HOSTINGER_SSH_KEY_STG || secrets.HOSTINGER_SSH_KEY }}
           envs: TERRACORE_REPO_PATH,TERRACORE_STG_REPO_PATH,ENVIRONMENT,DIGEST
           # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
           # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
@@ -74,6 +140,6 @@ jobs:
           {
             echo "### Front image deployed"
             echo ""
-            echo "- **Environment:** ${{ github.event.client_payload.environment }}"
+            echo "- **Environment:** ${{ needs.validate.outputs.environment }} (payload: \`${{ github.event.client_payload.environment }}\`)"
             echo "- **Digest:** \`${{ github.event.client_payload.image_digest }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
