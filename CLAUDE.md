@@ -65,7 +65,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`)
 ```
 
 ## Convención de Branches

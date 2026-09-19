@@ -178,6 +178,28 @@ event of type `front-image-updated` sent by `terracore-front`'s
 then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
 `docker restart`, since that would not reload the env file).
 
+Como el workflow corre desde la default branch (`dev`), un arreglo al script
+de este workflow surte efecto en el siguiente dispatch sin esperar a `main`.
+
+#### Re-aplicar un digest a mano (`workflow_dispatch`)
+
+Si un dispatch falla, el `.env` del stack queda con el digest anterior. Cuando
+GHCR ya no resuelve ese digest, el siguiente `docker compose up -d` muere con
+`failed to resolve reference ...: not found` y el stack no levanta — el
+despliegue del backend arrastra el fallo aunque el backend esté sano.
+
+El mismo job se puede correr a mano desde Actions -> **Deploy on Front Image
+Update** -> *Run workflow*, con dos entradas:
+
+| Input | Valor |
+|---|---|
+| `environment` | `stg` o `main` |
+| `image_digest` | `sha256:` + 64 hex, el digest que publicó `terracore-front` |
+
+El digest vivo sale del job *Build and push image to GHCR* del último `CD
+Staging` / `CD Production` verde de `terracore-front`. La validación rechaza
+un `environment` desconocido o un digest mal formado antes de tocar el VPS.
+
 ### Backups
 
 One cron entry drives everything. Install or repair it with:
