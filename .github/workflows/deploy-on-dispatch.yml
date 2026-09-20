@@ -2,9 +2,25 @@ name: Deploy on Front Image Update
 
 # Triggered by terracore-front's docker-publish job via repository_dispatch,
 # once the CI-side secret with cross-repo permissions exists there.
+# The same deploy can be re-run by hand (workflow_dispatch) to re-apply a
+# digest when a dispatch fails and the VPS is left pinned to a stale image
+# that GHCR no longer resolves.
 on:
   repository_dispatch:
     types: [front-image-updated]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Stack destino: "stg" o "main" (produccion)'
+        required: true
+        type: choice
+        options:
+          - stg
+          - main
+      image_digest:
+        description: 'Digest de ghcr.io/lumina-w/terracore-front (sha256:<64 hex>)'
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -26,20 +42,23 @@ jobs:
       - name: Validate payload and resolve environment
         id: resolve
         env:
-          ENVIRONMENT: ${{ github.event.client_payload.environment }}
-          DIGEST: ${{ github.event.client_payload.image_digest }}
+          # repository_dispatch carries the values in client_payload,
+          # workflow_dispatch in inputs. Only one of the two is ever set, so
+          # "||" picks the live one.
+          ENVIRONMENT: ${{ github.event.client_payload.environment || inputs.environment }}
+          DIGEST: ${{ github.event.client_payload.image_digest || inputs.image_digest }}
         run: |
           set -euo pipefail
           case "$ENVIRONMENT" in
             main) resolved=production ;;
             stg)  resolved=staging ;;
             *)
-              echo "::error::Unknown client_payload.environment '$ENVIRONMENT' (expected 'stg' or 'main')"
+              echo "::error::Unknown environment '$ENVIRONMENT' (expected 'stg' or 'main')"
               exit 1
               ;;
           esac
           if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::client_payload.image_digest is not a valid sha256 digest: '$DIGEST'"
+            echo "::error::image_digest is not a valid sha256 digest: '$DIGEST'"
             exit 1
           fi
           echo "environment=$resolved" >> "$GITHUB_OUTPUT"
@@ -57,10 +76,11 @@ jobs:
     environment: ${{ needs.validate.outputs.environment }}
 
     # Same group as cd-staging.yml/cd-production.yml's `deploy` job, so a
-    # repository_dispatch from front and a direct push to stg/main can never
-    # run concurrently against the same VPS path.
+    # repository_dispatch (or a manual workflow_dispatch re-run) from front and
+    # a direct push to stg/main can never run concurrently against the same
+    # VPS path.
     concurrency:
-      group: ${{ github.event.client_payload.environment == 'stg' && 'staging-deploy' || 'production-deploy' }}
+      group: ${{ (github.event.client_payload.environment || inputs.environment) == 'stg' && 'staging-deploy' || 'production-deploy' }}
       cancel-in-progress: false
 
     steps:
@@ -137,14 +157,14 @@ jobs:
         env:
           TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
           TERRACORE_STG_REPO_PATH: ${{ vars.TERRACORE_STG_REPO_PATH }}
-          ENVIRONMENT: ${{ github.event.client_payload.environment }}
-          DIGEST: ${{ github.event.client_payload.image_digest }}
+          ENVIRONMENT: ${{ github.event.client_payload.environment || inputs.environment }}
+          DIGEST: ${{ github.event.client_payload.image_digest || inputs.image_digest }}
 
       - name: Summary
         run: |
           {
             echo "### Front image deployed"
             echo ""
-            echo "- **Environment:** ${{ needs.validate.outputs.environment }} (payload: \`${{ github.event.client_payload.environment }}\`)"
-            echo "- **Digest:** \`${{ github.event.client_payload.image_digest }}\`"
+            echo "- **Environment:** ${{ needs.validate.outputs.environment }} (payload: \`${{ github.event.client_payload.environment || inputs.environment }}\`)"
+            echo "- **Digest:** \`${{ github.event.client_payload.image_digest || inputs.image_digest }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
