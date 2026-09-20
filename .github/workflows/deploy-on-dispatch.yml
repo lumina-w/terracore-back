@@ -67,7 +67,13 @@ jobs:
   deploy:
     name: Deploy updated front image
     needs: [validate]
-    runs-on: ubuntu-latest
+    # Self-hosted runner registered on the same Hostinger VPS this job deploys
+    # to: GitHub-hosted runners can't reach the VPS over SSH (the datacenter's
+    # network edge drops inbound traffic from cloud/datacenter IP ranges,
+    # Azure included, with no rule visible in the VPS's own firewall or in
+    # Hostinger's panel). Running the job on the VPS itself needs no inbound
+    # connection at all - the runner only dials out to github.com.
+    runs-on: [self-hosted, terracore-vps]
     timeout-minutes: 15
 
     # Ata el job al GitHub Environment que resolvio `validate`: sus secrets/vars
@@ -84,81 +90,37 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      # Comprueba que el secret del entorno resuelto existe e imprime solo su
-      # fingerprint SHA256, nunca la llave. Sirve para contrastarlo contra las
-      # llaves autorizadas en ~deploy/.ssh/authorized_keys del VPS cuando un
-      # deploy falla por auth, y para confirmar que staging y production no
-      # estan usando la misma llave.
-      #
-      # La seleccion se hace aqui en bash, con los dos secrets pasados por
-      # separado: la expresion ternaria del paso siguiente cae a la llave de
-      # produccion si la de staging viniera vacia, asi que este paso tiene que
-      # fallar primero en ese caso.
-      - name: SSH key fingerprint (diagnostico)
-        env:
-          ENVIRONMENT: ${{ needs.validate.outputs.environment }}
-          SSH_KEY_STG: ${{ secrets.HOSTINGER_SSH_KEY_STG }}
-          SSH_KEY_PROD: ${{ secrets.HOSTINGER_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          case "$ENVIRONMENT" in
-            staging)    secret_name=HOSTINGER_SSH_KEY_STG; key_value="${SSH_KEY_STG:-}" ;;
-            production) secret_name=HOSTINGER_SSH_KEY;     key_value="${SSH_KEY_PROD:-}" ;;
-            *)
-              echo "::error::Environment resuelto inesperado: '$ENVIRONMENT'"
-              exit 1
-              ;;
-          esac
-          if [[ -z "$key_value" ]]; then
-            echo "::error::El secret $secret_name esta vacio o no existe"
-            exit 1
-          fi
-          umask 077
-          key_file="$(mktemp)"
-          trap 'rm -f "$key_file"' EXIT
-          printf '%s\n' "$key_value" > "$key_file"
-          echo "Fingerprint de $secret_name (environment '$ENVIRONMENT'):"
-          ssh-keygen -lf "$key_file"
-
-      - name: Deploy to Hostinger
-        uses: appleboy/ssh-action@master
-        with:
-          host: 77.37.49.224
-          username: deploy
-          # Each environment is matched explicitly and anything else resolves to
-          # '', so a missing or empty secret fails the SSH step instead of
-          # silently falling back to the other environment's key. The earlier
-          # fingerprint step already fails closed on an empty secret; this
-          # keeps the deploy step itself from ever falling back too.
-          key: ${{ needs.validate.outputs.environment == 'production' && secrets.HOSTINGER_SSH_KEY || needs.validate.outputs.environment == 'staging' && secrets.HOSTINGER_SSH_KEY_STG || '' }}
-          envs: TERRACORE_REPO_PATH,TERRACORE_STG_REPO_PATH,ENVIRONMENT,DIGEST
-          # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
-          # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
-          # the compose files live under backend/ - hence the "/backend" suffix.
-          # environment "main" maps to the prod stack (.env / docker-compose.prod.yml,
-          # var FRONT_IMAGE_TAG) and "stg" maps to the stg stack (.env.stg /
-          # docker-compose.stg.yml, var FRONT_IMAGE_TAG_STG) - the front repo's
-          # branch names ("main"/"stg") don't match the back repo's stack names
-          # ("prod"/"stg") one to one.
-          script: |
-            set -euo pipefail
-            case "$ENVIRONMENT" in
-              main)
-                cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}/backend"
-                sed -i "s|^FRONT_IMAGE_TAG=.*|FRONT_IMAGE_TAG=${DIGEST}|" .env
-                docker compose -f docker-compose.prod.yml up -d
-                ;;
-              stg)
-                cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
-                sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
-                docker compose -f docker-compose.stg.yml up -d
-                ;;
-            esac
+      # No SSH hop anymore: this step runs directly on the VPS as the
+      # gh-runner service user (member of the docker group), so it edits the
+      # .env files and runs docker compose in place.
+      # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
+      # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
+      # the compose files live under backend/ - hence the "/backend" suffix.
+      # environment "main" maps to the prod stack (.env / docker-compose.prod.yml,
+      # var FRONT_IMAGE_TAG) and "stg" maps to the stg stack (.env.stg /
+      # docker-compose.stg.yml, var FRONT_IMAGE_TAG_STG) - the front repo's
+      # branch names ("main"/"stg") don't match the back repo's stack names
+      # ("prod"/"stg") one to one.
+      - name: Deploy updated image
         env:
           TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
           TERRACORE_STG_REPO_PATH: ${{ vars.TERRACORE_STG_REPO_PATH }}
           ENVIRONMENT: ${{ github.event.client_payload.environment || inputs.environment }}
           DIGEST: ${{ github.event.client_payload.image_digest || inputs.image_digest }}
+        run: |
+          set -euo pipefail
+          case "$ENVIRONMENT" in
+            main)
+              cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}/backend"
+              sed -i "s|^FRONT_IMAGE_TAG=.*|FRONT_IMAGE_TAG=${DIGEST}|" .env
+              docker compose -f docker-compose.prod.yml up -d
+              ;;
+            stg)
+              cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
+              sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
+              docker compose -f docker-compose.stg.yml up -d
+              ;;
+          esac
 
       - name: Summary
         run: |
