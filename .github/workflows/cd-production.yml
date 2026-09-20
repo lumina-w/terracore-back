@@ -71,12 +71,35 @@ jobs:
     # deploy.sh alone can take ~10 min (npm build + image build + health wait).
     timeout-minutes: 25
 
+    # Ata el job al GitHub Environment "production": sus secrets/vars y sus
+    # reglas de proteccion aplican a este job, y el deploy queda registrado ahi.
+    environment: production
+
     concurrency:
       group: production-deploy
       cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v7
+
+      # Imprime solo el fingerprint SHA256 de la llave que este run va a usar,
+      # nunca la llave. Sirve para contrastarlo contra las llaves autorizadas
+      # en ~deploy/.ssh/authorized_keys del VPS cuando un deploy falla por auth.
+      - name: SSH key fingerprint (diagnostico)
+        env:
+          SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SSH_KEY:-}" ]]; then
+            echo "::error::El secret HOSTINGER_SSH_KEY esta vacio o no existe"
+            exit 1
+          fi
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key_file"
+          echo "Fingerprint de HOSTINGER_SSH_KEY:"
+          ssh-keygen -lf "$key_file"
 
       - name: Deploy to Hostinger
         uses: appleboy/ssh-action@master
