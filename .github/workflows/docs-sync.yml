@@ -12,28 +12,28 @@ jobs:
       contents: read
     steps:
       - name: Checkout terracore-back
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: lumina-w/terracore-back
           token: ${{ secrets.GH_READ_TOKEN }}
           path: repos/terracore-back
 
       - name: Checkout terracore-front
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: lumina-w/terracore-front
           token: ${{ secrets.GH_READ_TOKEN }}
           path: repos/terracore-front
 
       - name: Checkout terracore-page
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: lumina-w/terracore-page
           token: ${{ secrets.GH_READ_TOKEN }}
           path: repos/terracore-page
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -51,7 +51,7 @@ jobs:
 
       - name: Upload sync results
         if: always()
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           name: docs-sync-results
           path: /tmp/docs_sync_results.txt
