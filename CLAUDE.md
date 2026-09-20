@@ -160,11 +160,27 @@ Formato de nombre: `<tipo>/<descripción-corta-en-kebab-case>`. Tipos vistos en 
 `dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
 es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas sin pedir confirmación primero.
 
+### Claude workflow
+
+Claude may commit, push and open pull requests in this repo, but only through this flow,
+with one branch and one PR per task:
+
+1. `git fetch`, then create the task branch from an up-to-date `dev` (never from `stg` or
+   `main`), named as described above.
+2. Commit on that branch following the commit convention below, run the done criteria first,
+   and push only that branch.
+3. Open the PR with base `dev`. Merging into `dev` is squash only.
+4. Promotion is also PR-only, one stage at a time: `dev -> stg`, then `stg -> main`. Never
+   open a PR that skips a stage.
+5. Never push to or merge into `dev`, `stg` or `main`, and never merge a PR unless the user
+   says so explicitly.
+
 ## Convención de Commits
 
 Conventional Commits: `<tipo>(<scope opcional>): <resumen en imperativo>`, minúscula tras los
 dos puntos, sin punto final. Tipos vistos en el historial: `feat`, `fix`, `chore`, `docs`,
-`build`, `ci`, `style`.
+`build`, `ci`, `style`. Claude always includes a scope, even though commitlint makes it
+optional here (the user's global rules require it), and writes the message in English.
 
 ## Migraciones
 
