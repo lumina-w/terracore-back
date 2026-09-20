@@ -344,7 +344,8 @@ terracore-back/
 │   │                           # (SSH to Hostinger, deploy.sh)
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
-│                               # and runs docker compose up -d for that stack
+│                               # and runs docker compose up -d for that stack.
+│                               # workflow_dispatch re-applies a digest by hand
 └── README.md
 ```
 

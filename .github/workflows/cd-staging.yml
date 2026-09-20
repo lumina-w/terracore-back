@@ -70,6 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
+    # Ata el job al GitHub Environment "staging": sus secrets/vars y sus reglas
+    # de proteccion aplican a este job, y el deploy queda registrado ahi.
+    environment: staging
+
     concurrency:
       group: staging-deploy
       cancel-in-progress: false
@@ -77,12 +81,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Imprime solo el fingerprint SHA256 de la llave que este run va a usar,
+      # nunca la llave. Sirve para contrastarlo contra las llaves autorizadas
+      # en ~deploy/.ssh/authorized_keys del VPS cuando un deploy falla por auth.
+      - name: SSH key fingerprint (diagnostico)
+        env:
+          SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY_STG }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SSH_KEY:-}" ]]; then
+            echo "::error::El secret HOSTINGER_SSH_KEY_STG esta vacio o no existe"
+            exit 1
+          fi
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key_file"
+          echo "Fingerprint de HOSTINGER_SSH_KEY_STG:"
+          ssh-keygen -lf "$key_file"
+
       - name: Deploy to Hostinger (staging)
         uses: appleboy/ssh-action@master
         with:
           host: 77.37.49.224
           username: deploy
-          key: ${{ secrets.HOSTINGER_SSH_KEY }}
+          key: ${{ secrets.HOSTINGER_SSH_KEY_STG }}
           envs: TERRACORE_STG_REPO_PATH
           script: bash -c 'cd "$TERRACORE_STG_REPO_PATH" && git fetch origin stg && git reset --hard origin/stg && bash deploy-stg.sh'
         env:
