@@ -125,7 +125,12 @@ jobs:
         with:
           host: 77.37.49.224
           username: deploy
-          key: ${{ needs.validate.outputs.environment == 'staging' && secrets.HOSTINGER_SSH_KEY_STG || secrets.HOSTINGER_SSH_KEY }}
+          # Each environment is matched explicitly and anything else resolves to
+          # '', so a missing or empty secret fails the SSH step instead of
+          # silently falling back to the other environment's key. The earlier
+          # fingerprint step already fails closed on an empty secret; this
+          # keeps the deploy step itself from ever falling back too.
+          key: ${{ needs.validate.outputs.environment == 'production' && secrets.HOSTINGER_SSH_KEY || needs.validate.outputs.environment == 'staging' && secrets.HOSTINGER_SSH_KEY_STG || '' }}
           envs: TERRACORE_REPO_PATH,TERRACORE_STG_REPO_PATH,ENVIRONMENT,DIGEST
           # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
           # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
