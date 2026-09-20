@@ -175,8 +175,11 @@ event of type `front-image-updated` sent by `terracore-front`'s
 `docker-publish` job. It writes the received digest into `FRONT_IMAGE_TAG`
 (prod, `.env`, path from `TERRACORE_REPO_PATH`) or `FRONT_IMAGE_TAG_STG` (stg,
 `.env.stg`, path from the `TERRACORE_STG_REPO_PATH` GitHub Actions variable),
-then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
-`docker restart`, since that would not reload the env file).
+then runs `docker compose -f docker-compose.prod.yml up -d` (prod, `.env` is
+compose's own default) or `docker compose --env-file .env.stg -f
+docker-compose.stg.yml up -d` (stg, needs the explicit flag since compose
+only auto-loads `.env`) — never `docker restart`, since that would not reload
+the env file.
 
 Como el workflow corre desde la default branch (`dev`), un arreglo al script
 de este workflow surte efecto en el siguiente dispatch sin esperar a `main`.
