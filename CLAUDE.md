@@ -68,21 +68,40 @@ terracore-back/
   .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`)
 ```
 
-## Deploy — Environments y llaves SSH
+## Deploy — Environments, llaves SSH y el runner self-hosted
 
 Los tres workflows que entran al VPS (`cd-staging.yml`, `cd-production.yml`,
 `deploy-on-dispatch.yml`) atan su job de deploy a un GitHub Environment, así que sus
 secrets/vars y sus reglas de protección aplican al job y cada deploy queda registrado en el
 Environment correspondiente.
 
-| Workflow | Job con `environment:` | Environment | Llave SSH |
-|---|---|---|---|
-| `cd-staging.yml` | `deploy` | `staging` | `HOSTINGER_SSH_KEY_STG` |
-| `cd-production.yml` | `deploy` | `production` | `HOSTINGER_SSH_KEY` |
-| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | según el entorno resuelto |
+| Workflow | Job con `environment:` | Environment | Llave SSH | Runner |
+|---|---|---|---|---|
+| `cd-staging.yml` | `deploy` | `staging` | `HOSTINGER_SSH_KEY_STG` | `ubuntu-latest` (hosted) |
+| `cd-production.yml` | `deploy` | `production` | `HOSTINGER_SSH_KEY` | `ubuntu-latest` (hosted) |
+| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[self-hosted, terracore-vps]` |
 
-Staging y producción usan llaves distintas: `HOSTINGER_SSH_KEY_STG` para staging y
-`HOSTINGER_SSH_KEY` para producción. Ambas son secrets de Actions a nivel de repo.
+`deploy-on-dispatch.yml` corre en un runner self-hosted registrado en el propio VPS
+(usuario de sistema `gh-runner`, en el grupo `docker`) en vez de en un runner hosted de
+GitHub por SSH: el datacenter de Hostinger descarta el tráfico SSH entrante desde rangos de
+IP de proveedores cloud (Azure, donde corren los runners hosted), sin ninguna regla visible
+ni en el firewall del propio VPS ni en el panel de Hostinger — así que un runner hosted nunca
+lograba conectar (`dial tcp ...: i/o timeout`, reproducible al 100%). El runner self-hosted
+solo necesita salida hacia github.com, no conexión entrante, así que evita el problema por
+completo. `cd-staging.yml`/`cd-production.yml` siguen en `ubuntu-latest` con SSH porque
+corren sobre el propio checkout del repo (no reciben un `client_payload` externo) y no se han
+migrado.
+
+**`gh-runner` en el grupo `docker` equivale a acceso root sobre el VPS** (Docker no aísla al
+usuario que puede hablarle sin sudo). Por eso el runner `terracore-vps` va **solo** en el job
+`deploy` de `deploy-on-dispatch.yml`, que únicamente dispara el propio `repository_dispatch`
+de terracore-front o un `workflow_dispatch` manual de alguien con acceso de escritura a este
+repo. Nunca lo pongas en `ci.yml` ni en ningún job que corra sobre `pull_request`: un PR
+externo con ese runner ganaría control del VPS de producción.
+
+Staging y producción siguen usando llaves distintas en los otros dos workflows:
+`HOSTINGER_SSH_KEY_STG` para staging y `HOSTINGER_SSH_KEY` para producción. Ambas son
+secrets de Actions a nivel de repo.
 
 `deploy-on-dispatch.yml` está partido en dos jobs porque `environment:` no admite
 expresiones que dependan de pasos del propio job — el valor tiene que venir de `needs`:
@@ -93,17 +112,15 @@ expresiones que dependan de pasos del propio job — el valor tiene que venir de
   `main` → `production`. Los nombres internos que manda el front (`stg`/`main`, sus
   propias ramas) no son los nombres de los Environments de este repo.
 - `deploy` — `needs: validate`, `environment: ${{ needs.validate.outputs.environment }}`,
-  y hace el SSH y el `docker compose up`. Conserva el mismo `concurrency` group que el job
-  `deploy` de `cd-staging.yml`/`cd-production.yml`, para que un dispatch del front y un push
-  directo a `stg`/`main` nunca corran a la vez contra la misma ruta del VPS.
+  y hace el `docker compose up` directamente en el VPS (sin SSH). Conserva el mismo
+  `concurrency` group que el job `deploy` de `cd-staging.yml`/`cd-production.yml`, para que
+  un dispatch del front y un push directo a `stg`/`main` nunca corran a la vez contra la
+  misma ruta del VPS.
 
-Cada job de deploy corre antes un step **SSH key fingerprint (diagnóstico)** que imprime
-solo el fingerprint SHA256 (`ssh-keygen -lf`) de la llave que ese run va a usar, nunca la
-llave. Sirve para contrastarlo contra `~deploy/.ssh/authorized_keys` del VPS cuando un deploy
-falla por auth, y para confirmar que staging y producción no están usando la misma llave.
-El step falla si el secret viene vacío: en `deploy-on-dispatch.yml` la selección de llave es
-una expresión ternaria que caería a la de producción si la de staging faltara, así que el
-step tiene que cortar antes.
+`cd-staging.yml`/`cd-production.yml` siguen corriendo antes un step **SSH key fingerprint
+(diagnóstico)** que imprime solo el fingerprint SHA256 (`ssh-keygen -lf`) de la llave que ese
+run va a usar, nunca la llave — útil cuando un deploy por SSH falla por auth. No aplica a
+`deploy-on-dispatch.yml`, que ya no usa SSH.
 
 `ci.yml` no despliega ni publica imagen — solo hace un build de comprobación. La imagen de
 producción se construye en el VPS con `deploy.sh`, así que no hay Environment ni llave SSH
