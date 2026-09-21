@@ -264,7 +264,7 @@ class WompiWebhookView(APIView):
             reference = tx["reference"]
             wompi_status = tx["status"]
             wompi_tx_id = tx.get("id", "")
-        except KeyError, TypeError:
+        except (KeyError, TypeError):
             logger.warning("Wompi webhook: malformed payload")
             return Response({"detail": "Payload inválido."}, status=200)
 
