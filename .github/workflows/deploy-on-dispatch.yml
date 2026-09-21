@@ -118,7 +118,10 @@ jobs:
             stg)
               cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
               sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
-              docker compose -f docker-compose.stg.yml up -d
+              # --env-file is required here: compose only auto-loads ".env",
+              # so without it FRONT_IMAGE_TAG_STG resolves empty and the
+              # image reference in docker-compose.stg.yml becomes invalid.
+              docker compose --env-file .env.stg -f docker-compose.stg.yml up -d
               ;;
           esac
 
