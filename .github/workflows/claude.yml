@@ -27,7 +27,35 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: |
             --model claude-opus-5
-            --max-turns 20
+            --max-turns 40
+            --allowedTools
+            "Edit"
+            "Write"
+            "Bash(git fetch:*)"
+            "Bash(git checkout:*)"
+            "Bash(git switch:*)"
+            "Bash(git add:*)"
+            "Bash(git commit:*)"
+            "Bash(git push:*)"
+            "Bash(git status:*)"
+            "Bash(git diff:*)"
+            "Bash(git log:*)"
+            "Bash(git branch:*)"
+            "Bash(gh pr create:*)"
+            "Bash(gh pr view:*)"
+            "Bash(gh pr checks:*)"
+            "Bash(gh issue view:*)"
+            "Bash(pip install:*)"
+            "Bash(ruff check:*)"
+            "Bash(black:*)"
+            "Bash(cd backend)"
+            "Bash(make test)"
+            "Bash(make check)"
+            "Bash(make -C backend test)"
+            "Bash(make -C backend check)"
+            "Bash(python3 -m pytest:*)"
+            "Bash(python manage.py check)"
+            "Bash(python manage.py makemigrations:*)"
           prompt: |
             Read issue #${{ github.event.issue.number }} ("${{ github.event.issue.title }}"), the
             event that triggered this run, including its full body, to understand what is being
