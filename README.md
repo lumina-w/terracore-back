@@ -340,6 +340,8 @@ terracore-back/
 │   │                           # build validation, gitleaks
 │   ├── promote-dev-to-stg.yml  # daily dev -> stg PR, merged once required checks
 │   │                           # pass (needs a PROMOTE_TOKEN repo secret)
+│   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
+│   ├── automerge-labeled.yml   # label `automerge` on a PR into dev enables auto-merge
 │   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
 │   │                           # (SSH to Hostinger, deploy-stg.sh)
 │   ├── cd-production.yml       # push to main: pytest gate, then deploy job
