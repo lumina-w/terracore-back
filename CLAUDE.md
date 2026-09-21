@@ -154,8 +154,9 @@ porque `Secret scan (gitleaks)` es required y `enforce_admins` impide saltársel
 PR de Dependabot se puede mergear. `claude-code-review.yml` se salta los PRs de bots
 (`github.event.pull_request.user.type != 'Bot'`): la action los rechaza y ese check no es required.
 
-Formato de nombre: `<tipo>/<descripción-corta-en-kebab-case>`. Tipos vistos en el historial:
-`feature/`, `fix/`, `chore/`, `docs/`, `build/`, `ci/`, más las ramas automáticas de `dependabot/`.
+Name format: `<type>/<short-kebab-case-description>`. Allowed types: `feature`, `fix`, `chore`,
+`refactor`, `docs`, `test`, `security`. The history also has `build/` and `ci/`, which are not
+allowed types. Automatic `dependabot/` branches are exempt.
 
 `dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
 es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas sin pedir confirmación primero.
@@ -177,10 +178,17 @@ with one branch and one PR per task:
 
 ## Convención de Commits
 
-Conventional Commits: `<tipo>(<scope opcional>): <resumen en imperativo>`, minúscula tras los
-dos puntos, sin punto final. Tipos vistos en el historial: `feat`, `fix`, `chore`, `docs`,
-`build`, `ci`, `style`. Claude always includes a scope, even though commitlint makes it
-optional here (the user's global rules require it), and writes the message in English.
+Conventional Commits: `<type>(<scope>): <imperative summary>`, always in English, lowercase
+after the colon, no trailing period, under ~72 characters, no em-dash (U+2014). The scope is
+mandatory.
+
+- Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`,
+  `revert`.
+- Scopes: `api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`, `security`,
+  `deps`, `core`.
+
+`.commitlintrc.json` only extends `@commitlint/config-conventional`, so commitlint does not
+enforce the mandatory scope or the closed lists: Claude applies them by hand.
 
 ## Migraciones
 

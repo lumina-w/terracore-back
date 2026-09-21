@@ -175,8 +175,11 @@ event of type `front-image-updated` sent by `terracore-front`'s
 `docker-publish` job. It writes the received digest into `FRONT_IMAGE_TAG`
 (prod, `.env`, path from `TERRACORE_REPO_PATH`) or `FRONT_IMAGE_TAG_STG` (stg,
 `.env.stg`, path from the `TERRACORE_STG_REPO_PATH` GitHub Actions variable),
-then runs `docker compose -f docker-compose.<prod|stg>.yml up -d` (never
-`docker restart`, since that would not reload the env file).
+then runs `docker compose -f docker-compose.prod.yml up -d` (prod, `.env` is
+compose's own default) or `docker compose --env-file .env.stg -f
+docker-compose.stg.yml up -d` (stg, needs the explicit flag since compose
+only auto-loads `.env`) — never `docker restart`, since that would not reload
+the env file.
 
 Como el workflow corre desde la default branch (`dev`), un arreglo al script
 de este workflow surte efecto en el siguiente dispatch sin esperar a `main`.
@@ -199,6 +202,57 @@ Update** -> *Run workflow*, con dos entradas:
 El digest vivo sale del job *Build and push image to GHCR* del último `CD
 Staging` / `CD Production` verde de `terracore-front`. La validación rechaza
 un `environment` desconocido o un digest mal formado antes de tocar el VPS.
+
+#### Permisos del runner self-hosted (`gh-runner`)
+
+El job *Deploy updated front image* corre como el usuario de sistema
+`gh-runner` directamente en el VPS (sin SSH, ver CLAUDE.md § Deploy). Ese
+usuario necesita poder atravesar `/home/deploy` y leer/escribir dentro de
+`backend/` del stack que le toque (`terracore-back` para `main`,
+`terracore-stg` para `stg`) — nada más.
+
+`/home/deploy` es `750 deploy:deploy` y `gh-runner` no pertenece al grupo
+`deploy`, así que sin una ACL explícita el `cd` del job falla con `Permission
+denied` antes de llegar siquiera al checkout. El paso también hace `sed -i`
+sobre `.env` / `.env.stg`, que crea un archivo temporal en `backend/` y lo
+renombra encima del original — eso exige permiso de escritura en el
+directorio `backend/`, no solo en el archivo.
+
+El VPS no tiene `sudo` ni el paquete `acl` instalado. Como alternativa a
+`setfacl`, el ACL se puede fijar escribiendo directamente el xattr
+`system.posix_acl_access` (requiere ser dueño del directorio):
+
+```bash
+# Traversal minimo sobre /home/deploy (no lista, no lee nada mas alli)
+setfacl -m u:gh-runner:--x /home/deploy   # o el equivalente via xattr si falta el paquete acl
+
+# rwx sobre backend/ del stack correspondiente, para el cd + sed -i + docker compose
+setfacl -m u:gh-runner:rwx /home/deploy/terracore-stg/backend   # stg
+setfacl -m u:gh-runner:rwx /home/deploy/terracore-back/backend  # main — pendiente de aplicar
+```
+
+Deliberadamente **no** se agrega `gh-runner` al grupo `deploy` (le daría
+escritura sobre todo el checkout, no solo `backend/`) ni se abre
+`/home/deploy` a "otros" (quedaría legible por cualquier usuario local del
+VPS). El ACL de `/home/deploy` es solo de tránsito (`--x`): `gh-runner` no
+puede listar el directorio ni leer archivos como `.ssh` o `.bash_history`
+que también viven ahí.
+
+Para revertir el ACL de un path:
+
+```bash
+python3 -c "import os; os.removexattr('<path>', 'system.posix_acl_access')"
+```
+
+> ⚠️ **Pendiente:** el ACL de `main` (`/home/deploy/terracore-back/backend`)
+> no está aplicado todavía — solo se verificó y corrigió `stg`. Sin él, un
+> `workflow_dispatch`/`repository_dispatch` con `environment: main` fallará
+> en el mismo punto (`sed -i .env`) aunque el `cd` inicial funcione (el ACL de
+> `/home/deploy` sí cubre a ambos stacks).
+>
+> ⚠️ **Pendiente:** `.env.stg` es `664` (legible por cualquier usuario local
+> del VPS) y contiene secretos. Debería quedar en `640` con una ACL de
+> lectura solo para `gh-runner`, igual que el resto de `.env*` en producción.
 
 ### Backups
 
@@ -337,3 +391,8 @@ Nginx serves:
 **SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/terracoreapp.co/cert.pem -noout -dates`.
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
+
+**`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
+usuario `gh-runner` del runner self-hosted le falta la ACL sobre
+`/home/deploy` o sobre `backend/` del stack destino — ver § Permisos del
+runner self-hosted (`gh-runner`).
