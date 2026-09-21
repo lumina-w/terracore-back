@@ -15,8 +15,17 @@ ANIMALS_URL = "/api/v1/animals/"
 ME_URL = "/api/v1/auth/users/me/"
 
 
+# `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
+_TENANT_PLAN = {
+    "trial": "semilla",
+    "semilla": "semilla",
+    "profesional": "profesional",
+    "enterprise": "enterprise",
+}
+
+
 def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=14):
-    tenant = Tenant.objects.create(name="Trial Farm")
+    tenant = Tenant.objects.create(name="Trial Farm", plan=_TENANT_PLAN[plan])
     now = timezone.now()
     user = User.objects.create_user(
         email=email,
@@ -427,4 +436,7 @@ class TestSemillaLimits:
             },
         )
         assert resp_limit.status_code == 400
-        assert resp_limit.data["plan"] == "TRIAL"
+        # Un trial vive en `Tenant.plan == "semilla"`: no hay un plan "trial"
+        # aparte, así que el límite reporta el plan real, no el que mostraba
+        # `User.plan` antes de que el gating se moviera a `Tenant.plan`.
+        assert resp_limit.data["plan"] == "SEMILLA"

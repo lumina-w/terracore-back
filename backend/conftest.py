@@ -26,6 +26,9 @@ def two_tenants(db):
 @pytest.fixture
 def users(two_tenants):
     tenant_a, _ = two_tenants
+    if tenant_a.plan != "profesional":
+        tenant_a.plan = "profesional"
+        tenant_a.save(update_fields=["plan"])
     admin = User.objects.create_user(
         email="admin@a.com",
         password="pass1234",
