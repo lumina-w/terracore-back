@@ -338,6 +338,8 @@ terracore-back/
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
+│   ├── promote-dev-to-stg.yml  # daily dev -> stg PR, merged once required checks
+│   │                           # pass (needs a PROMOTE_TOKEN repo secret)
 │   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
 │   │                           # (SSH to Hostinger, deploy-stg.sh)
 │   ├── cd-production.yml       # push to main: pytest gate, then deploy job
