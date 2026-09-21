@@ -268,7 +268,7 @@ def _supplies_cost(batch):
     for item in items:
         try:
             qty = Decimal(str(item.get("quantity") or 0))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         supply_id = item.get("supply_id")
         unit_cost = unit_costs.get(str(supply_id)) if supply_id else None
