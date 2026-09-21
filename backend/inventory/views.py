@@ -164,7 +164,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
         try:
             cantidad = Decimal(str(request.data.get("cantidad", "")))
-        except (InvalidOperation, ValueError):
+        except InvalidOperation, ValueError:
             raise ValidationError({"cantidad": "Debe ser un número válido."}) from None
 
         if cantidad <= 0:
@@ -287,7 +287,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         try:
             quantity = int(quantity) if isinstance(quantity, str) else quantity
             quantity = float(quantity)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise ValidationError({"quantity": "Debe ser un número válido."}) from None
 
         if quantity <= 0:

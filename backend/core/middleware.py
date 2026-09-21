@@ -36,12 +36,12 @@ class TenantMiddleware:
                             request.tenant = Tenant.objects.filter(
                                 id=tenant_id, active=True
                             ).first()
-                    except (ValueError, TypeError):
+                    except ValueError, TypeError:
                         logger.warning(
                             "Malformed tenant_id or user_id in JWT payload",
                             exc_info=True,
                         )
-            except (InvalidToken, TokenError):
+            except InvalidToken, TokenError:
                 # Expected for expired/invalid tokens — not an error
                 logger.debug("JWT validation failed in TenantMiddleware", exc_info=True)
         return self.get_response(request)

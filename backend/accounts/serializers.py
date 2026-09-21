@@ -33,7 +33,7 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             data = super().validate(attrs)
             data["must_change_password"] = self.user.must_change_password
             return data
-        except (AuthenticationFailed, serializers.ValidationError):
+        except AuthenticationFailed, serializers.ValidationError:
             raise serializers.ValidationError(_GENERIC_AUTH_ERROR) from None
 
 

@@ -28,7 +28,7 @@ def waitlist(request):
 
     try:
         body = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError, ValueError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
 
     email = (body.get("email") or "").strip().lower()

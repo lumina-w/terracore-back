@@ -124,7 +124,7 @@ def verify_webhook_signature(header_checksum: str, body_bytes: bytes) -> bool:
     # normaliza a segundos solo para el chequeo de ventana, no para el hash.
     try:
         ts_seconds = int(timestamp)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     if ts_seconds > 1_000_000_000_000:  # ~año 33658 en s ⇒ viene en ms
         ts_seconds //= 1000
