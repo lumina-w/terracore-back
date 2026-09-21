@@ -278,7 +278,7 @@ class LogCsvActivityView(APIView):
             row_count = int(row_count)
             if row_count < 0:
                 raise ValueError
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             return Response(
                 {"detail": 'El campo "row_count" debe ser un número entero positivo.'},
                 status=400,

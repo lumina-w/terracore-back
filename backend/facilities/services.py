@@ -22,7 +22,7 @@ def resolve_facility(tenant, params, key="facility"):
 
     try:
         return Facility.objects.for_tenant(tenant).filter(deleted_at__isnull=True).get(pk=raw)
-    except Facility.DoesNotExist, DjangoValidationError, ValueError:
+    except (Facility.DoesNotExist, DjangoValidationError, ValueError):
         raise ValidationError({"detail": "Sede no encontrada."}) from None
 
 

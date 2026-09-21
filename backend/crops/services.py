@@ -86,14 +86,14 @@ def get_filtered_crops(tenant, params, user=None) -> object:
     if area_min:
         try:
             qs = qs.filter(area_hectares__gte=float(area_min))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             raise ValidationError({"detail": "area_min debe ser un número válido."}) from None
 
     area_max = params.get("area_max")
     if area_max:
         try:
             qs = qs.filter(area_hectares__lte=float(area_max))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             raise ValidationError({"detail": "area_max debe ser un número válido."}) from None
 
     # ── ordering ──────────────────────────────────────────────────────────────
