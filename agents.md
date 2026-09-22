@@ -5,8 +5,17 @@
 1. Leer el ticket o instrucción completa antes de escribir código
 2. Identificar el módulo y archivo(s) afectados
 3. Verificar si hay migración pendiente antes de modificar modelos
-4. Implementar — tests — commit
+4. Implementar — tests — commit — push — abrir PR contra `dev`
 5. Reportar resultado o bloqueador
+
+El paso 4 no requiere pedir permiso: commitear, pushear la rama de la tarea y abrir el PR
+contra `dev` son parte del flujo autorizado. El detalle completo (rama por tarea, formato de
+PR, qué se mergea solo y qué no) está en `CLAUDE.md § Claude workflow`, que manda sobre este
+archivo si los dos dicen algo distinto.
+
+El merge a `dev` lo hace `automerge-dev.yml` cuando los checks requeridos pasan — el agente no
+mergea a mano. `dev -> stg` y `stg -> main` los mergea la usuaria, siempre, sin importar cómo
+salgan los checks.
 
 ## Cuándo Preguntar Antes de Asumir
 
