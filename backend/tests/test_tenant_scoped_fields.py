@@ -25,14 +25,12 @@ def two_farms(db):
         password="Str0ng!passw0rd",
         tenant=a,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     user_b = User.objects.create_user(
         email="b@b.com",
         password="Str0ng!passw0rd",
         tenant=b,
         role=User.Role.OPERATOR,
-        plan=User.Plan.PROFESIONAL,
     )
     return a, b, admin_a, user_b
 

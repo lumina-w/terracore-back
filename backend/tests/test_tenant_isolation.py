@@ -30,7 +30,6 @@ def _admin(tenant, email):
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
 
 

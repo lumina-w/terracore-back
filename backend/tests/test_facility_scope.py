@@ -37,14 +37,13 @@ def _api(user):
     return client
 
 
-def _user(plan=User.Plan.ENTERPRISE, tenant=None, role=User.Role.ADMIN):
+def _user(plan=Tenant.Plan.ENTERPRISE, tenant=None, role=User.Role.ADMIN):
     tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}", plan=plan)
     user = User.objects.create_user(
         email=f"{plan}-{role}-{tenant.id}@test.com",
         password="pass1234",
         tenant=tenant,
         role=role,
-        plan=plan,
     )
     return tenant, user
 

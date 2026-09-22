@@ -289,14 +289,7 @@ class UserListCreateView(APIView):
 
         from .services import send_password_reset_email
 
-        # `User.plan` es un espejo de solo lectura de `Tenant.plan` (la fuente
-        # real del gating); se fija aquí para que no se quede en el default
-        # del modelo (`trial`) y quede desalineado con lo que ve `/me/`.
-        user = _User(
-            tenant=request.tenant,
-            plan=request.tenant.plan,
-            **serializer.validated_data,
-        )
+        user = _User(tenant=request.tenant, **serializer.validated_data)
         # Contraseña inutilizable: el acceso se establece con el enlace que
         # recibe el propio usuario. Antes se devolvía una contraseña temporal
         # en claro en el cuerpo de la respuesta, que acababa en el historial

@@ -36,6 +36,19 @@ ruta.
 Es una decisión de presentación, no un permiso: el backend no bloquea endpoints
 por tipo de operación. Quien decide el acceso sigue siendo el plan y el rol.
 
+## Plan
+
+`Tenant.plan` (`semilla` / `profesional` / `enterprise`, default `semilla`) es la
+única fuente del plan contratado. Todo el gating lo lee de ahí: `PlanBasedPermission`
+(`core/permissions.py`), `tenant_plan_level()` (`finance/services.py`) y los topes de
+usuarios, sedes y el rol Colaborador. `User` no guarda plan, y `/auth/users/me/` no lo
+expone: el cliente lo lee en `GET /api/v1/billing/status/`.
+
+No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
+que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
+`FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
+generó cada P&L.
+
 ## Estructura de Apps
 
 ```

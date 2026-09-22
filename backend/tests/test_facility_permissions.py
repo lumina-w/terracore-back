@@ -66,14 +66,12 @@ def world(db):
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan="enterprise",
     )
     scoped = User.objects.create_user(
         email="scoped@dos.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan="enterprise",
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 
