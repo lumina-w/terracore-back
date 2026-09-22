@@ -149,16 +149,19 @@ class TestCrudModels:
         assert purchase.supplier == supplier
 
 
-class _FakeUser:
-    is_authenticated = True
-
+class _FakeTenant:
     def __init__(self, plan):
         self.plan = plan
 
 
+class _FakeUser:
+    is_authenticated = True
+
+
 class _FakeRequest:
     def __init__(self, plan):
-        self.user = _FakeUser(plan)
+        self.user = _FakeUser()
+        self.tenant = _FakeTenant(plan)
 
 
 class TestIsSemillaOrAbove:
@@ -169,9 +172,6 @@ class TestIsSemillaOrAbove:
             return IsSemillaOrAbove().has_permission(_FakeRequest(plan), None)
         except ModuleNotAvailableError:
             return False
-
-    def test_trial_authorized(self):
-        assert self._check("trial") is True
 
     def test_semilla_authorized(self):
         assert self._check("semilla") is True
@@ -202,7 +202,7 @@ def _api(user):
 
 
 def _user(plan, tenant=None):
-    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
+    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}", plan=plan)
     user = User.objects.create_user(
         email=f"{plan}-{tenant.id}@test.com",
         password="pass1234",
@@ -500,7 +500,7 @@ class TestSupplierEndpoint:
         assert resp.status_code == 400
 
     def test_readonly_cannot_write(self):
-        tenant = Tenant.objects.create(name="FarmRO")
+        tenant = Tenant.objects.create(name="FarmRO", plan="profesional")
         ro = User.objects.create_user(
             email="ro@farmro.com",
             password="pass1234",
@@ -624,6 +624,9 @@ class TestLossEndpoint:
 @pytest.mark.django_db
 class TestOverBudgetSignal:
     def _admin(self, tenant):
+        if tenant.plan != "profesional":
+            tenant.plan = "profesional"
+            tenant.save(update_fields=["plan"])
         return User.objects.create_user(
             email=f"admin-{tenant.id}@sig.com",
             password="pass1234",

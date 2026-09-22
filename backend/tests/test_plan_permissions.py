@@ -19,8 +19,17 @@ def _client(user):
     return c
 
 
+# `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
+_TENANT_PLAN = {
+    User.Plan.TRIAL: User.Plan.SEMILLA,
+    User.Plan.SEMILLA: User.Plan.SEMILLA,
+    User.Plan.PROFESIONAL: User.Plan.PROFESIONAL,
+    User.Plan.ENTERPRISE: User.Plan.ENTERPRISE,
+}
+
+
 def _make_user(plan, role=User.Role.ADMIN):
-    tenant = Tenant.objects.create(name=f"Farm-{plan}")
+    tenant = Tenant.objects.create(name=f"Farm-{plan}", plan=_TENANT_PLAN[plan])
     return User.objects.create_user(
         email=f"{plan}@test.com",
         password="pass1234",
@@ -149,8 +158,8 @@ def test_enterprise_can_access_finance(user_enterprise):
 
 
 def test_cross_tenant_tools_isolation(db):
-    tenant_a = Tenant.objects.create(name="Farm A")
-    tenant_b = Tenant.objects.create(name="Farm B")
+    tenant_a = Tenant.objects.create(name="Farm A", plan="profesional")
+    tenant_b = Tenant.objects.create(name="Farm B", plan="profesional")
 
     User.objects.create_user(
         email="a@pro.com",

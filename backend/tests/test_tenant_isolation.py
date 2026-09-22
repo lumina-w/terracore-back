@@ -22,6 +22,9 @@ def _client(user):
 
 
 def _admin(tenant, email):
+    if tenant.plan != "profesional":
+        tenant.plan = "profesional"
+        tenant.save(update_fields=["plan"])
     return User.objects.create_user(
         email=email,
         password="pass1234",

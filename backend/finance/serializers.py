@@ -20,7 +20,7 @@ _ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_struc
 class FinancialStatementSerializer(serializers.ModelSerializer):
     """
     Snapshot P&L de solo lectura. Poblado por el servicio de generación, nunca
-    editado. Expone el subconjunto de campos según el plan del usuario que
+    editado. Expone el subconjunto de campos según el plan del tenant que
     consulta (Semilla no ve el desglose de gastos; Profesional no ve el detalle
     Enterprise).
     """
@@ -57,7 +57,8 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         request = self.context.get("request")
-        plan = getattr(getattr(request, "user", None), "plan", "semilla")
+        tenant = getattr(request, "tenant", None)
+        plan = getattr(tenant, "plan", "semilla")
         level = plan_to_level(plan)
         if level == FinancialStatement.PlanLevel.SEMILLA:
             for field in _PROFESIONAL_FIELDS | _ENTERPRISE_FIELDS:

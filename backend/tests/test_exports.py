@@ -18,8 +18,17 @@ def _client(user):
     return c
 
 
+# `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
+_TENANT_PLAN = {
+    User.Plan.TRIAL: User.Plan.SEMILLA,
+    User.Plan.SEMILLA: User.Plan.SEMILLA,
+    User.Plan.PROFESIONAL: User.Plan.PROFESIONAL,
+    User.Plan.ENTERPRISE: User.Plan.ENTERPRISE,
+}
+
+
 def _admin(plan):
-    tenant = Tenant.objects.create(name=f"Farm-{plan}")
+    tenant = Tenant.objects.create(name=f"Farm-{plan}", plan=_TENANT_PLAN[plan])
     user = User.objects.create_user(
         email=f"admin-{plan}@farm.com",
         password="pass1234",

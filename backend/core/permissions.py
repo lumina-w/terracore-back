@@ -8,6 +8,14 @@ class ModuleNotAvailableError(PermissionDenied):
 
 
 class PlanBasedPermission(BasePermission):
+    """Autoriza contra `Tenant.plan`, la única fuente del plan contratado.
+
+    `Tenant.plan` no tiene valor `trial`: un trial de un plan pagado ya llega
+    aquí como `profesional`/`enterprise` (se fija al registrarse o activar una
+    licencia), y uno sin licencia queda en el default `semilla`. Que esté en
+    periodo de prueba lo dicen `billing_status`/`trial_ends_at`, no `plan`.
+    """
+
     required_plan = None
 
     def has_permission(self, request, view):
@@ -15,10 +23,11 @@ class PlanBasedPermission(BasePermission):
         if not user or not user.is_authenticated:
             return False
 
-        plan = getattr(user, "plan", None)
+        tenant = getattr(request, "tenant", None)
+        plan = getattr(tenant, "plan", None)
 
         if self.required_plan == "semilla":
-            authorized = plan in ("trial", "semilla", "profesional", "enterprise")
+            authorized = plan in ("semilla", "profesional", "enterprise")
         elif self.required_plan == "profesional":
             authorized = plan in ("profesional", "enterprise")
         elif self.required_plan == "enterprise":

@@ -19,7 +19,7 @@ def _client(user):
 
 def _tenant_with_users(plan, total):
     """Create a tenant whose admin has `plan` and `total` users in total."""
-    tenant = Tenant.objects.create(name=f"Farm-{plan}-{total}")
+    tenant = Tenant.objects.create(name=f"Farm-{plan}-{total}", plan=plan)
     admin = User.objects.create_user(
         email=f"admin-{plan}-{total}@farm.com",
         password="pass1234",

@@ -19,8 +19,17 @@ def _api(user):
     return c
 
 
+# `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
+_TENANT_PLAN = {
+    User.Plan.TRIAL: User.Plan.SEMILLA,
+    User.Plan.SEMILLA: User.Plan.SEMILLA,
+    User.Plan.PROFESIONAL: User.Plan.PROFESIONAL,
+    User.Plan.ENTERPRISE: User.Plan.ENTERPRISE,
+}
+
+
 def _user(plan, role=User.Role.ADMIN, tenant=None):
-    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
+    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}", plan=_TENANT_PLAN[plan])
     user = User.objects.create_user(
         email=f"{plan}-{role}-{tenant.id}@test.com",
         password="pass1234",
