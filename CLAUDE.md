@@ -65,7 +65,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-labeled.yml (label `automerge` on a PR into `dev` enables auto-merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -170,11 +170,40 @@ with one branch and one PR per task:
    `main`), named as described above.
 2. Commit on that branch following the commit convention below, run the done criteria first,
    and push only that branch.
-3. Open the PR with base `dev`. Merging into `dev` is squash only.
+3. Open the PR with base `dev`, not as a draft. Merging into `dev` is squash only.
 4. Promotion is also PR-only, one stage at a time: `dev -> stg`, then `stg -> main`. Never
    open a PR that skips a stage.
-5. Never push to or merge into `dev`, `stg` or `main`, and never merge a PR unless the user
-   says so explicitly.
+5. Never push directly to `dev`, `stg` or `main`. Every change reaches them through a PR.
+
+Claude does not need permission to commit, push or open the PR: this flow is the standing
+authorization, and it holds for the autonomous dev agent (`claude.yml`) and for an
+interactive run alike. That authorization is layered, and each layer can only narrow the
+one above it:
+
+| Layer | Where | What it sets |
+|---|---|---|
+| 1 | `~/.claude/CLAUDE.md` (the user's machine, not in the repo) | cross-repo defaults: language, branching, commit and PR format |
+| 2 | global hooks (the user's machine, not in the repo) | what runs or is blocked before a tool call |
+| 3 | this `CLAUDE.md` | the rules of this repo, which win over layer 1 where they overlap |
+| 4 | `.github/workflows/claude.yml` | the dev agent's own `--allowedTools` allowlist, which is the hard ceiling for a run triggered by the `dev-ft-ready` label |
+
+**The merge into `dev` is automatic, the promotions are not.** `automerge-dev.yml` arms
+GitHub auto-merge (squash) on every non-draft PR into `dev` that comes from a branch of this
+repo, with no label and no human step. Branch protection still holds it: the PR merges only
+once `PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`
+and `Secret scan (gitleaks)` are green and the branch is up to date. A red check leaves the PR
+open. Claude never merges a PR into `dev` by hand; it opens the PR and lets the checks decide.
+
+`dev -> stg` and `stg -> main` are the opposite, with no exception: green checks authorize
+nothing there. Only the user merges a promotion PR, and green checks on it are a precondition,
+never a trigger. Claude never merges into `stg` or `main`, and never asks GitHub to. The
+daily `dev -> stg` PR that `promote-dev-to-stg.yml` opens and merges is that workflow's own
+scheduled job, not something Claude may stand in for.
+
+A fork PR is excluded from auto-merge on purpose: an outside branch would otherwise merge
+itself into `dev`. Since `dev` requires 0 approvals, arming auto-merge on every PR means a
+PR nobody read can land once CI is green — Dependabot's included. That is the accepted
+trade-off of this setup, not an oversight.
 
 ## Convención de Commits
 
@@ -285,8 +314,9 @@ Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch 
 
 ## Nunca Hacer
 
-- Push directo o merge directo a `dev`, `stg` o `main` — siempre PR (`dev` es la única base
-  válida para ramas `feature/`, `fix/`, `chore/`)
+- Push directo a `dev`, `stg` o `main` — siempre PR (`dev` es la única base válida para ramas
+  `feature/`, `fix/`, `chore/`). El merge a `dev` lo hace `automerge-dev.yml` cuando los checks
+  requeridos pasan; a `stg` y `main` lo hace la usuaria a mano, nunca Claude
 - Tocar `.env`, secretos, `HOSTINGER_SSH_KEY`, `HOSTINGER_SSH_KEY_STG` u otro valor de `secrets.*` de GitHub Actions
 - Ejecutar `deploy.sh` o disparar el job `deploy` de `ci.yml` fuera de push a `main`
 - Correr `restore-pg.sh` u otro comando destructivo de `ops/` contra una base que no sea local
