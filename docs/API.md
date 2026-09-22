@@ -127,10 +127,10 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 **Límite de usuarios del plan:**
 ```json
 {
-  "detail": "Alcanzaste el límite de 5 usuarios en tu plan TRIAL. Mejora a Profesional para agregar más miembros a tu equipo.",
+  "detail": "Alcanzaste el límite de 5 usuarios en tu plan SEMILLA. Mejora a Profesional para agregar más miembros a tu equipo.",
   "current_count": 5,
   "limit": 5,
-  "plan": "TRIAL",
+  "plan": "SEMILLA",
   "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
@@ -149,6 +149,8 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 ```
 
 En este caso `detail` es un objeto (no un string). Aplica exclusivamente a endpoints bloqueados por plan.
+`current_plan` es `Tenant.plan`, la única fuente del plan: no existe un plan `trial`, un tenant en
+prueba se gatea por el plan que está probando.
 
 #### Caso 5 — Trial expirado (middleware)
 
@@ -272,6 +274,8 @@ token quemado) responden `400` con el mismo mensaje.
 
 #### GET `/me/`
 Return authenticated user profile. **Requires auth.**
+
+No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
 #### PATCH `/me/`
 Update profile fields. **Requires auth.**
@@ -571,7 +575,7 @@ proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
 Niveles de plan usados abajo:
-- **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
+- **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
 - **Profesional+** = `IsProfessionalOrEnterprise`.
 - **Enterprise** = `IsEnterprise`.
 

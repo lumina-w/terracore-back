@@ -1,6 +1,9 @@
 """Tests for exports/ plan gating (IsProfessionalOrEnterprise)."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -18,58 +21,54 @@ def _client(user):
     return c
 
 
-# `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
-_TENANT_PLAN = {
-    User.Plan.TRIAL: User.Plan.SEMILLA,
-    User.Plan.SEMILLA: User.Plan.SEMILLA,
-    User.Plan.PROFESIONAL: User.Plan.PROFESIONAL,
-    User.Plan.ENTERPRISE: User.Plan.ENTERPRISE,
-}
-
-
-def _admin(plan):
-    tenant = Tenant.objects.create(name=f"Farm-{plan}", plan=_TENANT_PLAN[plan])
+def _admin(plan, trial=False):
+    # El plan vive solo en `Tenant.plan`. Un trial no es un plan: es un tenant
+    # con `trial_ends_at` en el futuro, y se gatea por el plan que está probando.
+    tenant = Tenant.objects.create(
+        name=f"Farm-{plan}",
+        plan=plan,
+        trial_ends_at=timezone.now() + timedelta(days=14) if trial else None,
+    )
     user = User.objects.create_user(
         email=f"admin-{plan}@farm.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=plan,
     )
     return tenant, user
 
 
 @pytest.mark.django_db
-def test_export_request_forbidden_for_trial_plan():
-    _, user = _admin(User.Plan.TRIAL)
+def test_export_request_forbidden_for_semilla_trial():
+    _, user = _admin(Tenant.Plan.SEMILLA, trial=True)
     resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json")
     assert resp.status_code == 403
 
 
 @pytest.mark.django_db
 def test_export_request_forbidden_for_semilla_plan():
-    _, user = _admin(User.Plan.SEMILLA)
+    _, user = _admin(Tenant.Plan.SEMILLA)
     resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json")
     assert resp.status_code == 403
 
 
 @pytest.mark.django_db
 def test_export_request_allowed_for_profesional_plan():
-    _, user = _admin(User.Plan.PROFESIONAL)
+    _, user = _admin(Tenant.Plan.PROFESIONAL)
     resp = _client(user).post(REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json")
     assert resp.status_code == 201
 
 
 @pytest.mark.django_db
-def test_export_check_forbidden_for_trial_plan():
-    _, user = _admin(User.Plan.TRIAL)
+def test_export_check_forbidden_for_semilla_trial():
+    _, user = _admin(Tenant.Plan.SEMILLA, trial=True)
     resp = _client(user).get(CHECK_URL)
     assert resp.status_code == 403
 
 
 @pytest.mark.django_db
 def test_export_check_allowed_for_enterprise_plan():
-    _, user = _admin(User.Plan.ENTERPRISE)
+    _, user = _admin(Tenant.Plan.ENTERPRISE)
     resp = _client(user).get(CHECK_URL)
     assert resp.status_code == 200
 
@@ -81,13 +80,12 @@ REJECT_URL = "/api/v1/exports/{pk}/reject/"
 CONSUME_URL = "/api/v1/exports/{pk}/consume/"
 
 
-def _operator(tenant, plan=User.Plan.PROFESIONAL):
+def _operator(tenant):
     return User.objects.create_user(
         email=f"op-{tenant.id}@farm.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.OPERATOR,
-        plan=plan,
     )
 
 
@@ -100,19 +98,19 @@ def _request_export(client, module="insumos", row_count=3):
 @pytest.mark.django_db
 class TestExportRequestValidation:
     def test_invalid_module_returns_400(self):
-        _, user = _admin(User.Plan.PROFESIONAL)
+        _, user = _admin(Tenant.Plan.PROFESIONAL)
         resp = _client(user).post(REQUEST_URL, {"module": "nope", "row_count": 1}, format="json")
         assert resp.status_code == 400
 
     def test_negative_row_count_returns_400(self):
-        _, user = _admin(User.Plan.PROFESIONAL)
+        _, user = _admin(Tenant.Plan.PROFESIONAL)
         resp = _client(user).post(
             REQUEST_URL, {"module": "insumos", "row_count": -1}, format="json"
         )
         assert resp.status_code == 400
 
     def test_non_numeric_row_count_returns_400(self):
-        _, user = _admin(User.Plan.PROFESIONAL)
+        _, user = _admin(Tenant.Plan.PROFESIONAL)
         resp = _client(user).post(
             REQUEST_URL, {"module": "insumos", "row_count": "x"}, format="json"
         )
@@ -122,7 +120,7 @@ class TestExportRequestValidation:
 @pytest.mark.django_db
 class TestExportApprovalFlow:
     def test_admin_approves_then_operator_can_check_and_consume(self):
-        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
         operator = _operator(tenant)
 
         pk = _request_export(_client(operator))
@@ -142,7 +140,7 @@ class TestExportApprovalFlow:
         assert again.status_code == 404
 
     def test_operator_cannot_approve(self):
-        tenant, _ = _admin(User.Plan.PROFESIONAL)
+        tenant, _ = _admin(Tenant.Plan.PROFESIONAL)
         operator = _operator(tenant)
         pk = _request_export(_client(operator))
 
@@ -150,7 +148,7 @@ class TestExportApprovalFlow:
         assert resp.status_code == 403
 
     def test_admin_rejects(self):
-        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
         operator = _operator(tenant)
         pk = _request_export(_client(operator))
 
@@ -162,7 +160,7 @@ class TestExportApprovalFlow:
         assert check.data["approved"] is False
 
     def test_cannot_approve_a_non_pending_request(self):
-        tenant, admin = _admin(User.Plan.PROFESIONAL)
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
         pk = _request_export(_client(admin))
         _client(admin).patch(APPROVE_URL.format(pk=pk))
 
@@ -173,13 +171,13 @@ class TestExportApprovalFlow:
     def test_approve_missing_request_returns_404(self):
         import uuid
 
-        _, admin = _admin(User.Plan.PROFESIONAL)
+        _, admin = _admin(Tenant.Plan.PROFESIONAL)
         resp = _client(admin).patch(APPROVE_URL.format(pk=uuid.uuid4()))
         assert resp.status_code == 404
 
     def test_tenant_isolation_on_approve(self):
-        tenant_a, admin_a = _admin(User.Plan.PROFESIONAL)
-        _, admin_b = _admin(User.Plan.ENTERPRISE)
+        tenant_a, admin_a = _admin(Tenant.Plan.PROFESIONAL)
+        _, admin_b = _admin(Tenant.Plan.ENTERPRISE)
         pk = _request_export(_client(admin_a))
 
         # Admin de otro tenant no ve la solicitud.

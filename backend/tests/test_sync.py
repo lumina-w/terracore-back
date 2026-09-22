@@ -31,7 +31,6 @@ def tenant_admin(db):
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 

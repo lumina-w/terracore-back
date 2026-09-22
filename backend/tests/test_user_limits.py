@@ -18,14 +18,13 @@ def _client(user):
 
 
 def _tenant_with_users(plan, total):
-    """Create a tenant whose admin has `plan` and `total` users in total."""
+    """Create a tenant on `plan` with `total` users in total, admin included."""
     tenant = Tenant.objects.create(name=f"Farm-{plan}-{total}", plan=plan)
     admin = User.objects.create_user(
         email=f"admin-{plan}-{total}@farm.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=plan,
     )
     for i in range(total - 1):
         User.objects.create_user(
@@ -33,14 +32,13 @@ def _tenant_with_users(plan, total):
             password="pass1234",
             tenant=tenant,
             role=User.Role.OPERATOR,
-            plan=plan,
         )
     return tenant, admin
 
 
 @pytest.mark.django_db
 def test_profesional_blocked_at_ten_users():
-    _, admin = _tenant_with_users(User.Plan.PROFESIONAL, total=10)
+    _, admin = _tenant_with_users(Tenant.Plan.PROFESIONAL, total=10)
     resp = _client(admin).post(
         USERS_URL,
         {"full_name": "New", "email": "new@farm.com", "role": User.Role.OPERATOR},
@@ -53,7 +51,7 @@ def test_profesional_blocked_at_ten_users():
 
 @pytest.mark.django_db
 def test_profesional_allowed_below_ten_users():
-    _, admin = _tenant_with_users(User.Plan.PROFESIONAL, total=9)
+    _, admin = _tenant_with_users(Tenant.Plan.PROFESIONAL, total=9)
     resp = _client(admin).post(
         USERS_URL,
         {"full_name": "New", "email": "new@farm.com", "role": User.Role.OPERATOR},
@@ -64,7 +62,7 @@ def test_profesional_allowed_below_ten_users():
 
 @pytest.mark.django_db
 def test_semilla_still_blocked_at_five_users():
-    _, admin = _tenant_with_users(User.Plan.SEMILLA, total=5)
+    _, admin = _tenant_with_users(Tenant.Plan.SEMILLA, total=5)
     resp = _client(admin).post(
         USERS_URL,
         {"full_name": "New", "email": "new@farm.com", "role": User.Role.OPERATOR},
