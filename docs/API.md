@@ -203,6 +203,12 @@ Full interactive documentation available at:
 | `/api/v1/docs/` | Swagger UI |
 | `/api/v1/redoc/` | ReDoc |
 
+Access is restricted to internal staff (`is_staff`, DRF `IsAdminUser`), set by
+`SERVE_PERMISSIONS` in `SPECTACULAR_SETTINGS`. Without credentials the three URLs answer
+`401`; an authenticated non-staff user, tenant admins included, gets `403`. They accept a
+staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
+`/lw-console/` (through the SSH tunnel in production) and open the docs on the same host.
+
 ---
 
 ## Endpoints
