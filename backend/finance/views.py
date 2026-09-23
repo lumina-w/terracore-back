@@ -40,6 +40,14 @@ from .services import (
 
 _WRITE_PERMS = IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly
 
+# Mismo texto para el listado y el detalle del histórico: es la misma regla, y
+# quien la recibe en /statements/{id}/ necesita la misma salida que en el listado.
+_STATEMENTS_SCOPED_USER_DENIED = (
+    "El histórico de statements es consolidado de toda la empresa y "
+    "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
+    "para el P&L de las tuyas."
+)
+
 
 def _f(value):
     return float(value or 0)
@@ -139,6 +147,20 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         return FinancialStatement.objects.for_tenant(self._tenant())
 
+    def _deny_if_scoped_to_facilities(self, user):
+        """El histórico es un informe de empresa y no se puede servir recortado:
+        la tabla guarda una fila por período sin columna de sede. A quien está
+        limitado a unas sedes se le niega entero, en vez de entregarle cifras
+        consolidadas que incluyen sedes que no le corresponden. Vale igual para
+        el detalle: leer una fila por id expone el mismo consolidado que el
+        listado."""
+        if permitted_facility_ids(user) is not None:
+            raise PermissionDenied(_STATEMENTS_SCOPED_USER_DENIED)
+
+    def get_object(self):
+        self._deny_if_scoped_to_facilities(self.request.user)
+        return super().get_object()
+
     def list(self, request, *args, **kwargs):
         tenant = self._tenant()
         # El histórico persistido no tiene columna de sede: hay una fila por
@@ -153,16 +175,7 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
                     )
                 }
             )
-        # El histórico es un informe de empresa y no se puede servir recortado:
-        # la tabla guarda una fila por período sin columna de sede. A quien
-        # está limitado a unas sedes se le niega entero, en vez de entregarle
-        # cifras consolidadas que incluyen sedes que no le corresponden.
-        if permitted_facility_ids(request.user) is not None:
-            raise PermissionDenied(
-                "El histórico de statements es consolidado de toda la empresa y "
-                "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
-                "para el P&L de las tuyas."
-            )
+        self._deny_if_scoped_to_facilities(request.user)
         period_start, period_end = current_month_bounds()
         level = tenant_plan_level(tenant)
         generate_statement(tenant, period_start, period_end, level, persist=True)
