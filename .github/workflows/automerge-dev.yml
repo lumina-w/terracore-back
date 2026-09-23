@@ -14,10 +14,14 @@ jobs:
     # This only arms auto-merge: branch protection still holds the merge until
     # the required checks pass, and a red check leaves the PR open.
     # A fork PR is excluded so an outside branch cannot merge itself.
+    # Dependabot PRs are excluded too and wait for a person to merge them. The
+    # check reads the PR author, not github.actor, so reopening one by hand does
+    # not arm auto-merge either.
     if: >-
       github.event.pull_request.base.ref == 'dev' &&
       !github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
