@@ -45,7 +45,7 @@
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (684 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (788 passing, 32 skipped) |
 
 ## Features
 
@@ -418,7 +418,7 @@ pytest --collect-only -q | grep "::" | sed 's/::.*//' | sort | uniq -c | sort -r
 
 | Component | State |
 |-----------|-------|
-| Backend API | Live on Hostinger VPS (`2.24.66.223`) |
+| Backend API | Live on Hostinger VPS (`77.37.49.224`) |
 | Frontend | Live — served via Nginx on same VPS |
 | SSL | Let's Encrypt (auto-renewed) |
 
