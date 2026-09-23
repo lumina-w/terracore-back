@@ -18,6 +18,9 @@ permissions:
   # accessible by personal access token" from `gh pr checks`.
   checks: read
   statuses: read
+  # `gh pr checks` also resolves each check's workflow run, which fails with
+  # "Resource not accessible by integration" without this scope.
+  actions: read
 
 env:
   SOURCE_BRANCH: dev
