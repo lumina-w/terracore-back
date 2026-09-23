@@ -52,7 +52,8 @@ class UserCreateSerializer(serializers.ModelSerializer):
 
     def validate_role(self, value):
         request = self.context.get("request")
-        if request and request.user.plan in ("trial", "semilla"):
+        tenant = getattr(request, "tenant", None)
+        if tenant and tenant.plan == "semilla":
             allowed = {User.Role.ADMIN, User.Role.OPERATOR}
             if value not in allowed:
                 raise serializers.ValidationError(
@@ -68,7 +69,8 @@ class UserUpdateSerializer(serializers.ModelSerializer):
 
     def validate_role(self, value):
         request = self.context.get("request")
-        if request and request.user.plan in ("trial", "semilla"):
+        tenant = getattr(request, "tenant", None)
+        if tenant and tenant.plan == "semilla":
             allowed = {User.Role.ADMIN, User.Role.OPERATOR}
             if value not in allowed:
                 raise serializers.ValidationError(
@@ -131,7 +133,6 @@ class MeSerializer(serializers.ModelSerializer):
             "tenant_name",
             "farm_name",
             "nit",
-            "plan",
             "trial_status",
             "subscription_status",
             "trial_start_date",
@@ -146,7 +147,6 @@ class MeSerializer(serializers.ModelSerializer):
             "is_active",
             "date_joined",
             "last_login",
-            "plan",
             "trial_status",
             "subscription_status",
             "trial_start_date",

@@ -149,16 +149,19 @@ class TestCrudModels:
         assert purchase.supplier == supplier
 
 
-class _FakeUser:
-    is_authenticated = True
-
+class _FakeTenant:
     def __init__(self, plan):
         self.plan = plan
 
 
+class _FakeUser:
+    is_authenticated = True
+
+
 class _FakeRequest:
     def __init__(self, plan):
-        self.user = _FakeUser(plan)
+        self.user = _FakeUser()
+        self.tenant = _FakeTenant(plan)
 
 
 class TestIsSemillaOrAbove:
@@ -169,9 +172,6 @@ class TestIsSemillaOrAbove:
             return IsSemillaOrAbove().has_permission(_FakeRequest(plan), None)
         except ModuleNotAvailableError:
             return False
-
-    def test_trial_authorized(self):
-        assert self._check("trial") is True
 
     def test_semilla_authorized(self):
         assert self._check("semilla") is True
@@ -202,13 +202,12 @@ def _api(user):
 
 
 def _user(plan, tenant=None):
-    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
+    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}", plan=plan)
     user = User.objects.create_user(
         email=f"{plan}-{tenant.id}@test.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=plan,
     )
     return tenant, user
 
@@ -228,7 +227,7 @@ def _this_month_batch(tenant):
 @pytest.mark.django_db
 class TestSummaryByPlan:
     def test_semilla_payload_has_no_expense_breakdown(self):
-        tenant, user = _user(User.Plan.SEMILLA)
+        tenant, user = _user(Tenant.Plan.SEMILLA)
         _this_month_batch(tenant)
         resp = _api(user).get(SUMMARY_URL)
         assert resp.status_code == 200
@@ -238,7 +237,7 @@ class TestSummaryByPlan:
         assert "costos_fijos" not in resp.data
 
     def test_profesional_payload_has_expense_breakdown(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         _this_month_batch(tenant)
         resp = _api(user).get(SUMMARY_URL)
         assert resp.status_code == 200
@@ -253,7 +252,7 @@ class TestSummaryByPlan:
         assert "costos_fijos" not in resp.data
 
     def test_enterprise_payload_has_losses(self):
-        tenant, user = _user(User.Plan.ENTERPRISE)
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
         LossRecord.objects.create(
             tenant=tenant,
             cause=LossRecord.Cause.MORTALIDAD,
@@ -266,7 +265,7 @@ class TestSummaryByPlan:
         assert resp.data["perdidas"] == 50000.0
 
     def test_summary_does_not_persist(self):
-        tenant, user = _user(User.Plan.SEMILLA)
+        tenant, user = _user(Tenant.Plan.SEMILLA)
         _api(user).get(SUMMARY_URL)
         assert FinancialStatement.objects.for_tenant(tenant).count() == 0
 
@@ -274,14 +273,14 @@ class TestSummaryByPlan:
 @pytest.mark.django_db
 class TestStatementsEndpoint:
     def test_list_generates_current_month(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         _this_month_batch(tenant)
         resp = _api(user).get(STATEMENTS_URL)
         assert resp.status_code == 200
         assert FinancialStatement.objects.for_tenant(tenant).count() == 1
 
     def test_semilla_statement_hides_pro_fields(self):
-        tenant, user = _user(User.Plan.SEMILLA)
+        tenant, user = _user(Tenant.Plan.SEMILLA)
         resp = _api(user).get(STATEMENTS_URL)
         assert resp.status_code == 200
         row = (resp.data["results"] if isinstance(resp.data, dict) else resp.data)[0]
@@ -290,15 +289,15 @@ class TestStatementsEndpoint:
         assert "revenue_total" in row
 
     def test_enterprise_statement_shows_all_fields(self):
-        tenant, user = _user(User.Plan.ENTERPRISE)
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
         resp = _api(user).get(STATEMENTS_URL)
         row = (resp.data["results"] if isinstance(resp.data, dict) else resp.data)[0]
         assert "supply_expenses" in row
         assert "loss_total" in row
 
     def test_statements_tenant_isolation(self):
-        tenant_a, user_a = _user(User.Plan.PROFESIONAL)
-        tenant_b, user_b = _user(User.Plan.PROFESIONAL)
+        tenant_a, user_a = _user(Tenant.Plan.PROFESIONAL)
+        tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
         _api(user_a).get(STATEMENTS_URL)
         resp = _api(user_b).get(STATEMENTS_URL)
         rows = resp.data["results"] if isinstance(resp.data, dict) else resp.data
@@ -381,11 +380,11 @@ class TestLoteCostService:
 @pytest.mark.django_db
 class TestLoteCostEndpoint:
     def test_semilla_blocked(self):
-        _, user = _user(User.Plan.SEMILLA)
+        _, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).get(LOTE_COSTS_URL).status_code == 403
 
     def test_profesional_ranking(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         _batch(
             tenant,
             product_type="leche",
@@ -414,7 +413,7 @@ class TestLoteCostEndpoint:
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
 
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         _batch(
             tenant,
             product_type="leche",
@@ -484,34 +483,33 @@ LOSSES_URL = "/api/v1/finance/losses/"
 @pytest.mark.django_db
 class TestSupplierEndpoint:
     def test_semilla_blocked(self):
-        _, user = _user(User.Plan.SEMILLA)
+        _, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).get(SUPPLIERS_URL).status_code == 403
 
     def test_profesional_crud(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         resp = _api(user).post(SUPPLIERS_URL, {"name": "Agro SAS"}, format="json")
         assert resp.status_code == 201
         assert Supplier.objects.for_tenant(tenant).count() == 1
 
     def test_duplicate_name_returns_400(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         resp = _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         assert resp.status_code == 400
 
     def test_readonly_cannot_write(self):
-        tenant = Tenant.objects.create(name="FarmRO")
+        tenant = Tenant.objects.create(name="FarmRO", plan="profesional")
         ro = User.objects.create_user(
             email="ro@farmro.com",
             password="pass1234",
             tenant=tenant,
             role=User.Role.READONLY,
-            plan=User.Plan.PROFESIONAL,
         )
         assert _api(ro).post(SUPPLIERS_URL, {"name": "X"}, format="json").status_code == 403
 
     def test_soft_delete(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         s = Supplier.objects.create(tenant=tenant, name="ToDelete")
         resp = _api(user).delete(f"{SUPPLIERS_URL}{s.id}/")
         assert resp.status_code == 204
@@ -522,8 +520,8 @@ class TestSupplierEndpoint:
         assert rows == []
 
     def test_tenant_isolation(self):
-        tenant_a, user_a = _user(User.Plan.PROFESIONAL)
-        _tenant_b, user_b = _user(User.Plan.PROFESIONAL)
+        tenant_a, user_a = _user(Tenant.Plan.PROFESIONAL)
+        _tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
         Supplier.objects.create(tenant=tenant_a, name="OnlyA")
         rows = _api(user_b).get(SUPPLIERS_URL).data
         rows = rows["results"] if isinstance(rows, dict) else rows
@@ -544,21 +542,21 @@ class TestPurchaseEndpoint:
         return data
 
     def test_create_syncs_total(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         resp = _api(user).post(PURCHASES_URL, self._payload(supplier.id), format="json")
         assert resp.status_code == 201
         assert Purchase.objects.get(pk=resp.data["id"]).total_amount == Decimal("15000.00")
 
     def test_rejects_other_tenant_supplier(self):
-        tenant_a, _ = _user(User.Plan.PROFESIONAL)
-        _tenant_b, user_b = _user(User.Plan.PROFESIONAL)
+        tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
+        _tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
         supplier_a = Supplier.objects.create(tenant=tenant_a, name="ProvA")
         resp = _api(user_b).post(PURCHASES_URL, self._payload(supplier_a.id), format="json")
         assert resp.status_code == 400
 
     def test_purchase_feeds_supply_expenses(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         _api(user).post(PURCHASES_URL, self._payload(supplier.id), format="json")
         summary = _api(user).get(SUMMARY_URL)
@@ -568,7 +566,7 @@ class TestPurchaseEndpoint:
         # DRF >= 3.18 devuelve los errores de un serializer `many=True` como un
         # objeto indexado por la posición del ítem inválido, y omite los válidos.
         # Hasta 3.17 era una lista con una entrada por ítem y `{}` en los buenos.
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         payload = self._payload(
             supplier.id,
@@ -593,7 +591,7 @@ class TestPurchaseEndpoint:
     def test_items_validation_error_stays_a_flat_list(self):
         # El error de `validate_items` no pasa por el ListSerializer, así que
         # conserva la forma plana `campo -> [mensajes]` del contrato general.
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
 
         resp = _api(user).post(PURCHASES_URL, self._payload(supplier.id, items=[]), format="json")
@@ -605,11 +603,11 @@ class TestPurchaseEndpoint:
 @pytest.mark.django_db
 class TestLossEndpoint:
     def test_profesional_blocked(self):
-        _, user = _user(User.Plan.PROFESIONAL)
+        _, user = _user(Tenant.Plan.PROFESIONAL)
         assert _api(user).get(LOSSES_URL).status_code == 403
 
     def test_enterprise_crud_sets_recorded_by(self):
-        tenant, user = _user(User.Plan.ENTERPRISE)
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
         payload = {
             "cause": "mortalidad",
             "estimated_value": "80000.00",
@@ -624,12 +622,14 @@ class TestLossEndpoint:
 @pytest.mark.django_db
 class TestOverBudgetSignal:
     def _admin(self, tenant):
+        if tenant.plan != "profesional":
+            tenant.plan = "profesional"
+            tenant.save(update_fields=["plan"])
         return User.objects.create_user(
             email=f"admin-{tenant.id}@sig.com",
             password="pass1234",
             tenant=tenant,
             role=User.Role.ADMIN,
-            plan=User.Plan.PROFESIONAL,
         )
 
     def test_over_budget_creates_notification(self, tenant):
@@ -689,7 +689,6 @@ class TestOverBudgetSignal:
             password="pass1234",
             tenant=tenant,
             role=User.Role.ADMIN,
-            plan=User.Plan.SEMILLA,
         )
         _batch(
             tenant,

@@ -153,12 +153,6 @@ class RegisterSerializer(serializers.Serializer):
                 documento=validated_data.get("documento", ""),
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=14),
-                # El plan del usuario es el que compró el tenant, no `trial`:
-                # `PlanBasedPermission` autoriza contra este campo, así que
-                # dejarlo en `trial` le negaba a un cliente de Profesional todo
-                # lo que acababa de pagar. Que esté en periodo de prueba lo
-                # dicen `trial_status` y `trial_end_date`.
-                plan=tenant.plan,
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
             )
@@ -363,7 +357,6 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 is_active=True,
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=14),
-                plan=tenant.plan,
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
             )

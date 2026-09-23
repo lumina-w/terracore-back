@@ -11,8 +11,9 @@ from core.permissions import IsAdminRole, IsSafeMethodOnly
 from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
 
-# Tope de sedes por plan. enterprise no aparece: sin límite.
-FACILITY_LIMITS = {"trial": 1, "semilla": 1, "profesional": 5}
+# Tope de sedes por plan. enterprise no aparece: sin límite. `Tenant.plan` no
+# tiene valor `trial`, así que no hace falta esa clave aquí.
+FACILITY_LIMITS = {"semilla": 1, "profesional": 5}
 
 
 @extend_schema_view(
@@ -25,7 +26,7 @@ FACILITY_LIMITS = {"trial": 1, "semilla": 1, "profesional": 5}
 )
 class FacilityViewSet(viewsets.ModelViewSet):
     """CRUD de sedes. Lectura para cualquier usuario del tenant; escritura solo
-    admin. Al crear se valida el tope por plan (semilla/trial 1, profesional 5,
+    admin. Al crear se valida el tope por plan (semilla 1, profesional 5,
     enterprise sin límite)."""
 
     serializer_class = FacilitySerializer
@@ -42,12 +43,11 @@ class FacilityViewSet(viewsets.ModelViewSet):
         return Facility.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True)
 
     def create(self, request, *args, **kwargs):
-        plan = request.user.plan
+        tenant = self._tenant()
+        plan = tenant.plan
         limit = FACILITY_LIMITS.get(plan)
         if limit is not None:
-            count = (
-                Facility.objects.for_tenant(self._tenant()).filter(deleted_at__isnull=True).count()
-            )
+            count = Facility.objects.for_tenant(tenant).filter(deleted_at__isnull=True).count()
             if count >= limit:
                 return Response(
                     {

@@ -7,10 +7,10 @@ from core.models import Tenant
 
 
 class LicenseCode(models.Model):
-    class Plan(models.TextChoices):
-        SEMILLA = "semilla", "Semilla"
-        PROFESIONAL = "profesional", "Profesional"
-        ENTERPRISE = "enterprise", "Enterprise"
+    # Un código de licencia se canjea escribiendo su plan directo en
+    # `Tenant.plan` (ver `ActivateLicenseView`), así que comparte el mismo
+    # value set en vez de declarar un enum propio que podría divergir.
+    Plan = Tenant.Plan
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code = models.CharField(max_length=32, unique=True)
@@ -29,7 +29,10 @@ class LicenseCode(models.Model):
         return f'{self.code} · {self.plan} · {"usado" if self.is_used else "disponible"}'
 
     @classmethod
-    def generate(cls, plan: str) -> LicenseCode:
+    # Self-reference: LicenseCode isn't bound yet while its own class body
+    # runs, so the return type must stay quoted (no `from __future__ import
+    # annotations` in this project) or this raises NameError at import time.
+    def generate(cls, plan: str) -> "LicenseCode":  # noqa: UP037
         code = secrets.token_urlsafe(18).upper()[:24]
         return cls.objects.create(code=code, plan=plan)
 

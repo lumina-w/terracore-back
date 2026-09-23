@@ -159,7 +159,6 @@ def test_semilla_plan_has_access(tenant_admin):
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=User.Plan.SEMILLA,
     )
 
     assert _client(semilla).get(CROPS_URL).status_code == 200

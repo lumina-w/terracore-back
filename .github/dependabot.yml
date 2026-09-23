@@ -71,7 +71,7 @@ updates:
     labels:
       - dependencies
     commit-message:
-      prefix: chore(docker)
+      prefix: chore(deps)
     groups:
       docker-minor-patch:
         applies-to: version-updates

@@ -36,6 +36,19 @@ ruta.
 Es una decisión de presentación, no un permiso: el backend no bloquea endpoints
 por tipo de operación. Quien decide el acceso sigue siendo el plan y el rol.
 
+## Plan
+
+`Tenant.plan` (`semilla` / `profesional` / `enterprise`, default `semilla`) es la
+única fuente del plan contratado. Todo el gating lo lee de ahí: `PlanBasedPermission`
+(`core/permissions.py`), `tenant_plan_level()` (`finance/services.py`) y los topes de
+usuarios, sedes y el rol Colaborador. `User` no guarda plan, y `/auth/users/me/` no lo
+expone: el cliente lo lee en `GET /api/v1/billing/status/`.
+
+No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
+que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
+`FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
+generó cada P&L.
+
 ## Estructura de Apps
 
 ```
@@ -65,7 +78,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -141,7 +154,7 @@ contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `st
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
 `PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`,
-`Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. CodeQL, bandit and
+`Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. `PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
 pip-audit are informational and never required. The `pytest` check comes from the CD workflows
 (push only), not from PRs: never mark it as required.
 
@@ -151,44 +164,48 @@ cut from `dev` with them merged in, opened as a PR against `dev`.
 Los PRs de Dependabot corren con el almacén de secrets de Dependabot, no con el de Actions: un
 secret que solo exista en Actions les llega vacío. `GITLEAKS_LICENSE` tiene que estar en ambos,
 porque `Secret scan (gitleaks)` es required y `enforce_admins` impide saltárselo — sin él ningún
-PR de Dependabot se puede mergear. `claude-code-review.yml` se salta los PRs de bots
-(`github.event.pull_request.user.type != 'Bot'`): la action los rechaza y ese check no es required.
-
-Name format: `<type>/<short-kebab-case-description>`. Allowed types: `feature`, `fix`, `chore`,
-`refactor`, `docs`, `test`, `security`. The history also has `build/` and `ci/`, which are not
-allowed types. Automatic `dependabot/` branches are exempt.
+PR de Dependabot se puede mergear.
 
 `dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
 es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas sin pedir confirmación primero.
 
-### Claude workflow
+<!-- shared-git-flow:start -->
 
-Claude may commit, push and open pull requests in this repo, but only through this flow,
-with one branch and one PR per task:
+### Shared git flow
 
-1. `git fetch`, then create the task branch from an up-to-date `dev` (never from `stg` or
-   `main`), named as described above.
-2. Commit on that branch following the commit convention below, run the done criteria first,
-   and push only that branch.
-3. Open the PR with base `dev`. Merging into `dev` is squash only.
-4. Promotion is also PR-only, one stage at a time: `dev -> stg`, then `stg -> main`. Never
-   open a PR that skips a stage.
-5. Never push to or merge into `dev`, `stg` or `main`, and never merge a PR unless the user
-   says so explicitly.
+This section is identical in the eight Lúmina W repos: `terracore-back`, `terracore-front`, `terracore-page`, `okroot-back`, `okroot-front`, `okroot-page`, `luminaw-page` and `blog-w`. Change it in all eight in the same task, or not at all.
 
-## Convención de Commits
+**Branches.** Flow `dev -> stg -> main`. Every task starts from an up-to-date `dev`, never from `stg` or `main`, on a branch named `<type>/<short-kebab-case-description>`. Types: `feature`, `fix`, `chore`, `refactor`, `docs`, `test`, `security`. Dependabot's `dependabot/` branches are exempt. Branch names are a convention: no CI check enforces them.
 
-Conventional Commits: `<type>(<scope>): <imperative summary>`, always in English, lowercase
-after the colon, no trailing period, under ~72 characters, no em-dash (U+2014). The scope is
-mandatory.
+**Commits and PR titles.** Conventional Commits: `<type>(<scope>): <imperative summary>`, in English, lowercase after the colon, no trailing period, at most 72 characters, no em-dash (U+2014). The scope is mandatory.
 
-- Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`,
-  `revert`.
-- Scopes: `api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`, `security`,
-  `deps`, `core`.
+- Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
+- Scopes: `api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`, `security`, `deps`, `core`, `seo`, `a11y`.
 
-`.commitlintrc.json` only extends `@commitlint/config-conventional`, so commitlint does not
-enforce the mandatory scope or the closed lists: Claude applies them by hand.
+`.commitlintrc.json` enforces both lists, the mandatory scope and the length. `commit-lint.yml` checks every pushed commit and `pr-title.yml` checks the PR title, which is what lands on the base branch after the squash merge. No tool checks the em-dash rule: apply it by hand. Where a repo has a `.github/dependabot.yml`, its commit prefixes are `chore(deps)` for packages and images and `chore(ci)` for GitHub Actions, so its PRs pass the same checks.
+
+**Pull requests.** Base `dev`, not a draft, one branch and one PR per task. The body is in English with `## What`, `## Why`, `## Test plan` and `## Not verified`; only tick a test-plan item that was actually run, naming the command and its result. Promotion is PR-only and one stage at a time, `dev -> stg` then `stg -> main`, and `validate-pr-base.yml` rejects any other base and head pair. The one exception is a head whose tree is identical to `dev` or `stg` (`git diff --quiet`), the only way to resolve a promotion conflict while both branches are protected. That check reads the base from the event payload, so after retargeting a PR, edit its title or body to fire a fresh `edited` event instead of re-running the old job.
+
+**Claude.** Claude may commit, push and open the PR without asking: this flow is the standing authorization, for the autonomous dev agent (`claude.yml`) and interactive runs alike. Four layers apply, each one only narrowing the one above it:
+
+1. `~/.claude/CLAUDE.md` on the user's machine: cross-repo defaults.
+2. Global hooks on the user's machine: what runs or is blocked before a tool call.
+3. This repo's `CLAUDE.md`, which wins over layer 1 where they overlap.
+4. The `claude_args` of `claude.yml` (its `--allowedTools` list, where it has one), the hard ceiling for the autonomous run its label triggers.
+
+Claude never pushes directly to `dev`, `stg` or `main`, never merges a PR into `dev` by hand and never merges into `stg` or `main`.
+
+**Merging into `dev` is automatic.** `automerge-dev.yml` arms squash auto-merge on every non-draft PR into `dev` from a branch of this repo, with no label and no human step. Branch protection holds the merge until the required checks are green and the branch is up to date; a red check leaves the PR open. Two kinds of PR are left out on purpose. Fork PRs, so an outside branch cannot merge itself. Dependabot PRs (author `dependabot[bot]`), which wait for the user to review and merge them. The job reads the PR author, not `github.actor`, which changes when someone reopens the PR, and it does not exclude every bot, since a PR opened by the `claude.yml` agent can have a bot author. Everything else merges with 0 approvals once CI is green, including a PR nobody read: that is the accepted trade-off.
+
+Auto-merge is armed with the `PROMOTE_TOKEN` secret, not with the workflow's `GITHUB_TOKEN`. A merge armed with `GITHUB_TOKEN` is made by `github-actions[bot]`, and GitHub starts no workflow for what that token does: no `push` workflow ran on `dev` and the head branch was not deleted. With `PROMOTE_TOKEN` the merge is made by the token's owner, like a manual merge. If the secret is missing, the job fails with an explicit error and the PR stays open.
+
+**Promotions.** `dev -> stg`: `promote-dev-to-stg.yml` opens the PR daily at 10:00 UTC (05:00 Colombia) and merges it once the required checks pass. It opens and merges with the same `PROMOTE_TOKEN`, but waits on the checks with the workflow's own `GITHUB_TOKEN` (`checks: read`, `statuses: read`, `actions: read`): a fine-grained token cannot be granted read access to checks, so `gh pr checks` fails with it and the PR stays open. GitHub may start the scheduled run hours late. Outside that scheduled job, only the user merges it. `stg -> main`: always merged by the user, by hand, with no exception; green checks are a precondition, never a trigger.
+
+**Branch cleanup.** "Automatically delete head branches" is on. On top of it, `delete-merged-branches.yml` runs every 12 hours (04:30 and 16:30 UTC) and deletes the branches of PRs merged into `dev`, skipping `dev`, `stg`, `main`, the default branch, protected and fork branches, branches with an open PR and any branch whose tip moved past the merged PR's head. Run it by hand from Actions with `dry_run` to list what it would delete.
+
+**Shared files.** `automerge-dev.yml`, `commit-lint.yml`, `pr-title.yml`, `validate-pr-base.yml`, `delete-merged-branches.yml`, `promote-dev-to-stg.yml` and `.commitlintrc.json` are byte-identical in the eight repos. What differs per repo is `ci.yml`, which runs that stack's gates on every PR (see this repo's done criteria), and the list of required checks in branch protection.
+
+<!-- shared-git-flow:end -->
 
 ## Migraciones
 
@@ -260,7 +277,10 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`
+2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`.
+   `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
+   `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
+   de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.
 3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
@@ -285,8 +305,9 @@ Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch 
 
 ## Nunca Hacer
 
-- Push directo o merge directo a `dev`, `stg` o `main` — siempre PR (`dev` es la única base
-  válida para ramas `feature/`, `fix/`, `chore/`)
+- Push directo a `dev`, `stg` o `main` — siempre PR (`dev` es la única base válida para ramas
+  `feature/`, `fix/`, `chore/`). El merge a `dev` lo hace `automerge-dev.yml` cuando los checks
+  requeridos pasan; a `stg` y `main` lo hace la usuaria a mano, nunca Claude
 - Tocar `.env`, secretos, `HOSTINGER_SSH_KEY`, `HOSTINGER_SSH_KEY_STG` u otro valor de `secrets.*` de GitHub Actions
 - Ejecutar `deploy.sh` o disparar el job `deploy` de `ci.yml` fuera de push a `main`
 - Correr `restore-pg.sh` u otro comando destructivo de `ops/` contra una base que no sea local

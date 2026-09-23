@@ -1,6 +1,9 @@
 """Plan-based permission tests: tools (profesional+) and finance (enterprise only)."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -19,30 +22,35 @@ def _client(user):
     return c
 
 
-def _make_user(plan, role=User.Role.ADMIN):
-    tenant = Tenant.objects.create(name=f"Farm-{plan}")
+def _make_user(plan, role=User.Role.ADMIN, trial=False):
+    # El plan vive solo en `Tenant.plan`. Un trial no es un plan: es un tenant
+    # con `trial_ends_at` en el futuro, y se gatea por el plan que está probando.
+    tenant = Tenant.objects.create(
+        name=f"Farm-{plan}",
+        plan=plan,
+        trial_ends_at=timezone.now() + timedelta(days=14) if trial else None,
+    )
     return User.objects.create_user(
         email=f"{plan}@test.com",
         password="pass1234",
         tenant=tenant,
         role=role,
-        plan=plan,
     )
 
 
 @pytest.fixture
 def user_semilla(db):
-    return _make_user(User.Plan.SEMILLA)
+    return _make_user(Tenant.Plan.SEMILLA)
 
 
 @pytest.fixture
 def user_profesional(db):
-    return _make_user(User.Plan.PROFESIONAL)
+    return _make_user(Tenant.Plan.PROFESIONAL)
 
 
 @pytest.fixture
 def user_enterprise(db):
-    return _make_user(User.Plan.ENTERPRISE)
+    return _make_user(Tenant.Plan.ENTERPRISE)
 
 
 # --- Tools: blocked for semilla ---
@@ -64,7 +72,7 @@ def test_semilla_error_includes_upgrade_url(user_semilla):
     errors = response.data.get("errors", {})
     assert "upgrade_url" in errors
     assert "terracoreapp.co" in errors["upgrade_url"][0]
-    assert errors["current_plan"][0] == User.Plan.SEMILLA
+    assert errors["current_plan"][0] == Tenant.Plan.SEMILLA
     assert errors["required_plan"][0] == "profesional"
 
 
@@ -101,8 +109,8 @@ def test_semilla_cannot_import_tools(user_semilla):
     assert response.status_code == 403
 
 
-def test_trial_cannot_import_tools(db):
-    user = _make_user(User.Plan.TRIAL)
+def test_semilla_trial_cannot_import_tools(db):
+    user = _make_user(Tenant.Plan.SEMILLA, trial=True)
     response = _client(user).post(TOOLS_IMPORT_URL, {"records": [{"name": "Pala"}]}, format="json")
     assert response.status_code == 403
 
@@ -134,8 +142,8 @@ def test_profesional_can_access_finance(user_profesional):
     assert response.status_code == 200
 
 
-def test_trial_can_access_finance(db):
-    user = _make_user(User.Plan.TRIAL)
+def test_semilla_trial_can_access_finance(db):
+    user = _make_user(Tenant.Plan.SEMILLA, trial=True)
     response = _client(user).get(FINANCE_URL)
     assert response.status_code == 200
 
@@ -149,22 +157,20 @@ def test_enterprise_can_access_finance(user_enterprise):
 
 
 def test_cross_tenant_tools_isolation(db):
-    tenant_a = Tenant.objects.create(name="Farm A")
-    tenant_b = Tenant.objects.create(name="Farm B")
+    tenant_a = Tenant.objects.create(name="Farm A", plan="profesional")
+    tenant_b = Tenant.objects.create(name="Farm B", plan="profesional")
 
     User.objects.create_user(
         email="a@pro.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     user_b = User.objects.create_user(
         email="b@pro.com",
         password="pass1234",
         tenant=tenant_b,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     Tool.objects.create(tenant=tenant_a, name="Machete A")
 

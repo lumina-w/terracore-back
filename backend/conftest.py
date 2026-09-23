@@ -26,26 +26,26 @@ def two_tenants(db):
 @pytest.fixture
 def users(two_tenants):
     tenant_a, _ = two_tenants
+    if tenant_a.plan != "profesional":
+        tenant_a.plan = "profesional"
+        tenant_a.save(update_fields=["plan"])
     admin = User.objects.create_user(
         email="admin@a.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     operator = User.objects.create_user(
         email="operator@a.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.OPERATOR,
-        plan=User.Plan.PROFESIONAL,
     )
     readonly = User.objects.create_user(
         email="readonly@a.com",
         password="pass1234",
         tenant=tenant_a,
         role=User.Role.READONLY,
-        plan=User.Plan.PROFESIONAL,
     )
     return admin, operator, readonly
 

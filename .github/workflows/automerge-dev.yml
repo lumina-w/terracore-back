@@ -1,0 +1,13 @@
+name: Auto-merge into dev
+
+# Thin caller. Logic in lumina-w/agents (automerge-dev.yml).
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  enable:
+    uses: lumina-w/agents/.github/workflows/automerge-dev.yml@v4
+    secrets: inherit

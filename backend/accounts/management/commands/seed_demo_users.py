@@ -75,7 +75,6 @@ class Command(BaseCommand):
                     is_active=True,
                     trial_start_date=now,
                     trial_end_date=now + timedelta(days=14),
-                    plan=tenant.plan,
                     trial_status=User.TrialStatus.ACTIVE,
                     subscription_status=User.SubscriptionStatus.ACTIVE,
                 )

@@ -250,34 +250,35 @@ class UserListCreateView(APIView):
         return paginator.get_paginated_response(UserListSerializer(page, many=True).data)
 
     def post(self, request):
-        if request.user.plan in ("trial", "semilla"):
+        tenant_plan = request.tenant.plan
+        if tenant_plan == "semilla":
             count = User.objects.filter(tenant=request.tenant).count()
             if count >= 5:
                 return Response(
                     {
                         "detail": (
-                            f"Alcanzaste el límite de 5 usuarios en tu plan {request.user.plan.upper()}. "
+                            f"Alcanzaste el límite de 5 usuarios en tu plan {tenant_plan.upper()}. "
                             "Mejora a Profesional para agregar más miembros a tu equipo."
                         ),
                         "current_count": count,
                         "limit": 5,
-                        "plan": request.user.plan.upper(),
+                        "plan": tenant_plan.upper(),
                         "upgrade_url": "https://terracoreapp.co/#precios",
                     },
                     status=400,
                 )
-        elif request.user.plan == "profesional":
+        elif tenant_plan == "profesional":
             count = User.objects.filter(tenant=request.tenant).count()
             if count >= 10:
                 return Response(
                     {
                         "detail": (
-                            f"Alcanzaste el límite de 10 usuarios en tu plan {request.user.plan.upper()}. "
+                            f"Alcanzaste el límite de 10 usuarios en tu plan {tenant_plan.upper()}. "
                             "Mejora a Enterprise para agregar más miembros a tu equipo."
                         ),
                         "current_count": count,
                         "limit": 10,
-                        "plan": request.user.plan.upper(),
+                        "plan": tenant_plan.upper(),
                         "upgrade_url": "https://terracoreapp.co/#precios",
                     },
                     status=400,
@@ -288,14 +289,7 @@ class UserListCreateView(APIView):
 
         from .services import send_password_reset_email
 
-        # El plan lo hereda del tenant. Con el default del modelo (`trial`) un
-        # usuario invitado por un tenant Profesional nacía sin acceso a lo que
-        # ese plan incluye, porque los permisos autorizan contra `User.plan`.
-        user = _User(
-            tenant=request.tenant,
-            plan=request.tenant.plan,
-            **serializer.validated_data,
-        )
+        user = _User(tenant=request.tenant, **serializer.validated_data)
         # Contraseña inutilizable: el acceso se establece con el enlace que
         # recibe el propio usuario. Antes se devolvía una contraseña temporal
         # en claro en el cuerpo de la respuesta, que acababa en el historial
