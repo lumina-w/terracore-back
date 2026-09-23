@@ -4,9 +4,9 @@ on:
   pull_request:
     types: [opened, reopened, ready_for_review]
 
-permissions:
-  contents: write
-  pull-requests: write
+# The job authenticates with PROMOTE_TOKEN, not with the workflow token, so the
+# workflow token needs no access at all.
+permissions: {}
 
 jobs:
   enable:
@@ -25,9 +25,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      GH_TOKEN: ${{ github.token }}
+      # Not github.token: a merge armed with the workflow token is made by
+      # github-actions[bot], and GitHub starts no workflow for what that token
+      # does, so the push to dev ran no codeql, security or commit-lint, and the
+      # head branch was left behind. PROMOTE_TOKEN is the same PAT or App token
+      # promote-dev-to-stg.yml already uses for the same reason.
+      GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
       GH_REPO: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Enable auto-merge
-        run: gh pr merge "$PR_NUMBER" --auto --squash
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::PROMOTE_TOKEN is not set, auto-merge cannot be armed"
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --auto --squash

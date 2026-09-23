@@ -335,6 +335,7 @@ terracore-back/
 ├── .github/workflows/
 │   ├── commit-lint.yml         # push to any branch: commitlint on the pushed
 │   │                           # commits (.commitlintrc.json)
+│   ├── pr-title.yml            # pull_request: PR title against .commitlintrc.json
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
