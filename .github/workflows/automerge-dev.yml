@@ -9,5 +9,5 @@ permissions: {}
 
 jobs:
   enable:
-    uses: lumina-w/agents/.github/workflows/automerge-dev.yml@v3
+    uses: lumina-w/agents/.github/workflows/automerge-dev.yml@v4
     secrets: inherit
