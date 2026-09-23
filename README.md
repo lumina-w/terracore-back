@@ -79,6 +79,7 @@
   - Swagger UI at `/api/v1/docs/`
   - ReDoc at `/api/v1/redoc/`
   - OpenAPI 3 schema at `/api/v1/schema/`
+  - Staff only (`is_staff`): log in at `/lw-console/` first, or send a staff JWT
 
 ## Quick Start
 
@@ -142,7 +143,7 @@ these accounts to exercise the API. It refuses to run with `DEBUG=False`; pass
 `--password` to change the shared password and `--reset` to recreate them.
 
 API: **http://localhost:8000/api/v1/**  
-Swagger UI: **http://localhost:8000/api/v1/docs/**  
+Swagger UI: **http://localhost:8000/api/v1/docs/** (log in at the admin first; it needs `is_staff`)  
 Admin: **http://localhost:8000/lw-console/**
 
 ### Try it with curl
