@@ -3,7 +3,7 @@ name: Promote dev to stg
 on:
   schedule:
     # 05:00 Colombia time (UTC-5, no DST). GitHub cron runs in UTC.
-    - cron: "0 10 * * *"
+    - cron: '0 10 * * *'
   workflow_dispatch:
 
 concurrency:

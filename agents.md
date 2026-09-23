@@ -10,12 +10,12 @@
 
 El paso 4 no requiere pedir permiso: commitear, pushear la rama de la tarea y abrir el PR
 contra `dev` son parte del flujo autorizado. El detalle completo (rama por tarea, formato de
-PR, qué se mergea solo y qué no) está en `CLAUDE.md § Claude workflow`, que manda sobre este
+PR, qué se mergea solo y qué no) está en `CLAUDE.md` § Shared git flow, que manda sobre este
 archivo si los dos dicen algo distinto.
 
 El merge a `dev` lo hace `automerge-dev.yml` cuando los checks requeridos pasan — el agente no
-mergea a mano. `dev -> stg` y `stg -> main` los mergea la usuaria, siempre, sin importar cómo
-salgan los checks.
+mergea a mano. `dev -> stg` lo mergea el job diario `promote-dev-to-stg.yml` o la usuaria;
+`stg -> main` solo la usuaria, siempre, sin importar cómo salgan los checks.
 
 ## Cuándo Preguntar Antes de Asumir
 
@@ -27,39 +27,24 @@ salgan los checks.
 
 No asumir. Preguntar una vez, con la duda específica.
 
-## Commits
+## Commits, ramas y PRs
 
-Formato: `type(scope): descripción corta`
+La regla completa está en `CLAUDE.md` § Shared git flow, idéntica en los seis repos de
+producto y enforzada en CI por `.commitlintrc.json` (`commit-lint.yml` y `pr-title.yml`).
 
-| Type | Uso |
-|---|---|
-| `feat` | nueva funcionalidad |
-| `fix` | corrección de bug |
-| `refactor` | cambio sin nueva funcionalidad |
-| `test` | solo tests |
-| `chore` | dependencias, config, migraciones |
-| `docs` | documentación |
+- Commit y título de PR: `<type>(<scope>): <resumen imperativo>`, en inglés, scope obligatorio
+  de la lista cerrada (`api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`,
+  `security`, `deps`, `core`, `seo`, `a11y`), máximo 72 caracteres.
+- Rama: `<type>/<descripcion-kebab>` con type `feature`, `fix`, `chore`, `refactor`, `docs`,
+  `test` o `security`.
 
 Ejemplos:
 ```
-feat(billing): add license activation endpoint
-fix(accounts): enforce tenant_id on user queryset
-chore(db): migration for user code and phone fields
-```
-
-## Naming de Branches
-
-```
-feat/<scope>-<descripción-corta>
-fix/<scope>-<descripción-corta>
-chore/<descripción-corta>
-```
-
-Ejemplos:
-```
-feat/billing-license-activation
+feat(api): add license activation endpoint
+fix(security): enforce tenant_id on user queryset
+chore(db): add migration for user code and phone fields
+feature/billing-license-activation
 fix/accounts-user-tenant-leak
-chore/docker-env-cleanup
 ```
 
 ## QA Mínima Antes de Commit

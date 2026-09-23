@@ -3,7 +3,7 @@ name: Delete merged branches
 on:
   schedule:
     # Every 12 hours (UTC), away from the 10:00 UTC promotion run.
-    - cron: "30 4,16 * * *"
+    - cron: '30 4,16 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
