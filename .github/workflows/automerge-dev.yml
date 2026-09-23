@@ -1,43 +1,13 @@
 name: Auto-merge into dev
 
+# Thin caller. Logic in lumina-w/agents (automerge-dev.yml).
 on:
   pull_request:
     types: [opened, reopened, ready_for_review]
 
-# The job authenticates with PROMOTE_TOKEN, not with the workflow token, so the
-# workflow token needs no access at all.
 permissions: {}
 
 jobs:
   enable:
-    # Every non-draft PR into `dev` from a branch of this repo, no label needed.
-    # This only arms auto-merge: branch protection still holds the merge until
-    # the required checks pass, and a red check leaves the PR open.
-    # A fork PR is excluded so an outside branch cannot merge itself.
-    # Dependabot PRs are excluded too and wait for a person to merge them. The
-    # check reads the PR author, not github.actor, so reopening one by hand does
-    # not arm auto-merge either.
-    if: >-
-      github.event.pull_request.base.ref == 'dev' &&
-      !github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      # Not github.token: a merge armed with the workflow token is made by
-      # github-actions[bot], and GitHub starts no workflow for what that token
-      # does, so the push to dev ran no codeql, security or commit-lint, and the
-      # head branch was left behind. PROMOTE_TOKEN is the same PAT or App token
-      # promote-dev-to-stg.yml already uses for the same reason.
-      GH_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-      PR_NUMBER: ${{ github.event.pull_request.number }}
-    steps:
-      - name: Enable auto-merge
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::PROMOTE_TOKEN is not set, auto-merge cannot be armed"
-            exit 1
-          fi
-          gh pr merge "$PR_NUMBER" --auto --squash
+    uses: lumina-w/agents/.github/workflows/automerge-dev.yml@v3
+    secrets: inherit
