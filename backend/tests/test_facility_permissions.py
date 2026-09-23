@@ -249,6 +249,20 @@ class TestScopedUserOnlySeesTheirFacility:
         assert resp.status_code == 403
         assert "sedes" in resp.data["detail"]
 
+    def test_a_single_statement_is_refused_by_id_too(self, world):
+        """Negar solo el listado dejaba la puerta de atrás abierta: el detalle
+        sirve la misma fila consolidada, y su id sale del listado de cualquier
+        compañero sin restricción de sede."""
+        listed = _api(world["boss"]).get(STATEMENTS_URL)
+        assert listed.status_code == 200
+        statement_id = _rows(listed.data)[0]["id"]
+
+        resp = _api(world["scoped"]).get(f"{STATEMENTS_URL}{statement_id}/")
+        assert resp.status_code == 403
+        assert "sedes" in resp.data["detail"]
+        # Misma regla, mismo texto que el listado.
+        assert resp.data["detail"] == _api(world["scoped"]).get(STATEMENTS_URL).data["detail"]
+
 
 @pytest.mark.django_db
 class TestRecordsWithoutFacility:
