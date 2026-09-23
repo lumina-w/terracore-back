@@ -78,7 +78,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev`; required checks still gate the merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude-code-review.yml, docs-sync.yml (sincroniza ADR y contenido a Drive cada 12h), claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -202,7 +202,7 @@ one above it:
 
 **The merge into `dev` is automatic, the promotions are not.** `automerge-dev.yml` arms
 GitHub auto-merge (squash) on every non-draft PR into `dev` that comes from a branch of this
-repo, with no label and no human step. Branch protection still holds it: the PR merges only
+repo and is not Dependabot's, with no label and no human step. Branch protection still holds it: the PR merges only
 once `PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`
 and `Secret scan (gitleaks)` are green and the branch is up to date. A red check leaves the PR
 open. Claude never merges a PR into `dev` by hand; it opens the PR and lets the checks decide.
@@ -213,10 +213,21 @@ never a trigger. Claude never merges into `stg` or `main`, and never asks GitHub
 daily `dev -> stg` PR that `promote-dev-to-stg.yml` opens and merges is that workflow's own
 scheduled job, not something Claude may stand in for.
 
-A fork PR is excluded from auto-merge on purpose: an outside branch would otherwise merge
-itself into `dev`. Since `dev` requires 0 approvals, arming auto-merge on every PR means a
-PR nobody read can land once CI is green — Dependabot's included. That is the accepted
-trade-off of this setup, not an oversight.
+Two kinds of PR are left out of auto-merge on purpose:
+
+- **Fork PRs**: an outside branch would otherwise merge itself into `dev`.
+- **Dependabot PRs** (author `dependabot[bot]`): a dependency bump is the one change nobody
+  on the team wrote, so it stays open until the user reviews and merges it by hand. The job
+  checks the PR author (`github.event.pull_request.user.login`), not `github.actor`: the
+  actor is whoever fired the event, so a person reopening a Dependabot PR would otherwise
+  arm it. It does not exclude every bot either (`user.type == 'Bot'`), because a PR the
+  `claude.yml` agent opens can carry a bot author and must still merge on its own.
+
+Everything else merges with 0 approvals once CI is green, including a PR nobody read. That
+is the accepted trade-off of this setup, not an oversight.
+
+`automerge-dev.yml` and `delete-merged-branches.yml` are byte-identical in `terracore-back`
+and `terracore-front`. A change to either one goes to both repos in the same task.
 
 ## Convención de Commits
 
