@@ -29,8 +29,8 @@ No asumir. Preguntar una vez, con la duda específica.
 
 ## Commits, ramas y PRs
 
-La regla completa está en `CLAUDE.md` § Shared git flow, idéntica en los seis repos de
-producto y enforzada en CI por `.commitlintrc.json` (`commit-lint.yml` y `pr-title.yml`).
+La regla completa está en `CLAUDE.md` § Shared git flow, idéntica en los ocho repos de
+Lúmina W y enforzada en CI por `.commitlintrc.json` (`commit-lint.yml` y `pr-title.yml`).
 
 - Commit y título de PR: `<type>(<scope>): <resumen imperativo>`, en inglés, scope obligatorio
   de la lista cerrada (`api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`,
