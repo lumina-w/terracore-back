@@ -22,6 +22,6 @@ permissions:
 
 jobs:
   sweep:
-    uses: lumina-w/agents/.github/workflows/delete-merged-branches.yml@v3
+    uses: lumina-w/agents/.github/workflows/delete-merged-branches.yml@v4
     with:
       dry_run: ${{ inputs.dry_run || false }}
