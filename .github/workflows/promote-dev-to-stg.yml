@@ -13,6 +13,11 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  # Read by the check wait below, which uses the workflow token: a fine-grained
+  # PAT cannot be granted access to checks, so PROMOTE_TOKEN gets "Resource not
+  # accessible by personal access token" from `gh pr checks`.
+  checks: read
+  statuses: read
 
 env:
   SOURCE_BRANCH: dev
@@ -74,6 +79,8 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
+          # Only reads checks, so the workflow token is enough (see permissions).
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Checks register a few seconds after the PR is opened.
           for _ in $(seq 1 10); do
