@@ -463,3 +463,5 @@ See [LICENSE](./LICENSE) for details.
 
 - Email: contact@luminaw.co
 - Website: [luminaw.co](https://luminaw.co)
+
+Última revisión: 2026-09-23
