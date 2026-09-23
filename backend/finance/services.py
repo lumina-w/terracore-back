@@ -26,43 +26,22 @@ _ZERO = Decimal("0")
 _DEC = DecimalField(max_digits=16, decimal_places=2)
 
 # Orden de detalle por nivel de plan. Semilla es el subconjunto base.
+# `Tenant.plan` no tiene valor `trial`, así que no hace falta mapearlo aquí.
 _LEVEL_BY_PLAN = {
-    "trial": FinancialStatement.PlanLevel.SEMILLA,
     "semilla": FinancialStatement.PlanLevel.SEMILLA,
     "profesional": FinancialStatement.PlanLevel.PROFESIONAL,
     "enterprise": FinancialStatement.PlanLevel.ENTERPRISE,
 }
 
 
-_LEVEL_ORDER = {
-    FinancialStatement.PlanLevel.SEMILLA: 0,
-    FinancialStatement.PlanLevel.PROFESIONAL: 1,
-    FinancialStatement.PlanLevel.ENTERPRISE: 2,
-}
-
-
 def plan_to_level(plan):
-    """Mapea el plan del usuario al nivel de detalle del statement."""
+    """Mapea el plan del tenant al nivel de detalle del statement."""
     return _LEVEL_BY_PLAN.get(plan, FinancialStatement.PlanLevel.SEMILLA)
 
 
 def tenant_plan_level(tenant):
-    """
-    Nivel de detalle canónico del tenant: el más alto entre sus usuarios activos.
-    Estable sin importar qué usuario dispare la generación, así el statement
-    persistido no depende de quién liste (un tenant se vende con un solo plan).
-    """
-    from accounts.models import User
-
-    levels = [
-        plan_to_level(plan)
-        for plan in User.objects.filter(tenant=tenant, is_active=True).values_list(
-            "plan", flat=True
-        )
-    ]
-    if not levels:
-        return FinancialStatement.PlanLevel.SEMILLA
-    return max(levels, key=_LEVEL_ORDER.__getitem__)
+    """Nivel de detalle canónico del tenant, según `Tenant.plan` (única fuente)."""
+    return plan_to_level(tenant.plan)
 
 
 def current_month_bounds(today=None):

@@ -7,7 +7,7 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 
 | Component | Details |
 |-----------|---------|
-| VPS | Hostinger KVM — IP `2.24.66.223` |
+| VPS | Hostinger KVM, IP `77.37.49.224` |
 | OS | Ubuntu 24 LTS |
 | Domain | `terracoreapp.co` / `app.terracoreapp.co` |
 | Docker Compose | `backend/docker-compose.prod.yml` |
@@ -19,7 +19,7 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 ### 1. SSH into the VPS
 
 ```bash
-ssh root@2.24.66.223
+ssh deploy@77.37.49.224
 ```
 
 ### 2. Clone the repo
@@ -61,7 +61,7 @@ Required production values:
 DJANGO_SETTINGS_MODULE=config.settings.production
 SECRET_KEY=<generate: python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())">
 DEBUG=False
-ALLOWED_HOSTS=terracoreapp.co,app.terracoreapp.co,2.24.66.223
+ALLOWED_HOSTS=terracoreapp.co,app.terracoreapp.co,77.37.49.224
 
 DB_NAME=terracore
 DB_USER=terracore

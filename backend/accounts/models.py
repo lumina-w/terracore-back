@@ -39,12 +39,6 @@ class User(AbstractBaseUser, PermissionsMixin):
         ACTIVE = "active", "Activo"
         EXPIRED = "expired", "Expirado"
 
-    class Plan(models.TextChoices):
-        TRIAL = "trial", "Trial"
-        SEMILLA = "semilla", "Semilla"
-        PROFESIONAL = "profesional", "Profesional"
-        ENTERPRISE = "enterprise", "Enterprise"
-
     class SubscriptionStatus(models.TextChoices):
         ACTIVE = "active", "Activo"
         INACTIVE = "inactive", "Inactivo"
@@ -70,7 +64,6 @@ class User(AbstractBaseUser, PermissionsMixin):
     trial_status = models.CharField(
         max_length=10, choices=TrialStatus.choices, default=TrialStatus.ACTIVE
     )
-    plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.TRIAL)
     subscription_status = models.CharField(
         max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE
     )

@@ -45,7 +45,7 @@
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (684 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (788 passing, 32 skipped) |
 
 ## Features
 
@@ -79,6 +79,7 @@
   - Swagger UI at `/api/v1/docs/`
   - ReDoc at `/api/v1/redoc/`
   - OpenAPI 3 schema at `/api/v1/schema/`
+  - Staff only (`is_staff`): log in at `/lw-console/` first, or send a staff JWT
 
 ## Quick Start
 
@@ -142,7 +143,7 @@ these accounts to exercise the API. It refuses to run with `DEBUG=False`; pass
 `--password` to change the shared password and `--reset` to recreate them.
 
 API: **http://localhost:8000/api/v1/**  
-Swagger UI: **http://localhost:8000/api/v1/docs/**  
+Swagger UI: **http://localhost:8000/api/v1/docs/** (log in at the admin first; it needs `is_staff`)  
 Admin: **http://localhost:8000/lw-console/**
 
 ### Try it with curl
@@ -335,9 +336,15 @@ terracore-back/
 ├── .github/workflows/
 │   ├── commit-lint.yml         # push to any branch: commitlint on the pushed
 │   │                           # commits (.commitlintrc.json)
+│   ├── pr-title.yml            # pull_request: PR title against .commitlintrc.json
 │   ├── ci.yml                  # pull_request only: lint (ruff + black), Django
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
+│   ├── promote-dev-to-stg.yml  # daily dev -> stg PR, merged once required checks
+│   │                           # pass (needs a PROMOTE_TOKEN repo secret)
+│   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
+│   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
+│   │                           # squash auto-merge armed; required checks still gate it
 │   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
 │   │                           # (SSH to Hostinger, deploy-stg.sh)
 │   ├── cd-production.yml       # push to main: pytest gate, then deploy job
@@ -411,7 +418,7 @@ pytest --collect-only -q | grep "::" | sed 's/::.*//' | sort | uniq -c | sort -r
 
 | Component | State |
 |-----------|-------|
-| Backend API | Live on Hostinger VPS (`2.24.66.223`) |
+| Backend API | Live on Hostinger VPS (`77.37.49.224`) |
 | Frontend | Live — served via Nginx on same VPS |
 | SSL | Let's Encrypt (auto-renewed) |
 
@@ -456,3 +463,5 @@ See [LICENSE](./LICENSE) for details.
 
 - Email: contact@luminaw.co
 - Website: [luminaw.co](https://luminaw.co)
+
+Última revisión: 2026-09-23

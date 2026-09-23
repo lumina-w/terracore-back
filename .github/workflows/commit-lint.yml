@@ -5,13 +5,13 @@ name: Commit lint
 # the GitHub API, so older history is never re-checked. A brand-new branch has
 # no `before`, and then only the commits listed in the push payload are linted.
 #
-# Rules live in .commitlintrc.json (@commitlint/config-conventional). The one
-# override, body-max-line-length off, exists for Dependabot: its grouped bump
-# commits carry release-note tables and URLs well past 100 characters, and the
-# subject, which is what the convention is about, already conforms.
+# Rules live in .commitlintrc.json, the same file pr-title.yml checks the PR
+# title against: closed type and scope lists, a mandatory scope and a 72
+# character header. body-max-line-length is off for Dependabot, whose bump
+# commits carry release-note tables and URLs well past 100 characters.
 on:
   push:
-    branches: ["**"]
+    branches: ['**']
 
 permissions:
   contents: read

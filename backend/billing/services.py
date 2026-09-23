@@ -14,32 +14,6 @@ logger = logging.getLogger(__name__)
 CANCELLATION_NOTICE_DAYS = 30
 
 
-def sync_users_plan(tenant) -> int:
-    """Copia `tenant.plan` a todos los usuarios del tenant. Devuelve cuántos cambió.
-
-    El plan vive en dos sitios: `Tenant.plan`, que es lo que responde
-    `/billing/status/` y ve el frontend, y `User.plan`, que es contra lo que
-    autoriza `PlanBasedPermission`. Mientras no se sincronicen, un tenant que
-    pagó Profesional muestra "Profesional" en pantalla y recibe 403 en todo lo
-    que ese plan incluye, porque su usuario sigue en `trial`.
-
-    Cada camino que cambia el plan debe llamar a esta función. Existe para que
-    haya un solo sitio que arreglar, en vez de tres copias que se desincronizan
-    de a una.
-    """
-    from accounts.models import User
-
-    updated = User.objects.filter(tenant=tenant).exclude(plan=tenant.plan).update(plan=tenant.plan)
-    if updated:
-        logger.info(
-            "Plan sincronizado a %s en %d usuario(s) del tenant %s",
-            tenant.plan,
-            updated,
-            tenant.id,
-        )
-    return updated
-
-
 def mark_past_due(tenant) -> None:
     """Marca al tenant como moroso. Idempotente."""
     if tenant.billing_status == "past_due":
@@ -158,11 +132,6 @@ def process_charge(tenant) -> Payment:
             tenant.next_billing_date = today + timedelta(days=30)
             tenant.trial_ends_at = None
             tenant.save(update_fields=["billing_status", "next_billing_date", "trial_ends_at"])
-            # Al salir del trial hay que bajar el plan a los usuarios: es el
-            # campo contra el que autorizan los permisos. Sin esto, cobrarle a
-            # un cliente le confirmaba el plan en la UI y le seguía negando el
-            # módulo con un 403.
-            sync_users_plan(tenant)
     elif wompi_status in ("DECLINED", "VOIDED", "ERROR"):
         payment.status = Payment.Status.DECLINED
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])

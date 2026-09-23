@@ -15,8 +15,9 @@ ANIMALS_URL = "/api/v1/animals/"
 ME_URL = "/api/v1/auth/users/me/"
 
 
-def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=14):
-    tenant = Tenant.objects.create(name="Trial Farm")
+def _make_tenant_and_admin(email="admin@trial.com", plan="semilla", days_left=14):
+    # `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
+    tenant = Tenant.objects.create(name="Trial Farm", plan=plan)
     now = timezone.now()
     user = User.objects.create_user(
         email=email,
@@ -24,7 +25,6 @@ def _make_tenant_and_admin(email="admin@trial.com", plan="trial", days_left=14):
         tenant=tenant,
         role=User.Role.ADMIN,
         is_active=True,
-        plan=plan,
         trial_status=User.TrialStatus.ACTIVE,
         subscription_status=User.SubscriptionStatus.ACTIVE,
         trial_start_date=now,
@@ -60,12 +60,12 @@ class TestTrialDuration:
         client = _auth_client(user)
         resp = client.get(ME_URL)
         assert resp.status_code == 200
-        assert "plan" in resp.data
+        # El plan vive solo en `Tenant.plan` y se lee en `/billing/status/`.
+        assert "plan" not in resp.data
         assert "trial_status" in resp.data
         assert "trial_end_date" in resp.data
         assert "is_trial_expired" in resp.data
         assert "days_remaining" in resp.data
-        assert resp.data["plan"] == "trial"
         assert resp.data["is_trial_expired"] is False
 
 
@@ -107,8 +107,6 @@ class TestTrialUserLimit:
 
     def test_paid_plan_can_exceed_5_users(self):
         tenant, admin = _make_tenant_and_admin(plan="profesional")
-        admin.plan = "profesional"
-        admin.save()
         client = _auth_client(admin)
         for i in range(1, 5):
             User.objects.create_user(
@@ -197,8 +195,6 @@ class TestCompanyNoPlanLimit:
 
     def test_paid_plan_allows_second_company(self):
         tenant, admin = _make_tenant_and_admin(plan="semilla")
-        admin.plan = "semilla"
-        admin.save()
         Company.objects.create(tenant=tenant, owner=admin, nombre_legal="Finca Uno")
         client = _auth_client(admin)
         resp = client.post(
@@ -249,7 +245,6 @@ class TestReadOnlyPostTrial:
         tenant.save(update_fields=["billing_status"])
         user.trial_status = User.TrialStatus.EXPIRED
         user.subscription_status = User.SubscriptionStatus.ACTIVE
-        user.plan = "semilla"
         user.save()
         client = _auth_client(user)
         resp = client.post(ANIMALS_URL, {"name": "Vaca 1"})
@@ -398,7 +393,7 @@ class TestSemillaLimits:
         assert "Solo roles Admin y Operario" in str(resp_bad.data)
 
     def test_trial_same_limits(self):
-        tenant, admin = _make_tenant_and_admin(plan="trial")
+        tenant, admin = _make_tenant_and_admin()
         client = _auth_client(admin)
         resp_role = client.post(
             USERS_URL,
@@ -427,4 +422,6 @@ class TestSemillaLimits:
             },
         )
         assert resp_limit.status_code == 400
-        assert resp_limit.data["plan"] == "TRIAL"
+        # Un trial vive en `Tenant.plan == "semilla"`: no hay un plan "trial"
+        # aparte, así que el límite reporta el plan real.
+        assert resp_limit.data["plan"] == "SEMILLA"

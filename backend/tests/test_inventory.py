@@ -33,26 +33,24 @@ def _tool_payload(**overrides):
 
 @pytest.fixture
 def tenant_admin(db):
-    tenant = Tenant.objects.create(name="FarmA")
+    tenant = Tenant.objects.create(name="FarmA", plan="profesional")
     user = User.objects.create_user(
         email="admin@farma.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 
 
 @pytest.fixture
 def other_tenant_admin(db):
-    tenant = Tenant.objects.create(name="FarmB")
+    tenant = Tenant.objects.create(name="FarmB", plan="profesional")
     user = User.objects.create_user(
         email="admin@farmb.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
-        plan=User.Plan.PROFESIONAL,
     )
     return tenant, user
 

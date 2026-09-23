@@ -1,6 +1,9 @@
 """Facility CRUD endpoint: tenant filtering, admin write gating, per-plan limit."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -19,14 +22,19 @@ def _api(user):
     return c
 
 
-def _user(plan, role=User.Role.ADMIN, tenant=None):
-    tenant = tenant or Tenant.objects.create(name=f"Farm-{plan}")
+def _user(plan, role=User.Role.ADMIN, tenant=None, trial=False):
+    # El plan vive solo en `Tenant.plan`. Un trial no es un plan: es un tenant
+    # con `trial_ends_at` en el futuro, y se gatea por el plan que está probando.
+    tenant = tenant or Tenant.objects.create(
+        name=f"Farm-{plan}",
+        plan=plan,
+        trial_ends_at=timezone.now() + timedelta(days=14) if trial else None,
+    )
     user = User.objects.create_user(
         email=f"{plan}-{role}-{tenant.id}@test.com",
         password="pass1234",
         tenant=tenant,
         role=role,
-        plan=plan,
     )
     return tenant, user
 
@@ -38,43 +46,43 @@ def _rows(data):
 @pytest.mark.django_db
 class TestFacilityEndpoint:
     def test_admin_creates_facility(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         resp = _api(user).post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
         assert resp.status_code == 201
         assert Facility.objects.for_tenant(tenant).count() == 1
 
     def test_readonly_can_read(self):
-        tenant, user = _user(User.Plan.PROFESIONAL, role=User.Role.READONLY)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL, role=User.Role.READONLY)
         Facility.objects.create(tenant=tenant, name="Finca 1")
         resp = _api(user).get(FACILITIES_URL)
         assert resp.status_code == 200
         assert len(_rows(resp.data)) == 1
 
     def test_readonly_cannot_write(self):
-        _, user = _user(User.Plan.PROFESIONAL, role=User.Role.READONLY)
+        _, user = _user(Tenant.Plan.PROFESIONAL, role=User.Role.READONLY)
         resp = _api(user).post(FACILITIES_URL, {"name": "X"}, format="json")
         assert resp.status_code == 403
 
     def test_operator_cannot_write(self):
-        _, user = _user(User.Plan.PROFESIONAL, role=User.Role.OPERATOR)
+        _, user = _user(Tenant.Plan.PROFESIONAL, role=User.Role.OPERATOR)
         resp = _api(user).post(FACILITIES_URL, {"name": "X"}, format="json")
         assert resp.status_code == 403
 
     def test_tenant_isolation(self):
-        tenant_a, user_a = _user(User.Plan.PROFESIONAL)
+        tenant_a, user_a = _user(Tenant.Plan.PROFESIONAL)
         tenant_b = Tenant.objects.create(name="Other")
         Facility.objects.create(tenant=tenant_b, name="Ajena")
         resp = _api(user_a).get(FACILITIES_URL)
         assert _rows(resp.data) == []
 
     def test_duplicate_name_returns_400(self):
-        _, user = _user(User.Plan.PROFESIONAL)
+        _, user = _user(Tenant.Plan.PROFESIONAL)
         _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
         resp = _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
         assert resp.status_code == 400
 
     def test_soft_delete(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         f = Facility.objects.create(tenant=tenant, name="ToDelete")
         resp = _api(user).delete(f"{FACILITIES_URL}{f.id}/")
         assert resp.status_code == 204
@@ -84,22 +92,22 @@ class TestFacilityEndpoint:
 
     # ── Tope por plan ────────────────────────────────────────────────
     def test_semilla_limit_one(self):
-        tenant, user = _user(User.Plan.SEMILLA)
+        tenant, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).post(FACILITIES_URL, {"name": "F1"}, format="json").status_code == 201
         resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 1
         assert resp.data["plan"] == "SEMILLA"
 
-    def test_trial_limit_one(self):
-        tenant, user = _user(User.Plan.TRIAL)
+    def test_semilla_trial_limit_one(self):
+        tenant, user = _user(Tenant.Plan.SEMILLA, trial=True)
         _api(user).post(FACILITIES_URL, {"name": "F1"}, format="json")
         resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 1
 
     def test_profesional_limit_five(self):
-        tenant, user = _user(User.Plan.PROFESIONAL)
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
         for i in range(5):
             assert (
                 _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
@@ -109,7 +117,7 @@ class TestFacilityEndpoint:
         assert resp.data["limit"] == 5
 
     def test_enterprise_no_limit(self):
-        tenant, user = _user(User.Plan.ENTERPRISE)
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
         for i in range(7):
             assert (
                 _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
@@ -117,7 +125,7 @@ class TestFacilityEndpoint:
         assert Facility.objects.for_tenant(tenant).count() == 7
 
     def test_soft_deleted_does_not_count_against_limit(self):
-        tenant, user = _user(User.Plan.SEMILLA)
+        tenant, user = _user(Tenant.Plan.SEMILLA)
         f = Facility.objects.create(tenant=tenant, name="F1")
         f.soft_delete()
         resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
@@ -130,14 +138,13 @@ def _member(tenant, role=User.Role.OPERATOR, email=None):
         password="pass1234",
         tenant=tenant,
         role=role,
-        plan=User.Plan.PROFESIONAL,
     )
 
 
 @pytest.mark.django_db
 class TestUserFacilityPermissionEndpoint:
     def _ctx(self):
-        tenant, admin = _user(User.Plan.PROFESIONAL)
+        tenant, admin = _user(Tenant.Plan.PROFESIONAL)
         facility = Facility.objects.create(tenant=tenant, name="Finca 1")
         member = _member(tenant)
         return tenant, admin, facility, member
@@ -200,5 +207,5 @@ class TestUserFacilityPermissionEndpoint:
     def test_list_isolated_by_tenant(self):
         tenant, admin, facility, member = self._ctx()
         UserFacilityPermission.objects.create(tenant=tenant, user=member, facility=facility)
-        other_tenant, other_admin = _user(User.Plan.PROFESIONAL)
+        other_tenant, other_admin = _user(Tenant.Plan.PROFESIONAL)
         assert _rows(_api(other_admin).get(PERMISSIONS_URL).data) == []

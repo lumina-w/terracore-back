@@ -143,6 +143,16 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "API REST para gestión agroindustrial multitenant.\n\nTodos los endpoints requieren autenticación JWT (Bearer token) salvo `/api/v1/auth/login/` y `/api/v1/auth/refresh/`.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # schema/docs/redoc exponen el mapa completo de la API: solo personal
+    # interno (is_staff). Con el default de drf-spectacular (AllowAny) eran
+    # públicas, e IsAuthenticated no basta porque el registro es abierto.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAdminUser"],
+    # JWT para clientes de API; sesión para abrir Swagger/ReDoc en el navegador
+    # tras iniciar sesión en /lw-console/ por el túnel SSH.
+    "SERVE_AUTHENTICATION": [
+        "notifications.authentication.JWTAuthenticationWithUser",
+        "rest_framework.authentication.SessionAuthentication",
+    ],
     "SCHEMA_PATH_PREFIX": "/api/v1",
     "COMPONENT_SPLIT_REQUEST": True,
     "SORT_OPERATIONS": False,

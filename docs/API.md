@@ -127,10 +127,10 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 **Límite de usuarios del plan:**
 ```json
 {
-  "detail": "Alcanzaste el límite de 5 usuarios en tu plan TRIAL. Mejora a Profesional para agregar más miembros a tu equipo.",
+  "detail": "Alcanzaste el límite de 5 usuarios en tu plan SEMILLA. Mejora a Profesional para agregar más miembros a tu equipo.",
   "current_count": 5,
   "limit": 5,
-  "plan": "TRIAL",
+  "plan": "SEMILLA",
   "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
@@ -149,6 +149,8 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 ```
 
 En este caso `detail` es un objeto (no un string). Aplica exclusivamente a endpoints bloqueados por plan.
+`current_plan` es `Tenant.plan`, la única fuente del plan: no existe un plan `trial`, un tenant en
+prueba se gatea por el plan que está probando.
 
 #### Caso 5 — Trial expirado (middleware)
 
@@ -200,6 +202,12 @@ Full interactive documentation available at:
 | `/api/v1/schema/` | OpenAPI 3 schema (JSON/YAML) |
 | `/api/v1/docs/` | Swagger UI |
 | `/api/v1/redoc/` | ReDoc |
+
+Access is restricted to internal staff (`is_staff`, DRF `IsAdminUser`), set by
+`SERVE_PERMISSIONS` in `SPECTACULAR_SETTINGS`. Without credentials the three URLs answer
+`401`; an authenticated non-staff user, tenant admins included, gets `403`. They accept a
+staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
+`/lw-console/` (through the SSH tunnel in production) and open the docs on the same host.
 
 ---
 
@@ -272,6 +280,8 @@ token quemado) responden `400` con el mismo mensaje.
 
 #### GET `/me/`
 Return authenticated user profile. **Requires auth.**
+
+No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
 #### PATCH `/me/`
 Update profile fields. **Requires auth.**
@@ -571,7 +581,7 @@ proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
 Niveles de plan usados abajo:
-- **Semilla+** = `IsSemillaOrAbove` (autoriza `trial`, `semilla`, `profesional`, `enterprise`).
+- **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
 - **Profesional+** = `IsProfessionalOrEnterprise`.
 - **Enterprise** = `IsEnterprise`.
 
@@ -579,7 +589,7 @@ Niveles de plan usados abajo:
 |--------|------|:----:|------|-------------|
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
-| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede, igual que el listado |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
 | `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
@@ -648,7 +658,10 @@ se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
 
 Un usuario acotado que pide `?facility=` de una sede que no tiene asignada recibe una
 lista vacía, no sus datos. `GET /finance/statements/` se le rechaza con `403`: el
-histórico no tiene columna de sede, así que no se puede servir recortado.
+histórico no tiene columna de sede, así que no se puede servir recortado. El detalle
+`GET /finance/statements/{id}/` se le rechaza igual, con el mismo `403` y el mismo
+`detail`: sirve la misma fila consolidada que el listado, así que negar solo el listado
+dejaba la lectura abierta por id.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
