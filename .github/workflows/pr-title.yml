@@ -24,15 +24,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      # @lumina-w/dev-standards is a private repo that package-lock.json pins
+      # over git+ssh; the deploy key is read-only on that repo.
+      - uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.DEV_STANDARDS_DEPLOY_KEY }}
       - name: Lint the PR title
         run: |
           # commitlint resolves `extends` from the config file's own directory,
-          # so the config is linted from a scratch dir holding the packages.
-          dir="$RUNNER_TEMP/commitlint"
-          mkdir -p "$dir"
-          cp .commitlintrc.json "$dir/"
-          cd "$dir"
-          npm init -y >/dev/null
-          npm install --no-audit --no-fund --silent \
-            @commitlint/cli@21 @commitlint/config-conventional@21
+          # the repo root. npm ci installs @lumina-w/dev-standards there, and
+          # with it @commitlint/config-conventional; the CLI is a dependency of
+          # neither, so it is added on top without saving it to package.json.
+          npm ci --ignore-scripts --no-audit --no-fund --silent
+          npm install --no-save --ignore-scripts --no-audit --no-fund --silent \
+            @commitlint/cli@21
           printf '%s' "$PR_TITLE" | npx --no-install commitlint

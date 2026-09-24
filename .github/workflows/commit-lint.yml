@@ -5,10 +5,11 @@ name: Commit lint
 # the GitHub API, so older history is never re-checked. A brand-new branch has
 # no `before`, and then only the commits listed in the push payload are linted.
 #
-# Rules live in .commitlintrc.json, the same file pr-title.yml checks the PR
-# title against: closed type and scope lists, a mandatory scope and a 72
-# character header. body-max-line-length is off for Dependabot, whose bump
-# commits carry release-note tables and URLs well past 100 characters.
+# Rules come from .commitlintrc.json, the same file pr-title.yml checks the PR
+# title against, which extends @lumina-w/dev-standards/commitlint: closed type
+# and scope lists, a mandatory scope and a 72 character header.
+# body-max-line-length is off for Dependabot, whose bump commits carry
+# release-note tables and URLs well past 100 characters.
 on:
   push:
     branches: ['**']
@@ -22,6 +23,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      # @lumina-w/dev-standards is a private repo that package-lock.json pins
+      # over git+ssh; the deploy key is read-only on that repo.
+      - uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.DEV_STANDARDS_DEPLOY_KEY }}
+      # The action resolves `extends` from the workspace node_modules, so the
+      # package has to be installed before it runs.
+      - name: Install @lumina-w/dev-standards
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: wagoid/commitlint-github-action@v6
         with:
           # The action falls back to config-conventional silently when this
