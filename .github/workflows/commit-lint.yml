@@ -1,14 +1,7 @@
 name: Commit lint
 
-# Runs on every push, to any branch, and lints only the commits that push
-# introduced: the action compares the event's `before` and `after` SHAs through
-# the GitHub API, so older history is never re-checked. A brand-new branch has
-# no `before`, and then only the commits listed in the push payload are linted.
-#
-# Rules live in .commitlintrc.json, the same file pr-title.yml checks the PR
-# title against: closed type and scope lists, a mandatory scope and a 72
-# character header. body-max-line-length is off for Dependabot, whose bump
-# commits carry release-note tables and URLs well past 100 characters.
+# Thin caller. Logic in lumina-w/agents (shared-commitlint.yml).
+# Lints only the commits each push introduces, against .commitlintrc.json.
 on:
   push:
     branches: ['**']
@@ -18,12 +11,4 @@ permissions:
 
 jobs:
   commitlint:
-    name: Conventional Commits
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: wagoid/commitlint-github-action@v6
-        with:
-          # The action falls back to config-conventional silently when this
-          # file is missing, so a wrong path would not fail the job.
-          configFile: .commitlintrc.json
+    uses: lumina-w/agents/.github/workflows/shared-commitlint.yml@v4
