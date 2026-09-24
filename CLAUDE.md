@@ -154,7 +154,7 @@ contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `st
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
 `validate-base / PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`,
-`Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
+`gitleaks / Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
 pip-audit are informational and never required. The `pytest` check comes from the CD workflows
 (push only), not from PRs: never mark it as required.
 
@@ -163,7 +163,7 @@ cut from `dev` with them merged in, opened as a PR against `dev`.
 
 Los PRs de Dependabot corren con el almacén de secrets de Dependabot, no con el de Actions: un
 secret que solo exista en Actions les llega vacío. `GITLEAKS_LICENSE` tiene que estar en ambos,
-porque `Secret scan (gitleaks)` es required y `enforce_admins` impide saltárselo — sin él ningún
+porque `gitleaks / Secret scan (gitleaks)` es required y `enforce_admins` impide saltárselo — sin él ningún
 PR de Dependabot se puede mergear.
 
 `dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
