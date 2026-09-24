@@ -1,8 +1,8 @@
 name: PR title
 
+# Thin caller. Logic in lumina-w/agents (shared-pr-title.yml).
 # PRs are squash-merged, so the PR title becomes the commit that lands on the
-# base branch. It is checked with the same .commitlintrc.json as every pushed
-# commit (commit-lint.yml), so the rules live in one place.
+# base branch: it is checked with the same .commitlintrc.json as every commit.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -12,27 +12,4 @@ permissions:
 
 jobs:
   pr-title:
-    name: PR title (Conventional Commits)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      # Passed through the environment, never interpolated into the script,
-      # so a crafted title cannot inject shell.
-      PR_TITLE: ${{ github.event.pull_request.title }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-      - name: Lint the PR title
-        run: |
-          # commitlint resolves `extends` from the config file's own directory,
-          # so the config is linted from a scratch dir holding the packages.
-          dir="$RUNNER_TEMP/commitlint"
-          mkdir -p "$dir"
-          cp .commitlintrc.json "$dir/"
-          cd "$dir"
-          npm init -y >/dev/null
-          npm install --no-audit --no-fund --silent \
-            @commitlint/cli@21 @commitlint/config-conventional@21
-          printf '%s' "$PR_TITLE" | npx --no-install commitlint
+    uses: lumina-w/agents/.github/workflows/shared-pr-title.yml@v4
