@@ -1,5 +1,6 @@
 """Facility CRUD endpoint: tenant filtering, admin write gating, per-plan limit."""
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -13,6 +14,7 @@ from facilities.models import Facility, UserFacilityPermission
 
 FACILITIES_URL = "/api/v1/facilities/"
 PERMISSIONS_URL = "/api/v1/facilities/permissions/"
+SYNC_URL = "/api/v1/sync/"
 
 
 def _api(user):
@@ -80,6 +82,80 @@ class TestFacilityEndpoint:
         _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
         resp = _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
         assert resp.status_code == 400
+        assert resp.data["errors"]["name"] == [
+            "Ya existe una sede con este nombre. Usa otro nombre."
+        ]
+
+    # ── Nombre repetido al editar (antes: IntegrityError y 500) ──────
+    def test_patch_duplicate_name_returns_400(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant, name="Norte")
+        sur = Facility.objects.create(tenant=tenant, name="Sur")
+        resp = _api(user).patch(f"{FACILITIES_URL}{sur.id}/", {"name": "Norte"}, format="json")
+        assert resp.status_code == 400
+        assert isinstance(resp.data["detail"], str)
+        assert resp.data["errors"]["name"] == [
+            "Ya existe una sede con este nombre. Usa otro nombre."
+        ]
+        sur.refresh_from_db()
+        assert sur.name == "Sur"
+
+    def test_put_duplicate_name_returns_400(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant, name="Norte")
+        sur = Facility.objects.create(tenant=tenant, name="Sur")
+        resp = _api(user).put(
+            f"{FACILITIES_URL}{sur.id}/",
+            {"name": "Norte", "type": "farm", "address": "", "is_active": True},
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "name" in resp.data["errors"]
+
+    def test_patch_to_soft_deleted_name_explains_the_clash(self):
+        # La sede borrada no sale en el listado: el mensaje tiene que decir
+        # contra qué choca el nombre.
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant, name="Vieja").soft_delete()
+        actual = Facility.objects.create(tenant=tenant, name="Actual")
+        resp = _api(user).patch(f"{FACILITIES_URL}{actual.id}/", {"name": "Vieja"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["errors"]["name"] == [
+            "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
+        ]
+
+    def test_create_with_soft_deleted_name_explains_the_clash(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant, name="Vieja").soft_delete()
+        resp = _api(user).post(FACILITIES_URL, {"name": "Vieja"}, format="json")
+        assert resp.status_code == 400
+        assert "eliminada" in resp.data["errors"]["name"][0]
+
+    def test_patch_keeping_own_name_is_ok(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        f = Facility.objects.create(tenant=tenant, name="Norte")
+        resp = _api(user).patch(
+            f"{FACILITIES_URL}{f.id}/", {"name": "Norte", "address": "Km 3"}, format="json"
+        )
+        assert resp.status_code == 200
+        f.refresh_from_db()
+        assert f.address == "Km 3"
+
+    def test_duplicate_name_leaves_the_connection_usable(self):
+        # En PostgreSQL un IntegrityError sin savepoint aborta la transacción y
+        # cualquier consulta posterior falla. Aquí la siguiente edición tiene
+        # que funcionar.
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant, name="Norte")
+        sur = Facility.objects.create(tenant=tenant, name="Sur")
+        client = _api(user)
+        assert (
+            client.patch(f"{FACILITIES_URL}{sur.id}/", {"name": "Norte"}, format="json").status_code
+            == 400
+        )
+        resp = client.patch(f"{FACILITIES_URL}{sur.id}/", {"name": "Sur 2"}, format="json")
+        assert resp.status_code == 200
+        assert Facility.objects.get(pk=sur.pk).name == "Sur 2"
 
     def test_soft_delete(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
@@ -97,7 +173,18 @@ class TestFacilityEndpoint:
         resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 1
+        assert resp.data["current_count"] == 1
         assert resp.data["plan"] == "SEMILLA"
+        assert Facility.objects.for_tenant(tenant).count() == 1
+
+    def test_inactive_facility_counts_against_limit(self):
+        # El front cuenta igual: una sede inactiva sigue ocupando cupo; solo
+        # la borrada (soft-delete) lo libera.
+        tenant, user = _user(Tenant.Plan.SEMILLA)
+        Facility.objects.create(tenant=tenant, name="F1", is_active=False)
+        resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["current_count"] == 1
 
     def test_semilla_trial_limit_one(self):
         tenant, user = _user(Tenant.Plan.SEMILLA, trial=True)
@@ -115,6 +202,8 @@ class TestFacilityEndpoint:
         resp = _api(user).post(FACILITIES_URL, {"name": "F6"}, format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 5
+        assert resp.data["plan"] == "PROFESIONAL"
+        assert Facility.objects.for_tenant(tenant).count() == 5
 
     def test_enterprise_no_limit(self):
         tenant, user = _user(Tenant.Plan.ENTERPRISE)
@@ -130,6 +219,28 @@ class TestFacilityEndpoint:
         f.soft_delete()
         resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
         assert resp.status_code == 201
+
+    # ── /sync/ no es una puerta trasera para el tope ─────────────────
+    def test_sync_push_cannot_create_facilities(self):
+        # Facility no está en `_MODELS` de sync: la clave `facilities` se
+        # ignora, así que un Semilla en su tope no puede colar una segunda sede.
+        tenant, user = _user(Tenant.Plan.SEMILLA)
+        Facility.objects.create(tenant=tenant, name="F1")
+        body = {
+            "facilities": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "name": "Colada",
+                    "type": "farm",
+                    "is_active": True,
+                    "version": 1,
+                }
+            ]
+        }
+        resp = _api(user).post(SYNC_URL, body, format="json")
+        assert resp.status_code == 200
+        assert resp.data["accepted"] == []
+        assert list(Facility.objects.for_tenant(tenant).values_list("name", flat=True)) == ["F1"]
 
 
 def _member(tenant, role=User.Role.OPERATOR, email=None):
