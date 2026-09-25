@@ -25,4 +25,5 @@ jobs:
       actions: read
       contents: read
     with:
+      runner-label: '["self-hosted", "build", "lumina-w"]'
       language: python
