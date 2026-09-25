@@ -124,6 +124,16 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="vaccine_records",
     )
+    # Lo que se descontó de `supply_used` al crear el registro. Se fija al crear
+    # y no cambia después: editar el registro no vuelve a mover el stock. Null en
+    # registros sin insumo y en los creados antes de que existiera el campo.
+    quantity_used = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Cantidad descontada del insumo al crear el registro",
+    )
 
     objects = TenantManager()
 
