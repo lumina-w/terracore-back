@@ -79,6 +79,77 @@ def test_duplicate_code_within_tenant_is_rejected(tenant_admin):
     response = _client(admin).post(CROPS_URL, _payload("CUL-001"), format="json")
 
     assert response.status_code == 400
+    assert response.data["errors"]["code"] == [
+        "Ya existe un cultivo con este código en esta finca."
+    ]
+
+
+def test_update_to_a_duplicate_code_is_a_400_not_a_500(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001")
+    crop = _make_crop(tenant, "CUL-002")
+    client = _client(admin)
+
+    response = client.patch(f"{CROPS_URL}{crop.id}/", {"code": "CUL-001"}, format="json")
+
+    assert response.status_code == 400
+    assert isinstance(response.data["detail"], str)
+    assert response.data["errors"]["code"] == [
+        "Ya existe un cultivo con este código en esta finca."
+    ]
+    crop.refresh_from_db()
+    assert crop.code == "CUL-002"
+    # La conexión sigue usable después del IntegrityError.
+    assert client.get(f"{CROPS_URL}{crop.id}/").status_code == 200
+
+
+def test_put_to_a_duplicate_code_is_a_400(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001")
+    crop = _make_crop(tenant, "CUL-002")
+
+    response = _client(admin).put(f"{CROPS_URL}{crop.id}/", _payload("CUL-001"), format="json")
+
+    assert response.status_code == 400
+    assert "code" in response.data["errors"]
+
+
+def test_update_to_the_code_of_a_soft_deleted_crop_is_a_400(tenant_admin):
+    tenant, admin = tenant_admin
+    deleted = _make_crop(tenant, "CUL-001")
+    deleted.soft_delete()
+    crop = _make_crop(tenant, "CUL-002")
+
+    response = _client(admin).patch(f"{CROPS_URL}{crop.id}/", {"code": "CUL-001"}, format="json")
+
+    assert response.status_code == 400
+    assert "code" in response.data["errors"]
+
+
+def test_update_keeping_its_own_code_still_works(tenant_admin):
+    tenant, admin = tenant_admin
+    crop = _make_crop(tenant, "CUL-001")
+
+    response = _client(admin).patch(
+        f"{CROPS_URL}{crop.id}/", {"code": "CUL-001", "variety": "Dominico"}, format="json"
+    )
+
+    assert response.status_code == 200
+    crop.refresh_from_db()
+    assert crop.variety == "Dominico"
+
+
+def test_code_of_another_tenant_does_not_block_an_update(tenant_admin):
+    tenant, admin = tenant_admin
+    other = Tenant.objects.create(name="Otra finca")
+    _make_crop(other, "CUL-001")
+    crop = _make_crop(tenant, "CUL-002")
+
+    response = _client(admin).patch(f"{CROPS_URL}{crop.id}/", {"code": "CUL-001"}, format="json")
+
+    assert response.status_code == 200
+    crop.refresh_from_db()
+    assert crop.code == "CUL-001"
 
 
 def test_planting_date_cannot_be_in_the_future(tenant_admin):
@@ -184,6 +255,33 @@ def test_invalid_type_filter_is_a_400(tenant_admin):
     _, admin = tenant_admin
 
     response = _client(admin).get(CROPS_URL, {"type": "quinoa"})
+
+    assert response.status_code == 400
+
+
+def test_filter_by_area_range(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001", area_hectares=Decimal("1.00"))
+    _make_crop(tenant, "CUL-002", area_hectares=Decimal("5.00"))
+    _make_crop(tenant, "CUL-003", area_hectares=Decimal("10.00"))
+
+    response = _client(admin).get(CROPS_URL, {"area_min": "2", "area_max": "8"})
+
+    assert [c["code"] for c in response.data] == ["CUL-002"]
+
+
+def test_invalid_area_min_is_a_400_not_a_500(tenant_admin):
+    _, admin = tenant_admin
+
+    response = _client(admin).get(CROPS_URL, {"area_min": "not-a-number"})
+
+    assert response.status_code == 400
+
+
+def test_invalid_area_max_is_a_400_not_a_500(tenant_admin):
+    _, admin = tenant_admin
+
+    response = _client(admin).get(CROPS_URL, {"area_max": "not-a-number"})
 
     assert response.status_code == 400
 
