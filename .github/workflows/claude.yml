@@ -27,6 +27,7 @@ jobs:
       actions: read
     secrets: inherit
     with:
+      runner-label: '["self-hosted", "build", "lumina-w"]'
       docs_repo: terracore-docs
       toolchain: python
       python_version: "3.14"
