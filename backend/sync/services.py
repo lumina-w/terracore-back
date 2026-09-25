@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC
+from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -27,6 +28,7 @@ from health.models import VaccineRecord
 from health.services import discount_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
+from production.services import consume_supply_for_batch, get_consumable_supply
 
 from .serializers import (
     AnimalSyncSerializer,
@@ -67,6 +69,71 @@ def _discount_vaccine_stock(ctx, record):
         discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
 
 
+def _consume_batch_supplies(ctx, batch):
+    """Lo mismo que el create REST de lotes: cada línea de `supplies_used` con
+    `supply_id` descuenta del insumo y deja su movimiento "Producción
+    registrada". El insumo tiene que estar vivo y en una sede permitida
+    (`get_consumable_supply`). Un insumo ausente o sin stock lanza
+    `ValidationError`: el savepoint deshace el lote y lo ya descontado."""
+    for item in batch.supplies_used or []:
+        supply_id = item.get("supply_id") if isinstance(item, dict) else None
+        if not supply_id:
+            continue
+        try:
+            supply = get_consumable_supply(ctx.tenant, supply_id, ctx.user)
+        except Supply.DoesNotExist:
+            raise ValidationError(
+                {"supplies_used": [f"El insumo con ID {supply_id} no existe en tu inventario."]}
+            ) from None
+        quantity = float(item["quantity"])
+        if float(supply.quantity) < quantity:
+            raise ValidationError(
+                {
+                    "supplies_used": [
+                        f"Stock insuficiente de '{supply.name}': tienes "
+                        f"{float(supply.quantity)} {supply.unit} y el lote usa "
+                        f"{quantity} {supply.unit}."
+                    ]
+                }
+            )
+        consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
+
+
+def _apply_offline_stock(ctx, supply, record):
+    """El cliente sin conexión ajusta el stock mandando la cantidad nueva en un
+    update. `SupplySerializer` ignora `quantity` en los updates (el stock solo se
+    mueve con movimiento), así que aquí la diferencia se registra como un ajuste
+    manual, igual que `adjust-stock`. Sin esto el ajuste offline se perdería."""
+    if record.get("quantity") is None:
+        return
+    try:
+        new_quantity = Decimal(str(record["quantity"])).quantize(Decimal("0.01"))
+    except InvalidOperation, ValueError:
+        raise ValidationError({"quantity": ["Debe ser un número válido."]}) from None
+    if new_quantity < 0:
+        raise ValidationError({"quantity": ["La cantidad no puede ser negativa."]})
+
+    locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=ctx.tenant)
+    previous = locked.quantity
+    delta = new_quantity - previous
+    if delta == 0:
+        return
+    locked.quantity = new_quantity
+    locked.save(update_fields=["quantity", "updated_at"])
+    StockMovement.objects.create(
+        tenant=ctx.tenant,
+        supply=locked,
+        user=ctx.user,
+        tipo=StockMovement.Tipo.ENTRADA if delta > 0 else StockMovement.Tipo.SALIDA,
+        cantidad=abs(delta),
+        cantidad_anterior=previous,
+        cantidad_nueva=new_quantity,
+        reason=StockMovement.StockReason.AJUSTE_MANUAL,
+        nota="Ajuste registrado sin conexión",
+    )
+    log_action(ctx.user, "UPDATE", "Supply", locked.pk)
+
+
 def _record_initial_stock(ctx, supply):
     """Lo mismo que `SupplyViewSet.perform_create`: un insumo que nace con
     existencias deja su entrada de inventario inicial, o el kárdex no cuadra."""
@@ -96,6 +163,8 @@ class SyncModel:
     allowed_plans: frozenset | None = None
     has_responsible: bool = False
     after_create: Callable | None = None
+    # Recibe (ctx, obj, record): lo que el update necesita además del serializer.
+    after_update: Callable | None = None
 
 
 SYNC_MODELS = (
@@ -115,6 +184,7 @@ SYNC_MODELS = (
         audit_name="Supply",
         duplicate_error={"code": ["Ya existe un insumo con este código."]},
         after_create=_record_initial_stock,
+        after_update=_apply_offline_stock,
     ),
     SyncModel(
         key="tools",
@@ -133,6 +203,7 @@ SYNC_MODELS = (
         audit_name="ProductionBatch",
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
+        after_create=_consume_batch_supplies,
     ),
     SyncModel(
         key="vaccine_records",
@@ -331,7 +402,7 @@ def _facility_rejection(ctx, spec, validated, instance):
     return None
 
 
-def _save(ctx, spec, serializer, record_id, *, created, **kwargs):
+def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     """Guarda en un savepoint: un código duplicado, o un descuento de stock que
     no alcanza, rechaza este registro sin tumbar la transacción ni el resto del
     lote, y deshace lo que ya se hubiera escrito de él."""
@@ -340,6 +411,8 @@ def _save(ctx, spec, serializer, record_id, *, created, **kwargs):
             obj = serializer.save(**kwargs)
             if created and spec.after_create:
                 spec.after_create(ctx, obj)
+            elif not created and spec.after_update:
+                spec.after_update(ctx, obj, record or {})
     except IntegrityError:
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
@@ -390,7 +463,13 @@ def _update(ctx, spec, record, instance, record_id):
     if rejection:
         return rejection
     _, rejection = _save(
-        ctx, spec, serializer, record_id, created=False, version=instance.version + 1
+        ctx,
+        spec,
+        serializer,
+        record_id,
+        created=False,
+        record=record,
+        version=instance.version + 1,
     )
     return rejection
 

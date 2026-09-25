@@ -681,3 +681,141 @@ def test_pull_de_vacunas_trae_las_alertas(tenant):
     assert rows[str(expired.pk)]["is_due_soon"] is False
     assert rows[str(due.pk)]["is_expired"] is False
     assert rows[str(due.pk)]["is_due_soon"] is True
+
+
+# ── Stock: lotes de producción y ajustes offline de insumos ────────────────
+
+
+def _supply(tenant, quantity="10", **kwargs):
+    defaults = dict(name=f"Sal {uuid.uuid4().hex[:4]}", category="alimento", unit="kg")
+    defaults.update(kwargs)
+    return Supply.objects.create(tenant=tenant, quantity=Decimal(quantity), **defaults)
+
+
+def _line(supply, quantity):
+    return {"name": supply.name, "quantity": quantity, "unit": "kg", "supply_id": str(supply.pk)}
+
+
+@pytest.mark.django_db
+def test_lote_creado_por_sync_descuenta_sus_insumos(tenant):
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+    payload = _batch_payload(
+        supplies_used=[_line(sal, 4), {"name": "Agua", "quantity": 2, "unit": "L"}]
+    )
+
+    data = _push(admin, production_batches=[payload])
+
+    assert data["accepted"] == [payload["id"]]
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("6")
+    batch = ProductionBatch.objects.get(pk=payload["id"])
+    movement = StockMovement.objects.get(supply=sal)
+    assert movement.tipo == StockMovement.Tipo.SALIDA
+    assert movement.reason == StockMovement.StockReason.PRODUCCION_REGISTRADA
+    assert movement.cantidad == Decimal("4")
+    assert movement.nota == f"Lote {batch.batch_code}"
+    assert StockMovement.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_lote_sin_stock_suficiente_se_rechaza_sin_escribir_nada(tenant):
+    admin = _user(tenant)
+    enough = _supply(tenant, "10")
+    short = _supply(tenant, "1")
+    payload = _batch_payload(supplies_used=[_line(enough, 4), _line(short, 3)])
+
+    data = _push(admin, production_batches=[payload])
+
+    assert "supplies_used" in _rejected(data, payload["id"])["errors"]
+    assert not ProductionBatch.objects.filter(pk=payload["id"]).exists()
+    enough.refresh_from_db()
+    short.refresh_from_db()
+    assert enough.quantity == Decimal("10")
+    assert short.quantity == Decimal("1")
+    assert not StockMovement.objects.exists()
+
+
+@pytest.mark.django_db
+def test_lote_con_insumo_borrado_se_rechaza(tenant):
+    admin = _user(tenant)
+    gone = _supply(tenant, "10")
+    gone.soft_delete()
+    payload = _batch_payload(supplies_used=[_line(gone, 1)])
+
+    data = _push(admin, production_batches=[payload])
+
+    assert "supplies_used" in _rejected(data, payload["id"])["errors"]
+    assert not ProductionBatch.objects.filter(pk=payload["id"]).exists()
+
+
+@pytest.mark.django_db
+def test_acotado_no_descuenta_insumos_de_otra_sede(tenant, two_sites):
+    _, b, scoped = two_sites
+    foreign = _supply(tenant, "10", facility=b)
+    payload = _batch_payload(supplies_used=[_line(foreign, 1)])
+
+    data = _push(scoped, production_batches=[payload])
+
+    assert "supplies_used" in _rejected(data, payload["id"])["errors"]
+    foreign.refresh_from_db()
+    assert foreign.quantity == Decimal("10")
+
+
+@pytest.mark.django_db
+def test_editar_un_lote_por_sync_no_mueve_stock(tenant):
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+    payload = _batch_payload(supplies_used=[_line(sal, 4)])
+    _push(admin, production_batches=[payload])
+
+    data = _push(
+        admin,
+        production_batches=[
+            {"id": payload["id"], "supplies_used": [_line(sal, 9)], "notes": "x", "version": 1}
+        ],
+    )
+
+    assert data["accepted"] == [payload["id"]]
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("6")
+    assert StockMovement.objects.filter(supply=sal).count() == 1
+
+
+@pytest.mark.django_db
+def test_ajuste_offline_de_insumo_deja_movimiento(tenant):
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+
+    down = _push(admin, supplies=[{"id": str(sal.pk), "quantity": "7.5", "version": 1}])
+    assert down["accepted"] == [str(sal.pk)]
+    same = _push(admin, supplies=[{"id": str(sal.pk), "quantity": "7.50", "version": 2}])
+    assert same["accepted"] == [str(sal.pk)]
+    up = _push(admin, supplies=[{"id": str(sal.pk), "quantity": "9", "version": 3}])
+    assert up["accepted"] == [str(sal.pk)]
+
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("9")
+    salida, entrada = StockMovement.objects.filter(supply=sal).order_by("created_at")
+    assert (salida.tipo, salida.cantidad, salida.cantidad_anterior, salida.cantidad_nueva) == (
+        StockMovement.Tipo.SALIDA,
+        Decimal("2.5"),
+        Decimal("10"),
+        Decimal("7.5"),
+    )
+    assert salida.reason == StockMovement.StockReason.AJUSTE_MANUAL
+    assert (entrada.tipo, entrada.cantidad) == (StockMovement.Tipo.ENTRADA, Decimal("1.5"))
+
+
+@pytest.mark.django_db
+def test_ajuste_offline_negativo_se_rechaza(tenant):
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+
+    data = _push(admin, supplies=[{"id": str(sal.pk), "quantity": "-1", "version": 1}])
+
+    assert "quantity" in _rejected(data, sal.pk)["errors"]
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("10")
+    assert sal.version == 1
+    assert not StockMovement.objects.exists()
