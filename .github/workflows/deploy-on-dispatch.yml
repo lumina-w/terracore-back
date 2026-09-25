@@ -32,7 +32,7 @@ jobs:
   # dependan de pasos del propio job: tiene que venir de `needs`.
   validate:
     name: Validate dispatch payload
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, build, lumina-w]
     timeout-minutes: 5
 
     outputs:
