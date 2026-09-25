@@ -113,5 +113,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    with:
+      runner-label: '["self-hosted", "build", "lumina-w"]'
     secrets:
       GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
