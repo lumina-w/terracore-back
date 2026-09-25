@@ -87,3 +87,9 @@ CHANGES-*.md
 # lock are per-machine.
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
+
+# Symlinks into node_modules that @lumina-w/dev-standards setup.sh creates on
+# each machine, same as the ones it puts in .git/hooks.
+.claude/hooks/guard_protected_commit.sh
+.claude/hooks/guard_branch_scoped_git.sh
+.claude/hooks/guard_merge_confirmation.sh

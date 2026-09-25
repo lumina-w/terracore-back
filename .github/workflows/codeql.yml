@@ -16,40 +16,13 @@ on:
 
 jobs:
   analyze:
-    name: analyze
-    runs-on: ubuntu-latest
-    # Informativo, NO bloqueante a nivel de workflow run: aunque el job falle,
-    # el run global no se marca en rojo.
-    continue-on-error: true
-
+    uses: lumina-w/agents/.github/workflows/shared-codeql.yml@v4
+    # Lógica en lumina-w/agents (shared-codeql.yml). security-events: write es
+    # lo único imprescindible para publicar los resultados en Code scanning;
+    # los otros dos los pide la propia action.
     permissions:
-      # security-events: write es lo único imprescindible para publicar los
-      # resultados en Code scanning; los otros dos los pide la propia action.
       security-events: write
       actions: read
       contents: read
-
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [python]
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: ${{ matrix.language }}
-
-      # continue-on-error a nivel de step: es lo que deja el CHECK RUN de este
-      # job en verde (no solo el workflow run). Si el repo aún no tiene "Code
-      # scanning" habilitado (Settings → Code security), la subida del SARIF
-      # sale con error de configuración; al marcar el paso como no-bloqueante,
-      # el check no queda rojo y el PR no se frena. Una vez habilitado, la
-      # subida funciona y los hallazgos aparecen en la pestaña Security.
-      - name: Perform CodeQL Analysis
-        continue-on-error: true
-        uses: github/codeql-action/analyze@v3
-        with:
-          category: "/language:${{ matrix.language }}"
+    with:
+      language: python
