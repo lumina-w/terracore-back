@@ -454,6 +454,61 @@ class TestBillingStatus:
         resp = _auth_client(user).get(STATUS_URL)
         assert resp.data["has_payment_method"] is False
 
+    def test_status_card_fields_are_null_without_payment_method(self):
+        _, user = _make_tenant_admin()
+        resp = _auth_client(user).get(STATUS_URL)
+
+        assert resp.status_code == 200
+        assert resp.data["last_four"] is None
+        assert resp.data["card_brand"] is None
+
+    def test_status_includes_card_brand_and_last_four(self):
+        tenant, user = _make_tenant_admin()
+        PaymentMethod.objects.create(
+            tenant=tenant, wompi_token="tok_test_status", last_four="4242", card_brand="VISA"
+        )
+
+        resp = _auth_client(user).get(STATUS_URL)
+
+        assert resp.status_code == 200
+        assert resp.data["has_payment_method"] is True
+        assert resp.data["last_four"] == "4242"
+        assert resp.data["card_brand"] == "VISA"
+        assert "wompi_token" not in resp.data
+
+    def test_status_card_fields_visible_to_non_admin(self):
+        # `payment-method/` GET ya se los muestra a cualquier rol del tenant;
+        # `status/` no debe ser más restrictivo ni más abierto que eso.
+        tenant, _ = _make_tenant_admin()
+        operator = User.objects.create_user(
+            email="billing_operator@test.co",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
+        )
+        PaymentMethod.objects.create(
+            tenant=tenant, wompi_token="tok_test_op", last_four="1111", card_brand="MASTERCARD"
+        )
+
+        resp = _auth_client(operator).get(STATUS_URL)
+
+        assert resp.status_code == 200
+        assert resp.data["last_four"] == "1111"
+        assert resp.data["card_brand"] == "MASTERCARD"
+
+    def test_status_card_fields_never_leak_another_tenant(self):
+        _, user = _make_tenant_admin()
+        other = Tenant.objects.create(name="OtherBilling")
+        PaymentMethod.objects.create(
+            tenant=other, wompi_token="tok_other", last_four="9999", card_brand="AMEX"
+        )
+
+        resp = _auth_client(user).get(STATUS_URL)
+
+        assert resp.data["has_payment_method"] is False
+        assert resp.data["last_four"] is None
+        assert resp.data["card_brand"] is None
+
     def test_status_requires_auth(self):
         resp = APIClient().get(STATUS_URL)
         assert resp.status_code == 401
