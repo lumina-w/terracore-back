@@ -212,6 +212,10 @@ def _user(plan, tenant=None):
     return tenant, user
 
 
+def _rows(data):
+    return data["results"] if isinstance(data, dict) else data
+
+
 def _this_month_batch(tenant):
     today = date.today()
     return ProductionBatch.objects.create(
@@ -294,6 +298,55 @@ class TestStatementsEndpoint:
         row = (resp.data["results"] if isinstance(resp.data, dict) else resp.data)[0]
         assert "supply_expenses" in row
         assert "loss_total" in row
+
+    def test_row_from_a_lower_plan_hides_lines_it_never_computed(self):
+        """Tras un upgrade, una fila generada en Semilla no muestra el desglose
+        Profesional/Enterprise: esas líneas nunca se calcularon y en la base
+        están en 0, que en pantalla se leería como un gasto real de $0."""
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
+        _statement(tenant, plan_level=FinancialStatement.PlanLevel.SEMILLA)
+        _statement(
+            tenant,
+            period_start=date(2026, 8, 1),
+            period_end=date(2026, 8, 31),
+            plan_level=FinancialStatement.PlanLevel.PROFESIONAL,
+            supply_expenses=Decimal("1500.00"),
+        )
+        rows = _rows(_api(user).get(STATEMENTS_URL).data)
+        by_start = {r["period_start"]: r for r in rows}
+
+        semilla_row = by_start["2026-07-01"]
+        assert semilla_row["plan_level"] == "semilla"
+        assert "revenue_total" in semilla_row
+        assert "supply_expenses" not in semilla_row
+        assert "loss_total" not in semilla_row
+        assert "fixed_costs" not in semilla_row
+
+        pro_row = by_start["2026-08-01"]
+        assert pro_row["supply_expenses"] == "1500.00"
+        assert "loss_total" not in pro_row
+        assert "fixed_costs" not in pro_row
+
+        # La fila del mes en curso se generó con el plan actual: trae todo.
+        current = by_start[date.today().replace(day=1).isoformat()]
+        assert current["plan_level"] == "enterprise"
+        assert "loss_total" in current
+
+    def test_current_plan_still_caps_rows_from_a_higher_plan(self):
+        """Tras un downgrade, las filas viejas no devuelven el detalle que el
+        tenant ya no tiene contratado."""
+        tenant, user = _user(Tenant.Plan.SEMILLA)
+        _statement(
+            tenant,
+            plan_level=FinancialStatement.PlanLevel.ENTERPRISE,
+            supply_expenses=Decimal("1500.00"),
+            loss_total=Decimal("900.00"),
+        )
+        rows = _rows(_api(user).get(STATEMENTS_URL).data)
+        old = next(r for r in rows if r["period_start"] == "2026-07-01")
+        assert old["plan_level"] == "enterprise"
+        assert "supply_expenses" not in old
+        assert "loss_total" not in old
 
     def test_statements_tenant_isolation(self):
         tenant_a, user_a = _user(Tenant.Plan.PROFESIONAL)
@@ -497,6 +550,43 @@ class TestSupplierEndpoint:
         _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         resp = _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         assert resp.status_code == 400
+
+    def test_rename_to_an_existing_name_returns_400_not_500(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant, name="Agro SAS")
+        other = Supplier.objects.create(tenant=tenant, name="Campo Ltda")
+
+        for method in ("patch", "put"):
+            resp = getattr(_api(user), method)(
+                f"{SUPPLIERS_URL}{other.id}/", {"name": "Agro SAS"}, format="json"
+            )
+            assert resp.status_code == 400, method
+            body = resp.json()
+            assert body["errors"]["name"] == ["Ya existe un proveedor con este nombre."]
+            assert isinstance(body["detail"], str)
+
+        other.refresh_from_db()
+        assert other.name == "Campo Ltda"
+
+    def test_update_keeping_its_own_name_is_fine(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        supplier = Supplier.objects.create(tenant=tenant, name="Agro SAS")
+        resp = _api(user).patch(
+            f"{SUPPLIERS_URL}{supplier.id}/",
+            {"name": "Agro SAS", "phone": "3001234567"},
+            format="json",
+        )
+        assert resp.status_code == 200
+        supplier.refresh_from_db()
+        assert supplier.phone == "3001234567"
+
+    def test_same_name_in_another_tenant_does_not_clash_on_update(self):
+        tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
+        tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant_a, name="Agro SAS")
+        mine = Supplier.objects.create(tenant=tenant_b, name="Otro")
+        resp = _api(user_b).patch(f"{SUPPLIERS_URL}{mine.id}/", {"name": "Agro SAS"}, format="json")
+        assert resp.status_code == 200
 
     def test_readonly_cannot_write(self):
         tenant = Tenant.objects.create(name="FarmRO", plan="profesional")
