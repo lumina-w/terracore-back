@@ -8,9 +8,59 @@ logger = logging.getLogger(__name__)
 
 
 class TenantMiddleware:
+    """Resuelve `request.tenant` a partir del JWT.
+
+    Un tenant inactivo (`Tenant.active=False`, lo deja así una prueba vencida
+    sin método de pago) no llega a las vistas con `request.tenant=None`: eso
+    hacía que `billing/status/` fallara con 500 y que `auth/users/` filtrara por
+    `tenant IS NULL`, que son los usuarios sin tenant (staff). Falla cerrado:
+    responde 403 con un `detail` claro, salvo en las rutas que la cuenta
+    necesita para entender qué le pasa y reactivarse.
+    """
+
+    # Rutas de una cuenta con tenant inactivo que siguen pasando, con
+    # `request.tenant` apuntando a ese tenant.
+    INACTIVE_TENANT_READ_PATHS = frozenset(
+        {
+            # El cliente lee aquí `active` y `billing_status` para explicarle al
+            # usuario por qué no ve nada.
+            "/api/v1/billing/status/",
+            "/api/v1/auth/users/me/",
+        }
+    )
+    INACTIVE_TENANT_WRITE_PATHS = frozenset(
+        {
+            # Públicas: no dependen del tenant, aunque llegue un token viejo.
+            "/api/v1/auth/login/",
+            "/api/v1/auth/register/",
+            "/api/v1/auth/refresh/",
+            "/api/v1/auth/confirm-email/",
+            "/api/v1/auth/resend-confirmation/",
+            "/api/v1/auth/google/",
+            "/api/v1/auth/forgot-password/",
+            "/api/v1/auth/reset-password/",
+            "/api/v1/billing/webhook/",
+            "/api/v1/health/",
+            "/api/v1/waitlist/",
+            # De la cuenta del usuario, no de los datos del tenant.
+            "/api/v1/auth/logout/",
+            "/api/v1/auth/users/me/change-password/",
+            # Activar una licencia es lo que vuelve a poner `active=True`.
+            "/api/v1/billing/activate/",
+        }
+    )
+    SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
     def __init__(self, get_response):
         self.get_response = get_response
         self._jwt_auth = JWTAuthentication()
+
+    def _inactive_tenant_allowed(self, request):
+        if request.path in self.INACTIVE_TENANT_WRITE_PATHS:
+            return True
+        return request.path in self.INACTIVE_TENANT_READ_PATHS and request.method in (
+            self.SAFE_METHODS
+        )
 
     def __call__(self, request):
         request.tenant = None
@@ -26,16 +76,28 @@ class TenantMiddleware:
                 if tenant_id and user_id:
                     try:
                         from accounts.models import User
-                        from core.models import Tenant
 
-                        user = User.objects.filter(
-                            pk=user_id, tenant_id=tenant_id, is_active=True
-                        ).first()
+                        user = (
+                            User.objects.select_related("tenant")
+                            .filter(pk=user_id, tenant_id=tenant_id, is_active=True)
+                            .first()
+                        )
                         if user is not None:
                             request.authenticated_user = user
-                            request.tenant = Tenant.objects.filter(
-                                id=tenant_id, active=True
-                            ).first()
+                            tenant = user.tenant
+                            if tenant.active or self._inactive_tenant_allowed(request):
+                                request.tenant = tenant
+                            else:
+                                return JsonResponse(
+                                    {
+                                        "detail": (
+                                            "Tu cuenta está inactiva. Activa una licencia "
+                                            "o escríbenos para recuperar el acceso."
+                                        ),
+                                        "code": "tenant_inactive",
+                                    },
+                                    status=403,
+                                )
                     except ValueError, TypeError:
                         logger.warning(
                             "Malformed tenant_id or user_id in JWT payload",
