@@ -68,6 +68,12 @@ class ProductionBatchSyncSerializer(serializers.ModelSerializer):
 
 
 class VaccineRecordSyncSerializer(serializers.ModelSerializer):
+    """Lleva además las alertas que la API REST expone: sin ellas los registros
+    que llegan por sync nunca aparecen como vencidos ni por vencer."""
+
+    is_expired = serializers.BooleanField(read_only=True)
+    is_due_soon = serializers.BooleanField(read_only=True)
+
     class Meta(_SyncMeta):
         model = VaccineRecord
         fields = "__all__"
@@ -99,10 +105,7 @@ class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):
 
 class VaccineRecordSyncWriteSerializer(VaccineRecordSerializer):
     """El serializer REST resuelve `animal` contra todos los animales y corta en
-    `validate_animal`; aquí el campo ya nace acotado al tenant. `treatment_cost`
-    lo manda el cliente y Finanzas lo suma, así que `/sync/` lo sigue guardando."""
+    `validate_animal`; aquí el campo ya nace acotado al tenant. Hereda el resto,
+    incluido que `supply_used`/`quantity_used` solo se escriben al crear."""
 
     animal = TenantScopedPrimaryKeyRelatedField(queryset=Animal.objects.all())
-
-    class Meta(VaccineRecordSerializer.Meta):
-        fields = _with_fields(VaccineRecordSerializer.Meta.fields, "treatment_cost")

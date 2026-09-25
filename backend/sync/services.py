@@ -24,6 +24,7 @@ from core.audit import log_action
 from core.models import Tenant
 from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
 from health.models import VaccineRecord
+from health.services import discount_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
 
@@ -56,6 +57,14 @@ _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE
 _FIELD_ERROR_SUMMARY = (
     "Hay errores en los campos enviados. Revisa la información e intenta de nuevo."
 )
+
+
+def _discount_vaccine_stock(ctx, record):
+    """Lo mismo que el create REST de vacunas: el insumo aplicado se descuenta al
+    crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
+    sobre `quantity_used` y el registro tampoco se crea."""
+    if record.supply_used_id and record.quantity_used:
+        discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
 
 
 def _record_initial_stock(ctx, supply):
@@ -135,6 +144,7 @@ SYNC_MODELS = (
         # La vacuna no guarda sede: la hereda del animal.
         facility_field="animal__facility",
         has_responsible=True,
+        after_create=_discount_vaccine_stock,
     ),
 )
 
@@ -258,6 +268,8 @@ def _plain_errors(errors):
 
 def _validation_rejection(errors):
     errors = _plain_errors(errors)
+    if not isinstance(errors, dict):
+        errors = {"non_field_errors": errors if isinstance(errors, list) else [errors]}
     top = errors.pop("non_field_errors", None)
     detail = " ".join(top) if isinstance(top, list) and top else _FIELD_ERROR_SUMMARY
     return _Rejection(detail, errors or None)
@@ -320,12 +332,9 @@ def _facility_rejection(ctx, spec, validated, instance):
 
 
 def _save(ctx, spec, serializer, record_id, *, created, **kwargs):
-    """Guarda en un savepoint: un código duplicado rechaza este registro sin
-    tumbar la transacción ni el resto del lote."""
-    # `quantity_used` es un campo de escritura de VaccineRecordSerializer, no del
-    # modelo. El REST lo saca antes de guardar y descuenta stock; aquí por ahora
-    # solo se saca (el descuento por sync depende de la decisión de Salud Animal).
-    serializer.validated_data.pop("quantity_used", None)
+    """Guarda en un savepoint: un código duplicado, o un descuento de stock que
+    no alcanza, rechaza este registro sin tumbar la transacción ni el resto del
+    lote, y deshace lo que ya se hubiera escrito de él."""
     try:
         with transaction.atomic():
             obj = serializer.save(**kwargs)
@@ -334,6 +343,9 @@ def _save(ctx, spec, serializer, record_id, *, created, **kwargs):
     except IntegrityError:
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
+    except ValidationError as exc:
+        logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
+        return None, _validation_rejection(exc.detail)
     return obj, None
 
 

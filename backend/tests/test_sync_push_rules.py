@@ -567,3 +567,117 @@ def test_cuerpo_que_no_es_objeto_es_400(tenant):
     resp = _client(admin).post(SYNC_URL, [1, 2], format="json")
     assert resp.status_code == 400
     assert "detail" in resp.json()
+
+
+# ── Vacunas: descuento de stock y alertas ──────────────────────────────────
+
+
+def _vaccine_payload(animal, **overrides):
+    payload = {
+        "id": str(uuid.uuid4()),
+        "animal": str(animal.pk),
+        "vaccine_name": "Aftosa",
+        "applied_at": "2026-01-10T10:00:00Z",
+        "expires_at": "2027-01-10",
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.django_db
+def test_vacuna_creada_por_sync_descuenta_el_insumo(tenant):
+    admin = _user(tenant)
+    animal = _make_animal(tenant)
+    supply = Supply.objects.create(
+        tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("10")
+    )
+    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+
+    data = _push(admin, vaccine_records=[payload])
+
+    assert data["accepted"] == [payload["id"]]
+    supply.refresh_from_db()
+    assert supply.quantity == Decimal("7")
+    record = VaccineRecord.objects.get(pk=payload["id"])
+    assert record.quantity_used == Decimal("3")
+    movement = StockMovement.objects.get(supply=supply)
+    assert movement.tipo == StockMovement.Tipo.SALIDA
+    assert movement.reason == StockMovement.StockReason.VACUNA_REGISTRADA
+    assert movement.cantidad == Decimal("3")
+
+
+@pytest.mark.django_db
+def test_vacuna_sin_stock_suficiente_se_rechaza_sin_crear_nada(tenant):
+    admin = _user(tenant)
+    animal = _make_animal(tenant)
+    supply = Supply.objects.create(
+        tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("1")
+    )
+    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+
+    data = _push(admin, vaccine_records=[payload])
+
+    assert "quantity_used" in _rejected(data, payload["id"])["errors"]
+    assert not VaccineRecord.objects.filter(pk=payload["id"]).exists()
+    supply.refresh_from_db()
+    assert supply.quantity == Decimal("1")
+    assert not StockMovement.objects.filter(supply=supply).exists()
+
+
+@pytest.mark.django_db
+def test_editar_una_vacuna_por_sync_no_mueve_stock(tenant):
+    admin = _user(tenant)
+    animal = _make_animal(tenant)
+    supply = Supply.objects.create(
+        tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("10")
+    )
+    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+    _push(admin, vaccine_records=[payload])
+
+    data = _push(
+        admin,
+        vaccine_records=[
+            {"id": payload["id"], "quantity_used": "5", "vaccine_name": "Otra", "version": 1}
+        ],
+    )
+
+    assert data["accepted"] == [payload["id"]]
+    record = VaccineRecord.objects.get(pk=payload["id"])
+    assert record.vaccine_name == "Otra"
+    assert record.quantity_used == Decimal("3")
+    supply.refresh_from_db()
+    assert supply.quantity == Decimal("7")
+    assert StockMovement.objects.filter(supply=supply).count() == 1
+
+
+@pytest.mark.django_db
+def test_pull_de_vacunas_trae_las_alertas(tenant):
+    admin = _user(tenant)
+    animal = _make_animal(tenant)
+    today = timezone.localdate()
+    expired = VaccineRecord.objects.create(
+        tenant=tenant,
+        animal=animal,
+        vaccine_name="Vieja",
+        applied_at=timezone.now() - timedelta(days=400),
+        expires_at=today - timedelta(days=1),
+    )
+    due = VaccineRecord.objects.create(
+        tenant=tenant,
+        animal=animal,
+        vaccine_name="Pronto",
+        applied_at=timezone.now() - timedelta(days=300),
+        expires_at=today + timedelta(days=10),
+    )
+
+    rows = {
+        r["id"]: r
+        for r in _client(admin)
+        .get(SYNC_URL, {"models": "vaccine_records"})
+        .json()["vaccine_records"]
+    }
+
+    assert rows[str(expired.pk)]["is_expired"] is True
+    assert rows[str(expired.pk)]["is_due_soon"] is False
+    assert rows[str(due.pk)]["is_expired"] is False
+    assert rows[str(due.pk)]["is_due_soon"] is True
