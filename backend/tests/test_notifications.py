@@ -401,6 +401,53 @@ class TestNotificationListEndpoints:
         # global trae las de todo el tenant, no solo las del recipient.
         assert resp.data["count"] == 2
 
+    def test_global_flag_ignored_for_operator(self, farm):
+        tenant, admin, operator = farm
+        _make_notification(tenant, admin, message="admin's")
+        _make_notification(tenant, operator, message="operator's")
+
+        resp = _client(operator).get(LIST_URL + "?global=true")
+
+        # Un no-admin no ve el feed global: recibe solo las suyas, con 200.
+        assert resp.status_code == 200
+        messages = [n["message"] for n in resp.data["notifications"]]
+        assert messages == ["operator's"]
+        assert resp.data["count"] == 1
+
+    def test_global_flag_ignored_for_readonly(self, farm):
+        tenant, admin, operator = farm
+        readonly = User.objects.create_user(
+            email="ro@notif.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.READONLY,
+        )
+        _make_notification(tenant, admin, message="admin's")
+        _make_notification(tenant, operator, message="operator's")
+
+        resp = _client(readonly).get(LIST_URL + "?global=true")
+
+        assert resp.status_code == 200
+        assert resp.data["notifications"] == []
+        assert resp.data["count"] == 0
+
+    def test_global_flag_stays_within_tenant(self, farm):
+        tenant, admin, operator = farm
+        other_tenant = Tenant.objects.create(name="OtherGlobal")
+        other_admin = User.objects.create_user(
+            email="other-global@notif.com",
+            password="pass1234",
+            tenant=other_tenant,
+            role=User.Role.ADMIN,
+        )
+        _make_notification(tenant, operator, message="mine")
+        _make_notification(other_tenant, other_admin, message="theirs")
+
+        resp = _client(admin).get(LIST_URL + "?global=true")
+
+        messages = [n["message"] for n in resp.data["notifications"]]
+        assert messages == ["mine"]
+
     def test_recent_caps_at_10(self, farm):
         tenant, admin, operator = farm
         for i in range(12):
@@ -410,6 +457,34 @@ class TestNotificationListEndpoints:
 
         assert resp.status_code == 200
         assert resp.data["count"] == 10
+
+    def test_recent_unread_count_is_real_total(self, farm):
+        tenant, admin, operator = farm
+        for i in range(12):
+            _make_notification(tenant, admin, message=f"n{i}")
+        read = _make_notification(tenant, admin, message="read")
+        read.read = True
+        read.save(update_fields=["read"])
+        # Las de otro usuario no cuentan.
+        _make_notification(tenant, operator, message="operator's")
+
+        resp = _client(admin).get(RECENT_URL)
+
+        assert resp.status_code == 200
+        assert len(resp.data["results"]) == 10
+        assert resp.data["count"] == 10
+        assert resp.data["unread_count"] == 12
+
+    def test_recent_unread_count_zero_when_all_read(self, farm):
+        tenant, admin, operator = farm
+        n = _make_notification(tenant, admin, message="x")
+        n.read = True
+        n.save(update_fields=["read"])
+
+        resp = _client(admin).get(RECENT_URL)
+
+        assert resp.data["unread_count"] == 0
+        assert resp.data["count"] == 1
 
     def test_list_requires_auth(self):
         assert APIClient().get(LIST_URL).status_code == 401
@@ -523,6 +598,21 @@ class TestLogCsvActivity:
         assert resp.status_code == 201
         # notify_admins crea una notificación para el admin.
         assert Notification.objects.filter(tenant=tenant, recipient=admin).exists()
+
+    @pytest.mark.parametrize("module", ["cultivos", "salud"])
+    def test_accepts_cultivos_and_salud(self, farm, module):
+        tenant, admin, operator = farm
+
+        resp = _client(operator).post(
+            LOG_CSV_URL,
+            {"action": "exportacion", "module": module, "row_count": 3},
+            format="json",
+        )
+
+        assert resp.status_code == 201
+        n = Notification.objects.get(tenant=tenant, recipient=admin)
+        assert n.type == Notification.Type.CSV_EXPORT_COMPLETADO
+        assert n.metadata["module"] == module
 
     def test_invalid_action_returns_400(self, farm):
         tenant, admin, operator = farm

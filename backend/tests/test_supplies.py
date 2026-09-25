@@ -358,10 +358,12 @@ def farm_with_movement(db):
         min_quantity=Decimal("10"),
         unit="kg",
     )
+    # Registered by the operator: an operator can only correct their own
+    # movements, so the window tests below need one of theirs.
     movement = StockMovement.objects.create(
         tenant=tenant,
         supply=supply,
-        user=admin,
+        user=operator,
         tipo=StockMovement.Tipo.ENTRADA,
         cantidad=Decimal("50"),
         cantidad_anterior=Decimal("50"),
