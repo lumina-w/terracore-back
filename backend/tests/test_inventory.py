@@ -312,7 +312,9 @@ class TestSupplyCRUD:
         resp = _client(user).get(f"{SUPPLIES_URL}{supply.pk}/")
         assert resp.status_code == 200
 
-    def test_put_updates_supply(self, tenant_admin):
+    def test_put_updates_supply_but_not_its_stock(self, tenant_admin):
+        """`quantity` only sets the initial stock: an update that carries it is
+        accepted and the field ignored, so stock never moves without a movement."""
         tenant, user = tenant_admin
         supply = Supply.objects.create(
             tenant=tenant, name="Old", category="alimento", quantity=10, unit="kg"
@@ -321,7 +323,8 @@ class TestSupplyCRUD:
         resp = _client(user).put(f"{SUPPLIES_URL}{supply.pk}/", payload, format="json")
         assert resp.status_code == 200
         assert resp.data["name"] == "New"
-        assert resp.data["quantity"] == "30.00"
+        assert resp.data["quantity"] == "10.00"
+        assert not StockMovement.objects.filter(supply=supply).exists()
 
 
 # ── Tool CRUD ──────────────────────────────────────────────────────────────────

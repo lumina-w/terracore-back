@@ -1,10 +1,18 @@
+from datetime import timedelta
+
+from django.db import transaction
 from django.db.models import F, Sum
-from rest_framework.exceptions import ValidationError
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from core.audit import log_action
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 
-from .models import Supply, Tool
+from .models import StockMovement, Supply, Tool
+
+# Un operario solo corrige (edita, borra o invierte) sus propios movimientos y
+# solo durante esta ventana. El admin no tiene límite.
+MOVEMENT_EDIT_WINDOW = timedelta(minutes=10)
 
 VALID_SUPPLY_ORDER_FIELDS = {
     "name",
@@ -80,13 +88,38 @@ def get_supply_queryset(tenant, params, user=None):
     return qs
 
 
-def get_supply_stats(tenant, user=None):
-    rows = (
-        scope_to_permitted_facilities(Supply.objects.for_tenant(tenant), user)
-        .values("category")
-        .annotate(total=Sum("quantity"))
-        .order_by("category")
-    )
+def create_supply(serializer, tenant, user):
+    """Guarda un insumo nuevo y registra su stock inicial como movimiento.
+
+    La cantidad solo se fija al crear; después cambia únicamente por
+    `adjust-stock`/`decrease-stock`, que dejan su `StockMovement`. Así el stock
+    inicial también queda en el historial, en la misma transacción que el alta:
+    si el movimiento falla, el insumo no se crea a medias.
+    """
+    with transaction.atomic():
+        instance = serializer.save(tenant=tenant)
+        if instance.quantity > 0:
+            StockMovement.objects.create(
+                tenant=tenant,
+                supply=instance,
+                user=user,
+                tipo=StockMovement.Tipo.ENTRADA,
+                cantidad=instance.quantity,
+                cantidad_anterior=0,
+                cantidad_nueva=instance.quantity,
+                reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+            )
+    return instance
+
+
+def get_supply_stats(tenant, user=None, params=None):
+    qs = Supply.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    qs = scope_to_permitted_facilities(qs, user)
+    if params is not None:
+        facility = resolve_facility(tenant, params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
+    rows = qs.values("category").annotate(total=Sum("quantity")).order_by("category")
     categories = [r["category"] for r in rows]
     data = [float(r["total"]) for r in rows]
     return {"categories": categories, "data": data}
@@ -100,6 +133,39 @@ def get_tool_queryset(tenant, params=None, user=None):
         if facility is not None:
             qs = qs.filter(facility=facility)
     return qs
+
+
+def get_stock_movement_queryset(tenant, params=None, user=None):
+    """Movimientos del tenant, recortados por sede a través del insumo.
+
+    El movimiento no guarda sede: la hereda del insumo que mueve, así que tanto
+    el permiso del usuario como `?facility=` se aplican sobre `supply__facility`.
+    Los movimientos de un insumo borrado quedan fuera, igual que el insumo.
+    """
+    qs = scope_to_permitted_facilities(
+        StockMovement.objects.filter(tenant=tenant, supply__deleted_at__isnull=True)
+        .select_related("user", "supply")
+        .order_by("-created_at"),
+        user,
+        field="supply__facility",
+    )
+    if params is not None:
+        facility = resolve_facility(tenant, params)
+        if facility is not None:
+            qs = qs.filter(supply__facility=facility)
+    return qs
+
+
+def check_can_modify_movement(user, movement, now=None):
+    """Un operario solo corrige sus propios movimientos, y solo durante
+    `MOVEMENT_EDIT_WINDOW`. Aplica a editar, borrar e invertir."""
+    if getattr(user, "role", None) == "admin":
+        return
+    if movement.user_id is None or movement.user_id != user.pk:
+        raise PermissionDenied("Solo quien registró el movimiento puede modificarlo.")
+    now = now or timezone.now()
+    if now - movement.created_at > MOVEMENT_EDIT_WINDOW:
+        raise PermissionDenied("Ventana de edición cerrada")
 
 
 def decrease_supply_stock(tenant, supply, quantity, reason, user):
