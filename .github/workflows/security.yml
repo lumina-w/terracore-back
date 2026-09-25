@@ -13,58 +13,19 @@ on:
     - cron: "0 6 * * 1"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  pip-audit:
-    name: pip-audit
-    runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: backend
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-
-      - name: Install pip-audit
-        run: pip install pip-audit==2.9.0
-
-      # Bloqueante. Hasta ahora las alertas solo llegaban por el escaneo por
-      # defecto de GitHub, que no corta nada: se podía mergear con CVEs
-      # abiertos sin enterarse.
-      - name: Audit dependencies
-        run: pip-audit --requirement requirements/base.txt --strict --progress-spinner off
-
-  # SAST estático del código propio. Informativo, NO bloqueante: no debe frenar
-  # un PR aunque encuentre hallazgos — de eso se encarga la revisión humana. Se
-  # separa de pip-audit (que audita dependencias, no código) y no lo modifica.
-  bandit:
-    name: bandit
-    runs-on: ubuntu-latest
-    # continue-on-error a nivel de job: aunque un paso salga con código != 0,
-    # el check aparece en verde y el PR no queda bloqueado.
-    continue-on-error: true
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-
-      - name: Install bandit
-        run: pip install bandit==1.9.4
-
-      # Se excluyen tests, migraciones y entornos virtuales: no es código de
-      # aplicación en producción y solo generaría ruido (asserts en tests, SQL
-      # autogenerado en migraciones). --exit-zero refuerza el carácter
-      # informativo por si el continue-on-error del job cambiara a futuro.
-      - name: Run bandit
-        continue-on-error: true
-        run: |
-          bandit -r . \
-            --exclude '*/tests/*,*/migrations/*,*/.venv/*,*/venv/*' \
-            --exit-zero
+  # pip-audit es bloqueante: sin él se podía mergear con CVEs abiertos, porque
+  # el escaneo por defecto de GitHub no corta nada. bandit (SAST del código
+  # propio) es informativo: el check queda en verde aunque encuentre algo, de
+  # eso se encarga la revisión humana. Tests, migraciones y entornos virtuales
+  # quedan fuera de bandit. Lógica en lumina-w/agents
+  # (shared-security-audit-python.yml).
+  audit:
+    uses: lumina-w/agents/.github/workflows/shared-security-audit-python.yml@v4
+    with:
+      python-version: "3.14"
+      working-directory: backend
+      requirements-file: requirements/base.txt
