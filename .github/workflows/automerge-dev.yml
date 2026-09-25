@@ -11,3 +11,5 @@ jobs:
   enable:
     uses: lumina-w/agents/.github/workflows/automerge-dev.yml@v4
     secrets: inherit
+    with:
+      runner-label: '["self-hosted", "build", "lumina-w"]'
