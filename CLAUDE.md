@@ -154,8 +154,10 @@ Los workflows compartidos de `lumina-w/agents` reciben el runner por su input
 | Migrado a `[self-hosted, build, lumina-w]` | Sigue en `ubuntu-latest` | Por qué |
 |---|---|---|
 | `ci.yml` → `gitleaks` | `ci.yml` → `lint-and-test`; `cd-*.yml` → `test` | Usan `services:` (Postgres) y el runner efímero no tiene daemon Docker |
-| `codeql.yml`, `security.yml`, `commit-lint.yml`, `pr-title.yml`, `validate-pr-base.yml`, `promote-dev-to-stg.yml` | `ci.yml` → `docker-build` | Build de imagen: pendiente del diseño con kaniko (build sin daemon Docker) |
+| `codeql.yml`, `security.yml`, `pr-title.yml`, `validate-pr-base.yml` | `ci.yml` → `docker-build` | Build de imagen: pendiente del diseño con kaniko (build sin daemon Docker) |
 | `deploy-on-dispatch.yml` → `validate` | `cd-*.yml` → `deploy` | Llevan las llaves SSH de producción/staging; no se mueven al build VPS sin decisión explícita |
+| | `commit-lint.yml` | `wagoid/commitlint-github-action` es una action de contenedor (`docker run`) |
+| | `promote-dev-to-stg.yml` | Usa el CLI `gh`, que la imagen del runner no trae |
 | | `automerge-dev.yml`, `delete-merged-branches.yml`, `claude.yml` | El workflow compartido de `agents` no expone `runner-label` todavía |
 
 Un job nuevo solo puede ir al runner efímero si no necesita Docker (`services:`,
