@@ -16,13 +16,24 @@ from .services import plan_to_level
 _PROFESIONAL_FIELDS = {"supply_expenses", "production_costs", "tool_expenses"}
 _ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_structure"}
 
+_LEVEL_RANK = {
+    FinancialStatement.PlanLevel.SEMILLA: 0,
+    FinancialStatement.PlanLevel.PROFESIONAL: 1,
+    FinancialStatement.PlanLevel.ENTERPRISE: 2,
+}
+
 
 class FinancialStatementSerializer(serializers.ModelSerializer):
     """
     Snapshot P&L de solo lectura. Poblado por el servicio de generación, nunca
-    editado. Expone el subconjunto de campos según el plan del tenant que
-    consulta (Semilla no ve el desglose de gastos; Profesional no ve el detalle
-    Enterprise).
+    editado. Expone el subconjunto de campos del menor de dos niveles: el
+    `plan_level` con que se generó la fila y el plan actual del tenant.
+
+    - La fila manda porque una línea que no se calculó en su momento quedó en 0
+      en la base: tras un upgrade, mostrarla daría un $0 que parece dato real.
+      Se omite, igual que se omite para un plan que no la incluye.
+    - El plan actual manda porque es el gate: tras un downgrade, las filas
+      viejas no le devuelven al tenant el detalle que ya no tiene contratado.
     """
 
     class Meta:
@@ -56,14 +67,15 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        request = self.context.get("request")
-        tenant = getattr(request, "tenant", None)
-        plan = getattr(tenant, "plan", "semilla")
-        level = plan_to_level(plan)
-        if level == FinancialStatement.PlanLevel.SEMILLA:
+        tenant = getattr(self.context.get("request"), "tenant", None)
+        plan_rank = _LEVEL_RANK[plan_to_level(getattr(tenant, "plan", "semilla"))]
+        # Un plan_level desconocido en la fila cuenta como Semilla: falla cerrado.
+        row_rank = _LEVEL_RANK.get(instance.plan_level, 0)
+        rank = min(plan_rank, row_rank)
+        if rank < _LEVEL_RANK[FinancialStatement.PlanLevel.PROFESIONAL]:
             for field in _PROFESIONAL_FIELDS | _ENTERPRISE_FIELDS:
                 data.pop(field, None)
-        elif level == FinancialStatement.PlanLevel.PROFESIONAL:
+        elif rank < _LEVEL_RANK[FinancialStatement.PlanLevel.ENTERPRISE]:
             for field in _ENTERPRISE_FIELDS:
                 data.pop(field, None)
         return data
