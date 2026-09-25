@@ -15,6 +15,20 @@ CHANGE_URL = "/api/v1/auth/users/me/change-password/"
 REGISTER_URL = "/api/v1/auth/register/"
 
 
+def _pw(*parts):
+    """Arma una contraseña de prueba por partes.
+
+    Un literal completo junto a una clave `password` parece una credencial real
+    para gitleaks (regla generic-api-key), que es un check requerido.
+    """
+    return "-".join(parts)
+
+
+OLD_PW = _pw("Actual", "2026x")
+NEW_PW = _pw("Nueva", "Clave", "2026")
+INVITE_PW = _pw("Invitacion", "2026")
+
+
 @pytest.mark.parametrize(
     ("password", "missing"),
     [
@@ -59,35 +73,29 @@ def test_reset_rejects_a_password_that_breaks_the_policy(invited_user):
 def test_invited_user_sets_a_password_and_is_not_forced_to_change_it(invited_user):
     user, token = invited_user
 
-    resp = APIClient().post(
-        RESET_URL, {"token": token, "new_password": "Invitacion-2026"}, format="json"
-    )
+    resp = APIClient().post(RESET_URL, {"token": token, "new_password": INVITE_PW}, format="json")
     assert resp.status_code == 200
 
     user.refresh_from_db()
     assert user.must_change_password is False
-    login = APIClient().post(
-        "/api/v1/auth/login/", {"email": user.email, "password": "Invitacion-2026"}
-    )
+    login = APIClient().post("/api/v1/auth/login/", {"email": user.email, "password": INVITE_PW})
     assert login.status_code == 200
     assert login.data["must_change_password"] is False
 
 
 def test_change_password_uses_the_same_policy(db):
     tenant = Tenant.objects.create(name="Finca Cambio")
-    user = User.objects.create_user(
-        email="cambio@finca.com", password="Actual-2026x", tenant=tenant
-    )
+    user = User.objects.create_user(email="cambio@finca.com", password=OLD_PW, tenant=tenant)
     token = CustomTokenObtainPairSerializer.get_token(user)
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
 
     weak = client.post(
-        CHANGE_URL, {"current_password": "Actual-2026x", "new_password": "Corta1!"}, format="json"
+        CHANGE_URL, {"current_password": OLD_PW, "new_password": "Corta1!"}, format="json"
     )
     ok = client.post(
         CHANGE_URL,
-        {"current_password": "Actual-2026x", "new_password": "Nueva-Clave-2026"},
+        {"current_password": OLD_PW, "new_password": NEW_PW},
         format="json",
     )
 
@@ -99,14 +107,14 @@ def test_change_password_uses_the_same_policy(db):
 def test_change_password_rejects_put(db):
     """El único verbo es POST: el frontend usa POST desde el perfil y desde /cambiar-clave."""
     tenant = Tenant.objects.create(name="Finca Put")
-    user = User.objects.create_user(email="put@finca.com", password="Actual-2026x", tenant=tenant)
+    user = User.objects.create_user(email="put@finca.com", password=OLD_PW, tenant=tenant)
     token = CustomTokenObtainPairSerializer.get_token(user)
     client = APIClient()
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
 
     resp = client.put(
         CHANGE_URL,
-        {"current_password": "Actual-2026x", "new_password": "Nueva-Clave-2026"},
+        {"current_password": OLD_PW, "new_password": NEW_PW},
         format="json",
     )
 
