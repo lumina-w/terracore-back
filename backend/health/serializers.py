@@ -93,9 +93,23 @@ class DosisVacunacionSerializer(serializers.ModelSerializer):
 
 
 class VaccineRecordSerializer(serializers.ModelSerializer):
+    """Registro de vacunación.
+
+    `applied_at` sale en ISO 8601 con el offset real de la zona del proyecto
+    (`2026-09-20T08:30:00-05:00`), igual que en `/sync/`: DRF convierte a
+    `TIME_ZONE` y escribe el offset. Un formato fijo con `Z` presentaba la hora
+    de Bogotá como si fuera UTC.
+
+    `supply_used` y `quantity_used` se fijan al crear, que es cuando se descuenta
+    el stock (`health.services.discount_vaccine_supply`). En PUT/PATCH son de
+    solo lectura: se ignoran si llegan, porque cambiarlos no mueve el stock y el
+    registro dejaría de decir lo que se descontó.
+    """
+
+    CREATE_ONLY_FIELDS = ("supply_used", "quantity_used")
+
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
-    applied_at = serializers.DateTimeField(format="%Y-%m-%dT%H:%M:%SZ")
     responsible = TenantScopedPrimaryKeyRelatedField(
         queryset=User.objects.all(),
         required=False,
@@ -109,10 +123,16 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
     quantity_used = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
-        write_only=True,
         required=False,
         allow_null=True,
         min_value=Decimal("0.01"),
+    )
+    treatment_cost = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal("0"),
     )
 
     class Meta:
@@ -128,12 +148,21 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "expires_at",
             "responsible",
             "result",
+            "treatment_cost",
             "supply_used",
             "quantity_used",
             "is_expired",
             "is_due_soon",
         ]
         read_only_fields = ["id"]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # Un registro que ya existe no cambia de insumo ni de cantidad (ver docstring).
+        if isinstance(self.instance, VaccineRecord):
+            for name in self.CREATE_ONLY_FIELDS:
+                fields[name].read_only = True
+        return fields
 
     def validate_applied_at(self, value):
         return validate_not_future(value, "La fecha de aplicación")
