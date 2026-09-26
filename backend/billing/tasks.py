@@ -43,6 +43,10 @@ def process_expired_trial(tenant_id):
     # Same idempotency guard as charge_single_tenant: process_charge flips
     # billing_status to 'active' on approval and the cancel branch flips it
     # to 'cancelled', so a re-run finds the tenant out of 'trial' and skips.
+    # A charge Wompi leaves PENDING keeps the tenant in 'trial', so the next
+    # daily run gets here again: process_charge then returns that pending
+    # payment instead of charging a second time, and gives it up as failed
+    # (tenant past_due) once services.PENDING_CHARGE_TIMEOUT passes.
     tenant = Tenant.objects.filter(
         id=tenant_id,
         trial_ends_at__lt=timezone.now(),
