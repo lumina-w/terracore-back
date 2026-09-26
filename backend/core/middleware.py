@@ -17,6 +17,9 @@ class TenantMiddleware:
     `tenant IS NULL`, que son los usuarios sin tenant (staff). Falla cerrado:
     responde 403 con un `detail` claro, salvo en las rutas que la cuenta
     necesita para entender qué le pasa y reactivarse.
+
+    Un JWT válido sin claim `tenant_id`, o con uno que no corresponde al
+    usuario, responde 401 fuera de `PUBLIC_PATHS` por la misma razón.
     """
 
     # Rutas de una cuenta con tenant inactivo que siguen pasando, con
@@ -110,14 +113,22 @@ class TenantMiddleware:
                 # Expected for expired/invalid tokens — not an error
                 logger.debug("JWT validation failed in TenantMiddleware", exc_info=True)
                 validated = None
-            if validated is not None and "tenant_id" in validated:
-                user = self._resolve_user(validated.get("user_id"), validated.get("tenant_id"))
+            if validated is not None:
+                user = None
+                if "tenant_id" in validated:
+                    user = self._resolve_user(validated.get("user_id"), validated.get("tenant_id"))
                 if user is None:
-                    # Token firmado cuyo tenant no es un UUID, no existe o no es
-                    # el del usuario: es una credencial mala, no un tenant
-                    # "sin identificar". Falla cerrado con 401 en vez de seguir
-                    # con `request.tenant=None`, que en `auth/users/` listaba
-                    # los usuarios sin tenant.
+                    # Token firmado sin claim `tenant_id`, o cuyo tenant no es un
+                    # UUID, no existe o no es el del usuario: es una credencial
+                    # mala, no un tenant "sin identificar". Falla cerrado con 401
+                    # en vez de seguir con `request.tenant=None`, que en
+                    # `auth/users/` listaba los usuarios sin tenant. Todo camino
+                    # que emite tokens pone el claim (login, register,
+                    # confirm-email, google; refresh lo copia). Un staff sin
+                    # tenant no tiene JWT utilizable (login lo rechaza y los
+                    # demás escriben `tenant_id="None"`, que ya caía aquí): abre
+                    # schema/docs/redoc con la sesión de /lw-console/, que no
+                    # manda Bearer y no pasa por este bloque.
                     if request.path not in self.PUBLIC_PATHS:
                         return self._invalid_token_response()
                 else:

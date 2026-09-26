@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
-from billing import tasks
+from billing import services, tasks
 from billing.models import LicenseCode
 from core.models import Tenant
 
@@ -155,3 +155,63 @@ class TestRevokeAfterTheCancellationApplied:
         tenant.refresh_from_db()
         assert tenant.billing_status == "active"
         assert tenant.cancellation_effective_at is None
+
+
+class TestLicenseRedemptionIsExclusive:
+    """Un código se canjea una sola vez aunque lleguen dos canjes a la vez.
+
+    La vista leía el código libre y lo marcaba usado sin bloqueo. Ahora el
+    canje vive en `services.redeem_license`, dentro de una transacción y con la
+    fila del código bloqueada (`select_for_update`). La base de los tests es
+    SQLite, que no bloquea filas: aquí se cubre que el canje toma el bloqueo y
+    que un código ya canjeado se rechaza sin 500; la carrera real solo se da en
+    PostgreSQL.
+    """
+
+    def test_second_redemption_of_the_same_code_is_a_controlled_400(self):
+        first_tenant, first_admin = _admin()
+        second_tenant, second_admin = _admin()
+        LicenseCode.objects.create(code="UNICA1", plan="enterprise")
+
+        first = _client(first_admin).post(ACTIVATE_URL, {"license_code": "unica1"}, format="json")
+        second = _client(second_admin).post(ACTIVATE_URL, {"license_code": "UNICA1"}, format="json")
+
+        assert first.status_code == 200
+        assert second.status_code == 400
+        assert second.json() == {"detail": "Código inválido o ya utilizado."}
+        license_code = LicenseCode.objects.get(code="UNICA1")
+        assert license_code.used_by == first_tenant
+        second_tenant.refresh_from_db()
+        assert second_tenant.plan == "semilla"
+
+    def test_redemption_locks_the_code_row(self):
+        tenant, _ = _admin()
+        LicenseCode.objects.create(code="BLOQUEO1", plan="profesional")
+        manager = LicenseCode.objects
+
+        with patch.object(
+            manager, "select_for_update", wraps=manager.select_for_update
+        ) as select_for_update:
+            license_code = services.redeem_license(tenant, "BLOQUEO1")
+
+        select_for_update.assert_called_once_with()
+        assert license_code.is_used is True
+        assert license_code.used_by == tenant
+
+    def test_a_code_found_used_under_the_lock_changes_nothing(self):
+        """Es lo que ve el segundo canje cuando el primero confirma mientras
+        espera el bloqueo: el código ya está usado."""
+        tenant, _ = _admin(billing_status="past_due")
+        LicenseCode.objects.create(code="USADO1", plan="enterprise", is_used=True)
+
+        assert services.redeem_license(tenant, "USADO1") is None
+        tenant.refresh_from_db()
+        assert (tenant.plan, tenant.billing_status) == ("semilla", "past_due")
+
+    def test_a_non_text_code_is_400_not_500(self):
+        _, user = _admin()
+
+        resp = _client(user).post(ACTIVATE_URL, {"license_code": 12345}, format="json")
+
+        assert resp.status_code == 400
+        assert isinstance(resp.json()["detail"], str)

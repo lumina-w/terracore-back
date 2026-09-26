@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -13,7 +12,7 @@ from core.models import Tenant
 from core.permissions import IsAdminRole
 
 from . import services, wompi_service
-from .models import LicenseCode, Payment, PaymentMethod
+from .models import Payment, PaymentMethod
 from .serializers import PaymentMethodSerializer, PaymentSerializer
 
 logger = logging.getLogger(__name__)
@@ -99,31 +98,19 @@ class ActivateLicenseView(APIView):
                 {"detail": "Solo el administrador puede activar licencias."}, status=403
             )
 
-        code_str = request.data.get("license_code", "").strip().upper()
+        raw_code = request.data.get("license_code", "")
+        code_str = raw_code.strip().upper() if isinstance(raw_code, str) else ""
         if not code_str:
             return Response({"detail": "Código requerido."}, status=400)
 
-        try:
-            license = LicenseCode.objects.get(code=code_str, is_used=False)
-        except LicenseCode.DoesNotExist:
+        license_code = services.redeem_license(request.tenant, code_str)
+        if license_code is None:
             return Response({"detail": "Código inválido o ya utilizado."}, status=400)
-
-        tenant = request.tenant
-        services.activate_license(tenant, license.plan)
-
-        license.is_used = True
-        license.used_by = tenant
-        license.used_at = timezone.now()
-        license.save()
-
-        from accounts.models import User
-
-        User.objects.filter(tenant=tenant).update(subscription_status="active")
 
         return Response(
             {
-                "detail": f"Plan {license.plan} activado correctamente.",
-                "plan": license.plan,
+                "detail": f"Plan {license_code.plan} activado correctamente.",
+                "plan": license_code.plan,
             }
         )
 
@@ -289,23 +276,5 @@ class WompiWebhookView(APIView):
             logger.warning("Wompi webhook: payment not found for reference %s", reference)
             return Response({"detail": "Pago no encontrado."}, status=200)
 
-        tenant = payment.tenant
-        today = timezone.localdate()
-
-        if wompi_status == "APPROVED":
-            payment.status = Payment.Status.APPROVED
-            payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-            tenant.billing_status = "active"
-            tenant.next_billing_date = today + timedelta(days=30)
-            tenant.trial_ends_at = None
-            tenant.save(update_fields=["billing_status", "next_billing_date", "trial_ends_at"])
-
-        elif wompi_status in ("DECLINED", "VOIDED"):
-            payment.status = Payment.Status.DECLINED
-            payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-            tenant.billing_status = "past_due"
-            tenant.save(update_fields=["billing_status"])
-
+        services.apply_wompi_transaction(payment, wompi_status, wompi_tx_id)
         return Response({"detail": "OK."}, status=200)
