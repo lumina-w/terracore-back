@@ -2,6 +2,7 @@
 `UserFacilityPermission`. Compartido por listados, dashboard y finanzas."""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
 from .models import Facility, UserFacilityPermission
@@ -58,3 +59,34 @@ def scope_to_permitted_facilities(qs, user, field="facility"):
     if ids is None:
         return qs
     return qs.filter(**{f"{field}__in": ids})
+
+
+DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
+DELETED_DUPLICATE_NAME_MSG = (
+    "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
+)
+
+
+def save_facility(serializer, **extra):
+    """Guarda la sede (alta o edición) y convierte un nombre repetido en un 400.
+
+    `unique_together = (tenant, name)` es la única restricción de la tabla y
+    también cubre las sedes con borrado suave, que el listado ya no muestra. Por
+    eso el mensaje distingue ese caso: sin él, el admin no encuentra la sede con
+    la que choca.
+
+    El `atomic` abre un savepoint: en PostgreSQL un IntegrityError deja abortada
+    la transacción en curso, y la consulta del mensaje fallaría sin él.
+    """
+    try:
+        with transaction.atomic():
+            return serializer.save(**extra)
+    except IntegrityError:
+        instance = serializer.instance
+        tenant = extra.get("tenant") or instance.tenant
+        name = serializer.validated_data.get("name", getattr(instance, "name", None))
+        deleted = (
+            Facility.objects.for_tenant(tenant).filter(name=name, deleted_at__isnull=False).exists()
+        )
+        msg = DELETED_DUPLICATE_NAME_MSG if deleted else DUPLICATE_NAME_MSG
+        raise ValidationError({"name": msg}) from None
