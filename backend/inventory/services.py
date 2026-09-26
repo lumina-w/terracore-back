@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import ErrorDetail, PermissionDenied, ValidationError
 
 from core.audit import log_action
 from facilities.services import resolve_facility, scope_to_permitted_facilities
@@ -168,10 +168,32 @@ def check_can_modify_movement(user, movement, now=None):
         raise PermissionDenied("Ventana de edición cerrada")
 
 
+class InsufficientStockError(ValidationError):
+    """Stock insuficiente con la forma del Caso 3 del contrato de errores:
+    `{"detail": "...", "available": 5.0, "requested": 10.0, "unit": "kg"}`.
+
+    La clave raíz es `detail` y el contexto va al mismo nivel, con números.
+    `ValidationError` convierte cada valor de un dict en texto ("5.0"), así que
+    el dict se fija después del `__init__`. Antes se lanzaba con la clave
+    `error`: el handler global la volvía `detail`, pero dejaba `available` y
+    `requested` como errores de campo dentro de `errors`, y el cliente mostraba
+    "5.0" en vez del mensaje.
+    """
+
+    def __init__(self, message, available, requested, unit):
+        super().__init__(message)
+        self.detail = {
+            "detail": ErrorDetail(message, code="insufficient_stock"),
+            "available": available,
+            "requested": requested,
+            "unit": unit,
+        }
+
+
 def decrease_supply_stock(tenant, supply, quantity, reason, user):
     """
     Decrease supply stock atomically. Must be called inside transaction.atomic().
-    Raises ValidationError if insufficient stock.
+    Raises InsufficientStockError (a ValidationError) if insufficient stock.
     Returns a dict with decrease info.
     """
     locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=tenant)
@@ -180,12 +202,14 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
     cantidad_nueva = cantidad_anterior - float(quantity)
 
     if cantidad_nueva < 0:
-        raise ValidationError(
-            {
-                "error": "Stock insuficiente",
-                "available": cantidad_anterior,
-                "requested": float(quantity),
-            }
+        raise InsufficientStockError(
+            (
+                f"Stock insuficiente para descontar {float(quantity)} {locked.unit} de "
+                f"'{locked.name}'. Disponible: {cantidad_anterior} {locked.unit}."
+            ),
+            available=cantidad_anterior,
+            requested=float(quantity),
+            unit=locked.unit,
         )
 
     locked.quantity = cantidad_nueva

@@ -436,14 +436,20 @@ propia cuenta (`logout`, `users/me/change-password/`), `billing/activate/` (lo
 que vuelve a poner `active=True`) y, de solo lectura, `GET billing/status/` y
 `GET users/me/`.
 
-#### Token con `tenant_id` inválido
+#### Token con `tenant_id` inválido o ausente
 
-Un JWT bien firmado cuyo claim `tenant_id` no es un UUID, no existe o no es el
-tenant del usuario (o cuyo usuario ya no está activo) responde
+Un JWT bien firmado sin claim `tenant_id`, o cuyo `tenant_id` no es un UUID, no
+existe o no es el tenant del usuario (o cuyo usuario ya no está activo),
+responde
 `401 {"detail": "Tu sesión no es válida. Inicia sesión de nuevo.", "code": "token_not_valid"}`
 en todo endpoint salvo las rutas públicas de la lista anterior (y `logout`),
 que lo ignoran. Antes respondía `500` (id no UUID) o seguía sin tenant, y
 `auth/users/` listaba los usuarios sin tenant.
+
+Todos los tokens que emite la API llevan el claim (`login`, `register`,
+`confirm-email`, `google`, y `refresh` lo copia). Un usuario staff sin tenant no
+obtiene un JWT utilizable: abre `/api/v1/schema/`, `/docs/` y `/redoc/` con la
+sesión de `/lw-console/`, que no usa JWT.
 
 ---
 
@@ -689,6 +695,13 @@ deja su `StockMovement` con razón "Producción registrada"; un insumo
 inexistente, borrado, de otra sede o sin stock suficiente es `400` y no crea
 el lote (todo o nada). La respuesta de `POST` incluye `insumos_descuentos`
 con el detalle de lo descontado.
+
+El stock se valida antes de guardar y se vuelve a comprobar al descontar, con
+la fila del insumo bloqueada. Si en medio otro movimiento lo dejó corto (o el
+mismo insumo viene en dos líneas que juntas superan el stock), el `400` sale
+con el Caso 3 del contrato de errores: `detail` más `available`, `requested` y
+`unit` al mismo nivel, como números. Antes salía como `{"detail": "Stock
+insuficiente", "errors": {"available": ["5.0"], "requested": ["10.0"]}}`.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 
@@ -1171,8 +1184,10 @@ que un registro con licencia: `plan` de la licencia, `active=true`,
 licencia no se cobra con la tarjeta) y sin cancelación programada
 (`cancellation_requested_at`/`cancellation_effective_at` en `null`). Así un
 tenant cancelado o moroso sale de solo lectura en el acto y la tarea de
-cancelaciones no lo vuelve a cancelar. Código vacío, inválido o usado: `400`;
-rol distinto de Admin: `403`.
+cancelaciones no lo vuelve a cancelar. Código vacío, que no es texto, inválido
+o usado: `400`; rol distinto de Admin: `403`. El canje bloquea la fila del
+código, así que de dos canjes simultáneos del mismo código solo uno lo activa y
+el otro recibe `400 {"detail": "Código inválido o ya utilizado."}`.
 
 #### Tipo de operación
 
@@ -1237,6 +1252,29 @@ Llegada la fecha, la tarea diaria `billing.tasks.apply_scheduled_cancellations`
 pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant queda
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
 consultando y exportando su información.
+
+#### Cobros pendientes y pagos tardíos
+
+El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.updated`):
+
+- `APPROVED`: `billing_status="active"`, `trial_ends_at=null` y
+  `next_billing_date` a 30 días.
+- `DECLINED`, `VOIDED` y `ERROR`: el pago queda `declined` y el tenant
+  `past_due`. `ERROR` antes se ignoraba. Un rechazo no degrada al tenant si ya
+  tiene un cobro más reciente o si su cuenta está cancelada.
+- `PENDING` no cambia nada.
+
+Mientras un cobro esté `pending`, las tareas diarias (fin de prueba y
+renovación mensual) no abren otro para ese tenant. Si pasan 3 días sin
+resultado, el pago pasa a `error` y el tenant a `past_due`, igual que un cobro
+que no llegó a Wompi. Si después llega `APPROVED`, se aplica igual.
+
+Un pago aprobado con una cancelación, programada o ya aplicada, que vence antes
+del final del período pagado no se pierde: el tenant vuelve a `active` y
+`cancellation_effective_at` pasa al final de ese período (el nuevo
+`next_billing_date`). La tarea de cancelaciones no lo vuelve a cancelar antes
+de esa fecha, el dispatcher no lo renueva, y el cliente puede revocar la
+cancelación con `DELETE /billing/cancel/` si quiere seguir.
 
 ---
 

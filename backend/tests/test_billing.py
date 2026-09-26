@@ -1,7 +1,8 @@
 import hashlib
 import json
 import time
-from datetime import timedelta
+from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -9,6 +10,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
+from billing import services, tasks
 from billing.models import Payment, PaymentMethod
 from core.models import Tenant
 
@@ -239,7 +241,7 @@ class TestWompiWebhookDeclined:
         assert tenant.billing_status == "past_due"
 
     def test_voided_is_treated_exactly_like_declined(self, settings):
-        """views.py:183 agrupa DECLINED y VOIDED en el mismo `elif`.
+        """`services.apply_wompi_transaction` agrupa DECLINED y VOIDED en la misma rama.
 
         Son dos literales distintos en una tupla, así que se prueban por
         separado: quitar uno no haría fallar el test del otro.
@@ -512,3 +514,314 @@ class TestBillingStatus:
     def test_status_requires_auth(self):
         resp = APIClient().get(STATUS_URL)
         assert resp.status_code == 401
+
+
+def _card(tenant):
+    return PaymentMethod.objects.create(
+        tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
+    )
+
+
+def _wompi_charge_returns(status, tx_id="wompi-tx-1"):
+    """Mockea solo la llamada de red: `process_charge` corre de verdad."""
+    return patch.object(
+        services.wompi_service, "charge_card", return_value={"id": tx_id, "status": status}
+    )
+
+
+def _expired_trial_tenant():
+    tenant = Tenant.objects.create(
+        name="Prueba vencida",
+        plan="semilla",
+        billing_status="trial",
+        active=True,
+        trial_ends_at=timezone.now() - timedelta(days=1),
+    )
+    _card(tenant)
+    return tenant
+
+
+def _age(payment, days):
+    """`created_at` es auto_now_add: se envejece con update()."""
+    Payment.objects.filter(pk=payment.pk).update(created_at=timezone.now() - timedelta(days=days))
+
+
+@pytest.mark.django_db
+class TestPendingChargeIsNotRepeated:
+    """Un cobro que Wompi deja PENDING no se repite antes de conocer su resultado.
+
+    El tenant sigue en `trial` con la prueba vencida mientras el cobro está
+    PENDING, así que `process_expired_trial` vuelve a tomarlo al día siguiente.
+    Antes eso abría un segundo cobro por el mismo período.
+    """
+
+    def test_two_trial_runs_with_a_pending_charge_charge_once(self):
+        tenant = _expired_trial_tenant()
+
+        with _wompi_charge_returns("PENDING") as charge:
+            first = tasks.process_expired_trial(str(tenant.id))
+            second = tasks.process_expired_trial(str(tenant.id))
+
+        assert charge.call_count == 1
+        assert first["status"] == second["status"] == Payment.Status.PENDING
+        assert Payment.objects.filter(tenant=tenant).count() == 1
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "trial"
+
+    def test_two_monthly_runs_with_a_pending_charge_charge_once(self):
+        """La renovación mensual tampoco mueve `next_billing_date` hasta la
+        aprobación, así que tenía el mismo doble cobro."""
+        tenant = Tenant.objects.create(
+            name="Mensual", billing_status="active", active=True, next_billing_date=date.today()
+        )
+        _card(tenant)
+
+        with _wompi_charge_returns("PENDING") as charge:
+            tasks.charge_single_tenant(str(tenant.id))
+            tasks.charge_single_tenant(str(tenant.id))
+
+        assert charge.call_count == 1
+        assert Payment.objects.filter(tenant=tenant).count() == 1
+
+    def test_approved_webhook_ends_the_trial_and_stops_retries(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+
+        payment.refresh_from_db()
+        tenant.refresh_from_db()
+        assert payment.status == Payment.Status.APPROVED
+        assert tenant.billing_status == "active"
+        assert tenant.trial_ends_at is None
+        assert tenant.next_billing_date == timezone.localdate() + timedelta(days=30)
+        with _wompi_charge_returns("APPROVED") as charge:
+            assert tasks.process_expired_trial(str(tenant.id))["skipped"] is True
+        charge.assert_not_called()
+
+    @pytest.mark.parametrize("final_status", ["DECLINED", "VOIDED", "ERROR"])
+    def test_failed_webhook_marks_past_due_and_stops_retries(self, settings, final_status):
+        """ERROR también es final: antes el webhook lo ignoraba y el pago se
+        quedaba PENDING, que ahora frenaría los cobros siguientes."""
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, final_status))
+
+        payment.refresh_from_db()
+        tenant.refresh_from_db()
+        assert payment.status == Payment.Status.DECLINED
+        assert tenant.billing_status == "past_due"
+        with _wompi_charge_returns("APPROVED") as charge:
+            assert tasks.process_expired_trial(str(tenant.id))["skipped"] is True
+        charge.assert_not_called()
+
+    def test_pending_webhook_keeps_waiting(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, "PENDING"))
+        with _wompi_charge_returns("APPROVED") as charge:
+            tasks.process_expired_trial(str(tenant.id))
+
+        charge.assert_not_called()
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+
+@pytest.mark.django_db
+class TestPendingChargeTimeout:
+    """Un PENDING que nunca se resuelve no deja al tenant en el limbo: pasado
+    `PENDING_CHARGE_TIMEOUT` se da por fallido, como un error de red."""
+
+    def test_a_stale_pending_is_given_up_without_charging_again(self):
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+        _age(payment, services.PENDING_CHARGE_TIMEOUT.days + 1)
+
+        with _wompi_charge_returns("APPROVED") as charge:
+            result = tasks.process_expired_trial(str(tenant.id))
+
+        charge.assert_not_called()
+        assert result["status"] == Payment.Status.ERROR
+        payment.refresh_from_db()
+        tenant.refresh_from_db()
+        assert payment.status == Payment.Status.ERROR
+        assert tenant.billing_status == "past_due"
+        assert Payment.objects.filter(tenant=tenant).count() == 1
+
+    def test_a_pending_inside_the_timeout_keeps_blocking(self):
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+        _age(payment, services.PENDING_CHARGE_TIMEOUT.days - 1)
+
+        with _wompi_charge_returns("APPROVED") as charge:
+            tasks.process_expired_trial(str(tenant.id))
+
+        charge.assert_not_called()
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
+    def test_monthly_tenant_is_retried_the_run_after_the_timeout(self):
+        tenant = Tenant.objects.create(
+            name="Mensual", billing_status="active", active=True, next_billing_date=date.today()
+        )
+        _card(tenant)
+        with _wompi_charge_returns("PENDING"):
+            tasks.charge_single_tenant(str(tenant.id))
+        _age(Payment.objects.get(tenant=tenant), services.PENDING_CHARGE_TIMEOUT.days + 1)
+
+        with _wompi_charge_returns("APPROVED") as charge:
+            tasks.charge_single_tenant(str(tenant.id))  # da el PENDING por fallido
+            tasks.charge_single_tenant(str(tenant.id))  # reintento normal del moroso
+
+        assert charge.call_count == 1
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "active"
+        statuses = sorted(Payment.objects.filter(tenant=tenant).values_list("status", flat=True))
+        assert statuses == [Payment.Status.APPROVED, Payment.Status.ERROR]
+
+    def test_late_approval_of_a_given_up_charge_still_counts(self, settings):
+        """El dinero se cobró: el webhook aprobado se aplica aunque el pago se
+        hubiera dado por fallido por plazo."""
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant = _expired_trial_tenant()
+        with _wompi_charge_returns("PENDING"):
+            tasks.process_expired_trial(str(tenant.id))
+        payment = Payment.objects.get(tenant=tenant)
+        _age(payment, services.PENDING_CHARGE_TIMEOUT.days + 1)
+        tasks.process_expired_trial(str(tenant.id))
+
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+
+        payment.refresh_from_db()
+        tenant.refresh_from_db()
+        assert payment.status == Payment.Status.APPROVED
+        assert tenant.billing_status == "active"
+
+    def test_late_decline_of_an_old_charge_does_not_downgrade_a_newer_payment(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        old = _pending_payment(tenant, reference="TC-OLD")
+        Payment.objects.filter(pk=old.pk).update(status=Payment.Status.ERROR)
+        _age(old, 5)
+        _pending_payment(tenant, reference="TC-NEW")
+        _signed_post(_tx_event("TC-NEW", "APPROVED", tx_id="wompi-tx-new"))
+
+        _signed_post(_tx_event("TC-OLD", "DECLINED", tx_id="wompi-tx-old"))
+
+        old.refresh_from_db()
+        tenant.refresh_from_db()
+        assert old.status == Payment.Status.DECLINED
+        assert tenant.billing_status == "active"
+
+
+def _cancelled_tenant_with_pending_charge():
+    """Cancelación ya aplicada con un cobro que quedó PENDING de antes."""
+    tenant = Tenant.objects.create(
+        name="Cancelado con cobro en curso",
+        billing_status="cancelled",
+        active=True,
+        next_billing_date=None,
+        cancellation_requested_at=timezone.now() - timedelta(days=31),
+        cancellation_effective_at=date.today() - timedelta(days=1),
+    )
+    user = User.objects.create_user(
+        email=f"admin-{tenant.pk.hex[:6]}@tardio.co",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+    )
+    _card(tenant)
+    return tenant, user, _pending_payment(tenant, reference=f"TC-LATE-{tenant.pk.hex[:6]}")
+
+
+@pytest.mark.django_db
+class TestLatePaymentAfterTheCancellation:
+    """Política: el pago aprobado tarde deja sin efecto la cancelación ya
+    aplicada y el período pagado queda vigente. La cancelación no se borra: su
+    fecha efectiva pasa al final de ese período, así que la tarea no vuelve a
+    cancelar antes de tiempo y el dispatcher no renueva a quien pidió cancelar.
+    """
+
+    def test_the_paid_period_survives_the_cancellation_task(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _, payment = _cancelled_tenant_with_pending_charge()
+
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+        applied = tasks.apply_scheduled_cancellations()
+
+        paid_until = timezone.localdate() + timedelta(days=30)
+        tenant.refresh_from_db()
+        assert applied == {"applied": 0}
+        assert tenant.billing_status == "active"
+        assert tenant.next_billing_date == paid_until
+        assert tenant.cancellation_effective_at == paid_until
+
+    def test_the_customer_who_cancelled_is_not_charged_again(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _, payment = _cancelled_tenant_with_pending_charge()
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+        Tenant.objects.filter(pk=tenant.pk).update(next_billing_date=date.today())
+
+        with patch.object(tasks.charge_single_tenant, "delay") as delay:
+            assert tasks.charge_monthly_subscriptions() == {"dispatched": 0}
+        delay.assert_not_called()
+
+    def test_the_cancellation_applies_when_the_paid_period_ends(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _, payment = _cancelled_tenant_with_pending_charge()
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+        Tenant.objects.filter(pk=tenant.pk).update(cancellation_effective_at=date.today())
+
+        assert tasks.apply_scheduled_cancellations() == {"applied": 1}
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "cancelled"
+
+    def test_the_customer_can_revoke_it_to_stay(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, user, payment = _cancelled_tenant_with_pending_charge()
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+
+        resp = _auth_client(user).delete("/api/v1/billing/cancel/")
+
+        assert resp.status_code == 200
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "active"
+        assert tenant.cancellation_effective_at is None
+        assert tenant.next_billing_date == timezone.localdate() + timedelta(days=30)
+
+    def test_a_scheduled_cancellation_before_the_period_end_moves_to_it(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _ = _make_tenant_admin()
+        Tenant.objects.filter(pk=tenant.pk).update(
+            billing_status="active", cancellation_effective_at=date.today() + timedelta(days=5)
+        )
+        payment = _pending_payment(tenant)
+
+        _signed_post(_tx_event(payment.wompi_reference, "APPROVED"))
+
+        tenant.refresh_from_db()
+        assert tenant.cancellation_effective_at == timezone.localdate() + timedelta(days=30)
+
+    def test_a_late_decline_does_not_reopen_a_cancelled_account(self, settings):
+        settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
+        tenant, _, payment = _cancelled_tenant_with_pending_charge()
+
+        _signed_post(_tx_event(payment.wompi_reference, "DECLINED"))
+
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "cancelled"
