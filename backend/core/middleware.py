@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 from django.http import JsonResponse
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -28,9 +29,9 @@ class TenantMiddleware:
             "/api/v1/auth/users/me/",
         }
     )
-    INACTIVE_TENANT_WRITE_PATHS = frozenset(
+    # Públicas: no dependen del tenant, aunque llegue un token viejo o malo.
+    PUBLIC_PATHS = frozenset(
         {
-            # Públicas: no dependen del tenant, aunque llegue un token viejo.
             "/api/v1/auth/login/",
             "/api/v1/auth/register/",
             "/api/v1/auth/refresh/",
@@ -42,8 +43,13 @@ class TenantMiddleware:
             "/api/v1/billing/webhook/",
             "/api/v1/health/",
             "/api/v1/waitlist/",
-            # De la cuenta del usuario, no de los datos del tenant.
+            # Se autentica con el propio refresh token, no con el access.
             "/api/v1/auth/logout/",
+        }
+    )
+    INACTIVE_TENANT_WRITE_PATHS = PUBLIC_PATHS | frozenset(
+        {
+            # De la cuenta del usuario, no de los datos del tenant.
             "/api/v1/auth/users/me/change-password/",
             # Activar una licencia es lo que vuelve a poner `active=True`.
             "/api/v1/billing/activate/",
@@ -62,6 +68,35 @@ class TenantMiddleware:
             self.SAFE_METHODS
         )
 
+    @staticmethod
+    def _invalid_token_response():
+        return JsonResponse(
+            {
+                "detail": "Tu sesión no es válida. Inicia sesión de nuevo.",
+                "code": "token_not_valid",
+            },
+            status=401,
+        )
+
+    @staticmethod
+    def _resolve_user(user_id, tenant_id):
+        """El usuario activo que el token dice ser, dentro del tenant que el
+        token dice. None si el par no existe o si alguno de los dos ids no es un
+        UUID: `filter(pk="x")` lanza ValidationError, que antes llegaba como 500."""
+        from accounts.models import User
+
+        try:
+            user_uuid = uuid.UUID(str(user_id))
+            tenant_uuid = uuid.UUID(str(tenant_id))
+        except ValueError, TypeError, AttributeError:
+            logger.warning("Malformed tenant_id or user_id in JWT payload")
+            return None
+        return (
+            User.objects.select_related("tenant")
+            .filter(pk=user_uuid, tenant_id=tenant_uuid, is_active=True)
+            .first()
+        )
+
     def __call__(self, request):
         request.tenant = None
         request.authenticated_user = None
@@ -71,41 +106,36 @@ class TenantMiddleware:
                 validated = self._jwt_auth.get_validated_token(
                     self._jwt_auth.get_raw_token(self._jwt_auth.get_header(request))
                 )
-                tenant_id = validated.get("tenant_id")
-                user_id = validated.get("user_id")
-                if tenant_id and user_id:
-                    try:
-                        from accounts.models import User
-
-                        user = (
-                            User.objects.select_related("tenant")
-                            .filter(pk=user_id, tenant_id=tenant_id, is_active=True)
-                            .first()
-                        )
-                        if user is not None:
-                            request.authenticated_user = user
-                            tenant = user.tenant
-                            if tenant.active or self._inactive_tenant_allowed(request):
-                                request.tenant = tenant
-                            else:
-                                return JsonResponse(
-                                    {
-                                        "detail": (
-                                            "Tu cuenta está inactiva. Activa una licencia "
-                                            "o escríbenos para recuperar el acceso."
-                                        ),
-                                        "code": "tenant_inactive",
-                                    },
-                                    status=403,
-                                )
-                    except ValueError, TypeError:
-                        logger.warning(
-                            "Malformed tenant_id or user_id in JWT payload",
-                            exc_info=True,
-                        )
             except InvalidToken, TokenError:
                 # Expected for expired/invalid tokens — not an error
                 logger.debug("JWT validation failed in TenantMiddleware", exc_info=True)
+                validated = None
+            if validated is not None and "tenant_id" in validated:
+                user = self._resolve_user(validated.get("user_id"), validated.get("tenant_id"))
+                if user is None:
+                    # Token firmado cuyo tenant no es un UUID, no existe o no es
+                    # el del usuario: es una credencial mala, no un tenant
+                    # "sin identificar". Falla cerrado con 401 en vez de seguir
+                    # con `request.tenant=None`, que en `auth/users/` listaba
+                    # los usuarios sin tenant.
+                    if request.path not in self.PUBLIC_PATHS:
+                        return self._invalid_token_response()
+                else:
+                    request.authenticated_user = user
+                    tenant = user.tenant
+                    if tenant.active or self._inactive_tenant_allowed(request):
+                        request.tenant = tenant
+                    else:
+                        return JsonResponse(
+                            {
+                                "detail": (
+                                    "Tu cuenta está inactiva. Activa una licencia "
+                                    "o escríbenos para recuperar el acceso."
+                                ),
+                                "code": "tenant_inactive",
+                            },
+                            status=403,
+                        )
         return self.get_response(request)
 
 

@@ -54,11 +54,24 @@ class RefreshView(TokenRefreshView):
     },
 )
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    """Pone en blacklist el refresh token, igual que la rotación.
+
+    La credencial es el propio refresh: quien lo tiene puede revocarlo. No se
+    exige un access vigente porque el cliente suele cerrar sesión justo cuando
+    el access ya venció (dura 15 minutos), y con `IsAuthenticated` ese logout
+    respondía 401 sin tocar el refresh, que seguía sirviendo 7 días. Tampoco se
+    autentica el header: un access vencido en `Authorization` no debe tumbar el
+    logout.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_logout"
 
     def post(self, request):
-        token_str = request.data.get("refresh")
-        if not token_str:
+        data = request.data if isinstance(request.data, dict) else {}
+        token_str = data.get("refresh")
+        if not token_str or not isinstance(token_str, str):
             return Response(
                 {"detail": "Refresh token requerido."},
                 status=status.HTTP_400_BAD_REQUEST,
