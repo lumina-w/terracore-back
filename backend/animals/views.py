@@ -12,11 +12,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_action
+from facilities.services import scope_to_permitted_facilities
 
 from .models import Animal
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import AnimalSerializer
 from .services import get_filtered_animals
+
+# Reused by perform_create and perform_update: both hit the same
+# unique_together=("tenant", "code") constraint on IntegrityError.
+DUPLICATE_CODE_ERROR = {"code": "Ya existe un animal con este código en esta finca."}
 
 _FIELD_LABELS = {
     "code": "Código",
@@ -135,10 +140,15 @@ class AnimalViewSet(viewsets.ModelViewSet):
         try:
             instance = serializer.save(tenant=tenant)
         except IntegrityError:
-            raise ValidationError(
-                {"code": "Ya existe un animal con este código en esta finca."}
-            ) from None
+            raise ValidationError(DUPLICATE_CODE_ERROR) from None
         log_action(self.request.user, "CREATE", "Animal", instance.pk)
+
+    def perform_update(self, serializer):
+        try:
+            instance = serializer.save()
+        except IntegrityError:
+            raise ValidationError(DUPLICATE_CODE_ERROR) from None
+        log_action(self.request.user, "UPDATE", "Animal", instance.pk)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
@@ -233,8 +243,10 @@ class AnimalHealthView(APIView):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
+        qs = Animal.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+        qs = scope_to_permitted_facilities(qs, request.user)
         try:
-            animal = Animal.objects.get(pk=pk, tenant=tenant)
+            animal = qs.get(pk=pk)
         except Animal.DoesNotExist:
             raise NotFound("Animal no encontrado.") from None
 
@@ -242,12 +254,12 @@ class AnimalHealthView(APIView):
         vaccinations = []
         upcoming_boosters = []
 
-        for vr in animal.vaccine_records.all():
+        for vr in animal.vaccine_records.filter(deleted_at__isnull=True):
             vaccinations.append(
                 {
                     "vaccine": vr.vaccine_name,
                     "date_applied": vr.applied_at,
-                    "veterinarian": vr.responsible.get_full_name() if vr.responsible else None,
+                    "veterinarian": vr.responsible.full_name if vr.responsible else None,
                     "next_booster_date": vr.expires_at,
                 }
             )
@@ -284,8 +296,11 @@ class BulkDeleteAnimalView(APIView):
             raise ValidationError({"ids": "Se requiere una lista de IDs no vacía."})
 
         qs = Animal.objects.filter(tenant=tenant, pk__in=ids, deleted_at__isnull=True)
+        qs = scope_to_permitted_facilities(qs, request.user)
         found_ids = set(str(a.pk) for a in qs)
         requested_ids = set(str(i) for i in ids)
+        # Un id de una sede fuera del alcance del usuario cae aquí igual que uno
+        # inexistente o de otro tenant: mismo error, todo o nada.
         missing = requested_ids - found_ids
         if missing:
             raise ValidationError(
