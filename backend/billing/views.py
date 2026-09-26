@@ -42,7 +42,10 @@ class TenantStatusView(APIView):
         expired = is_trial and now > trial_ends
         days_left = max(0, (trial_ends - now).days) if is_trial and not expired else None
 
-        has_pm = PaymentMethod.objects.filter(tenant=tenant).exists()
+        # La marca y los últimos 4 viajan aquí porque la pantalla de
+        # Suscripción ya pinta la tarjeta con esta respuesta; sin ellos tenía
+        # que pedir `payment-method/` aparte o mostrar "•••• undefined".
+        payment_method = PaymentMethod.objects.filter(tenant=tenant).first()
         recent = Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
 
         return Response(
@@ -56,7 +59,9 @@ class TenantStatusView(APIView):
                 "active": tenant.active,
                 "billing_status": tenant.billing_status,
                 "next_billing_date": tenant.next_billing_date,
-                "has_payment_method": has_pm,
+                "has_payment_method": payment_method is not None,
+                "last_four": payment_method.last_four if payment_method else None,
+                "card_brand": payment_method.card_brand if payment_method else None,
                 "cancellation_requested_at": tenant.cancellation_requested_at,
                 "cancellation_effective_at": tenant.cancellation_effective_at,
                 "recent_payments": PaymentSerializer(recent, many=True).data,

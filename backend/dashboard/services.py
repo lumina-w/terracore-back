@@ -41,9 +41,14 @@ def _scope(qs, facility, field="facility", user=None):
     return qs if facility is None else qs.filter(**{field: facility})
 
 
+def _live(model, tenant):
+    """Registros vigentes del tenant: un borrado suave no cuenta en ninguna métrica."""
+    return model.objects.filter(tenant=tenant, deleted_at__isnull=True)
+
+
 def _count_active_animals(tenant, facility=None, user=None) -> int:
     return _scope(
-        Animal.objects.filter(tenant=tenant).exclude(health_status=Animal.HealthStatus.FALLECIDO),
+        _live(Animal, tenant).exclude(health_status=Animal.HealthStatus.FALLECIDO),
         facility,
         user=user,
     ).count()
@@ -51,10 +56,7 @@ def _count_active_animals(tenant, facility=None, user=None) -> int:
 
 def _count_animals_this_month(tenant, first_this_month, facility=None, user=None) -> int:
     return _scope(
-        Animal.objects.filter(
-            tenant=tenant,
-            created_at__date__gte=first_this_month,
-        ),
+        _live(Animal, tenant).filter(created_at__date__gte=first_this_month),
         facility,
         user=user,
     ).count()
@@ -62,10 +64,7 @@ def _count_animals_this_month(tenant, first_this_month, facility=None, user=None
 
 def _count_low_stock(tenant, facility=None, user=None) -> int:
     return _scope(
-        Supply.objects.filter(
-            tenant=tenant,
-            quantity__lt=F("min_quantity"),
-        ),
+        _live(Supply, tenant).filter(quantity__lt=F("min_quantity")),
         facility,
         user=user,
     ).count()
@@ -76,10 +75,7 @@ def _count_expired_vaccines(tenant, today, facility=None, user=None) -> int:
     # única fuente de verdad. Duplicar el dato dejaría que la vacuna dijera una
     # sede y el animal otra.
     return _scope(
-        VaccineRecord.objects.filter(
-            tenant=tenant,
-            expires_at__lt=today,
-        ),
+        _live(VaccineRecord, tenant).filter(expires_at__lt=today),
         facility,
         field="animal__facility",
         user=user,
@@ -88,8 +84,7 @@ def _count_expired_vaccines(tenant, today, facility=None, user=None) -> int:
 
 def _count_vaccines_due_soon(tenant, today, facility=None, user=None) -> int:
     return _scope(
-        VaccineRecord.objects.filter(
-            tenant=tenant,
+        _live(VaccineRecord, tenant).filter(
             expires_at__gte=today,
             expires_at__lte=today + timedelta(days=30),
         ),
@@ -102,7 +97,7 @@ def _count_vaccines_due_soon(tenant, today, facility=None, user=None) -> int:
 def _production_by_type(tenant, date_gte, date_lte, facility=None, user=None) -> dict:
     rows = (
         _scope(
-            ProductionBatch.objects.filter(tenant=tenant, date__gte=date_gte, date__lte=date_lte),
+            _live(ProductionBatch, tenant).filter(date__gte=date_gte, date__lte=date_lte),
             facility,
             user=user,
         )

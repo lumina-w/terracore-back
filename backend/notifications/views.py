@@ -6,6 +6,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import User
+
 from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
 
@@ -13,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 _MODULE_LABELS = {
     "animales": "animales",
+    "cultivos": "cultivos",
     "insumos": "insumos",
     "herramientas": "herramientas",
     "produccion": "producción",
@@ -139,7 +142,11 @@ class NotificationListView(APIView):
     def get(self, request):
         global_flag = request.query_params.get("global", "false").lower() == "true"
 
-        if global_flag:
+        # El feed global (todas las notificaciones del tenant) es solo para admin.
+        # A otro rol se le ignora el flag y recibe sus propias notificaciones, así
+        # los consumidores que lo piden para cualquier rol (actividad reciente del
+        # dashboard) siguen funcionando sin exponer las de otros usuarios.
+        if global_flag and getattr(request.user, "role", None) == User.Role.ADMIN:
             qs = (
                 Notification.objects.filter(
                     tenant=request.tenant,
@@ -184,10 +191,13 @@ class NotificationRecentView(APIView):
                 tenant=request.tenant,
             )
             .select_related("actor")
-            .order_by("read", "-created_at")[:10]
+            .order_by("read", "-created_at")
         )
-        data = NotificationSerializer(qs, many=True).data
-        return Response({"results": data, "count": len(data)})
+        unread_count = qs.filter(read=False).count()
+        data = NotificationSerializer(qs[:10], many=True).data
+        # `count` es el tamaño de `results` (máx. 10) y se conserva por compatibilidad;
+        # `unread_count` es el total real de no leídas del usuario.
+        return Response({"results": data, "count": len(data), "unread_count": unread_count})
 
 
 @extend_schema(tags=["Notifications"])
