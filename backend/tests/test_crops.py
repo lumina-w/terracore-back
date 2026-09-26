@@ -251,6 +251,21 @@ def test_filter_by_type_and_status(tenant_admin):
     assert [c["code"] for c in by_status.data] == ["CUL-002"]
 
 
+def test_search_matches_code_variety_and_note(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001", variety="Hartón", note="Lote de la ladera norte")
+    _make_crop(tenant, "CUL-002", variety="CCN-51", note="")
+    _make_crop(tenant, "CUL-003", variety="Otra", note="Ladera sur")
+
+    by_code = _client(admin).get(CROPS_URL, {"search": "CUL-002"})
+    by_variety = _client(admin).get(CROPS_URL, {"search": "Hartón"})
+    by_note = _client(admin).get(CROPS_URL, {"search": "ladera norte"})
+
+    assert [c["code"] for c in by_code.data] == ["CUL-002"]
+    assert [c["code"] for c in by_variety.data] == ["CUL-001"]
+    assert [c["code"] for c in by_note.data] == ["CUL-001"]
+
+
 def test_invalid_type_filter_is_a_400(tenant_admin):
     _, admin = tenant_admin
 
