@@ -174,8 +174,14 @@ contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `st
 
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
-`validate-base / PR base must follow dev -> stg -> main`, `Lint & test (pytest)`, `Docker build (backend)`,
-`gitleaks / Secret scan (gitleaks)`. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
+`validate-base / PR base must follow dev -> stg -> main`, `ci / Lint & test (pytest)`, `ci / Docker build (backend)`,
+`ci / gate`, `gitleaks / Secret scan (gitleaks)`. Since `ci.yml`'s `ci` job calls
+`lumina-w/agents`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
+`<job name>`; a required-checks list still carrying the pre-migration bare names never
+resolves. `gate` needs every job in that reusable workflow, so it is the one to actually mark
+required once `lumina-w/agents`' repo-sync workflow manages this list (see `rules/flow.json` in
+`@lumina-w/dev-standards`); the two others are kept required here in the meantime, since that
+workflow does not exist yet. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
 pip-audit are informational and never required. The `pytest` check comes from the CD workflows
 (push only), not from PRs: never mark it as required.
 
