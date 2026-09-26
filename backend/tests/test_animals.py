@@ -11,6 +11,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
+from facilities.models import Facility, UserFacilityPermission
 from health.models import VaccineRecord
 
 ANIMALS_URL = "/api/v1/animals/"
@@ -564,3 +565,183 @@ class TestBulkDeleteAnimals:
         resp = _client(user).post(BULK_DELETE_URL, {"ids": [str(other_animal.pk)]}, format="json")
         assert resp.status_code == 400
         assert Animal.objects.filter(tenant=other_tenant).count() == 1
+
+
+# ── created_at (read-only, exposed) ─────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestCreatedAt:
+    def test_created_at_in_post_response(self, tenant_admin):
+        _, user = tenant_admin
+        resp = _client(user).post(ANIMALS_URL, _full_payload(), format="json")
+        assert resp.status_code == 201
+        assert resp.data.get("created_at")
+
+    def test_created_at_in_get_response(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "CA1")
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/")
+        assert resp.status_code == 200
+        assert resp.data.get("created_at")
+
+    def test_created_at_ignored_as_input(self, tenant_admin):
+        """created_at is read-only: a client-supplied value is ignored, never trusted."""
+        _, user = tenant_admin
+        payload = _full_payload(created_at="2000-01-01T00:00:00Z")
+        resp = _client(user).post(ANIMALS_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert not resp.data["created_at"].startswith("2000-01-01")
+
+
+# ── Update with duplicate code (IntegrityError -> 400) ─────────────────────
+
+
+@pytest.mark.django_db
+class TestUpdateDuplicateCode:
+    def test_update_to_existing_code_returns_400_not_500(self, tenant_admin):
+        tenant, user = tenant_admin
+        _make_animal(tenant, "DUPA")
+        other = _make_animal(tenant, "DUPB")
+        resp = _client(user).patch(f"{ANIMALS_URL}{other.pk}/", {"code": "DUPA"}, format="json")
+        assert resp.status_code == 400
+        assert "code" in resp.data.get("errors", {})
+
+    def test_update_own_code_to_itself_still_works(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "SAME")
+        resp = _client(user).patch(f"{ANIMALS_URL}{animal.pk}/", {"code": "SAME"}, format="json")
+        assert resp.status_code == 200
+
+    def test_update_unrelated_field_still_works(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "UPD1")
+        resp = _client(user).patch(
+            f"{ANIMALS_URL}{animal.pk}/", {"name": "Nuevo nombre"}, format="json"
+        )
+        assert resp.status_code == 200
+        assert resp.data["name"] == "Nuevo nombre"
+
+
+# ── Health endpoint: veterinarian full name, soft-delete, facility scope ───
+
+
+@pytest.mark.django_db
+class TestAnimalHealthEndpointExtra:
+    def test_veterinarian_uses_full_name_not_get_full_name(self, tenant_admin):
+        """User has no get_full_name(); the view must read the full_name field."""
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "HV1")
+        vet = User.objects.create_user(
+            email="vet@farmanimals.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.OPERATOR,
+            full_name="Vet Erinaria",
+        )
+        today = timezone.localdate()
+        VaccineRecord.objects.create(
+            tenant=tenant,
+            animal=animal,
+            vaccine_name="Rabia",
+            applied_at=today,
+            expires_at=today + timedelta(days=10),
+            responsible=vet,
+        )
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 200
+        assert resp.data["vaccinations"][0]["veterinarian"] == "Vet Erinaria"
+
+    def test_soft_deleted_vaccine_records_excluded(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "HV2")
+        today = timezone.localdate()
+        deleted = VaccineRecord.objects.create(
+            tenant=tenant,
+            animal=animal,
+            vaccine_name="Borrada",
+            applied_at=today,
+            expires_at=today + timedelta(days=10),
+        )
+        deleted.soft_delete()
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 200
+        assert resp.data["vaccinations"] == []
+
+    def test_soft_deleted_animal_returns_404(self, tenant_admin):
+        tenant, user = tenant_admin
+        animal = _make_animal(tenant, "HV3")
+        animal.soft_delete()
+        resp = _client(user).get(f"{ANIMALS_URL}{animal.pk}/health/")
+        assert resp.status_code == 404
+
+    def test_facility_scoped_user_cannot_see_other_facility_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        facility_a = Facility.objects.create(tenant=tenant, name="Sede A")
+        facility_b = Facility.objects.create(tenant=tenant, name="Sede B")
+        scoped_user = User.objects.create_user(
+            email="scoped@farmanimals.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=scoped_user, facility=facility_a)
+        animal_in_b = _make_animal(tenant, "HV4", facility=facility_b)
+        resp = _client(scoped_user).get(f"{ANIMALS_URL}{animal_in_b.pk}/health/")
+        assert resp.status_code == 404
+
+    def test_facility_scoped_user_sees_their_facility_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        facility_a = Facility.objects.create(tenant=tenant, name="Sede A")
+        scoped_user = User.objects.create_user(
+            email="scoped2@farmanimals.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=scoped_user, facility=facility_a)
+        animal_in_a = _make_animal(tenant, "HV5", facility=facility_a)
+        resp = _client(scoped_user).get(f"{ANIMALS_URL}{animal_in_a.pk}/health/")
+        assert resp.status_code == 200
+
+
+# ── Bulk delete: facility scope ─────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestBulkDeleteFacilityScope:
+    def test_scoped_user_cannot_bulk_delete_other_facility_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        facility_a = Facility.objects.create(tenant=tenant, name="Sede A")
+        facility_b = Facility.objects.create(tenant=tenant, name="Sede B")
+        scoped_user = User.objects.create_user(
+            email="scoped3@farmanimals.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=scoped_user, facility=facility_a)
+        animal_in_b = _make_animal(tenant, "BDF1", facility=facility_b)
+        resp = _client(scoped_user).post(
+            BULK_DELETE_URL, {"ids": [str(animal_in_b.pk)]}, format="json"
+        )
+        assert resp.status_code == 400
+        assert Animal.objects.get(pk=animal_in_b.pk).deleted_at is None
+
+    def test_scoped_user_can_bulk_delete_their_facility_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        facility_a = Facility.objects.create(tenant=tenant, name="Sede A")
+        scoped_user = User.objects.create_user(
+            email="scoped4@farmanimals.com",
+            password="pass1234",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+        )
+        UserFacilityPermission.objects.create(tenant=tenant, user=scoped_user, facility=facility_a)
+        animal_in_a = _make_animal(tenant, "BDF2", facility=facility_a)
+        resp = _client(scoped_user).post(
+            BULK_DELETE_URL, {"ids": [str(animal_in_a.pk)]}, format="json"
+        )
+        assert resp.status_code == 200
+        assert resp.data["deleted_count"] == 1
+        assert Animal.objects.get(pk=animal_in_a.pk).deleted_at is not None

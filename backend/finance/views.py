@@ -1,6 +1,6 @@
 from datetime import date
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
@@ -47,6 +47,9 @@ _STATEMENTS_SCOPED_USER_DENIED = (
     "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
     "para el P&L de las tuyas."
 )
+
+
+_SUPPLIER_NAME_TAKEN = "Ya existe un proveedor con este nombre."
 
 
 def _f(value):
@@ -259,10 +262,21 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
 
     def perform_create(self, serializer):
         try:
-            instance = serializer.save(tenant=self._tenant())
+            with transaction.atomic():
+                instance = serializer.save(tenant=self._tenant())
         except IntegrityError:
-            raise ValidationError({"name": "Ya existe un proveedor con este nombre."}) from None
+            raise ValidationError({"name": _SUPPLIER_NAME_TAKEN}) from None
         log_action(self.request.user, "CREATE", "Supplier", instance.pk)
+
+    def perform_update(self, serializer):
+        # Mismo choque que al crear: (tenant, name) es único. Sin esto, renombrar
+        # un proveedor con el nombre de otro terminaba en un 500. El savepoint
+        # deja la conexión usable para responder el 400.
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError:
+            raise ValidationError({"name": _SUPPLIER_NAME_TAKEN}) from None
 
 
 @extend_schema_view(

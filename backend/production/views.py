@@ -10,13 +10,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from facilities.services import scope_to_permitted_facilities
 from inventory.models import Supply
-from inventory.services import decrease_supply_stock
 
 from .models import ProductionBatch
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import ProductionBatchSerializer
-from .services import get_filtered_batches
+from .services import consume_supply_for_batch, get_consumable_supply, get_filtered_batches
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             supply_id = item.get("supply_id")
             if supply_id:
                 try:
-                    supply = Supply.objects.for_tenant(tenant).get(pk=supply_id)
+                    supply = get_consumable_supply(tenant, supply_id, request.user)
                 except Supply.DoesNotExist:
                     raise ValidationError(
                         {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
@@ -138,9 +138,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
 
             supply_decreases = []
             for supply, qty in supply_items:
-                info = decrease_supply_stock(
-                    tenant, supply, qty, "produccion_registrada", request.user
-                )
+                info = consume_supply_for_batch(tenant, supply, qty, request.user, instance)
                 supply_decreases.append(info)
 
         response_data = dict(serializer.data)
@@ -170,6 +168,9 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
         qs = ProductionBatch.objects.filter(tenant=tenant, pk__in=ids, deleted_at__isnull=True)
+        # Same cut as the list: a batch of a facility the user may not see is
+        # reported as not found, never deleted.
+        qs = scope_to_permitted_facilities(qs, request.user)
         found_ids = set(str(b.pk) for b in qs)
         requested_ids = set(str(i) for i in ids)
 
