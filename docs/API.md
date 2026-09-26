@@ -278,12 +278,18 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 **Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`
 
 #### POST `/logout/`
-Blacklist del refresh token. **Requiere auth.**
+Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
+(`AllowAny`, sin autenticar el header, `throttle_scope = "auth_logout"`, 30/min):
+la credencial es el propio refresh. El cliente suele cerrar sesión con el
+access ya vencido, y exigir auth dejaba el refresh vivo sus 7 días.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
 
-**Response:** `205` sin cuerpo. Un refresh ausente es `400`; uno inválido o ya
-usado también, con `{"detail": "Token inválido o expirado."}`.
+**Response:** `205` sin cuerpo; después, `POST refresh/` con ese token responde
+`401`. Un `refresh` ausente, vacío o que no es string (o un body que no es
+objeto) es `400 {"detail": "Refresh token requerido."}`; uno inválido, vencido,
+un access en su lugar o uno ya en blacklist es
+`400 {"detail": "Token inválido o expirado."}`.
 
 #### POST `/forgot-password/`
 Envía el email de recuperación si la cuenta existe y está activa.
@@ -429,6 +435,15 @@ reactivarse: las rutas públicas (`login`, `register`, `refresh`,
 propia cuenta (`logout`, `users/me/change-password/`), `billing/activate/` (lo
 que vuelve a poner `active=True`) y, de solo lectura, `GET billing/status/` y
 `GET users/me/`.
+
+#### Token con `tenant_id` inválido
+
+Un JWT bien firmado cuyo claim `tenant_id` no es un UUID, no existe o no es el
+tenant del usuario (o cuyo usuario ya no está activo) responde
+`401 {"detail": "Tu sesión no es válida. Inicia sesión de nuevo.", "code": "token_not_valid"}`
+en todo endpoint salvo las rutas públicas de la lista anterior (y `logout`),
+que lo ignoran. Antes respondía `500` (id no UUID) o seguía sin tenant, y
+`auth/users/` listaba los usuarios sin tenant.
 
 ---
 
@@ -920,11 +935,33 @@ autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
 crea. `production_batches` descuenta cada línea de `supplies_used` con
 `supply_id`, igual que el `create` REST. Un `supply` que llega con `quantity`
-en un `update` (el cliente offline manda la cantidad nueva, no un delta) se
-traduce en un movimiento "Ajuste manual" con la diferencia, porque
+en un `update` se traduce en un movimiento "Ajuste manual", porque
 `SupplySerializer` ignora `quantity` en las actualizaciones; un `supply`
 nuevo con `quantity > 0` deja su movimiento "Inventario inicial", igual que
 por REST.
+
+**Ajuste de stock offline de un `supply`.** El registro puede traer, además de
+`quantity` (la cantidad nueva en el dispositivo):
+
+- `quantity_base`: la cantidad que el dispositivo conocía antes de su primer
+  ajuste sin conexión. El servidor aplica la diferencia real,
+  `quantity - quantity_base`, sobre el stock que tiene **ahora**, y deja un
+  movimiento por esa diferencia. Así dos dispositivos con el dato viejo suman
+  sus ajustes en vez de pisarse. Un ajuste relativo se aplica aunque la
+  `version` del registro sea vieja: los demás campos pierden contra el
+  servidor (el registro vuelve en `conflicts`, ya con el stock ajustado), pero
+  un ajuste relativo no choca con otro. Si deja el stock en negativo, el
+  registro se rechaza con `errors.quantity` ("Stock insuficiente. Disponible: N.").
+- `adjustment_id` (UUID, opcional): el id del `StockMovement` que deja el
+  ajuste. Si ese movimiento ya existe para el mismo insumo, el push es un
+  reintento y no se vuelve a sumar; si existe para otro insumo, se rechaza con
+  `errors.adjustment_id`.
+
+`quantity_base` o `adjustment_id` mal formados se rechazan con el error en su
+campo. **Clientes anteriores** que no mandan `quantity_base` conservan el
+comportamiento de siempre: `quantity` es absoluta (el movimiento es
+`quantity - stock actual`) y un registro con `version` vieja es un conflicto
+que no mueve stock.
 
 Un error inesperado (no una regla de negocio) no aparece en ninguna lista: el
 cliente conserva el registro en el outbox y lo reintenta en el siguiente push.
@@ -1111,14 +1148,25 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 |--------|------|:----:|-------------|
 | `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`) |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
-| `POST` | `/billing/activate/` | Yes | Activate a license code |
+| `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
 | `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Deja al tenant en `past_due` |
 | `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
-| `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva |
+| `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Activar una licencia
+
+`POST /billing/activate/` con `{"license_code": "..."}` deja la cuenta igual
+que un registro con licencia: `plan` de la licencia, `active=true`,
+`billing_status="active"`, `trial_ends_at=null`, `next_billing_date=null` (la
+licencia no se cobra con la tarjeta) y sin cancelación programada
+(`cancellation_requested_at`/`cancellation_effective_at` en `null`). Así un
+tenant cancelado o moroso sale de solo lectura en el acto y la tarea de
+cancelaciones no lo vuelve a cancelar. Código vacío, inválido o usado: `400`;
+rol distinto de Admin: `403`.
 
 #### Tipo de operación
 
@@ -1162,6 +1210,11 @@ Términos, y hasta esa fecha:
 - **no se cobra** ninguna renovación (el dispatcher mensual salta a los tenants
   con cancelación programada),
 - se puede revocar con `DELETE /billing/cancel/`.
+
+Cuando la fecha llega y la cancelación se aplica (`billing_status="cancelled"`),
+ya no hay nada que revocar: `DELETE /billing/cancel/` responde `400` con un
+`detail` que remite a activar una licencia, y no cambia nada. Antes respondía
+`200` pero dejaba la cuenta cancelada y en solo lectura.
 
 Es idempotente: repetir el `POST` devuelve la misma fecha, no la desplaza.
 

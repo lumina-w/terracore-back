@@ -109,10 +109,7 @@ class ActivateLicenseView(APIView):
             return Response({"detail": "Código inválido o ya utilizado."}, status=400)
 
         tenant = request.tenant
-        tenant.plan = license.plan
-        tenant.trial_ends_at = None
-        tenant.active = True
-        tenant.save()
+        services.activate_license(tenant, license.plan)
 
         license.is_used = True
         license.used_by = tenant
@@ -220,6 +217,20 @@ class SubscriptionCancelView(APIView):
 
         if not tenant.has_scheduled_cancellation:
             return Response({"detail": "No tienes ninguna cancelación programada."}, status=404)
+
+        if tenant.billing_status == "cancelled":
+            # La cancelación ya surtió efecto: no queda nada que revocar. Antes
+            # respondía "continúa con normalidad" pero dejaba `cancelled` y sin
+            # fecha de cobro, o sea solo lectura para siempre.
+            return Response(
+                {
+                    "detail": (
+                        "Tu suscripción ya se canceló y no se puede revocar. "
+                        "Activa una licencia o escríbenos para reactivarla."
+                    )
+                },
+                status=400,
+            )
 
         services.revoke_cancellation(tenant)
         return Response(

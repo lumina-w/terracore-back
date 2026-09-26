@@ -99,39 +99,101 @@ def _consume_batch_supplies(ctx, batch):
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
 
 
+def _stock_decimal(record, name):
+    try:
+        value = Decimal(str(record[name])).quantize(Decimal("0.01"))
+    except InvalidOperation, ValueError:
+        raise ValidationError({name: ["Debe ser un número válido."]}) from None
+    if not value.is_finite():
+        raise ValidationError({name: ["Debe ser un número válido."]})
+    return value
+
+
+def _adjustment_id(record):
+    raw = record.get("adjustment_id")
+    if raw in (None, ""):
+        return None
+    try:
+        return uuid.UUID(str(raw))
+    except ValueError:
+        raise ValidationError({"adjustment_id": ["No es un identificador válido."]}) from None
+
+
 def _apply_offline_stock(ctx, supply, record):
     """El cliente sin conexión ajusta el stock mandando la cantidad nueva en un
     update. `SupplySerializer` ignora `quantity` en los updates (el stock solo se
-    mueve con movimiento), así que aquí la diferencia se registra como un ajuste
-    manual, igual que `adjust-stock`. Sin esto el ajuste offline se perdería."""
+    mueve con movimiento), así que aquí el cambio se registra como un ajuste
+    manual, igual que `adjust-stock`. Sin esto el ajuste offline se perdería.
+
+    Con `quantity_base` (la cantidad que el cliente conocía antes de su primer
+    ajuste sin conexión) se aplica la diferencia real, `quantity -
+    quantity_base`, sobre el stock que el servidor tiene ahora: si otro
+    dispositivo movió el stock mientras tanto, los dos ajustes se suman en vez
+    de pisarse. `adjustment_id` es el id del StockMovement que deja el ajuste:
+    si ese movimiento ya existe, el push es un reintento de uno ya aplicado y
+    no se vuelve a sumar.
+
+    Sin `quantity_base` (clientes anteriores) se conserva el comportamiento de
+    siempre: `quantity` es absoluta y el ajuste es `quantity - stock actual`.
+    """
     if record.get("quantity") is None:
         return
-    try:
-        new_quantity = Decimal(str(record["quantity"])).quantize(Decimal("0.01"))
-    except InvalidOperation, ValueError:
-        raise ValidationError({"quantity": ["Debe ser un número válido."]}) from None
+    new_quantity = _stock_decimal(record, "quantity")
     if new_quantity < 0:
         raise ValidationError({"quantity": ["La cantidad no puede ser negativa."]})
+    relative = record.get("quantity_base") is not None
+    base = _stock_decimal(record, "quantity_base") if relative else None
+    movement_id = _adjustment_id(record) if relative else None
 
     locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=ctx.tenant)
     previous = locked.quantity
-    delta = new_quantity - previous
+    if relative:
+        if new_quantity == base:
+            return
+        if movement_id is not None:
+            applied = StockMovement.objects.filter(pk=movement_id).first()
+            if applied is not None:
+                if applied.tenant_id == ctx.tenant.pk and applied.supply_id == locked.pk:
+                    logger.info("Sync push: stock adjustment %s already applied", movement_id)
+                    return
+                raise ValidationError({"adjustment_id": ["No es un identificador válido."]})
+        target = previous + (new_quantity - base)
+        if target < 0:
+            raise ValidationError(
+                {"quantity": [f"Stock insuficiente. Disponible: {float(previous)}."]}
+            )
+    else:
+        target = new_quantity
+
+    delta = target - previous
     if delta == 0:
         return
-    locked.quantity = new_quantity
+    locked.quantity = target
     locked.save(update_fields=["quantity", "updated_at"])
+    movement = {"id": movement_id} if movement_id is not None else {}
     StockMovement.objects.create(
+        **movement,
         tenant=ctx.tenant,
         supply=locked,
         user=ctx.user,
         tipo=StockMovement.Tipo.ENTRADA if delta > 0 else StockMovement.Tipo.SALIDA,
         cantidad=abs(delta),
         cantidad_anterior=previous,
-        cantidad_nueva=new_quantity,
+        cantidad_nueva=target,
         reason=StockMovement.StockReason.AJUSTE_MANUAL,
         nota="Ajuste registrado sin conexión",
     )
     log_action(ctx.user, "UPDATE", "Supply", locked.pk)
+
+
+def _apply_stale_stock(ctx, supply, record):
+    """Un update con versión vieja pierde sus campos contra el servidor, pero un
+    ajuste relativo (`quantity_base`) no choca con nada: se suma al stock
+    vigente. Uno absoluto sí pisaría lo que otro dispositivo ya ajustó, así que
+    ese se sigue descartando con el conflicto."""
+    if record.get("quantity_base") is None:
+        return
+    _apply_offline_stock(ctx, supply, record)
 
 
 def _record_initial_stock(ctx, supply):
@@ -165,6 +227,9 @@ class SyncModel:
     after_create: Callable | None = None
     # Recibe (ctx, obj, record): lo que el update necesita además del serializer.
     after_update: Callable | None = None
+    # Recibe (ctx, instance, record): lo que un update con versión vieja todavía
+    # aplica aunque sus campos pierdan contra el servidor.
+    stale_update: Callable | None = None
 
 
 SYNC_MODELS = (
@@ -185,6 +250,7 @@ SYNC_MODELS = (
         duplicate_error={"code": ["Ya existe un insumo con este código."]},
         after_create=_record_initial_stock,
         after_update=_apply_offline_stock,
+        stale_update=_apply_stale_stock,
     ),
     SyncModel(
         key="tools",
@@ -422,6 +488,18 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     return obj, None
 
 
+def _apply_stale(ctx, spec, record, instance, record_id):
+    """`stale_update` en un savepoint, como `_save`: si no alcanza el stock se
+    rechaza el registro sin deshacer el resto del lote."""
+    try:
+        with transaction.atomic():
+            spec.stale_update(ctx, instance, record)
+    except ValidationError as exc:
+        logger.exception("Sync push: stale %s %s refused", spec.key, record_id)
+        return _validation_rejection(exc.detail)
+    return None
+
+
 def _create(ctx, spec, record, record_id):
     rejection = _write_rejection(ctx, spec)
     if rejection:
@@ -538,6 +616,12 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         reject(rejection, instance)
         return
     if instance.deleted_at is not None or client_version < instance.version:
+        if instance.deleted_at is None and spec.stale_update is not None:
+            rejection = _apply_stale(ctx, spec, record, instance, record_id)
+            instance.refresh_from_db()
+            if rejection:
+                reject(rejection, instance)
+                return
         # El servidor gana: el cliente recibe la copia vigente (borrada o no).
         outcome.conflicts.append(spec.read_serializer(instance).data)
         return

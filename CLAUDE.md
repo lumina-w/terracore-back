@@ -298,7 +298,7 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`.
+2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`, y `logout` (se autentica con el propio refresh token, que pone en blacklist).
    `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
    `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
    de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.

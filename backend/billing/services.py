@@ -55,6 +55,41 @@ def revoke_cancellation(tenant):
     return tenant
 
 
+def activate_license(tenant, plan) -> None:
+    """Reactiva el tenant con el plan de una licencia.
+
+    Deja la cuenta igual que un registro con licencia: `active=True`,
+    `billing_status="active"`, sin prueba y sin cobro recurrente. Antes solo
+    tocaba `plan`, `trial_ends_at` y `active`, así que un tenant cancelado o
+    moroso seguía `cancelled`/`past_due` y `TrialExpiredMiddleware` lo dejaba
+    en solo lectura aunque acabara de activar la licencia.
+
+    También limpia la cancelación programada y la próxima fecha de cobro: con
+    una cancelación ya vencida, `apply_scheduled_cancellations` lo volvía a
+    cancelar en su siguiente corrida, y con una fecha de cobro pendiente el
+    dispatcher cobraba la tarjeta vieja y un rechazo lo devolvía a `past_due`.
+    """
+    tenant.plan = plan
+    tenant.trial_ends_at = None
+    tenant.active = True
+    tenant.billing_status = "active"
+    tenant.next_billing_date = None
+    tenant.cancellation_requested_at = None
+    tenant.cancellation_effective_at = None
+    tenant.save(
+        update_fields=[
+            "plan",
+            "trial_ends_at",
+            "active",
+            "billing_status",
+            "next_billing_date",
+            "cancellation_requested_at",
+            "cancellation_effective_at",
+        ]
+    )
+    logger.info("Licencia activada para tenant %s con plan %s", tenant.id, plan)
+
+
 def apply_cancellation(tenant) -> None:
     """Ejecuta una cancelación cuya fecha efectiva ya llegó.
 
