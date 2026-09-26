@@ -1127,13 +1127,19 @@ Reglas:
 
 Solicitud y aprobación de exportaciones CSV. **Requiere plan Profesional o Enterprise**
 en todos los endpoints (`IsProfessionalOrEnterprise`); los planes Trial y Semilla reciben `403`.
-Aprobar y rechazar además requieren rol Admin (`IsAdminRole`).
+Además, ningún endpoint admite el rol Colaborador (`readonly`): `request/`, `check/` y
+`consume/` requieren Admin u Operador (`IsAdminOrOperator`), igual que el front
+(`useRole.ts`, que ya ocultaba el botón de exportar a Colaborador). Aprobar y rechazar
+además requieren específicamente rol Admin (`IsAdminRole`, ya excluía a Colaborador y
+Operador). Un Colaborador recibe `403` incluso para consultar o consumir una solicitud ya
+aprobada de otro usuario del mismo tenant: el rol bloquea el endpoint entero, no solo la
+creación.
 
 | Method | Path | Auth | Plan | Rol | Description |
 |--------|------|:----:|------|-----|-------------|
-| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Cualquiera | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
-| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Cualquiera | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
-| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Cualquiera | Marca una exportación aprobada como `consumed` |
+| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Admin/Operador | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
+| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Admin/Operador | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
+| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Admin/Operador | Marca una exportación aprobada como `consumed` |
 | `PATCH` | `/exports/{id}/approve/` | Yes | Profesional/Enterprise | Admin | Aprueba una solicitud `pending` |
 | `PATCH` | `/exports/{id}/reject/` | Yes | Profesional/Enterprise | Admin | Rechaza una solicitud `pending` |
 

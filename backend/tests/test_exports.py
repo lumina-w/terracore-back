@@ -89,6 +89,15 @@ def _operator(tenant):
     )
 
 
+def _readonly(tenant):
+    return User.objects.create_user(
+        email=f"ro-{tenant.id}@farm.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.READONLY,
+    )
+
+
 def _request_export(client, module="insumos", row_count=3):
     resp = client.post(REQUEST_URL, {"module": module, "row_count": row_count}, format="json")
     assert resp.status_code == 201, resp.data
@@ -183,3 +192,59 @@ class TestExportApprovalFlow:
         # Admin de otro tenant no ve la solicitud.
         resp = _client(admin_b).patch(APPROVE_URL.format(pk=pk))
         assert resp.status_code == 404
+
+
+# ── Rol Colaborador (readonly): el front lo bloquea (useRole.ts), el back debe
+# alinearse (Audit 2.13). admin/operator siguen autorizados en los 5 endpoints. ──
+
+
+@pytest.mark.django_db
+class TestExportReadonlyRoleGating:
+    def test_readonly_cannot_request(self):
+        tenant, _ = _admin(Tenant.Plan.PROFESIONAL)
+        readonly = _readonly(tenant)
+        resp = _client(readonly).post(
+            REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json"
+        )
+        assert resp.status_code == 403
+        assert isinstance(resp.data["detail"], str)
+
+    def test_readonly_cannot_check(self):
+        tenant, _ = _admin(Tenant.Plan.PROFESIONAL)
+        readonly = _readonly(tenant)
+        resp = _client(readonly).get(CHECK_URL)
+        assert resp.status_code == 403
+
+    def test_readonly_cannot_approve(self):
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
+        readonly = _readonly(tenant)
+        pk = _request_export(_client(admin))
+        resp = _client(readonly).patch(APPROVE_URL.format(pk=pk))
+        assert resp.status_code == 403
+
+    def test_readonly_cannot_reject(self):
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
+        readonly = _readonly(tenant)
+        pk = _request_export(_client(admin))
+        resp = _client(readonly).patch(REJECT_URL.format(pk=pk))
+        assert resp.status_code == 403
+
+    def test_readonly_cannot_consume_even_an_approved_request(self):
+        """Una solicitud creada y aprobada para un admin/operator antes de este
+        cambio (o por otro usuario del mismo tenant) tampoco la puede consumir
+        un Colaborador: el rol bloquea el endpoint entero, no solo la creación.
+        """
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
+        readonly = _readonly(tenant)
+        pk = _request_export(_client(admin))
+        _client(admin).patch(APPROVE_URL.format(pk=pk))
+
+        resp = _client(readonly).post(CONSUME_URL.format(pk=pk))
+        assert resp.status_code == 403
+
+    def test_admin_and_operator_still_allowed(self):
+        tenant, admin = _admin(Tenant.Plan.PROFESIONAL)
+        operator = _operator(tenant)
+
+        assert _client(admin).get(CHECK_URL).status_code == 200
+        assert _client(operator).get(CHECK_URL).status_code == 200
