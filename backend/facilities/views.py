@@ -10,6 +10,7 @@ from core.permissions import IsAdminRole, IsSafeMethodOnly
 
 from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
+from .services import save_facility
 
 # Tope de sedes por plan. enterprise no aparece: sin límite. `Tenant.plan` no
 # tiene valor `trial`, así que no hace falta esa clave aquí.
@@ -66,11 +67,13 @@ class FacilityViewSet(viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
-        try:
-            instance = serializer.save(tenant=self._tenant())
-        except IntegrityError:
-            raise ValidationError({"name": "Ya existe una sede con este nombre."}) from None
+        instance = save_facility(serializer, tenant=self._tenant())
         log_action(self.request.user, "CREATE", "Facility", instance.pk)
+
+    def perform_update(self, serializer):
+        # Sin esto, renombrar a un nombre ya usado llegaba a la base como
+        # IntegrityError y respondía 500.
+        save_facility(serializer)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Facility", instance.pk)
