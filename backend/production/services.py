@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ErrorDetail, ValidationError
 
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
@@ -86,6 +86,30 @@ def group_insufficient_supplies(supply_items):
                 }
             )
     return insufficient
+
+
+class BatchInsufficientSuppliesError(ValidationError):
+    """Stock insuficiente para uno o más insumos de un lote (agrupado, ver
+    `group_insufficient_supplies`), con la forma del Caso 3 del contrato de
+    errores: `{"detail": "...", "insufficient_supplies": [...]}`.
+
+    Mismo patrón que `InsufficientStockError` (`inventory/services.py`):
+    `ValidationError` convierte cada valor de un dict en texto (ErrorDetail)
+    durante su `__init__`, así que `available`/`requested` de cada entrada
+    llegarían como `"5.0"` en vez de `5.0`. El dict con los números reales se
+    fija después del `__init__`, cuando ya no hay conversión que lo toque.
+    """
+
+    def __init__(self, insufficient):
+        message = (
+            "Stock insuficiente para uno o más insumos requeridos en el lote. "
+            "Revisa las cantidades disponibles antes de registrar la producción."
+        )
+        super().__init__(message)
+        self.detail = {
+            "detail": ErrorDetail(message, code="insufficient_stock"),
+            "insufficient_supplies": insufficient,
+        }
 
 
 def get_consumable_supply(tenant, supply_id, user):

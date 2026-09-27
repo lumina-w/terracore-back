@@ -29,6 +29,7 @@ from health.services import discount_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
 from production.services import (
+    BatchInsufficientSuppliesError,
     consume_supply_for_batch,
     get_consumable_supply,
     group_insufficient_supplies,
@@ -99,15 +100,7 @@ def _consume_batch_supplies(ctx, batch):
     if supply_items:
         insufficient = group_insufficient_supplies(supply_items)
         if insufficient:
-            raise ValidationError(
-                {
-                    "detail": (
-                        "Stock insuficiente para uno o más insumos requeridos en el lote. "
-                        "Revisa las cantidades disponibles antes de registrar la producción."
-                    ),
-                    "insufficient_supplies": insufficient,
-                }
-            )
+            raise BatchInsufficientSuppliesError(insufficient)
 
     for supply, quantity in supply_items:
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
@@ -409,11 +402,20 @@ class _Rejection:
 
 def _plain_errors(errors):
     """`serializer.errors` trae ErrorDetail y, en listas anidadas, dicts: todo a
-    tipos JSON planos para que el cliente no dependa de cómo los renderiza DRF."""
+    tipos JSON planos para que el cliente no dependa de cómo los renderiza DRF.
+
+    Un `int`/`float`/`bool` ya es un tipo JSON plano (por ejemplo, el
+    `available`/`requested` que `BatchInsufficientSuppliesError` fija después
+    del `__init__` para que no pase por la conversión a texto de
+    `ValidationError`): se conserva tal cual. `ErrorDetail` es subclase de
+    `str`, así que sigue cayendo en el `str()` genérico de abajo.
+    """
     if isinstance(errors, dict):
         return {str(k): _plain_errors(v) for k, v in errors.items()}
     if isinstance(errors, list):
         return [_plain_errors(v) for v in errors]
+    if isinstance(errors, bool | int | float):
+        return errors
     return str(errors)
 
 

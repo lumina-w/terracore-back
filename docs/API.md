@@ -700,12 +700,19 @@ inexistente, borrado, de otra sede o sin stock suficiente es `400` y no crea
 el lote (todo o nada). La respuesta de `POST` incluye `insumos_descuentos`
 con el detalle de lo descontado.
 
-El stock se valida antes de guardar y se vuelve a comprobar al descontar, con
-la fila del insumo bloqueada. Si en medio otro movimiento lo dejó corto (o el
-mismo insumo viene en dos líneas que juntas superan el stock), el `400` sale
-con el Caso 3 del contrato de errores: `detail` más `available`, `requested` y
-`unit` al mismo nivel, como números. Antes salía como `{"detail": "Stock
-insuficiente", "errors": {"available": ["5.0"], "requested": ["10.0"]}}`.
+El stock se valida agrupado por insumo antes de guardar: la suma de todas
+sus líneas contra el disponible, no cada línea por separado, así que un
+mismo insumo repetido en dos líneas se rechaza si su suma no cabe aunque cada
+línea quepa sola. Sin stock para el total, el `400` sale con el Caso 3 del
+contrato de errores visto arriba ("Insumos insuficientes en lote de
+producción"): `detail` más `insufficient_supplies`, con `available` y
+`requested` (la suma agrupada) como números.
+
+El stock se vuelve a comprobar al descontar, con la fila del insumo
+bloqueada. Si otro movimiento concurrente lo deja corto justo entre la
+validación y el descuento, el `400` usa la otra forma del Caso 3: `detail`
+más `available`, `requested` y `unit` al mismo nivel (un solo insumo, no una
+lista), la misma que usa el reverso de un movimiento de inventario.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 

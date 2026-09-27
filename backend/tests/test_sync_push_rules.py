@@ -754,7 +754,12 @@ def test_lote_con_insumo_repetido_se_valida_por_la_suma(tenant):
     entries = rejected["errors"]["insufficient_supplies"]
     assert len(entries) == 1
     assert entries[0]["supply_id"] == str(sal.pk)
-    assert entries[0]["requested"] == "12.0"
+    # Caso 3 del contrato de errores: available/requested son números, igual
+    # que en la respuesta REST del mismo error, no texto.
+    assert entries[0]["requested"] == 12.0
+    assert isinstance(entries[0]["requested"], float)
+    assert entries[0]["available"] == 10.0
+    assert isinstance(entries[0]["available"], float)
     assert not ProductionBatch.objects.filter(pk=payload["id"]).exists()
     sal.refresh_from_db()
     assert sal.quantity == Decimal("10")
