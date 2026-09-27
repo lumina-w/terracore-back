@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -13,7 +12,7 @@ from core.models import Tenant
 from core.permissions import IsAdminRole
 
 from . import services, wompi_service
-from .models import LicenseCode, Payment, PaymentMethod
+from .models import Payment, PaymentMethod
 from .serializers import PaymentMethodSerializer, PaymentSerializer
 
 logger = logging.getLogger(__name__)
@@ -42,7 +41,10 @@ class TenantStatusView(APIView):
         expired = is_trial and now > trial_ends
         days_left = max(0, (trial_ends - now).days) if is_trial and not expired else None
 
-        has_pm = PaymentMethod.objects.filter(tenant=tenant).exists()
+        # La marca y los últimos 4 viajan aquí porque la pantalla de
+        # Suscripción ya pinta la tarjeta con esta respuesta; sin ellos tenía
+        # que pedir `payment-method/` aparte o mostrar "•••• undefined".
+        payment_method = PaymentMethod.objects.filter(tenant=tenant).first()
         recent = Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
 
         return Response(
@@ -56,7 +58,9 @@ class TenantStatusView(APIView):
                 "active": tenant.active,
                 "billing_status": tenant.billing_status,
                 "next_billing_date": tenant.next_billing_date,
-                "has_payment_method": has_pm,
+                "has_payment_method": payment_method is not None,
+                "last_four": payment_method.last_four if payment_method else None,
+                "card_brand": payment_method.card_brand if payment_method else None,
                 "cancellation_requested_at": tenant.cancellation_requested_at,
                 "cancellation_effective_at": tenant.cancellation_effective_at,
                 "recent_payments": PaymentSerializer(recent, many=True).data,
@@ -94,34 +98,19 @@ class ActivateLicenseView(APIView):
                 {"detail": "Solo el administrador puede activar licencias."}, status=403
             )
 
-        code_str = request.data.get("license_code", "").strip().upper()
+        raw_code = request.data.get("license_code", "")
+        code_str = raw_code.strip().upper() if isinstance(raw_code, str) else ""
         if not code_str:
             return Response({"detail": "Código requerido."}, status=400)
 
-        try:
-            license = LicenseCode.objects.get(code=code_str, is_used=False)
-        except LicenseCode.DoesNotExist:
+        license_code = services.redeem_license(request.tenant, code_str)
+        if license_code is None:
             return Response({"detail": "Código inválido o ya utilizado."}, status=400)
-
-        tenant = request.tenant
-        tenant.plan = license.plan
-        tenant.trial_ends_at = None
-        tenant.active = True
-        tenant.save()
-
-        license.is_used = True
-        license.used_by = tenant
-        license.used_at = timezone.now()
-        license.save()
-
-        from accounts.models import User
-
-        User.objects.filter(tenant=tenant).update(subscription_status="active")
 
         return Response(
             {
-                "detail": f"Plan {license.plan} activado correctamente.",
-                "plan": license.plan,
+                "detail": f"Plan {license_code.plan} activado correctamente.",
+                "plan": license_code.plan,
             }
         )
 
@@ -216,6 +205,20 @@ class SubscriptionCancelView(APIView):
         if not tenant.has_scheduled_cancellation:
             return Response({"detail": "No tienes ninguna cancelación programada."}, status=404)
 
+        if tenant.billing_status == "cancelled":
+            # La cancelación ya surtió efecto: no queda nada que revocar. Antes
+            # respondía "continúa con normalidad" pero dejaba `cancelled` y sin
+            # fecha de cobro, o sea solo lectura para siempre.
+            return Response(
+                {
+                    "detail": (
+                        "Tu suscripción ya se canceló y no se puede revocar. "
+                        "Activa una licencia o escríbenos para reactivarla."
+                    )
+                },
+                status=400,
+            )
+
         services.revoke_cancellation(tenant)
         return Response(
             {
@@ -273,23 +276,5 @@ class WompiWebhookView(APIView):
             logger.warning("Wompi webhook: payment not found for reference %s", reference)
             return Response({"detail": "Pago no encontrado."}, status=200)
 
-        tenant = payment.tenant
-        today = timezone.localdate()
-
-        if wompi_status == "APPROVED":
-            payment.status = Payment.Status.APPROVED
-            payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-            tenant.billing_status = "active"
-            tenant.next_billing_date = today + timedelta(days=30)
-            tenant.trial_ends_at = None
-            tenant.save(update_fields=["billing_status", "next_billing_date", "trial_ends_at"])
-
-        elif wompi_status in ("DECLINED", "VOIDED"):
-            payment.status = Payment.Status.DECLINED
-            payment.wompi_transaction_id = wompi_tx_id
-            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-            tenant.billing_status = "past_due"
-            tenant.save(update_fields=["billing_status"])
-
+        services.apply_wompi_transaction(payment, wompi_status, wompi_tx_id)
         return Response({"detail": "OK."}, status=200)

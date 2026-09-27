@@ -392,6 +392,16 @@ Nginx serves:
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
 
+**Double payment (billing):** a charge given up as failed that Wompi approves
+late, after its retry was already approved, means the customer paid twice for
+the same period. Nothing is refunded or voided automatically (there is no Wompi
+refund integration): the backend logs one `error` line tagged
+`BILLING_DOUBLE_PAYMENT` with the tenant, both payment ids, their Wompi
+references and transactions, amounts and periods. Find them with
+`docker compose -f backend/docker-compose.prod.yml logs web celery | grep BILLING_DOUBLE_PAYMENT`
+and resolve it by hand with the customer (a refund through Wompi or a credit),
+outside the backend.
+
 **`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
 usuario `gh-runner` del runner self-hosted le falta la ACL sobre
 `/home/deploy` o sobre `backend/` del stack destino — ver § Permisos del

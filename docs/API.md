@@ -113,7 +113,7 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 ```json
 {
   "detail": "Stock insuficiente para uno o más insumos requeridos en el lote. Revisa las cantidades disponibles antes de registrar la producción.",
-  "insumos_insuficientes": [
+  "insufficient_supplies": [
     {
       "supply_id": "uuid",
       "supply_name": "Vacuna A",
@@ -216,56 +216,100 @@ staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
 ### Auth — `/api/v1/auth/`
 
 #### POST `/register/`
-Register a new account. Sends confirmation email.
+Crea el tenant, su primera `Company` y el usuario admin (inactivo hasta
+confirmar el email). Envía el código de confirmación por email.
 
 **Body:**
 ```json
 {
   "email": "user@example.com",
   "password": "StrongPass123!",
-  "first_name": "Juan",
-  "last_name": "García"
+  "full_name": "Juan García",
+  "farm_name": "Finca La Esperanza",
+  "license_code": "",
+  "referral_code": null,
+  "phone": "",
+  "position": "",
+  "documento": "",
+  "nit": "",
+  "nombre_legal": "",
+  "company_direction": ""
 }
 ```
 
+`email`, `password`, `full_name` y `farm_name` son requeridos; el resto es
+opcional. `password` pasa por la misma política que `change-password/` y
+`reset-password/` (`accounts/services.py:password_policy_errors`, espejo de
+`src/lib/password.ts` en el frontend): mínimo 10 caracteres, una mayúscula,
+una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
+únicos; el mensaje de `documento`/`nit` solo dice que ya está en uso, nunca de
+qué tenant, porque el endpoint es público. `license_code` válido activa el
+plan de la licencia de una vez (`billing_status="active"`); sin código el
+tenant nace en `semilla` con trial de 14 días. `nombre_legal` vacío toma
+`farm_name`.
+
+**Response (201):** `{ "detail": "Cuenta creada. Revisa tu email para confirmar." }`
+
 #### POST `/login/`
-Authenticate and receive tokens.
+Autentica y entrega los tokens. Sin envoltorio `data`: la respuesta es la del
+serializer directamente.
 
 **Body:**
 ```json
 { "email": "user@example.com", "password": "StrongPass123!" }
 ```
 
-**Response:**
+**Response (200):**
 ```json
-{
-  "data": {
-    "access": "<jwt>",
-    "refresh": "<jwt>",
-    "user": { "id": "...", "email": "...", "role": "admin" }
-  }
-}
+{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false }
 ```
 
+No incluye ningún dato del usuario ni del tenant: el cliente los pide después
+con `GET /auth/users/me/`. Un email/password inválido, un usuario inactivo o
+sin tenant responden `400` con el mismo mensaje genérico
+(`"Credenciales inválidas."`), para no revelar cuál de los dos falló.
+
 #### POST `/refresh/`
-Rotate the refresh token.
+Rota el refresh token (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`):
+el que llega queda invalidado y la respuesta trae uno nuevo.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
+
+**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`
 
 #### POST `/logout/`
-Blacklist the refresh token. **Requires auth.**
+Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
+(`AllowAny`, sin autenticar el header, `throttle_scope = "auth_logout"`, 30/min):
+la credencial es el propio refresh. El cliente suele cerrar sesión con el
+access ya vencido, y exigir auth dejaba el refresh vivo sus 7 días.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
 
+**Response:** `205` sin cuerpo; después, `POST refresh/` con ese token responde
+`401`. Un `refresh` ausente, vacío o que no es string (o un body que no es
+objeto) es `400 {"detail": "Refresh token requerido."}`; uno inválido, vencido,
+un access en su lugar o uno ya en blacklist es
+`400 {"detail": "Token inválido o expirado."}`.
+
 #### POST `/forgot-password/`
-Send password reset email.
+Envía el email de recuperación si la cuenta existe y está activa.
 
 **Body:** `{ "email": "user@example.com" }`
 
-#### POST `/reset-password/`
-Confirm password reset using token from email.
+**Response (200):** siempre `{"detail": "Si el email existe, te enviamos un enlace de recuperación."}`,
+exista o no la cuenta, para no revelar qué correos están registrados.
 
-**Body:** `{ "token": "<reset_token>", "password": "NewPass123!" }`
+#### POST `/reset-password/`
+Confirma el cambio de contraseña con el token del email. Es también la ruta
+por la que un usuario invitado crea su primera contraseña (el email de
+invitación manda al mismo enlace).
+
+**Body:** `{ "token": "<reset_token>", "new_password": "NewPass123!" }`
+
+**Response (200):** `{ "detail": "Tu contraseña se restableció correctamente." }`.
+Valida la misma política de contraseña que `register/`. Al guardar limpia
+`must_change_password` y quema todos los `PasswordResetToken` pendientes del
+usuario, no solo el usado.
 
 #### POST `/confirm-email/`
 Verify email address using the 6-digit code from the confirmation email.
@@ -278,13 +322,8 @@ ajena y devolvía sus JWT. El token se invalida tras 5 intentos fallidos, y
 todos los fallos (email desconocido, código incorrecto, código expirado,
 token quemado) responden `400` con el mismo mensaje.
 
-#### GET `/me/`
-Return authenticated user profile. **Requires auth.**
-
-No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
-
-#### PATCH `/me/`
-Update profile fields. **Requires auth.**
+**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`, igual que
+`login/`.
 
 #### POST `/google/`
 Authenticate with Google access token.
@@ -296,13 +335,121 @@ estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
 no sirve) y `email_verified` debe ser verdadero. Si esa variable está vacía
 el endpoint rechaza todo, no pasa de largo.
 
+**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true }`.
+Un email de Google que no existe todavía crea tenant (plan `semilla`, trial de
+14 días) y usuario admin activo de una vez, sin paso de confirmación.
+
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
 
 **Body:** `{ "email": "user@example.com" }`
 
 Responde siempre `200` con el mismo mensaje, exista o no la cuenta y esté o
-no confirmada, para no revelar qué correos están registrados.
+no confirmada, para no revelar qué correos están registrados. Limitado a 3
+reenvíos por hora por email (`429` al superarlo).
+
+#### GET, POST `/users/`
+Lista o crea usuarios del tenant. **Requiere auth**; `POST` exige rol Admin.
+
+`GET` acepta `?position=<texto>` (contiene, insensible a mayúsculas). La forma
+de cada fila depende de quién pregunta: un Admin ve
+`{id, code, full_name, email, role, phone, position, documento,
+company_direction, is_active, date_joined, last_login}`; cualquier otro rol
+recibe la vista reducida `{id, code, full_name, role, position, is_active}`
+que usan los selectores de responsable (Producción) y veterinario (Salud
+Animal), sin correo, teléfono ni documento de sus compañeros.
+
+`POST` (Admin, body `full_name`, `email` requeridos; `role`, `phone`,
+`position`, `documento`, `date_joined` opcionales) crea la cuenta con
+contraseña inutilizable y le envía un enlace de invitación (mismo mecanismo
+que `forgot-password/`). Responde
+`{"user": <fila admin>, "email", "invitation_sent", "detail"}`; si el envío
+del correo falla, `invitation_sent: false` y el `detail` indica reenviar con
+`reset-password/` del usuario. En plan Semilla, `role` omitido o distinto de
+Admin/Operario es `400` (el rol Colaborador no existe en ese plan); reenviar
+el rol que el usuario ya tiene sí se permite. `email` duplicado es `400`.
+Semilla tope 5 usuarios, Profesional tope 10, Enterprise sin tope (Caso 3 del
+contrato de errores, "Límite de usuarios del plan").
+
+#### GET, PATCH, DELETE `/users/{id}/`
+Detalle, edición (Admin) o baja definitiva (Admin, hard-delete) de un usuario
+del tenant. `PATCH` acepta los mismos campos que `POST /users/` más
+`is_active`; un Admin no puede cambiarse su propio `role` ni `is_active`
+(`403`), y `DELETE` sobre la propia cuenta también es `403`.
+
+#### POST `/users/{id}/reset-password/`
+Admin envía un enlace de restablecimiento a otro usuario del tenant.
+Apuntar a la propia cuenta es `403` ("Usa 'Cambiar contraseña' en tu
+perfil."). Respuesta: `{"detail": "Enlace enviado a {email}."}`.
+
+#### GET `/users/me/`
+Return authenticated user profile. **Requires auth.**
+
+```json
+{
+  "id": "uuid", "code": "string", "full_name": "string", "email": "string",
+  "role": "admin|operator|colaborador", "phone": "string", "position": "string",
+  "documento": "string", "company_direction": "string", "avatar": "url|null",
+  "is_active": true, "date_joined": "YYYY-MM-DD", "last_login": "ISO 8601|null",
+  "tenant_name": "string", "farm_name": "string", "nit": "string",
+  "trial_status": "string", "subscription_status": "string",
+  "trial_start_date": "ISO 8601|null", "trial_end_date": "ISO 8601|null",
+  "is_trial_expired": false, "days_remaining": 0,
+  "must_change_password": false
+}
+```
+
+No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
+
+#### PATCH `/users/me/`
+Update profile fields. **Requires auth.**
+
+Cualquier rol puede editar `full_name`, `email`, `phone`, `position`,
+`documento`, `avatar`. Solo un Admin puede además enviar `farm_name` (renombra
+el tenant), `nit`, `company_direction` y `nombre_legal` (van a la primera
+`Company` del tenant, creándola si no existe); en otro rol esos campos se
+ignoran en silencio, no es un error. `nombre_legal` no viaja en la respuesta
+de `GET`/`PATCH` (vive en `Company`, no en el usuario), pero sí se puede
+escribir.
+
+#### POST `/users/me/change-password/`
+Body: `{"current_password": "...", "new_password": "..."}`. `current_password`
+incorrecta o `new_password` fuera de la política son `400`. El backend solo
+define `POST`; un `PUT` a esta ruta responde `405`. Respuesta:
+`{"detail": "Contraseña actualizada correctamente."}`.
+
+#### GET, POST `/companies/`
+Datos legales del tenant (`nit`, `nombre_legal`, `direction`,
+`codigo_licencia`, `created_at`). **Solo Admin**, también para leer: llevan el
+NIT y el código de licencia del tenant, que no son datos para operarios ni
+colaboradores. Sin tope por plan (a diferencia de las sedes).
+
+#### Tenant inactivo
+
+Un tenant con `Tenant.active=False` (lo deja así una prueba vencida sin
+método de pago) responde `403 {"detail": "...", "code": "tenant_inactive"}`
+en **todo** endpoint, salvo el allowlist que necesita para entender qué pasa y
+reactivarse: las rutas públicas (`login`, `register`, `refresh`,
+`confirm-email`, `resend-confirmation`, `google`, `forgot-password`,
+`reset-password`, `waitlist`, `health-check`, `billing/webhook/`), las de la
+propia cuenta (`logout`, `users/me/change-password/`), `billing/activate/` (lo
+que vuelve a poner `active=True`) y, de solo lectura, `GET billing/status/` y
+`GET users/me/`.
+
+#### Token con `tenant_id` inválido o ausente
+
+Un JWT bien firmado sin claim `tenant_id`, o cuyo `tenant_id` no es un UUID, no
+existe o no es el tenant del usuario (o cuyo usuario ya no está activo),
+responde
+`401 {"detail": "Tu sesión no es válida. Inicia sesión de nuevo.", "code": "token_not_valid"}`
+en todo endpoint salvo las rutas públicas de la lista anterior (y `logout`),
+que lo ignoran. Antes respondía `500` (id no UUID) o seguía sin tenant, y
+`auth/users/` listaba los usuarios sin tenant.
+
+Todos los tokens que emite la API llevan el claim (`login`, `register`,
+`confirm-email`, `google`, y `refresh` lo copia). Un usuario staff sin tenant no
+obtiene un JWT utilizable: abre `/api/v1/schema/`, `/docs/` y `/redoc/` con la
+sesión de `/lw-console/`, que no usa JWT.
 
 ---
 
@@ -316,22 +463,62 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `GET` | `/animals/` | List all animals (supports filtering) |
 | `POST` | `/animals/` | Create animal |
 | `GET` | `/animals/{id}/` | Animal detail |
-| `PATCH` | `/animals/{id}/` | Update animal |
-| `DELETE` | `/animals/{id}/` | Delete animal |
+| `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
+| `DELETE` | `/animals/{id}/` | Soft-delete animal |
+| `POST` | `/animals/import/` | Bulk CSV import (admin only), mismo contrato que `/crops/import/` |
+| `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario |
+| `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 
 **Animal fields:**
 ```json
 {
   "id": "uuid",
-  "name": "string",
   "code": "string",
-  "type": "string",
-  "health_status": "healthy|sick|recovering",
+  "name": "string",
+  "type": "bovino|porcino|ovino|caprino|equino|avicola|otro",
+  "breed": "string",
   "birth_date": "YYYY-MM-DD",
+  "weight_kg": "decimal",
+  "health_status": "sano|enfermo|en_tratamiento|cuarentena|fallecido",
+  "location": "string",
   "facility": "uuid|null",
-  "tenant": "uuid"
+  "purchase_price": "decimal",
+  "note": "string",
+  "created_at": "ISO 8601",
+  "version": 1
 }
 ```
+
+`created_at` es de solo lectura (aditivo: ningún cliente lo mandaba antes).
+`version` también (ver [`version` y conflictos](#version-y-conflictos)).
+Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
+(`{"code": "Ya existe un animal con este código en esta finca."}`), no `500`.
+
+**Filtros del listado:** `search` (código, nombre, raza, ubicación), `type`
+(multivalor), `health_status` (multivalor), `location`, `breed`, `weight_min`,
+`weight_max`, `price_min`, `price_max`, `birth_date_min`, `birth_date_max`,
+`facility`, `created_month=true` (creados este mes calendario), `new_month=true`
+(alias del mismo filtro), `exclude_dead=true` (excluye `health_status=fallecido`),
+`ordering`.
+
+**`GET /animals/{id}/health/`.** Sin sede permitida ni borrado, el animal
+responde `404`, no `500`. Devuelve:
+
+```json
+{
+  "animal_id": "código del animal",
+  "name": "string",
+  "vaccinations": [
+    { "vaccine": "string", "date_applied": "YYYY-MM-DD", "veterinarian": "string|null", "next_booster_date": "YYYY-MM-DD" }
+  ],
+  "upcoming_boosters": [ { "vaccine": "string", "days_until": 12 } ]
+}
+```
+
+**`POST /animals/bulk-delete/`.** Body `{"ids": [...]}`. Un id fuera de las
+sedes permitidas del usuario cuenta como no encontrado, igual que uno
+inexistente o de otro tenant: `400` con la lista de ids que fallaron, todo o
+nada (no borra un subconjunto).
 
 ---
 
@@ -346,9 +533,12 @@ Registro de cultivos, con la misma forma que Animals: alcance por tenant, códig
 | `GET` | `/crops/` | List crops (supports filtering) |
 | `POST` | `/crops/` | Create crop |
 | `GET` | `/crops/{id}/` | Crop detail |
-| `PATCH` | `/crops/{id}/` | Update crop |
+| `PUT`, `PATCH` | `/crops/{id}/` | Update crop |
 | `DELETE` | `/crops/{id}/` | Soft-delete crop |
 | `POST` | `/crops/import/` | Bulk CSV import (admin only) |
+
+Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
+(`{"code": "Ya existe un cultivo con este código en esta finca."}`), no `500`.
 
 **Crop fields:**
 ```json
@@ -361,9 +551,12 @@ Registro de cultivos, con la misma forma que Animals: alcance por tenant, códig
   "planting_date": "YYYY-MM-DD",
   "status": "activo|cosechado|perdido|otro",
   "facility": "uuid|null",
-  "note": "string"
+  "note": "string",
+  "version": 1
 }
 ```
+
+`version` es de solo lectura (ver [`version` y conflictos](#version-y-conflictos)).
 
 **Filtros del listado:** `search`, `type` (multivalor), `status` (multivalor),
 `facility`, `planting_date_min`, `planting_date_max`, `area_min`, `area_max`,
@@ -391,39 +584,74 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `GET` | `/inventory/supplies/` | List supplies |
 | `POST` | `/inventory/supplies/` | Create supply |
 | `GET` | `/inventory/supplies/{id}/` | Supply detail |
-| `PATCH` | `/inventory/supplies/{id}/` | Update supply |
+| `PUT`, `PATCH` | `/inventory/supplies/{id}/` | Update supply (`quantity` se ignora, ver abajo) |
 | `DELETE` | `/inventory/supplies/{id}/` | Soft delete supply |
-| `GET` | `/inventory/supplies/stats/` | Quantities grouped by category |
+| `GET` | `/inventory/supplies/stats/?facility=<uuid>` | Quantities grouped by category, sin insumos borrados |
 | `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list (Admin) |
-| `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list |
+| `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas |
 | `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
-| `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` |
+| `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` and optional `nota` |
 | `GET` | `/inventory/supplies/{id}/movements/` | Paginated movement history for that supply |
 
+**Supply fields:** `id`, `facility`, `code`, `name`, `category`, `quantity`,
+`min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
+`is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
+lectura, ver [`version` y conflictos](#version-y-conflictos)).
+
+`quantity` solo se escribe al crear: ahí genera el movimiento
+"Inventario inicial" (también en `import/`). Un `PUT`/`PATCH` que la incluya
+la ignora en silencio, nunca la sobreescribe: el stock después de creado solo
+se mueve con `adjust-stock`/`decrease-stock`, que dejan su `StockMovement`.
+
+**`POST .../decrease-stock/`.** Body `{"quantity", "reason", "nota"?}`, con
+`reason` uno de `vacuna_registrada`, `produccion_registrada`,
+`ajuste_manual`. Stock insuficiente responde `400` con el Caso 3 del contrato
+de errores (`available`, `requested`, `unit`). La respuesta `200` trae
+`cantidad_nueva` y la `version` nueva del insumo; `adjust-stock` la trae dentro
+de `supply`.
+
+**`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
+cuenta como no encontrado: `400` con la lista de ids que fallaron.
+
 #### Tools
+
+Disponible desde el plan Profesional.
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/inventory/tools/` | List tools |
 | `POST` | `/inventory/tools/` | Create tool |
 | `GET` | `/inventory/tools/{id}/` | Tool detail |
-| `PATCH` | `/inventory/tools/{id}/` | Update tool |
+| `PUT`, `PATCH` | `/inventory/tools/{id}/` | Update tool |
 | `DELETE` | `/inventory/tools/{id}/` | Soft delete tool |
 | `POST` | `/inventory/tools/import/` | Bulk import from a `records` list (Admin, Professional or Enterprise) |
+
+**Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
+`last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
+opcionales, usados por Finanzas para el patrimonio y el gasto de
+mantenimiento; ninguno puede ser negativo), `version` (solo lectura).
 
 #### Stock movements
 
 Cada entrada o salida de un insumo queda registrada como `StockMovement`.
-Escribir exige rol Operario o Admin; Readonly solo lee.
+Escribir (`PATCH`/`DELETE`/`reverse`) exige rol Operario o Admin; Readonly
+solo lee. No hay `create`: un movimiento solo nace de `adjust-stock`,
+`decrease-stock`, `reverse` o un insumo nuevo, así que `POST /inventory/movements/`
+responde `405`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/inventory/movements/` | List movements |
-| `POST` | `/inventory/movements/` | Create movement |
+| `GET` | `/inventory/movements/?facility=<uuid>` | List movements (solo de insumos de esa sede) |
 | `GET` | `/inventory/movements/{id}/` | Movement detail |
 | `PATCH` | `/inventory/movements/{id}/` | Edit `nota` / `reason` only, never the amount |
 | `DELETE` | `/inventory/movements/{id}/` | Undo the stock delta and drop the record |
 | `POST` | `/inventory/movements/{id}/reverse/` | Create the opposite movement, keeping both |
+
+**Movement fields:** `id`, `supply`, `supply_name`, `supply_code`,
+`supply_unit`, `supply_quantity` (stock actual del insumo, no el de la fecha
+del movimiento), `tipo`, `cantidad`, `cantidad_anterior`, `cantidad_nueva`,
+`reason`, `nota`, `user_id`, `user_name`, `user_full_name`, `created_at`. Todo
+de solo lectura salvo por `PATCH` (`nota`/`reason`).
 
 `reverse` y `DELETE` no son lo mismo y no son intercambiables:
 
@@ -438,30 +666,61 @@ Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.
 
 Ambos rechazan la operación si el stock resultante quedaría negativo, con
-`400` y el detalle de lo disponible frente a lo requerido:
+`400`. `reverse` responde con el Caso 3 del contrato de errores: `available`,
+`requested` y `unit` al mismo nivel que `detail`, con `available` y
+`requested` como números (antes salían como texto, `"5.0"`). `DELETE` solo
+trae `detail`.
 
 ```json
 {
   "detail": "Stock insuficiente para invertir: disponible 5.0 kg, se requieren 10.0 kg.",
   "available": 5.0,
-  "requested": 10.0
+  "requested": 10.0,
+  "unit": "kg"
 }
 ```
 
 ---
 
-### Production — `/api/v1/production/`
+### Production — `/api/v1/production/batches/`
 
 Standard CRUD on production batches. El listado acepta `?facility=<uuid>` y el lote
 tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/production/` | List batches |
-| `POST` | `/production/` | Create batch |
-| `GET` | `/production/{id}/` | Batch detail |
-| `PATCH` | `/production/{id}/` | Update batch |
-| `DELETE` | `/production/{id}/` | Delete batch |
+| `GET` | `/production/batches/` | List batches |
+| `POST` | `/production/batches/` | Create batch |
+| `GET` | `/production/batches/{id}/` | Batch detail |
+| `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
+| `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
+| `POST` | `/production/batches/import/` | Bulk CSV import (admin only) |
+| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas |
+
+`batch_code` es de solo lectura: el servidor lo genera al guardar, con el
+formato `PREFIJO-YYYY-MM-DD-NNN` (prefijo por `product_type`, secuencial por
+día y tenant). Enviarlo no tiene efecto.
+
+**`supplies_used`** acepta líneas `{"supply_id": "uuid", "quantity": n, ...}`.
+Cada `supply_id` con stock vivo en una sede permitida descuenta del insumo y
+deja su `StockMovement` con razón "Producción registrada"; un insumo
+inexistente, borrado, de otra sede o sin stock suficiente es `400` y no crea
+el lote (todo o nada). La respuesta de `POST` incluye `insumos_descuentos`
+con el detalle de lo descontado.
+
+El stock se valida agrupado por insumo antes de guardar: la suma de todas
+sus líneas contra el disponible, no cada línea por separado, así que un
+mismo insumo repetido en dos líneas se rechaza si su suma no cabe aunque cada
+línea quepa sola. Sin stock para el total, el `400` sale con el Caso 3 del
+contrato de errores visto arriba ("Insumos insuficientes en lote de
+producción"): `detail` más `insufficient_supplies`, con `available` y
+`requested` (la suma agrupada) como números.
+
+El stock se vuelve a comprobar al descontar, con la fila del insumo
+bloqueada. Si otro movimiento concurrente lo deja corto justo entre la
+validación y el descuento, el `400` usa la otra forma del Caso 3: `detail`
+más `available`, `requested` y `unit` al mismo nivel (un solo insumo, no una
+lista), la misma que usa el reverso de un movimiento de inventario.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 
@@ -485,22 +744,41 @@ ganadero la API responde `400`. Los lotes existentes lo tienen en `null`.
 
 ---
 
-### Health — `/api/v1/health/`
+### Health — `/api/v1/health/vaccines/`
 
-**Note:** `/api/v1/health/` (no trailing resource) is a liveness probe that runs a
-real `SELECT 1` against the database: returns `200 {"status": "ok"}` when the query
-succeeds and `503 {"status": "db_error"}` when it fails.
-Vaccine endpoints are under `/api/v1/vaccines/` or similar — check Swagger for exact paths.
+**Nota:** `/api/v1/health/` (sin recurso) es el liveness probe, no este
+módulo; ver [Utility](#utility) más abajo.
+
+Registro sanitario sobre `VaccineRecord`. El listado acepta
+`?facility=<uuid>`, acotado por la sede del animal (`animal__facility`, ver
+[Filtro `?facility=`](#filtro-facilityuuid)): la vacuna no tiene sede propia.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/vaccines/` | List vaccine records |
-| `POST` | `/vaccines/` | Create vaccine record |
-| `GET` | `/vaccines/{id}/` | Vaccine detail |
-| `PATCH` | `/vaccines/{id}/` | Update vaccine record |
-| `DELETE` | `/vaccines/{id}/` | Delete vaccine record |
+| `GET` | `/health/vaccines/` | List vaccine records |
+| `POST` | `/health/vaccines/` | Create vaccine record |
+| `GET` | `/health/vaccines/{id}/` | Vaccine detail |
+| `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
+| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
 | `POST` | `/health/vaccines/import/` | Import de historiales sanitarios (admin) |
+
+**Filtros del listado:** `facility`, `expired=true` (vencidas, excluye
+`result=exitoso`), `due_soon=true` (vencen en los próximos 30 días, misma
+exclusión), `animal_id`.
+
+**Vaccine record fields:** `id`, `code`, `dose`, `unit`, `animal`,
+`vaccine_name`, `applied_at`, `expires_at`, `responsible`, `result`,
+`treatment_cost`, `supply_used`, `quantity_used`, `is_expired` (solo lectura),
+`is_due_soon` (solo lectura, vence dentro de 30 días), `version` (solo lectura).
+
+`applied_at` viaja en ISO 8601 con el offset real de la zona del proyecto
+(`2026-09-20T08:30:00-05:00`), no `Z`: mostrarlo como UTC corría la hora 5
+horas. `supply_used`/`quantity_used` solo se aceptan al crear: si el registro
+ya existe, un `PUT`/`PATCH` que los incluya los ignora (de solo lectura), sin
+mover el stock otra vez. `POST` con ambos descuenta el insumo indicado y deja
+un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
+`errors.quantity_used`, y el registro no se crea.
 
 #### Import de historiales sanitarios
 
@@ -536,7 +814,7 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
-| `GET` | `/notifications/?global=true` | Yes | Todas las del tenant, no solo las tuyas. `count` es el total |
+| `GET` | `/notifications/?global=true` | Yes | Solo para Admin: todas las del tenant, no solo las tuyas, `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
@@ -555,6 +833,16 @@ omites o va vacía, marca como leídas **todas** tus notificaciones pendientes:
 Responde `{"detail": "ok"}` en ambos casos. Es idempotente: las que ya estaban
 leídas no se tocan ni cambian su `leida_at`.
 
+**`GET /notifications/recent/`** responde
+`{"results": [...máx. 10], "count": <len(results)>, "unread_count": <total de no leídas>}`.
+`count` se conserva por compatibilidad (tamaño de la página, no el total); el
+badge de no leídas debe leer `unread_count`.
+
+**`POST /notifications/log-csv/`.** Body `{"action": "exportacion"|"importacion", "module", "row_count"}`.
+`module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
+`produccion`, `salud`. Genera una notificación para los admins del tenant;
+`action`, `module` o `row_count` inválidos son `400`.
+
 Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
 dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
 si la notificación existe para otro usuario.
@@ -566,6 +854,189 @@ si la notificación existe para otro usuario.
 Read-only aggregated metrics for the authenticated tenant. Acepta
 `?facility=<uuid>` para acotar las métricas a una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
+
+---
+
+### Sync — `/api/v1/sync/`
+
+Sincronización offline: el cliente sin conexión (`terracore-front`, Dexie)
+lee y escribe cinco modelos por aquí en vez de por sus rutas REST. El push
+aplica **las mismas reglas** que el ViewSet correspondiente (rol, plan, sede
+permitida, FK acotadas por tenant, validadores de campo del serializer REST):
+no es una puerta trasera con permisos más flojos.
+
+Modelos cubiertos, con su clave en el payload: `animals`, `supplies`, `tools`
+(Profesional+), `production_batches`, `vaccine_records`.
+
+#### GET `/sync/`
+
+Pull paginado: filas cambiadas desde `last_sync`, acotadas a tenant y a las
+sedes permitidas del usuario (`vaccine_records` por `animal__facility`, el
+resto por `facility`).
+
+**Query params:**
+
+| Param | Descripción |
+|---|---|
+| `last_sync` | ISO 8601, con offset o `Z`, o sin zona (se asume UTC). Sin él, trae todo. |
+| `models` | Claves separadas por coma (`animals,supplies`) para pedir solo esos modelos. Sin él, los cinco. |
+| `<clave>_cursor` | Cursor de paginación de una página anterior de ese modelo (ver abajo). |
+
+**Response (200):**
+
+```json
+{
+  "server_timestamp": "2026-09-25T19:40:00.000000+00:00",
+  "animals": [ { "...": "AnimalSerializer __all__" } ],
+  "supplies": [ "..." ],
+  "tools": [ "..." ],
+  "production_batches": [ "..." ],
+  "vaccine_records": [ { "...": "__all__ + is_expired, is_due_soon" } ]
+}
+```
+
+A lo sumo 500 filas por modelo. Si un modelo tiene más, la respuesta agrega
+`<clave>_has_more: true` y `<clave>_cursor: "<timestamp>|<uuid>"`: el cliente
+repite el pull con ese cursor (y `models=<clave>` para no re-pedir los
+modelos ya completos) hasta agotarlo. El cursor es la posición estable
+`(updated_at, pk)`, no solo el timestamp, porque varias filas pueden
+compartirlo. Un `<clave>_cursor` que no parsea a `timestamp|uuid` es `400`
+(`{"detail": "El cursor de sincronización no es válido."}`).
+
+Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
+`tenant`, `version`, `deleted_at`), más `is_expired`/`is_due_soon` para
+`vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
+cliente aplica localmente, no un registro vigente.
+
+#### `version` y conflictos
+
+Los diez modelos con `SyncFieldsMixin` (`Animal`, `Crop`, `Facility`, `Supply`,
+`Tool`, `ProductionBatch`, `VaccineRecord`, `Supplier`, `Purchase` y
+`LossRecord`) llevan un entero `version` que nace en `1` y sube en 1 con cada
+edición de la fila, entre por donde entre:
+
+- un update aceptado por el push de `/sync/`;
+- un `PUT`/`PATCH` por REST de cualquiera de los diez. Antes no la subía, así
+  que un cliente offline con la copia de antes de esa edición la pisaba sin
+  conflicto;
+- las acciones REST que reescriben el stock de un insumo: `adjust-stock`,
+  `decrease-stock`, `DELETE /inventory/movements/{id}/` y
+  `POST /inventory/movements/{id}/reverse/`. También mueven `updated_at`, así
+  que el pull entrega el stock nuevo, cosa que antes no pasaba;
+- el borrado suave (`DELETE` y `bulk-delete`).
+
+No la suben: la creación (nace en `1`); el descuento de insumos al crear un lote
+o un registro de vacunación, por REST o por `/sync/`, porque es consecuencia de
+crear otro registro y no una edición del insumo; y el ajuste de stock relativo
+que el push aplica sobre un registro con `version` vieja, que ya vuelve en
+`conflicts`.
+
+`version` es de solo lectura en REST: sale en las respuestas de los diez
+serializers (listado, detalle, `POST`, `PUT`/`PATCH`, el `supply` de
+`adjust-stock` y la raíz de `decrease-stock`) y se ignora si llega en el cuerpo.
+El cliente guarda la `version` que le devuelve su propio update: con la de antes,
+su siguiente edición offline de esa fila vuelve como conflicto. El incremento se
+calcula en el propio `UPDATE` (`version + 1`), así que dos updates simultáneos
+suman uno cada uno.
+
+#### POST `/sync/`
+
+Push del outbox: `{"<clave>": [<registro>, ...], ...}`. Cada registro es
+`{"id": "uuid", "version": n, "deleted_at": "...", ...los campos que cambian}`;
+`id` es obligatorio y debe ser un UUID válido. Un cuerpo que no es un objeto
+es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`).
+
+**Response (200):**
+
+```json
+{
+  "server_timestamp": "2026-09-25T19:40:05.000000+00:00",
+  "accepted": ["<uuid>", "..."],
+  "conflicts": [ { "...": "copia vigente del servidor, __all__" } ],
+  "rejected": [
+    {
+      "model": "animals",
+      "id": "<uuid>",
+      "detail": "mensaje en español",
+      "errors": { "campo": ["mensaje"] },
+      "record": { "...": "copia vigente del servidor, o null si nunca existió" }
+    }
+  ]
+}
+```
+
+Cada registro del outbox cae en una de tres listas:
+
+- **`accepted`**: se creó, actualizó o borró (o, si llegó creado-y-borrado sin
+  conexión, no había nada que hacer).
+- **`conflicts`**: la versión del servidor es más nueva que `version` del
+  cliente (o el registro ya fue borrado del lado servidor); el servidor gana
+  y la fila trae su copia vigente para que el cliente reconcilie.
+- **`rejected`**: el registro no pasó una regla. `errors` aparece si fue un
+  error de validación de campo, o el contexto adicional de un error de
+  negocio con la forma del Caso 3 (por ejemplo `insufficient_supplies` en
+  `production_batches`); en ambos casos `detail` trae el mensaje legible.
+  `record` es la copia vigente del servidor (o `null` si el id nunca
+  existió), para que el cliente pueda deshacer su cambio local.
+
+**Motivos de rechazo, además de los validadores de cada serializer REST:**
+
+- Rol sin permiso de escritura (Readonly) o de borrado (no-Admin).
+- `tools` en un tenant que no es Profesional/Enterprise.
+- Un `facility` (o, en `vaccine_records`, el del `animal`) fuera de las sedes
+  permitidas del usuario.
+- Un registro existente fuera de las sedes permitidas del usuario.
+- Un `id` que ya existe en **otro tenant**: no se crea ni se revela de quién
+  es (`"No se pudo guardar este registro."`).
+- `responsible` distinto al que ya tenía el registro, para quien no es Admin
+  (solo si el campo llega y cambia; reenviar el mismo valor no cuenta).
+- Un id con formato inválido (no UUID).
+- Un código/`batch_code` duplicado (`IntegrityError`), con el mismo mensaje
+  que su endpoint REST.
+
+`batch_code` no es escribible por sync, igual que por REST: el servidor lo
+autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
+`quantity_used`) igual que el `create` REST, dentro de la misma transacción
+que la creación del registro: sin stock, se rechaza y el registro tampoco se
+crea. `production_batches` valida el stock de `supplies_used` agrupado por
+insumo (la suma de todas sus líneas contra el disponible, no cada línea por
+separado, para que un mismo insumo repetido en dos líneas no pase la
+validación y falle al descontar la suma) y, si alcanza, descuenta cada línea
+con `supply_id`, igual que el `create` REST. Sin stock para el total, el
+registro se rechaza con la forma del Caso 3 del contrato de errores:
+`detail` con el mensaje y `errors.insufficient_supplies` con la lista
+agrupada (`supply_id`, `supply_name`, `available`, `requested`, este último
+ya sumado). Un `supply` que llega con `quantity`
+en un `update` se traduce en un movimiento "Ajuste manual", porque
+`SupplySerializer` ignora `quantity` en las actualizaciones; un `supply`
+nuevo con `quantity > 0` deja su movimiento "Inventario inicial", igual que
+por REST.
+
+**Ajuste de stock offline de un `supply`.** El registro puede traer, además de
+`quantity` (la cantidad nueva en el dispositivo):
+
+- `quantity_base`: la cantidad que el dispositivo conocía antes de su primer
+  ajuste sin conexión. El servidor aplica la diferencia real,
+  `quantity - quantity_base`, sobre el stock que tiene **ahora**, y deja un
+  movimiento por esa diferencia. Así dos dispositivos con el dato viejo suman
+  sus ajustes en vez de pisarse. Un ajuste relativo se aplica aunque la
+  `version` del registro sea vieja: los demás campos pierden contra el
+  servidor (el registro vuelve en `conflicts`, ya con el stock ajustado), pero
+  un ajuste relativo no choca con otro. Si deja el stock en negativo, el
+  registro se rechaza con `errors.quantity` ("Stock insuficiente. Disponible: N.").
+- `adjustment_id` (UUID, opcional): el id del `StockMovement` que deja el
+  ajuste. Si ese movimiento ya existe para el mismo insumo, el push es un
+  reintento y no se vuelve a sumar; si existe para otro insumo, se rechaza con
+  `errors.adjustment_id`.
+
+`quantity_base` o `adjustment_id` mal formados se rechazan con el error en su
+campo. **Clientes anteriores** que no mandan `quantity_base` conservan el
+comportamiento de siempre: `quantity` es absoluta (el movimiento es
+`quantity - stock actual`) y un registro con `version` vieja es un conflicto
+que no mueve stock.
+
+Un error inesperado (no una regla de negocio) no aparece en ninguna lista: el
+cliente conserva el registro en el outbox y lo reintenta en el siguiente push.
 
 ---
 
@@ -599,6 +1070,20 @@ Niveles de plan usados abajo:
 | `GET/POST` | `/finance/losses/` | Yes | Enterprise | CRUD de registro de pérdidas |
 | `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Enterprise | Detalle/edición/soft-delete de pérdida |
 
+Ningún registro con borrado suave cuenta en `summary/`, `statements/` ni en
+`/dashboard/`: solo se suman filas vivas (`deleted_at__isnull=True`).
+
+**Campos de `statements/` según plan.** Cada fila persistida guarda el
+`plan_level` con que se generó. Al servirla, el nivel de detalle que se
+expone es el **menor** entre ese `plan_level` y el plan actual del tenant: un
+downgrade no le devuelve al tenant filas viejas con detalle que ya no tiene
+contratado, y un upgrade no rellena con datos que nunca se calcularon (una
+fila vieja de Semilla sigue sin el bloque Profesional/Enterprise aunque el
+tenant ya esté en Enterprise).
+
+Un `name` de proveedor duplicado en `POST`/`PUT`/`PATCH /finance/suppliers/`
+responde `400` (`{"name": "..."}`), no `500`.
+
 **Payload de `/finance/summary/` por plan:**
 - **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
   `utilidad_estimada`, `valor_inventario`, `valor_herramientas`, `valor_hato`,
@@ -614,8 +1099,9 @@ supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera 
 notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el lote siga
 en rojo.
 
-**Fuera de alcance (pendiente):** vista financiera por sede y consolidada (depende de la
-entidad Facility), integración DIAN/NIIF, API de integraciones externas y forecasting.
+**Fuera de alcance (pendiente):** integración DIAN/NIIF, API de integraciones
+externas y forecasting. La vista financiera por sede ya existe (`?facility=`
+en `summary/`, `batch-costs/`, `purchases/` y `losses/`).
 
 ---
 
@@ -645,7 +1131,8 @@ usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al s
 soft-delete no cuentan contra el tope.
 
 **Campos de `Facility`:** `name` (único por tenant), `type` (`farm`/`room`/`pen`/`other`,
-default `farm`), `address`, `is_active`. Un nombre duplicado devuelve `400`.
+default `farm`), `address`, `is_active`, `version` (solo lectura). Un nombre duplicado
+devuelve `400`.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
@@ -677,8 +1164,10 @@ Aceptado por los listados y los agregados que leen esos modelos:
 |---|---|
 | `GET /animals/` | Animales de esa sede |
 | `GET /crops/` | Cultivos de esa sede |
-| `GET /production/` | Lotes de esa sede |
+| `GET /production/batches/` | Lotes de esa sede |
 | `GET /inventory/supplies/`, `GET /inventory/tools/` | Stock y herramientas de esa sede |
+| `GET /inventory/supplies/stats/` | Cantidades por categoría, solo de esa sede |
+| `GET /inventory/movements/` | Movimientos de insumos de esa sede |
 | `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
@@ -711,13 +1200,19 @@ Reglas:
 
 Solicitud y aprobación de exportaciones CSV. **Requiere plan Profesional o Enterprise**
 en todos los endpoints (`IsProfessionalOrEnterprise`); los planes Trial y Semilla reciben `403`.
-Aprobar y rechazar además requieren rol Admin (`IsAdminRole`).
+Además, ningún endpoint admite el rol Colaborador (`readonly`): `request/`, `check/` y
+`consume/` requieren Admin u Operador (`IsAdminOrOperator`), igual que el front
+(`useRole.ts`, que ya ocultaba el botón de exportar a Colaborador). Aprobar y rechazar
+además requieren específicamente rol Admin (`IsAdminRole`, ya excluía a Colaborador y
+Operador). Un Colaborador recibe `403` incluso para consultar o consumir una solicitud ya
+aprobada de otro usuario del mismo tenant: el rol bloquea el endpoint entero, no solo la
+creación.
 
 | Method | Path | Auth | Plan | Rol | Description |
 |--------|------|:----:|------|-----|-------------|
-| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Cualquiera | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
-| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Cualquiera | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
-| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Cualquiera | Marca una exportación aprobada como `consumed` |
+| `POST` | `/exports/request/` | Yes | Profesional/Enterprise | Admin/Operador | Crea una solicitud de exportación (`module`, `row_count`) en estado `pending` |
+| `GET` | `/exports/check/?module=<módulo>` | Yes | Profesional/Enterprise | Admin/Operador | Indica si hay una exportación aprobada pendiente de consumir para ese módulo |
+| `POST` | `/exports/{id}/consume/` | Yes | Profesional/Enterprise | Admin/Operador | Marca una exportación aprobada como `consumed` |
 | `PATCH` | `/exports/{id}/approve/` | Yes | Profesional/Enterprise | Admin | Aprueba una solicitud `pending` |
 | `PATCH` | `/exports/{id}/reject/` | Yes | Profesional/Enterprise | Admin | Rechaza una solicitud `pending` |
 
@@ -730,16 +1225,29 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación y cancelación programada |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`) |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
-| `POST` | `/billing/activate/` | Yes | Activate a license code |
+| `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
 | `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Deja al tenant en `past_due` |
 | `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
-| `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva |
+| `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Activar una licencia
+
+`POST /billing/activate/` con `{"license_code": "..."}` deja la cuenta igual
+que un registro con licencia: `plan` de la licencia, `active=true`,
+`billing_status="active"`, `trial_ends_at=null`, `next_billing_date=null` (la
+licencia no se cobra con la tarjeta) y sin cancelación programada
+(`cancellation_requested_at`/`cancellation_effective_at` en `null`). Así un
+tenant cancelado o moroso sale de solo lectura en el acto y la tarea de
+cancelaciones no lo vuelve a cancelar. Código vacío, que no es texto, inválido
+o usado: `400`; rol distinto de Admin: `403`. El canje bloquea la fila del
+código, así que de dos canjes simultáneos del mismo código solo uno lo activa y
+el otro recibe `400 {"detail": "Código inválido o ya utilizado."}`.
 
 #### Tipo de operación
 
@@ -766,6 +1274,13 @@ pintar el menú: separarlo obligaría a dos llamadas para la misma decisión.
 El backend no bloquea los módulos por tipo de operación: `operation_type` decide
 qué se muestra, y el gate de acceso sigue siendo el plan y el rol.
 
+#### Tarjeta en `status/`
+
+`GET /billing/status/` incluye `last_four` y `card_brand` de la tarjeta
+registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
+pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
+`GET /billing/payment-method/` aparte.
+
 #### Cancelación de suscripción
 
 `POST /billing/cancel/` no corta el servicio en el momento. Fija
@@ -776,6 +1291,16 @@ Términos, y hasta esa fecha:
 - **no se cobra** ninguna renovación (el dispatcher mensual salta a los tenants
   con cancelación programada),
 - se puede revocar con `DELETE /billing/cancel/`.
+
+Si la prueba termina con la cancelación ya programada, tampoco se cobra el fin
+de prueba: el tenant sigue en `trial` con la prueba vencida (solo lectura) hasta
+la fecha efectiva, y ahí la cancelación se aplica como cualquier otra. Si la
+revoca antes, la tarea diaria de fin de prueba lo cobra normalmente.
+
+Cuando la fecha llega y la cancelación se aplica (`billing_status="cancelled"`),
+ya no hay nada que revocar: `DELETE /billing/cancel/` responde `400` con un
+`detail` que remite a activar una licencia, y no cambia nada. Antes respondía
+`200` pero dejaba la cuenta cancelada y en solo lectura.
 
 Es idempotente: repetir el `POST` devuelve la misma fecha, no la desplaza.
 
@@ -792,6 +1317,45 @@ Llegada la fecha, la tarea diaria `billing.tasks.apply_scheduled_cancellations`
 pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant queda
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
 consultando y exportando su información.
+
+#### Cobros pendientes y pagos tardíos
+
+El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.updated`):
+
+- `APPROVED`: `billing_status="active"`, `trial_ends_at=null` y
+  `next_billing_date` a 30 días.
+- `DECLINED`, `VOIDED` y `ERROR`: el pago queda `declined` y el tenant
+  `past_due`. `ERROR` antes se ignoraba. Un rechazo no degrada al tenant si ya
+  tiene un cobro más reciente o si su cuenta está cancelada.
+- `PENDING` no cambia nada.
+
+Mientras un cobro esté `pending`, las tareas diarias (fin de prueba y
+renovación mensual) no abren otro para ese tenant. Si pasan 3 días sin
+resultado, el pago pasa a `error` y el tenant a `past_due`, igual que un cobro
+que no llegó a Wompi. Si después llega `APPROVED`, se aplica igual.
+
+Un moroso se reintenta cada día mientras no tenga cancelación programada: el
+dispatcher mensual cobra a todo tenant `active` o `past_due` con
+`next_billing_date` vencida. Un cobro de fin de prueba fallido (rechazado al
+cobrar, rechazado después por el webhook o `pending` vencido) deja
+`next_billing_date` en el día siguiente, así que `GET /billing/status/` ya no
+lo muestra en `null` y el primer reintento es la corrida de mañana. Antes
+quedaba `past_due` sin fecha, ningún proceso lo reintentaba y seguía en solo
+lectura hasta activar una licencia.
+
+Si Wompi aprueba tarde un cobro dado por fallido cuando otro pago aprobado ya
+cubre días del mismo período (sus rangos de `period_start` a `period_end` se
+solapan), el cliente pagó dos veces. El aprobado tardío se aplica igual y no se
+reembolsa ni anula nada: el backend deja un log de nivel `error` con el
+marcador `BILLING_DOUBLE_PAYMENT` (tenant, los dos pagos, sus referencias,
+montos y períodos) para resolverlo a mano.
+
+Un pago aprobado con una cancelación, programada o ya aplicada, que vence antes
+del final del período pagado no se pierde: el tenant vuelve a `active` y
+`cancellation_effective_at` pasa al final de ese período (el nuevo
+`next_billing_date`). La tarea de cancelaciones no lo vuelve a cancelar antes
+de esa fecha, el dispatcher no lo renueva, y el cliente puede revocar la
+cancelación con `DELETE /billing/cancel/` si quiere seguir.
 
 ---
 

@@ -1,25 +1,33 @@
 import logging
-from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
 from facilities.services import scope_to_permitted_facilities
 
 from .models import StockMovement, Supply, Tool
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
-from .services import get_supply_queryset, get_supply_stats, get_tool_queryset
+from .services import (
+    InsufficientStockError,
+    check_can_modify_movement,
+    create_supply,
+    get_stock_movement_queryset,
+    get_supply_queryset,
+    get_supply_stats,
+    get_tool_queryset,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +72,7 @@ DECREASE_REASON_MAP = {
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
 )
-class SupplyViewSet(viewsets.ModelViewSet):
+class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = SupplySerializer
     permission_classes = [
         IsAuthenticated,
@@ -83,19 +91,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
         try:
-            with transaction.atomic():
-                instance = serializer.save(tenant=tenant)
-                if instance.quantity > 0:
-                    StockMovement.objects.create(
-                        tenant=tenant,
-                        supply=instance,
-                        user=self.request.user,
-                        tipo=StockMovement.Tipo.ENTRADA,
-                        cantidad=instance.quantity,
-                        cantidad_anterior=0,
-                        cantidad_nueva=instance.quantity,
-                        reason=StockMovement.StockReason.INVENTARIO_INICIAL,
-                    )
+            instance = create_supply(serializer, tenant, self.request.user)
         except IntegrityError:
             raise ValidationError({"code": "Ya existe un insumo con este código."}) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
@@ -125,7 +121,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 serializer = self.get_serializer(data=record)
                 if serializer.is_valid():
                     try:
-                        serializer.save(tenant=request.tenant)
+                        create_supply(serializer, request.tenant, request.user)
                         created += 1
                     except IntegrityError:
                         errors.append(
@@ -186,7 +182,11 @@ class SupplyViewSet(viewsets.ModelViewSet):
                     )
 
             locked.quantity = cantidad_nueva
-            update_fields = ["quantity"]
+            # Ajustar el stock es editar el insumo: sube `version` (y
+            # `updated_at`, para que el pull de /sync/ lo entregue), o un
+            # cliente offline con la copia vieja la pisaría sin conflicto.
+            locked.version = next_version()
+            update_fields = ["quantity", "version", "updated_at"]
             if tipo == "entrada":
                 from django.utils import timezone
 
@@ -223,20 +223,30 @@ class SupplyViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         qs = (
             StockMovement.objects.filter(supply=instance, tenant=request.tenant)
-            .select_related("user")
+            .select_related("user", "supply")
             .order_by("-created_at")
         )
         paginator = FlexiblePageNumberPagination()
         page = paginator.paginate_queryset(qs, request)
         return paginator.get_paginated_response(StockMovementSerializer(page, many=True).data)
 
-    @extend_schema(tags=["Inventory"])
+    @extend_schema(
+        tags=["Inventory"],
+        parameters=[
+            OpenApiParameter(
+                "facility",
+                OpenApiTypes.UUID,
+                required=False,
+                description="Only supplies of this facility. Without it: every permitted facility.",
+            ),
+        ],
+    )
     @action(detail=False, methods=["get"], url_path="stats")
     def stats(self, request):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        return Response(get_supply_stats(tenant, request.user))
+        return Response(get_supply_stats(tenant, request.user, request.query_params))
 
     @extend_schema(tags=["Inventory"])
     @action(detail=False, methods=["post"], url_path="bulk-delete")
@@ -249,7 +259,12 @@ class SupplyViewSet(viewsets.ModelViewSet):
         if not isinstance(ids, list) or not ids:
             raise ValidationError({"detail": "Se requiere una lista de ids."})
 
-        qs = Supply.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True)
+        # Same cut as the listing: a supply of a facility the user is not
+        # allowed into counts as not found, so its id cannot be deleted blind.
+        qs = scope_to_permitted_facilities(
+            Supply.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True),
+            request.user,
+        )
         found_ids = set(str(s.pk) for s in qs)
         requested_ids = set(str(i) for i in ids)
 
@@ -280,6 +295,9 @@ class SupplyViewSet(viewsets.ModelViewSet):
 
         quantity = request.data.get("quantity")
         reason = request.data.get("reason")
+        nota = request.data.get("nota") or ""
+        if not isinstance(nota, str):
+            raise ValidationError({"nota": "La nota debe ser texto."})
 
         if quantity is None:
             raise ValidationError({"quantity": "Este campo es requerido."})
@@ -318,7 +336,9 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 )
 
             locked.quantity = cantidad_nueva
-            locked.save(update_fields=["quantity"])
+            # Igual que adjust-stock: edita el insumo, así que sube `version`.
+            locked.version = next_version()
+            locked.save(update_fields=["quantity", "version", "updated_at"])
 
             movement = StockMovement.objects.create(
                 tenant=tenant,
@@ -329,6 +349,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
                 reason=DECREASE_REASON_MAP[reason],
+                nota=nota,
             )
 
             log_action(request.user, "UPDATE", "Supply", locked.pk)
@@ -338,6 +359,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 "id": str(locked.id),
                 "cantidad_anterior": float(cantidad_anterior),
                 "cantidad_nueva": float(locked.quantity),
+                "version": locked.version,
                 "quantity_decreased": quantity,
                 "movement": StockMovementSerializer(movement).data,
                 "message": "Stock descontado exitosamente",
@@ -353,7 +375,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
 )
-class ToolViewSet(viewsets.ModelViewSet):
+class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = ToolSerializer
     permission_classes = [
         IsAuthenticated,
@@ -432,21 +454,41 @@ class ToolViewSet(viewsets.ModelViewSet):
 
 
 @extend_schema_view(
-    list=extend_schema(tags=["Inventory"]),
-    create=extend_schema(tags=["Inventory"]),
+    list=extend_schema(
+        tags=["Inventory"],
+        parameters=[
+            OpenApiParameter(
+                "facility",
+                OpenApiTypes.UUID,
+                required=False,
+                description="Only movements of supplies in this facility.",
+            ),
+        ],
+    ),
     retrieve=extend_schema(tags=["Inventory"]),
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
 )
-class StockMovementViewSet(viewsets.ModelViewSet):
+class StockMovementViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
     """
     PATCH: update nota/reason only (non-financial fields).
     DELETE: reverses the stock delta and removes the record.
-    Operators: 10-minute edit window. Admins: unrestricted.
+    Operators: only their own movements, within a 10-minute window (PATCH,
+    DELETE and reverse). Admins: unrestricted.
+
+    There is no create: a movement is only born from adjust-stock,
+    decrease-stock, reverse or a new supply, so `POST /movements/` is a 405.
     """
 
     serializer_class = StockMovementSerializer
     permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
+    # "post" stays for the reverse action; the list route has no create to map.
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = StockMovement.objects.none()
 
@@ -454,20 +496,10 @@ class StockMovementViewSet(viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        # El movimiento no guarda sede: la hereda del insumo que mueve.
-        return scope_to_permitted_facilities(
-            StockMovement.objects.filter(tenant=tenant)
-            .select_related("user", "supply")
-            .order_by("-created_at"),
-            self.request.user,
-            field="supply__facility",
-        )
+        return get_stock_movement_queryset(tenant, self.request.query_params, self.request.user)
 
     def _check_edit_window(self, instance):
-        if self.request.user.role == "admin":
-            return
-        if timezone.now() - instance.created_at > timedelta(minutes=10):
-            raise PermissionDenied("Ventana de edición cerrada")
+        check_can_modify_movement(self.request.user, instance, now=timezone.now())
 
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -501,7 +533,9 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             else:
                 nueva_cantidad = supply.quantity + instance.cantidad
             supply.quantity = nueva_cantidad
-            supply.save(update_fields=["quantity"])
+            # Reescribe el stock del insumo como adjust-stock: sube su `version`.
+            supply.version = next_version()
+            supply.save(update_fields=["quantity", "version", "updated_at"])
             log_action(self.request.user, "DELETE", "StockMovement", instance.pk)
             instance.delete()
 
@@ -514,6 +548,7 @@ class StockMovementViewSet(viewsets.ModelViewSet):
         Valida stock suficiente si el movimiento inverso es una salida.
         """
         original = self.get_object()
+        self._check_edit_window(original)
         tenant = request.tenant
         tipo_inverso = (
             StockMovement.Tipo.SALIDA
@@ -528,22 +563,26 @@ class StockMovementViewSet(viewsets.ModelViewSet):
             if tipo_inverso == StockMovement.Tipo.SALIDA:
                 cantidad_nueva = cantidad_anterior - original.cantidad
                 if cantidad_nueva < 0:
-                    raise ValidationError(
-                        {
-                            "detail": (
-                                f"Stock insuficiente para invertir: disponible "
-                                f"{float(cantidad_anterior)} {supply.unit}, "
-                                f"se requieren {float(original.cantidad)} {supply.unit}."
-                            ),
-                            "available": float(cantidad_anterior),
-                            "requested": float(original.cantidad),
-                        }
+                    # Caso 3 del contrato, igual que `decrease_supply_stock`: con
+                    # `ValidationError({...})` DRF pasaba `available` y `requested`
+                    # a texto ("5.0") en vez de números.
+                    raise InsufficientStockError(
+                        (
+                            f"Stock insuficiente para invertir: disponible "
+                            f"{float(cantidad_anterior)} {supply.unit}, "
+                            f"se requieren {float(original.cantidad)} {supply.unit}."
+                        ),
+                        available=float(cantidad_anterior),
+                        requested=float(original.cantidad),
+                        unit=supply.unit,
                     )
             else:
                 cantidad_nueva = cantidad_anterior + original.cantidad
 
             supply.quantity = cantidad_nueva
-            supply.save(update_fields=["quantity"])
+            # Reescribe el stock del insumo como adjust-stock: sube su `version`.
+            supply.version = next_version()
+            supply.save(update_fields=["quantity", "version", "updated_at"])
 
             nuevo = StockMovement.objects.create(
                 tenant=tenant,

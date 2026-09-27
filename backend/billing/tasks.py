@@ -43,6 +43,13 @@ def process_expired_trial(tenant_id):
     # Same idempotency guard as charge_single_tenant: process_charge flips
     # billing_status to 'active' on approval and the cancel branch flips it
     # to 'cancelled', so a re-run finds the tenant out of 'trial' and skips.
+    # A charge Wompi leaves PENDING keeps the tenant in 'trial', so the next
+    # daily run gets here again: process_charge then returns that pending
+    # payment instead of charging a second time, and gives it up as failed
+    # (tenant past_due) once services.PENDING_CHARGE_TIMEOUT passes. A failed
+    # trial charge (declined or given up) sets next_billing_date to the next
+    # day (services.mark_charge_failed), so from then on
+    # charge_monthly_subscriptions retries it like any past_due tenant.
     tenant = Tenant.objects.filter(
         id=tenant_id,
         trial_ends_at__lt=timezone.now(),
@@ -54,6 +61,20 @@ def process_expired_trial(tenant_id):
         return {"tenant_id": str(tenant_id), "skipped": True}
 
     if PaymentMethod.objects.filter(tenant=tenant).exists():
+        if tenant.has_scheduled_cancellation:
+            # Mismo criterio que charge_monthly_subscriptions: con cancelación
+            # programada no se cobra. El tenant se queda como está, en su
+            # prueba vencida (solo lectura por TrialExpiredMiddleware), hasta
+            # la fecha efectiva, y ahí apply_scheduled_cancellations lo pasa a
+            # 'cancelled' (active=True, datos consultables). Si revoca antes,
+            # el siguiente check_expired_trials lo vuelve a traer aquí y se
+            # cobra como cualquier fin de prueba.
+            logger.info(
+                "process_expired_trial: tenant %s tiene cancelación programada para %s, no se cobra",
+                tenant_id,
+                tenant.cancellation_effective_at,
+            )
+            return {"tenant_id": str(tenant_id), "status": "cancellation_scheduled"}
         try:
             payment = services.process_charge(tenant)
         except Exception:

@@ -1,5 +1,6 @@
 name: CI
 
+# Thin caller. Logic in lumina-w/agents (shared-ci-django.yml, shared-gitleaks.yml).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -12,98 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint-and-test:
-    name: Lint & test (pytest)
-    runs-on: ubuntu-latest
-    # The suite runs in ~5 min; this only catches a hung runner.
-    timeout-minutes: 20
-
-    defaults:
-      run:
-        working-directory: backend
-
-    env:
-      DJANGO_SETTINGS_MODULE: config.settings.ci
-      SECRET_KEY: ci-only-not-used-in-production
-      DEBUG: "True"
-      ALLOWED_HOSTS: localhost
-      DB_NAME: test_db
-      DB_USER: test_user
-      DB_PASSWORD: test_pass
-      DB_HOST: localhost
-      DB_PORT: 5432
-
-    # PostgreSQL 16, same major as production (docker-compose.prod.yml).
-    # Local pytest still defaults to SQLite via config.settings.test.
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: test_db
-          POSTGRES_USER: test_user
-          POSTGRES_PASSWORD: test_pass
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-          cache: pip
-          cache-dependency-path: backend/requirements/base.txt
-
-      - name: Install dependencies
-        run: pip install -r requirements/base.txt
-
-      # black is not pinned because the repo pins it nowhere yet; ruff is, so its
-      # rule set does not shift under CI between runs.
-      - name: Install linters
-        working-directory: ${{ github.workspace }}
-        run: pip install "ruff==0.16.0" black
-
-      - name: ruff check
-        # From the repo root, overriding the job's `backend` default: pyproject.toml
-        # lives there, and the root holds the outer manage.py, which a run from
-        # `backend/` would never see. ruff resolves per-file-ignores against the
-        # directory holding pyproject.toml rather than against the cwd, so those
-        # apply either way; the reason to run from the root is coverage.
-        working-directory: ${{ github.workspace }}
-        run: ruff check .
-
-      - name: black --check
-        working-directory: ${{ github.workspace }}
-        run: black --check .
-
-      - name: Django system check
-        run: python3 -m django check --settings=config.settings.ci
-
-      - name: Check no pending migrations
-        run: python3 -m django makemigrations --check --dry-run --settings=config.settings.ci
-
-      - name: Run tests
-        run: python3 -m pytest --tb=short -q
-
-  docker-build:
-    name: Docker build (backend)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - uses: actions/checkout@v7
-
-      # web and nginx cover the two Dockerfiles the backend actually has
-      # (scheduler/celery/celery-beat reuse web's Dockerfile.prod verbatim).
-      # No push: this only proves the images still build.
-      - name: Build backend images
-        working-directory: backend
-        run: docker compose -f docker-compose.prod.yml build web nginx
+  ci:
+    uses: lumina-w/agents/.github/workflows/shared-ci-django.yml@v4
 
   gitleaks:
     uses: lumina-w/agents/.github/workflows/shared-gitleaks.yml@v4

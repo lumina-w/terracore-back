@@ -525,3 +525,177 @@ class TestBulkImportPlanGate:
         resp = _client(user).post(f"{VACCINES_URL}import/", payload, format="json")
         assert resp.status_code == 201
         assert VaccineRecord.objects.count() == 1
+
+
+# ── treatment_cost ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestTreatmentCost:
+    """Finanzas suma `treatment_cost` como gasto de salud: REST no puede descartarlo."""
+
+    def test_create_stores_and_returns_the_cost(self, tenant_user, animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(animal.id, treatment_cost="25000")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert resp.data["treatment_cost"] == "25000.00"
+        record = VaccineRecord.objects.get(pk=resp.data["id"])
+        assert record.treatment_cost == Decimal("25000.00")
+
+    def test_read_returns_the_cost(self, tenant_user, animal):
+        tenant, user = tenant_user
+        record = _make_record(tenant, animal, timezone.localdate())
+        record.treatment_cost = Decimal("1200.50")
+        record.save()
+        resp = _client(user).get(f"{VACCINES_URL}{record.id}/")
+        assert resp.data["treatment_cost"] == "1200.50"
+
+    def test_patch_updates_the_cost(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        create = c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
+        assert create.data["treatment_cost"] is None
+        resp = c.patch(
+            f"{VACCINES_URL}{create.data['id']}/", {"treatment_cost": "8000"}, format="json"
+        )
+        assert resp.status_code == 200
+        assert VaccineRecord.objects.get(pk=create.data["id"]).treatment_cost == Decimal("8000")
+
+    def test_negative_cost_returns_400(self, tenant_user, animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(animal.id, treatment_cost="-1")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        assert "treatment_cost" in resp.data["errors"]
+
+
+# ── quantity_used: se guarda, se lee y no se reescribe ─────────────────────────
+
+
+@pytest.mark.django_db
+class TestQuantityUsed:
+    def test_create_stores_and_returns_quantity_used(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert resp.data["quantity_used"] == "2.00"
+        record = VaccineRecord.objects.get(pk=resp.data["id"])
+        assert record.quantity_used == Decimal("2.00")
+
+    def test_list_and_retrieve_return_quantity_used(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        c = _client(user)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="3")
+        record_id = c.post(VACCINES_URL, payload, format="json").data["id"]
+        assert c.get(f"{VACCINES_URL}{record_id}/").data["quantity_used"] == "3.00"
+        assert c.get(VACCINES_URL).data[0]["quantity_used"] == "3.00"
+
+    def test_edit_with_the_values_read_back_does_not_touch_stock(self, tenant_user, animal):
+        """El front reenvía supply_used y quantity_used tal como los leyó."""
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        c = _client(user)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
+        created = c.post(VACCINES_URL, payload, format="json").data
+        edit = {**payload, "result": "exitoso", "quantity_used": created["quantity_used"]}
+        resp = c.patch(f"{VACCINES_URL}{created['id']}/", edit, format="json")
+        assert resp.status_code == 200
+        assert resp.data["result"] == "exitoso"
+        supply.refresh_from_db()
+        assert supply.quantity == Decimal("8.00")
+
+    def test_edit_of_a_record_without_stored_quantity_is_not_blocked(self, tenant_user, animal):
+        """Registros creados antes del campo: supply_used sin quantity_used."""
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        record = _make_record(tenant, animal, timezone.localdate())
+        record.supply_used = supply
+        record.save()
+        edit = {"supply_used": str(supply.id), "quantity_used": None, "result": "exitoso"}
+        resp = _client(user).patch(f"{VACCINES_URL}{record.id}/", edit, format="json")
+        assert resp.status_code == 200
+        assert resp.data["result"] == "exitoso"
+
+    def test_edit_ignores_a_new_supply_or_quantity(self, tenant_user, animal):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        other = _make_supply(tenant, "Penicilina", 10)
+        c = _client(user)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
+        record_id = c.post(VACCINES_URL, payload, format="json").data["id"]
+        edit = {"supply_used": str(other.id), "quantity_used": "5"}
+        resp = c.patch(f"{VACCINES_URL}{record_id}/", edit, format="json")
+        assert resp.status_code == 200
+        record = VaccineRecord.objects.get(pk=record_id)
+        assert record.supply_used_id == supply.id
+        assert record.quantity_used == Decimal("2.00")
+        supply.refresh_from_db()
+        other.refresh_from_db()
+        assert supply.quantity == Decimal("8.00")
+        assert other.quantity == Decimal("10.00")
+
+    def test_create_leaves_one_stock_movement(self, tenant_user, animal):
+        """Es el único descuento: el historial de Movimientos no puede perderlo."""
+        from inventory.models import StockMovement
+
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 10)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
+        assert _client(user).post(VACCINES_URL, payload, format="json").status_code == 201
+        movement = StockMovement.objects.get(supply=supply)
+        assert movement.tipo == StockMovement.Tipo.SALIDA
+        assert movement.reason == StockMovement.StockReason.VACUNA_REGISTRADA
+        assert movement.cantidad == Decimal("2.00")
+        assert movement.cantidad_anterior == Decimal("10.00")
+        assert movement.cantidad_nueva == Decimal("8.00")
+        assert movement.user == user
+
+    def test_insufficient_stock_is_a_field_error_on_quantity_used(self, tenant_user, animal):
+        from inventory.models import StockMovement
+
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Ivermectina", 1)
+        payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="5")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 400
+        message = resp.data["errors"]["quantity_used"][0]
+        assert message.startswith("Stock insuficiente de 'Ivermectina'")
+        assert StockMovement.objects.filter(supply=supply).count() == 0
+
+
+# ── applied_at: ISO 8601 con el offset real ────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestAppliedAtFormat:
+    """REST y /sync/ emiten la misma hora con el offset de Bogotá, nunca una `Z` falsa."""
+
+    def test_naive_input_comes_back_with_the_bogota_offset(self, tenant_user, animal):
+        _, user = tenant_user
+        payload = _vaccine_payload(animal.id, applied_at="2026-01-20T08:30:00")
+        resp = _client(user).post(VACCINES_URL, payload, format="json")
+        assert resp.status_code == 201
+        assert resp.data["applied_at"] == "2026-01-20T08:30:00-05:00"
+
+    def test_utc_input_is_converted_not_relabelled(self, tenant_user, animal):
+        _, user = tenant_user
+        c = _client(user)
+        payload = _vaccine_payload(animal.id, applied_at="2026-01-20T13:30:00Z")
+        record_id = c.post(VACCINES_URL, payload, format="json").data["id"]
+        resp = c.get(f"{VACCINES_URL}{record_id}/")
+        assert resp.data["applied_at"] == "2026-01-20T08:30:00-05:00"
+
+    def test_rest_and_sync_emit_the_same_string(self, tenant_user, animal):
+        from sync.serializers import VaccineRecordSyncSerializer
+
+        _, user = tenant_user
+        c = _client(user)
+        payload = _vaccine_payload(animal.id, applied_at="2026-01-20T08:30:00")
+        record_id = c.post(VACCINES_URL, payload, format="json").data["id"]
+        rest_value = c.get(f"{VACCINES_URL}{record_id}/").data["applied_at"]
+        record = VaccineRecord.objects.get(pk=record_id)
+        assert VaccineRecordSyncSerializer(record).data["applied_at"] == rest_value

@@ -28,8 +28,9 @@ class CropSerializer(serializers.ModelSerializer):
             "status",
             "facility",
             "note",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "version"]
 
     def validate_planting_date(self, value):
         return validate_not_future(value, "La fecha de siembra")

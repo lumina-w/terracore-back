@@ -1,5 +1,4 @@
 import logging
-import re
 import secrets
 
 import requests as http_requests
@@ -11,7 +10,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from core.models import Company, Tenant
 
 from .models import EmailConfirmationToken, PasswordResetToken, User
-from .services import generate_tokens_for_user, send_confirmation_email
+from .services import generate_tokens_for_user, password_policy_errors, send_confirmation_email
 
 logger = logging.getLogger(__name__)
 
@@ -65,16 +64,9 @@ class RegisterSerializer(serializers.Serializer):
     company_direction = serializers.CharField(required=False, allow_blank=True, default="")
 
     def validate_password(self, value):
-        if len(value) < 10:
-            raise serializers.ValidationError("La contraseña debe tener al menos 10 caracteres.")
-        if not re.search(r"[A-Z]", value):
-            raise serializers.ValidationError("La contraseña debe contener al menos una mayúscula.")
-        if not re.search(r"[a-z]", value):
-            raise serializers.ValidationError("La contraseña debe contener al menos una minúscula.")
-        if not re.search(r"[^A-Za-z0-9]", value):
-            raise serializers.ValidationError(
-                "La contraseña debe contener al menos un carácter especial."
-            )
+        errors = password_policy_errors(value)
+        if errors:
+            raise serializers.ValidationError(errors)
         return value
 
     def validate_email(self, value):
@@ -107,7 +99,7 @@ class RegisterSerializer(serializers.Serializer):
         from django.db import transaction
         from django.utils import timezone
 
-        from billing.models import LicenseCode
+        from billing.services import redeem_license
 
         code_str = validated_data.pop("license_code", "").strip().upper()
         ref_code = validated_data.pop("referral_code", None)
@@ -123,19 +115,15 @@ class RegisterSerializer(serializers.Serializer):
                 tenant.save(update_fields=["referral_code"])
 
             if code_str:
-                try:
-                    license = LicenseCode.objects.get(code=code_str, is_used=False)
-                    tenant.plan = license.plan
-                    tenant.billing_status = "active"
-                    tenant.save()
-                    license.is_used = True
-                    license.used_by = tenant
-                    license.used_at = timezone.now()
-                    license.save()
-                except LicenseCode.DoesNotExist:
+                # Mismo canje que `billing/activate/`: con la fila del código
+                # bloqueada (`select_for_update`). Sin el bloqueo, dos registros
+                # simultáneos con el mismo código lo leían libre los dos y
+                # creaban dos cuentas con una sola licencia. El rechazo sale
+                # dentro de la transacción del alta, así que no queda tenant.
+                if redeem_license(tenant, code_str) is None:
                     raise serializers.ValidationError(
                         {"license_code": "Código de licencia inválido o ya utilizado."}
-                    ) from None
+                    )
             else:
                 tenant.plan = "semilla"
                 tenant.save()
@@ -236,6 +224,11 @@ class ResetPasswordSerializer(serializers.Serializer):
         if not reset_token.is_valid():
             raise serializers.ValidationError({"token": "El enlace es inválido o expiró."})
 
+        # Misma regla que el registro y el cambio de contraseña: este endpoint
+        # es también por donde un usuario invitado crea su primera contraseña.
+        policy_errors = password_policy_errors(attrs["new_password"])
+        if policy_errors:
+            raise serializers.ValidationError({"new_password": policy_errors})
         try:
             validate_password(attrs["new_password"], user=reset_token.user)
         except DjangoValidationError as e:

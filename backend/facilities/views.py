@@ -6,10 +6,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsAdminRole, IsSafeMethodOnly
 
 from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
+from .services import save_facility
 
 # Tope de sedes por plan. enterprise no aparece: sin límite. `Tenant.plan` no
 # tiene valor `trial`, así que no hace falta esa clave aquí.
@@ -24,7 +26,7 @@ FACILITY_LIMITS = {"semilla": 1, "profesional": 5}
     partial_update=extend_schema(tags=["Facilities"]),
     destroy=extend_schema(tags=["Facilities"]),
 )
-class FacilityViewSet(viewsets.ModelViewSet):
+class FacilityViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     """CRUD de sedes. Lectura para cualquier usuario del tenant; escritura solo
     admin. Al crear se valida el tope por plan (semilla 1, profesional 5,
     enterprise sin límite)."""
@@ -66,11 +68,13 @@ class FacilityViewSet(viewsets.ModelViewSet):
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
-        try:
-            instance = serializer.save(tenant=self._tenant())
-        except IntegrityError:
-            raise ValidationError({"name": "Ya existe una sede con este nombre."}) from None
+        instance = save_facility(serializer, tenant=self._tenant())
         log_action(self.request.user, "CREATE", "Facility", instance.pk)
+
+    def perform_update(self, serializer):
+        # Sin esto, renombrar a un nombre ya usado llegaba a la base como
+        # IntegrityError y respondía 500. `version` sube como en cualquier update.
+        save_facility(serializer, version=next_version())
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Facility", instance.pk)

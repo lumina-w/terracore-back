@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from animals.models import Animal
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
 from .permissions import (
@@ -31,6 +32,7 @@ from .serializers import (
     VacunaSerializer,
 )
 from .services import (
+    discount_vaccine_supply,
     get_filtered_dosis_vacunacion,
     get_filtered_registros_vacunacion,
     get_filtered_vaccine_records,
@@ -159,7 +161,7 @@ def _format_import_errors(serializer_errors, record):
     partial_update=extend_schema(tags=["Health"]),
     destroy=extend_schema(tags=["Health"]),
 )
-class VaccineRecordViewSet(viewsets.ModelViewSet):
+class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
     permission_classes = [
         IsAuthenticated,
@@ -181,7 +183,8 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        quantity_used = serializer.validated_data.pop("quantity_used", None)
+        # quantity_used se guarda en el registro: es lo que se descontó del insumo.
+        quantity_used = serializer.validated_data.get("quantity_used")
         supply_used = serializer.validated_data.get("supply_used")
 
         save_kwargs = {"tenant": tenant}
@@ -197,10 +200,8 @@ class VaccineRecordViewSet(viewsets.ModelViewSet):
 
             supply_info = None
             if supply_used and quantity_used:
-                from inventory.services import decrease_supply_stock
-
-                supply_info = decrease_supply_stock(
-                    tenant, supply_used, quantity_used, "vacuna_registrada", request.user
+                supply_info = discount_vaccine_supply(
+                    tenant, supply_used, quantity_used, request.user
                 )
 
         response_data = dict(serializer.data)
