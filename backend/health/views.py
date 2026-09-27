@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 
 from animals.models import Animal
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
 from .permissions import (
@@ -160,7 +161,7 @@ def _format_import_errors(serializer_errors, record):
     partial_update=extend_schema(tags=["Health"]),
     destroy=extend_schema(tags=["Health"]),
 )
-class VaccineRecordViewSet(viewsets.ModelViewSet):
+class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = VaccineRecordSerializer
     permission_classes = [
         IsAuthenticated,

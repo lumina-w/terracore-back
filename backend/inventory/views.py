@@ -12,6 +12,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
 from facilities.services import scope_to_permitted_facilities
 
@@ -71,7 +72,7 @@ DECREASE_REASON_MAP = {
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
 )
-class SupplyViewSet(viewsets.ModelViewSet):
+class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = SupplySerializer
     permission_classes = [
         IsAuthenticated,
@@ -181,7 +182,11 @@ class SupplyViewSet(viewsets.ModelViewSet):
                     )
 
             locked.quantity = cantidad_nueva
-            update_fields = ["quantity"]
+            # Ajustar el stock es editar el insumo: sube `version` (y
+            # `updated_at`, para que el pull de /sync/ lo entregue), o un
+            # cliente offline con la copia vieja la pisaría sin conflicto.
+            locked.version = next_version()
+            update_fields = ["quantity", "version", "updated_at"]
             if tipo == "entrada":
                 from django.utils import timezone
 
@@ -331,7 +336,9 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 )
 
             locked.quantity = cantidad_nueva
-            locked.save(update_fields=["quantity"])
+            # Igual que adjust-stock: edita el insumo, así que sube `version`.
+            locked.version = next_version()
+            locked.save(update_fields=["quantity", "version", "updated_at"])
 
             movement = StockMovement.objects.create(
                 tenant=tenant,
@@ -352,6 +359,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
                 "id": str(locked.id),
                 "cantidad_anterior": float(cantidad_anterior),
                 "cantidad_nueva": float(locked.quantity),
+                "version": locked.version,
                 "quantity_decreased": quantity,
                 "movement": StockMovementSerializer(movement).data,
                 "message": "Stock descontado exitosamente",
@@ -367,7 +375,7 @@ class SupplyViewSet(viewsets.ModelViewSet):
     partial_update=extend_schema(tags=["Inventory"]),
     destroy=extend_schema(tags=["Inventory"]),
 )
-class ToolViewSet(viewsets.ModelViewSet):
+class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = ToolSerializer
     permission_classes = [
         IsAuthenticated,
@@ -525,7 +533,9 @@ class StockMovementViewSet(
             else:
                 nueva_cantidad = supply.quantity + instance.cantidad
             supply.quantity = nueva_cantidad
-            supply.save(update_fields=["quantity"])
+            # Reescribe el stock del insumo como adjust-stock: sube su `version`.
+            supply.version = next_version()
+            supply.save(update_fields=["quantity", "version", "updated_at"])
             log_action(self.request.user, "DELETE", "StockMovement", instance.pk)
             instance.delete()
 
@@ -570,7 +580,9 @@ class StockMovementViewSet(
                 cantidad_nueva = cantidad_anterior + original.cantidad
 
             supply.quantity = cantidad_nueva
-            supply.save(update_fields=["quantity"])
+            # Reescribe el stock del insumo como adjust-stock: sube su `version`.
+            supply.version = next_version()
+            supply.save(update_fields=["quantity", "version", "updated_at"])
 
             nuevo = StockMovement.objects.create(
                 tenant=tenant,
