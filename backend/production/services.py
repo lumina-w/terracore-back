@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ErrorDetail, ValidationError
 
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
@@ -48,6 +48,68 @@ def get_filtered_batches(tenant, params, user=None) -> object:
         qs = qs.filter(date__lte=params["date__lte"])
 
     return qs
+
+
+def group_insufficient_supplies(supply_items):
+    """Agrupa `supply_items` (lista de tuplas `(supply, quantity)`, una por
+    línea de `supplies_used`) por insumo y compara el stock contra la suma de
+    sus líneas, no contra cada una por separado.
+
+    Un mismo insumo repetido en dos líneas de un lote pasaba la validación
+    línea por línea (cada línea cabía sola) y fallaba al descontar la suma;
+    agrupar antes de comparar cierra ese hueco. Usado tanto por el `create`
+    REST (`production/views.py`) como por el push de sync
+    (`sync/services.py:_consume_batch_supplies`), para no duplicar la regla.
+
+    Devuelve la lista de insumos cuyo total pedido no cabe en el stock
+    disponible (vacía si todos alcanzan), con la forma del Caso 3 del
+    contrato de errores (`docs/API.md`): `supply_id`, `supply_name`,
+    `available` y `requested` (la suma agrupada, no la de una sola línea).
+    """
+    totals: dict[str, dict] = {}
+    for supply, quantity in supply_items:
+        key = str(supply.pk)
+        entry = totals.setdefault(key, {"supply": supply, "requested": 0.0})
+        entry["requested"] += float(quantity)
+
+    insufficient = []
+    for entry in totals.values():
+        supply = entry["supply"]
+        requested = entry["requested"]
+        if float(supply.quantity) < requested:
+            insufficient.append(
+                {
+                    "supply_id": str(supply.id),
+                    "supply_name": supply.name,
+                    "available": float(supply.quantity),
+                    "requested": requested,
+                }
+            )
+    return insufficient
+
+
+class BatchInsufficientSuppliesError(ValidationError):
+    """Stock insuficiente para uno o más insumos de un lote (agrupado, ver
+    `group_insufficient_supplies`), con la forma del Caso 3 del contrato de
+    errores: `{"detail": "...", "insufficient_supplies": [...]}`.
+
+    Mismo patrón que `InsufficientStockError` (`inventory/services.py`):
+    `ValidationError` convierte cada valor de un dict en texto (ErrorDetail)
+    durante su `__init__`, así que `available`/`requested` de cada entrada
+    llegarían como `"5.0"` en vez de `5.0`. El dict con los números reales se
+    fija después del `__init__`, cuando ya no hay conversión que lo toque.
+    """
+
+    def __init__(self, insufficient):
+        message = (
+            "Stock insuficiente para uno o más insumos requeridos en el lote. "
+            "Revisa las cantidades disponibles antes de registrar la producción."
+        )
+        super().__init__(message)
+        self.detail = {
+            "detail": ErrorDetail(message, code="insufficient_stock"),
+            "insufficient_supplies": insufficient,
+        }
 
 
 def get_consumable_supply(tenant, supply_id, user):
