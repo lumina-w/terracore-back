@@ -92,3 +92,35 @@ def test_batch_create_answers_the_error_contract_when_stock_moved_meanwhile(worl
     assert supply.quantity == Decimal("5.00")
     assert not StockMovement.objects.filter(supply=supply).exists()
     assert not ProductionBatch.objects.filter(tenant=tenant).exists()
+
+
+def test_reversing_an_entry_without_stock_answers_the_error_contract(world):
+    """`reverse` de una entrada sin stock para sacarla: `available` y `requested`
+    salían como texto ("5.0") porque iban dentro de un `ValidationError({...})`."""
+    tenant, admin, supply = world
+    entry = StockMovement.objects.create(
+        tenant=tenant,
+        supply=supply,
+        user=admin,
+        tipo=StockMovement.Tipo.ENTRADA,
+        cantidad=Decimal("20.00"),
+        cantidad_anterior=Decimal("0.00"),
+        cantidad_nueva=Decimal("20.00"),
+        reason=StockMovement.StockReason.AJUSTE_MANUAL,
+    )
+    client = APIClient()
+    token = CustomTokenObtainPairSerializer.get_token(admin).access_token
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    resp = client.post(f"/api/v1/inventory/movements/{entry.pk}/reverse/")
+
+    assert resp.status_code == 400
+    body = resp.json()
+    assert set(body) == {"detail", "available", "requested", "unit"}
+    assert isinstance(body["detail"], str) and "Stock insuficiente" in body["detail"]
+    assert body["available"] == 5.0 and isinstance(body["available"], float)
+    assert body["requested"] == 20.0 and isinstance(body["requested"], float)
+    assert body["unit"] == "kg"
+    supply.refresh_from_db()
+    assert supply.quantity == Decimal("5.00")
+    assert StockMovement.objects.filter(supply=supply).count() == 1

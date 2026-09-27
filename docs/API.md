@@ -113,7 +113,7 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 ```json
 {
   "detail": "Stock insuficiente para uno o más insumos requeridos en el lote. Revisa las cantidades disponibles antes de registrar la producción.",
-  "insumos_insuficientes": [
+  "insufficient_supplies": [
     {
       "supply_id": "uuid",
       "supply_name": "Vacuna A",
@@ -658,13 +658,17 @@ Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.
 
 Ambos rechazan la operación si el stock resultante quedaría negativo, con
-`400` y el detalle de lo disponible frente a lo requerido:
+`400`. `reverse` responde con el Caso 3 del contrato de errores: `available`,
+`requested` y `unit` al mismo nivel que `detail`, con `available` y
+`requested` como números (antes salían como texto, `"5.0"`). `DELETE` solo
+trae `detail`.
 
 ```json
 {
   "detail": "Stock insuficiente para invertir: disponible 5.0 kg, se requieren 10.0 kg.",
   "available": 5.0,
-  "requested": 10.0
+  "requested": 10.0,
+  "unit": "kg"
 }
 ```
 
