@@ -19,6 +19,7 @@ from .models import StockMovement, Supply, Tool
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
 from .services import (
+    InsufficientStockError,
     check_can_modify_movement,
     create_supply,
     get_stock_movement_queryset,
@@ -552,16 +553,18 @@ class StockMovementViewSet(
             if tipo_inverso == StockMovement.Tipo.SALIDA:
                 cantidad_nueva = cantidad_anterior - original.cantidad
                 if cantidad_nueva < 0:
-                    raise ValidationError(
-                        {
-                            "detail": (
-                                f"Stock insuficiente para invertir: disponible "
-                                f"{float(cantidad_anterior)} {supply.unit}, "
-                                f"se requieren {float(original.cantidad)} {supply.unit}."
-                            ),
-                            "available": float(cantidad_anterior),
-                            "requested": float(original.cantidad),
-                        }
+                    # Caso 3 del contrato, igual que `decrease_supply_stock`: con
+                    # `ValidationError({...})` DRF pasaba `available` y `requested`
+                    # a texto ("5.0") en vez de números.
+                    raise InsufficientStockError(
+                        (
+                            f"Stock insuficiente para invertir: disponible "
+                            f"{float(cantidad_anterior)} {supply.unit}, "
+                            f"se requieren {float(original.cantidad)} {supply.unit}."
+                        ),
+                        available=float(cantidad_anterior),
+                        requested=float(original.cantidad),
+                        unit=supply.unit,
                     )
             else:
                 cantidad_nueva = cantidad_anterior + original.cantidad

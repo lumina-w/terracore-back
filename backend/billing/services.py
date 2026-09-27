@@ -30,12 +30,49 @@ PENDING_CHARGE_TIMEOUT = timedelta(days=3)
 WOMPI_FAILED_STATUSES = ("DECLINED", "VOIDED", "ERROR")
 
 
+# Marcador fijo del log de doble cobro (ver `flag_double_payment`): es lo que
+# ops busca en los logs para resolver el caso a mano.
+DOUBLE_PAYMENT_LOG_MARKER = "BILLING_DOUBLE_PAYMENT"
+
+
 def mark_past_due(tenant) -> None:
     """Marca al tenant como moroso. Idempotente."""
     if tenant.billing_status == "past_due":
         return
     tenant.billing_status = "past_due"
     tenant.save(update_fields=["billing_status"])
+
+
+def mark_charge_failed(tenant) -> None:
+    """Deja moroso al tenant tras un cobro que no se aprobó y agenda el reintento.
+
+    Un cobro mensual fallido conserva su `next_billing_date` vencida y
+    `charge_monthly_subscriptions` lo reintenta cada día hasta que se apruebe.
+    El cobro de fin de prueba no tenía fecha, porque la prueba no fija
+    `next_billing_date`: un rechazo o un PENDING vencido dejaba al tenant
+    `past_due` con la fecha en null, fuera del dispatcher y de
+    `check_expired_trials` (ya no está en `trial`), y en solo lectura hasta que
+    alguien activara una licencia a mano. Ahora entra al mismo ciclo que un
+    moroso mensual: la fecha queda en el día siguiente, así que el primer
+    reintento es la corrida del dispatcher de mañana y no la de las 02:00 de
+    hoy, una hora después del rechazo de las 01:00.
+
+    La fecha solo se agenda si el tenant sigue en la prueba (`trial_ends_at` no
+    nulo; un período pagado y una licencia lo limpian): a un tenant con
+    licencia no se le cobra de forma recurrente y un rechazo no debe empezar a
+    cobrarle. Con cancelación programada no hay reintento porque el dispatcher
+    la excluye; si la revoca, vuelve al ciclo, y si se aplica,
+    `apply_cancellation` limpia la fecha. Idempotente.
+    """
+    fields = []
+    if tenant.billing_status != "past_due":
+        tenant.billing_status = "past_due"
+        fields.append("billing_status")
+    if tenant.next_billing_date is None and tenant.trial_ends_at is not None:
+        tenant.next_billing_date = date.today() + timedelta(days=1)
+        fields.append("next_billing_date")
+    if fields:
+        tenant.save(update_fields=fields)
 
 
 def schedule_cancellation(tenant):
@@ -209,10 +246,10 @@ def _expire_stale_pending_charges(tenant):
     Un PENDING que nunca se resuelve (webhook perdido, worker caído entre crear
     el pago y la respuesta de Wompi) dejaría al tenant esperando para siempre.
     Pasado `PENDING_CHARGE_TIMEOUT` se trata como un cobro que no llegó a
-    Wompi: pago en ERROR y tenant moroso, lo mismo que hace `process_charge`
-    ante un error de red. Si el webhook llega después con APPROVED, se aplica
-    igual (ver `apply_wompi_transaction`). Devuelve el más reciente de los
-    vencidos, o None si no había ninguno.
+    Wompi: pago en ERROR y tenant moroso con reintento (`mark_charge_failed`),
+    lo mismo que hace `process_charge` ante un error de red. Si el webhook llega
+    después con APPROVED, se aplica igual (ver `apply_wompi_transaction`).
+    Devuelve el más reciente de los vencidos, o None si no había ninguno.
     """
     cutoff = timezone.now() - PENDING_CHARGE_TIMEOUT
     stale = Payment.objects.filter(
@@ -229,9 +266,83 @@ def _expire_stale_pending_charges(tenant):
         expired,
         PENDING_CHARGE_TIMEOUT,
     )
-    mark_past_due(tenant)
+    mark_charge_failed(tenant)
     latest.refresh_from_db()
     return latest
+
+
+def flag_double_payment(payment) -> list:
+    """Registra el doble cobro si `payment` se aprobó con su período ya pagado.
+
+    El caso: un cobro dado por fallido (PENDING vencido o rechazado) que Wompi
+    aprueba tarde cuando ya se aprobó el cobro que lo reintentaba. El cliente
+    pagó dos veces el mismo período. No hay integración de reembolso ni de
+    anulación con Wompi, así que aquí no se automatiza nada: ni los pagos ni el
+    tenant cambian por esto. Queda un log de nivel error con el marcador fijo
+    `DOUBLE_PAYMENT_LOG_MARKER` y los datos para resolverlo a mano: tenant, los
+    dos pagos, sus referencias y transacciones de Wompi, montos y períodos. El
+    proyecto no tiene otro canal de avisos para staff: las notificaciones son
+    para los usuarios del tenant, y el panel `/console/` solo lee (ahí se ven
+    los dos pagos en el detalle del tenant).
+
+    "Mismo período": otro pago APPROVED del mismo tenant cuyo rango
+    `[period_start, period_end)` se solapa con el de este. Cada cobro cubre
+    `PAID_PERIOD_DAYS` desde el día en que se creó, y el siguiente se crea como
+    pronto el día en que termina el anterior (el dispatcher cobra cuando llega
+    `next_billing_date`, que es la aprobación más `PAID_PERIOD_DAYS`), así que
+    dos cobros mensuales seguidos solo se tocan en el borde y no cuentan. El
+    reintento de un cobro fallido sí se solapa con él: se crea días después,
+    dentro de su período.
+
+    Devuelve los pagos aprobados con los que choca, vacío si no hay doble cobro.
+    """
+    others = list(
+        Payment.objects.filter(
+            tenant_id=payment.tenant_id,
+            status=Payment.Status.APPROVED,
+            period_start__lt=payment.period_end,
+            period_end__gt=payment.period_start,
+        )
+        .exclude(pk=payment.pk)
+        .order_by("created_at")
+    )
+    for other in others:
+        logger.error(
+            "[%s] tenant=%s payment=%s reference=%s wompi_tx=%s amount_in_cents=%s "
+            "period=%s/%s other_payment=%s other_reference=%s other_wompi_tx=%s "
+            "other_amount_in_cents=%s other_period=%s/%s",
+            DOUBLE_PAYMENT_LOG_MARKER,
+            payment.tenant_id,
+            payment.pk,
+            payment.wompi_reference,
+            payment.wompi_transaction_id,
+            payment.amount_in_cents,
+            payment.period_start,
+            payment.period_end,
+            other.pk,
+            other.wompi_reference,
+            other.wompi_transaction_id,
+            other.amount_in_cents,
+            other.period_start,
+            other.period_end,
+            extra={
+                "billing_double_payment": {
+                    "tenant_id": str(payment.tenant_id),
+                    "payment_ids": [str(payment.pk), str(other.pk)],
+                    "wompi_references": [payment.wompi_reference, other.wompi_reference],
+                    "wompi_transaction_ids": [
+                        payment.wompi_transaction_id,
+                        other.wompi_transaction_id,
+                    ],
+                    "amounts_in_cents": [payment.amount_in_cents, other.amount_in_cents],
+                    "periods": [
+                        [str(payment.period_start), str(payment.period_end)],
+                        [str(other.period_start), str(other.period_end)],
+                    ],
+                }
+            },
+        )
+    return others
 
 
 def process_charge(tenant) -> Payment:
@@ -255,7 +366,7 @@ def process_charge(tenant) -> Payment:
         # dejaba de encontrarlo al día siguiente y no se reintentaba nunca.
         # Se marca moroso antes de propagar, que es lo mismo que hace una
         # tarjeta rechazada.
-        mark_past_due(tenant)
+        mark_charge_failed(tenant)
         raise ValueError("El tenant no tiene método de pago registrado.") from None
 
     amount = wompi_service.get_plan_amount_cents(tenant.plan)
@@ -300,7 +411,7 @@ def process_charge(tenant) -> Payment:
         logger.exception("Wompi charge failed for tenant %s: %s", tenant.id, exc)
         payment.status = Payment.Status.ERROR
         payment.save(update_fields=["status", "updated_at"])
-        mark_past_due(tenant)
+        mark_charge_failed(tenant)
         return payment
 
     wompi_status = transaction_data.get("status", "")
@@ -311,10 +422,11 @@ def process_charge(tenant) -> Payment:
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
         with transaction.atomic():
             start_paid_period(tenant, today)
+        flag_double_payment(payment)
     elif wompi_status in WOMPI_FAILED_STATUSES:
         payment.status = Payment.Status.DECLINED
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-        mark_past_due(tenant)
+        mark_charge_failed(tenant)
     else:
         # Estado no terminal (PENDING, típico de PSE, raro en tarjeta): el cobro
         # sigue en curso. No se marca declinado ni moroso; el pago queda PENDING
@@ -333,21 +445,27 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
 
     - APPROVED: pago aprobado y período pagado vigente (`start_paid_period`),
       aunque el pago se hubiera dado por fallido por plazo o la cancelación ya
-      se hubiera aplicado: el dinero se cobró.
-    - DECLINED, VOIDED y ERROR: pago declinado y tenant moroso, igual que
-      `process_charge`. Antes ERROR se ignoraba y el pago quedaba PENDING, que
-      ahora bloquearía los cobros siguientes hasta el plazo. El tenant solo se
-      degrada si ese es su último cobro y no está cancelado: el rechazo tardío
-      de un cobro viejo no debe tumbar a quien ya pagó uno más nuevo.
+      se hubiera aplicado: el dinero se cobró. Si otro pago aprobado ya cubría
+      ese período, el cliente pagó dos veces: se registra para resolverlo a mano
+      (`flag_double_payment`), sin tocar nada más.
+    - DECLINED, VOIDED y ERROR: pago declinado y tenant moroso con reintento,
+      igual que `process_charge`. Antes ERROR se ignoraba y el pago quedaba
+      PENDING, que ahora bloquearía los cobros siguientes hasta el plazo. El
+      tenant solo se degrada si ese es su último cobro y no está cancelado: el
+      rechazo tardío de un cobro viejo no debe tumbar a quien ya pagó uno más
+      nuevo.
     - Cualquier otro estado (PENDING) no es final y no cambia nada.
     """
     tenant = payment.tenant
 
     if wompi_status == "APPROVED":
+        was_approved = payment.status == Payment.Status.APPROVED
         payment.status = Payment.Status.APPROVED
         payment.wompi_transaction_id = wompi_tx_id
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
         start_paid_period(tenant, timezone.localdate())
+        if not was_approved:
+            flag_double_payment(payment)
         return
 
     if wompi_status in WOMPI_FAILED_STATUSES:
@@ -358,4 +476,4 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
             tenant=tenant, created_at__gt=payment.created_at
         ).exists()
         if not newer_charge and tenant.billing_status != "cancelled":
-            mark_past_due(tenant)
+            mark_charge_failed(tenant)

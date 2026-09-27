@@ -215,3 +215,66 @@ class TestLicenseRedemptionIsExclusive:
 
         assert resp.status_code == 400
         assert isinstance(resp.json()["detail"], str)
+
+
+REGISTER_URL = "/api/v1/auth/register/"
+
+
+def _register(email, farm_name, code):
+    return APIClient().post(
+        REGISTER_URL,
+        {
+            "email": email,
+            "password": "ValidPass1!",
+            "full_name": "Registro Con Licencia",
+            "farm_name": farm_name,
+            "license_code": code,
+        },
+        format="json",
+    )
+
+
+class TestRegisterRedeemsTheLicenseUnderTheLock:
+    """El registro canjeaba el código sin bloqueo: la misma carrera que
+    `billing/activate/`. Ahora usa `services.redeem_license`, dentro de la
+    transacción del alta."""
+
+    def test_a_code_already_redeemed_is_a_controlled_400_with_nothing_half_created(
+        self, mailoutbox
+    ):
+        LicenseCode.objects.create(code="REGISTRO1", plan="profesional")
+        first = _register("primera@licencia.co", "Finca Primera", "registro1")
+        assert first.status_code == 201
+        first_tenant = User.objects.get(email="primera@licencia.co").tenant
+        tenants_before = Tenant.objects.count()
+
+        second = _register("segunda@licencia.co", "Finca Segunda", "REGISTRO1")
+
+        assert second.status_code == 400
+        body = second.json()
+        assert isinstance(body["detail"], str)
+        assert body["errors"] == {"license_code": ["Código de licencia inválido o ya utilizado."]}
+        assert not User.objects.filter(email="segunda@licencia.co").exists()
+        assert not Tenant.objects.filter(name="Finca Segunda").exists()
+        assert Tenant.objects.count() == tenants_before
+        assert LicenseCode.objects.get(code="REGISTRO1").used_by == first_tenant
+
+    def test_registration_locks_the_code_row(self, mailoutbox):
+        LicenseCode.objects.create(code="REGISTRO2", plan="enterprise")
+        manager = LicenseCode.objects
+
+        with patch.object(
+            manager, "select_for_update", wraps=manager.select_for_update
+        ) as select_for_update:
+            resp = _register("bloqueo@licencia.co", "Finca Bloqueo", "REGISTRO2")
+
+        assert resp.status_code == 201
+        select_for_update.assert_called_once_with()
+        tenant = User.objects.get(email="bloqueo@licencia.co").tenant
+        assert (tenant.plan, tenant.billing_status, tenant.trial_ends_at) == (
+            "enterprise",
+            "active",
+            None,
+        )
+        license_code = LicenseCode.objects.get(code="REGISTRO2")
+        assert (license_code.is_used, license_code.used_by) == (True, tenant)

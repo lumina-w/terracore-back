@@ -113,7 +113,7 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 ```json
 {
   "detail": "Stock insuficiente para uno o más insumos requeridos en el lote. Revisa las cantidades disponibles antes de registrar la producción.",
-  "insumos_insuficientes": [
+  "insufficient_supplies": [
     {
       "supply_id": "uuid",
       "supply_name": "Vacuna A",
@@ -658,13 +658,17 @@ Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.
 
 Ambos rechazan la operación si el stock resultante quedaría negativo, con
-`400` y el detalle de lo disponible frente a lo requerido:
+`400`. `reverse` responde con el Caso 3 del contrato de errores: `available`,
+`requested` y `unit` al mismo nivel que `detail`, con `available` y
+`requested` como números (antes salían como texto, `"5.0"`). `DELETE` solo
+trae `detail`.
 
 ```json
 {
   "detail": "Stock insuficiente para invertir: disponible 5.0 kg, se requieren 10.0 kg.",
   "available": 5.0,
-  "requested": 10.0
+  "requested": 10.0,
+  "unit": "kg"
 }
 ```
 
@@ -1232,6 +1236,11 @@ Términos, y hasta esa fecha:
   con cancelación programada),
 - se puede revocar con `DELETE /billing/cancel/`.
 
+Si la prueba termina con la cancelación ya programada, tampoco se cobra el fin
+de prueba: el tenant sigue en `trial` con la prueba vencida (solo lectura) hasta
+la fecha efectiva, y ahí la cancelación se aplica como cualquier otra. Si la
+revoca antes, la tarea diaria de fin de prueba lo cobra normalmente.
+
 Cuando la fecha llega y la cancelación se aplica (`billing_status="cancelled"`),
 ya no hay nada que revocar: `DELETE /billing/cancel/` responde `400` con un
 `detail` que remite a activar una licencia, y no cambia nada. Antes respondía
@@ -1268,6 +1277,22 @@ Mientras un cobro esté `pending`, las tareas diarias (fin de prueba y
 renovación mensual) no abren otro para ese tenant. Si pasan 3 días sin
 resultado, el pago pasa a `error` y el tenant a `past_due`, igual que un cobro
 que no llegó a Wompi. Si después llega `APPROVED`, se aplica igual.
+
+Un moroso se reintenta cada día mientras no tenga cancelación programada: el
+dispatcher mensual cobra a todo tenant `active` o `past_due` con
+`next_billing_date` vencida. Un cobro de fin de prueba fallido (rechazado al
+cobrar, rechazado después por el webhook o `pending` vencido) deja
+`next_billing_date` en el día siguiente, así que `GET /billing/status/` ya no
+lo muestra en `null` y el primer reintento es la corrida de mañana. Antes
+quedaba `past_due` sin fecha, ningún proceso lo reintentaba y seguía en solo
+lectura hasta activar una licencia.
+
+Si Wompi aprueba tarde un cobro dado por fallido cuando otro pago aprobado ya
+cubre días del mismo período (sus rangos de `period_start` a `period_end` se
+solapan), el cliente pagó dos veces. El aprobado tardío se aplica igual y no se
+reembolsa ni anula nada: el backend deja un log de nivel `error` con el
+marcador `BILLING_DOUBLE_PAYMENT` (tenant, los dos pagos, sus referencias,
+montos y períodos) para resolverlo a mano.
 
 Un pago aprobado con una cancelación, programada o ya aplicada, que vence antes
 del final del período pagado no se pierde: el tenant vuelve a `active` y
