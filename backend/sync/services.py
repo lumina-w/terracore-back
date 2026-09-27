@@ -28,7 +28,12 @@ from health.models import VaccineRecord
 from health.services import discount_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
-from production.services import consume_supply_for_batch, get_consumable_supply
+from production.services import (
+    BatchInsufficientSuppliesError,
+    consume_supply_for_batch,
+    get_consumable_supply,
+    group_insufficient_supplies,
+)
 
 from .serializers import (
     AnimalSyncSerializer,
@@ -73,8 +78,13 @@ def _consume_batch_supplies(ctx, batch):
     """Lo mismo que el create REST de lotes: cada línea de `supplies_used` con
     `supply_id` descuenta del insumo y deja su movimiento "Producción
     registrada". El insumo tiene que estar vivo y en una sede permitida
-    (`get_consumable_supply`). Un insumo ausente o sin stock lanza
-    `ValidationError`: el savepoint deshace el lote y lo ya descontado."""
+    (`get_consumable_supply`). Un insumo ausente lanza `ValidationError`
+    apenas se resuelve la línea; el stock se valida agrupado por insumo
+    (`group_insufficient_supplies`, la suma de sus líneas, no cada una por
+    separado) antes de descontar nada. Sin stock, `ValidationError` con la
+    forma del Caso 3 (`detail` + `insufficient_supplies`): el savepoint
+    deshace el lote y lo ya descontado."""
+    supply_items = []
     for item in batch.supplies_used or []:
         supply_id = item.get("supply_id") if isinstance(item, dict) else None
         if not supply_id:
@@ -85,17 +95,14 @@ def _consume_batch_supplies(ctx, batch):
             raise ValidationError(
                 {"supplies_used": [f"El insumo con ID {supply_id} no existe en tu inventario."]}
             ) from None
-        quantity = float(item["quantity"])
-        if float(supply.quantity) < quantity:
-            raise ValidationError(
-                {
-                    "supplies_used": [
-                        f"Stock insuficiente de '{supply.name}': tienes "
-                        f"{float(supply.quantity)} {supply.unit} y el lote usa "
-                        f"{quantity} {supply.unit}."
-                    ]
-                }
-            )
+        supply_items.append((supply, float(item["quantity"])))
+
+    if supply_items:
+        insufficient = group_insufficient_supplies(supply_items)
+        if insufficient:
+            raise BatchInsufficientSuppliesError(insufficient)
+
+    for supply, quantity in supply_items:
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
 
 
@@ -395,18 +402,37 @@ class _Rejection:
 
 def _plain_errors(errors):
     """`serializer.errors` trae ErrorDetail y, en listas anidadas, dicts: todo a
-    tipos JSON planos para que el cliente no dependa de cómo los renderiza DRF."""
+    tipos JSON planos para que el cliente no dependa de cómo los renderiza DRF.
+
+    Un `int`/`float`/`bool` ya es un tipo JSON plano (por ejemplo, el
+    `available`/`requested` que `BatchInsufficientSuppliesError` fija después
+    del `__init__` para que no pase por la conversión a texto de
+    `ValidationError`): se conserva tal cual. `ErrorDetail` es subclase de
+    `str`, así que sigue cayendo en el `str()` genérico de abajo.
+    """
     if isinstance(errors, dict):
         return {str(k): _plain_errors(v) for k, v in errors.items()}
     if isinstance(errors, list):
         return [_plain_errors(v) for v in errors]
+    if isinstance(errors, bool | int | float):
+        return errors
     return str(errors)
 
 
 def _validation_rejection(errors):
+    """Construye el `_Rejection` de un `ValidationError`. Un error con clave
+    raíz `detail` (Caso 3 del contrato: stock insuficiente y similares) usa
+    ese mensaje tal cual, con el resto del dict (`insufficient_supplies`,
+    `available`, ...) como `errors`; antes solo se miraba `non_field_errors`,
+    así que un `detail` como el de `_consume_batch_supplies` caía al mensaje
+    genérico y perdía la razón real del rechazo."""
     errors = _plain_errors(errors)
     if not isinstance(errors, dict):
         errors = {"non_field_errors": errors if isinstance(errors, list) else [errors]}
+    top_detail = errors.pop("detail", None)
+    if top_detail is not None:
+        detail = " ".join(top_detail) if isinstance(top_detail, list) else str(top_detail)
+        return _Rejection(detail, errors or None)
     top = errors.pop("non_field_errors", None)
     detail = " ".join(top) if isinstance(top, list) and top else _FIELD_ERROR_SUMMARY
     return _Rejection(detail, errors or None)
