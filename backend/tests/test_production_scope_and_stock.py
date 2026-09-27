@@ -209,3 +209,37 @@ class TestBatchSupplyConsumption:
         assert resp.status_code == 400
         supply.refresh_from_db()
         assert supply.quantity == Decimal("50.00")
+
+    def test_repeated_supply_line_is_validated_by_the_sum(self, world):
+        """Dos líneas del mismo insumo caben cada una por separado (30 de 50),
+        pero su suma (60) no: se rechaza con `requested` agrupado, no con la
+        cantidad de una sola línea."""
+        supply = world["supplies"]["A"]
+        payload = _payload_consuming(supply, 30, facility=str(world["a"].id))
+        payload["supplies_used"].append(dict(payload["supplies_used"][0]))
+        batches_before = ProductionBatch.objects.count()
+
+        resp = _api(world["boss"]).post(BATCHES_URL, payload, format="json")
+
+        assert resp.status_code == 400
+        entries = resp.data["insufficient_supplies"]
+        assert len(entries) == 1
+        assert entries[0]["supply_id"] == str(supply.id)
+        assert entries[0]["available"] == 50.0
+        assert entries[0]["requested"] == 60.0
+        supply.refresh_from_db()
+        assert supply.quantity == Decimal("50.00")
+        assert not StockMovement.objects.filter(supply=supply).exists()
+        assert ProductionBatch.objects.count() == batches_before
+
+    def test_repeated_supply_line_whose_sum_fits_discounts_the_total(self, world):
+        supply = world["supplies"]["A"]
+        payload = _payload_consuming(supply, 20, facility=str(world["a"].id))
+        payload["supplies_used"].append(dict(payload["supplies_used"][0]))
+
+        resp = _api(world["boss"]).post(BATCHES_URL, payload, format="json")
+
+        assert resp.status_code == 201
+        supply.refresh_from_db()
+        assert supply.quantity == Decimal("10.00")
+        assert StockMovement.objects.filter(supply=supply).count() == 2

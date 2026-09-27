@@ -926,10 +926,12 @@ Cada registro del outbox cae en una de tres listas:
 - **`conflicts`**: la versión del servidor es más nueva que `version` del
   cliente (o el registro ya fue borrado del lado servidor); el servidor gana
   y la fila trae su copia vigente para que el cliente reconcilie.
-- **`rejected`**: el registro no pasó una regla. `errors` solo aparece si fue
-  un error de validación de campo; `record` es la copia vigente del servidor
-  (o `null` si el id nunca existió), para que el cliente pueda deshacer su
-  cambio local.
+- **`rejected`**: el registro no pasó una regla. `errors` aparece si fue un
+  error de validación de campo, o el contexto adicional de un error de
+  negocio con la forma del Caso 3 (por ejemplo `insufficient_supplies` en
+  `production_batches`); en ambos casos `detail` trae el mensaje legible.
+  `record` es la copia vigente del servidor (o `null` si el id nunca
+  existió), para que el cliente pueda deshacer su cambio local.
 
 **Motivos de rechazo, además de los validadores de cada serializer REST:**
 
@@ -950,8 +952,15 @@ Cada registro del outbox cae en una de tres listas:
 autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 `quantity_used`) igual que el `create` REST, dentro de la misma transacción
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
-crea. `production_batches` descuenta cada línea de `supplies_used` con
-`supply_id`, igual que el `create` REST. Un `supply` que llega con `quantity`
+crea. `production_batches` valida el stock de `supplies_used` agrupado por
+insumo (la suma de todas sus líneas contra el disponible, no cada línea por
+separado, para que un mismo insumo repetido en dos líneas no pase la
+validación y falle al descontar la suma) y, si alcanza, descuenta cada línea
+con `supply_id`, igual que el `create` REST. Sin stock para el total, el
+registro se rechaza con la forma del Caso 3 del contrato de errores:
+`detail` con el mensaje y `errors.insufficient_supplies` con la lista
+agrupada (`supply_id`, `supply_name`, `available`, `requested`, este último
+ya sumado). Un `supply` que llega con `quantity`
 en un `update` se traduce en un movimiento "Ajuste manual", porque
 `SupplySerializer` ignora `quantity` en las actualizaciones; un `supply`
 nuevo con `quantity > 0` deja su movimiento "Inventario inicial", igual que

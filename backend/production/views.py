@@ -16,7 +16,12 @@ from inventory.models import Supply
 from .models import ProductionBatch
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import ProductionBatchSerializer
-from .services import consume_supply_for_batch, get_consumable_supply, get_filtered_batches
+from .services import (
+    consume_supply_for_batch,
+    get_consumable_supply,
+    get_filtered_batches,
+    group_insufficient_supplies,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,19 +103,11 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
                     ) from None
                 supply_items.append((supply, float(item["quantity"])))
 
-        # Pre-validate all stocks before entering the transaction
+        # Pre-validate all stocks before entering the transaction. Se agrupa
+        # por insumo primero: un mismo insumo repetido en dos líneas se valida
+        # contra la suma de sus cantidades, no línea por línea.
         if supply_items:
-            insufficient = []
-            for supply, qty in supply_items:
-                if float(supply.quantity) < qty:
-                    insufficient.append(
-                        {
-                            "supply_id": str(supply.id),
-                            "supply_name": supply.name,
-                            "available": float(supply.quantity),
-                            "requested": qty,
-                        }
-                    )
+            insufficient = group_insufficient_supplies(supply_items)
             if insufficient:
                 return Response(
                     {

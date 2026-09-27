@@ -50,6 +50,44 @@ def get_filtered_batches(tenant, params, user=None) -> object:
     return qs
 
 
+def group_insufficient_supplies(supply_items):
+    """Agrupa `supply_items` (lista de tuplas `(supply, quantity)`, una por
+    línea de `supplies_used`) por insumo y compara el stock contra la suma de
+    sus líneas, no contra cada una por separado.
+
+    Un mismo insumo repetido en dos líneas de un lote pasaba la validación
+    línea por línea (cada línea cabía sola) y fallaba al descontar la suma;
+    agrupar antes de comparar cierra ese hueco. Usado tanto por el `create`
+    REST (`production/views.py`) como por el push de sync
+    (`sync/services.py:_consume_batch_supplies`), para no duplicar la regla.
+
+    Devuelve la lista de insumos cuyo total pedido no cabe en el stock
+    disponible (vacía si todos alcanzan), con la forma del Caso 3 del
+    contrato de errores (`docs/API.md`): `supply_id`, `supply_name`,
+    `available` y `requested` (la suma agrupada, no la de una sola línea).
+    """
+    totals: dict[str, dict] = {}
+    for supply, quantity in supply_items:
+        key = str(supply.pk)
+        entry = totals.setdefault(key, {"supply": supply, "requested": 0.0})
+        entry["requested"] += float(quantity)
+
+    insufficient = []
+    for entry in totals.values():
+        supply = entry["supply"]
+        requested = entry["requested"]
+        if float(supply.quantity) < requested:
+            insufficient.append(
+                {
+                    "supply_id": str(supply.id),
+                    "supply_name": supply.name,
+                    "available": float(supply.quantity),
+                    "requested": requested,
+                }
+            )
+    return insufficient
+
+
 def get_consumable_supply(tenant, supply_id, user):
     """El insumo que un lote puede descontar: del tenant, vivo y de una sede
     que el usuario tiene permitida.

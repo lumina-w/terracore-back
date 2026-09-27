@@ -727,13 +727,52 @@ def test_lote_sin_stock_suficiente_se_rechaza_sin_escribir_nada(tenant):
 
     data = _push(admin, production_batches=[payload])
 
-    assert "supplies_used" in _rejected(data, payload["id"])["errors"]
+    rejected = _rejected(data, payload["id"])
+    assert "Stock insuficiente" in rejected["detail"]
+    assert "insufficient_supplies" in rejected["errors"]
     assert not ProductionBatch.objects.filter(pk=payload["id"]).exists()
     enough.refresh_from_db()
     short.refresh_from_db()
     assert enough.quantity == Decimal("10")
     assert short.quantity == Decimal("1")
     assert not StockMovement.objects.exists()
+
+
+@pytest.mark.django_db
+def test_lote_con_insumo_repetido_se_valida_por_la_suma(tenant):
+    """Un mismo insumo en dos líneas cuya suma excede el stock se rechaza con
+    `insufficient_supplies` y `requested` agrupado, aunque cada línea sola
+    quepa en el stock disponible."""
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+    payload = _batch_payload(supplies_used=[_line(sal, 6), _line(sal, 6)])
+
+    data = _push(admin, production_batches=[payload])
+
+    rejected = _rejected(data, payload["id"])
+    assert "Stock insuficiente" in rejected["detail"]
+    entries = rejected["errors"]["insufficient_supplies"]
+    assert len(entries) == 1
+    assert entries[0]["supply_id"] == str(sal.pk)
+    assert entries[0]["requested"] == "12.0"
+    assert not ProductionBatch.objects.filter(pk=payload["id"]).exists()
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("10")
+    assert not StockMovement.objects.exists()
+
+
+@pytest.mark.django_db
+def test_lote_con_insumo_repetido_cuya_suma_cabe_descuenta_el_total(tenant):
+    admin = _user(tenant)
+    sal = _supply(tenant, "10")
+    payload = _batch_payload(supplies_used=[_line(sal, 4), _line(sal, 3)])
+
+    data = _push(admin, production_batches=[payload])
+
+    assert data["accepted"] == [payload["id"]]
+    sal.refresh_from_db()
+    assert sal.quantity == Decimal("3")
+    assert StockMovement.objects.filter(supply=sal).count() == 2
 
 
 @pytest.mark.django_db
