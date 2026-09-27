@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsAdminRole, IsSafeMethodOnly
 
 from .models import Facility, UserFacilityPermission
@@ -25,7 +26,7 @@ FACILITY_LIMITS = {"semilla": 1, "profesional": 5}
     partial_update=extend_schema(tags=["Facilities"]),
     destroy=extend_schema(tags=["Facilities"]),
 )
-class FacilityViewSet(viewsets.ModelViewSet):
+class FacilityViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     """CRUD de sedes. Lectura para cualquier usuario del tenant; escritura solo
     admin. Al crear se valida el tope por plan (semilla 1, profesional 5,
     enterprise sin límite)."""
@@ -72,8 +73,8 @@ class FacilityViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         # Sin esto, renombrar a un nombre ya usado llegaba a la base como
-        # IntegrityError y respondía 500.
-        save_facility(serializer)
+        # IntegrityError y respondía 500. `version` sube como en cualquier update.
+        save_facility(serializer, version=next_version())
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Facility", instance.pk)

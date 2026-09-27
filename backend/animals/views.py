@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 from facilities.services import scope_to_permitted_facilities
 
 from .models import Animal
@@ -107,7 +108,7 @@ def _format_import_errors(serializer_errors, record):
     partial_update=extend_schema(tags=["Animals"]),
     destroy=extend_schema(tags=["Animals"]),
 )
-class AnimalViewSet(viewsets.ModelViewSet):
+class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = AnimalSerializer
     permission_classes = [
         IsAuthenticated,
@@ -145,10 +146,10 @@ class AnimalViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         try:
-            instance = serializer.save()
+            super().perform_update(serializer)
         except IntegrityError:
             raise ValidationError(DUPLICATE_CODE_ERROR) from None
-        log_action(self.request.user, "UPDATE", "Animal", instance.pk)
+        log_action(self.request.user, "UPDATE", "Animal", serializer.instance.pk)
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)

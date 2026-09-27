@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 
 from .models import Crop
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly, IsSemillaOrAbove
@@ -102,7 +103,7 @@ def _format_import_errors(serializer_errors, record):
     partial_update=extend_schema(tags=["Crops"]),
     destroy=extend_schema(tags=["Crops"]),
 )
-class CropViewSet(viewsets.ModelViewSet):
+class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = CropSerializer
     permission_classes = [
         IsAuthenticated,
@@ -132,7 +133,7 @@ class CropViewSet(viewsets.ModelViewSet):
         # savepoint deja la conexión usable después del IntegrityError.
         try:
             with transaction.atomic():
-                serializer.save()
+                super().perform_update(serializer)
         except IntegrityError:
             raise ValidationError({"code": _DUPLICATE_CODE_MSG}) from None
 

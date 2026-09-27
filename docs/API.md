@@ -484,11 +484,13 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
   "facility": "uuid|null",
   "purchase_price": "decimal",
   "note": "string",
-  "created_at": "ISO 8601"
+  "created_at": "ISO 8601",
+  "version": 1
 }
 ```
 
 `created_at` es de solo lectura (aditivo: ningún cliente lo mandaba antes).
+`version` también (ver [`version` y conflictos](#version-y-conflictos)).
 Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 (`{"code": "Ya existe un animal con este código en esta finca."}`), no `500`.
 
@@ -549,9 +551,12 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
   "planting_date": "YYYY-MM-DD",
   "status": "activo|cosechado|perdido|otro",
   "facility": "uuid|null",
-  "note": "string"
+  "note": "string",
+  "version": 1
 }
 ```
+
+`version` es de solo lectura (ver [`version` y conflictos](#version-y-conflictos)).
 
 **Filtros del listado:** `search`, `type` (multivalor), `status` (multivalor),
 `facility`, `planting_date_min`, `planting_date_max`, `area_min`, `area_max`,
@@ -590,7 +595,8 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 
 **Supply fields:** `id`, `facility`, `code`, `name`, `category`, `quantity`,
 `min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
-`is_low_stock` (solo lectura, `quantity < min_quantity`).
+`is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
+lectura, ver [`version` y conflictos](#version-y-conflictos)).
 
 `quantity` solo se escribe al crear: ahí genera el movimiento
 "Inventario inicial" (también en `import/`). Un `PUT`/`PATCH` que la incluya
@@ -600,7 +606,9 @@ se mueve con `adjust-stock`/`decrease-stock`, que dejan su `StockMovement`.
 **`POST .../decrease-stock/`.** Body `{"quantity", "reason", "nota"?}`, con
 `reason` uno de `vacuna_registrada`, `produccion_registrada`,
 `ajuste_manual`. Stock insuficiente responde `400` con el Caso 3 del contrato
-de errores (`available`, `requested`, `unit`).
+de errores (`available`, `requested`, `unit`). La respuesta `200` trae
+`cantidad_nueva` y la `version` nueva del insumo; `adjust-stock` la trae dentro
+de `supply`.
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
 cuenta como no encontrado: `400` con la lista de ids que fallaron.
@@ -621,7 +629,7 @@ Disponible desde el plan Profesional.
 **Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
 opcionales, usados por Finanzas para el patrimonio y el gasto de
-mantenimiento; ninguno puede ser negativo).
+mantenimiento; ninguno puede ser negativo), `version` (solo lectura).
 
 #### Stock movements
 
@@ -755,7 +763,7 @@ exclusión), `animal_id`.
 **Vaccine record fields:** `id`, `code`, `dose`, `unit`, `animal`,
 `vaccine_name`, `applied_at`, `expires_at`, `responsible`, `result`,
 `treatment_cost`, `supply_used`, `quantity_used`, `is_expired` (solo lectura),
-`is_due_soon` (solo lectura, vence dentro de 30 días).
+`is_due_soon` (solo lectura, vence dentro de 30 días), `version` (solo lectura).
 
 `applied_at` viaja en ISO 8601 con el offset real de la zona del proyecto
 (`2026-09-20T08:30:00-05:00`), no `Z`: mostrarlo como UTC corría la hora 5
@@ -892,6 +900,37 @@ Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
 `tenant`, `version`, `deleted_at`), más `is_expired`/`is_due_soon` para
 `vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
 cliente aplica localmente, no un registro vigente.
+
+#### `version` y conflictos
+
+Los diez modelos con `SyncFieldsMixin` (`Animal`, `Crop`, `Facility`, `Supply`,
+`Tool`, `ProductionBatch`, `VaccineRecord`, `Supplier`, `Purchase` y
+`LossRecord`) llevan un entero `version` que nace en `1` y sube en 1 con cada
+edición de la fila, entre por donde entre:
+
+- un update aceptado por el push de `/sync/`;
+- un `PUT`/`PATCH` por REST de cualquiera de los diez. Antes no la subía, así
+  que un cliente offline con la copia de antes de esa edición la pisaba sin
+  conflicto;
+- las acciones REST que reescriben el stock de un insumo: `adjust-stock`,
+  `decrease-stock`, `DELETE /inventory/movements/{id}/` y
+  `POST /inventory/movements/{id}/reverse/`. También mueven `updated_at`, así
+  que el pull entrega el stock nuevo, cosa que antes no pasaba;
+- el borrado suave (`DELETE` y `bulk-delete`).
+
+No la suben: la creación (nace en `1`); el descuento de insumos al crear un lote
+o un registro de vacunación, por REST o por `/sync/`, porque es consecuencia de
+crear otro registro y no una edición del insumo; y el ajuste de stock relativo
+que el push aplica sobre un registro con `version` vieja, que ya vuelve en
+`conflicts`.
+
+`version` es de solo lectura en REST: sale en las respuestas de los diez
+serializers (listado, detalle, `POST`, `PUT`/`PATCH`, el `supply` de
+`adjust-stock` y la raíz de `decrease-stock`) y se ignora si llega en el cuerpo.
+El cliente guarda la `version` que le devuelve su propio update: con la de antes,
+su siguiente edición offline de esa fila vuelve como conflicto. El incremento se
+calcula en el propio `UPDATE` (`version + 1`), así que dos updates simultáneos
+suman uno cada uno.
 
 #### POST `/sync/`
 
@@ -1076,7 +1115,8 @@ usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al s
 soft-delete no cuentan contra el tope.
 
 **Campos de `Facility`:** `name` (único por tenant), `type` (`farm`/`room`/`pen`/`other`,
-default `farm`), `address`, `is_active`. Un nombre duplicado devuelve `400`.
+default `farm`), `address`, `is_active`, `version` (solo lectura). Un nombre duplicado
+devuelve `400`.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas

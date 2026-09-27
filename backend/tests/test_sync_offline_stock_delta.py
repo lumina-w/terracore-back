@@ -102,18 +102,22 @@ def test_two_offline_devices_add_up_instead_of_overwriting(admin, operator, sal)
 
 
 def test_offline_adjustment_on_top_of_an_online_one(admin, operator, sal):
-    # Online (REST) entran 4: el stock pasa a 14 sin subir la versión.
+    # Online (REST) entran 4: el stock pasa a 14 y la versión a 2.
     resp = _client(admin).post(
         f"/api/v1/inventory/supplies/{sal.pk}/adjust-stock/",
         {"tipo": "entrada", "cantidad": "4"},
         format="json",
     )
     assert resp.status_code in (200, 201), resp.content
+    assert resp.json()["supply"]["version"] == 2
 
-    # El operador tenía 10 en local y sacó 3 sin conexión.
+    # El operador tenía 10 (versión 1) en local y sacó 3 sin conexión. Su copia
+    # es vieja: el resto de sus campos pierde (conflicto), pero el ajuste
+    # relativo se suma igual y la copia que recibe ya lo trae.
     data = _push(operator, _adjust(sal, "10", "7"))
 
-    assert data["accepted"] == [str(sal.pk)]
+    assert data["accepted"] == []
+    assert [c["quantity"] for c in data["conflicts"]] == ["11.00"]
     sal.refresh_from_db()
     assert sal.quantity == Decimal("11")
     assert _movements(sal)[-1] == (

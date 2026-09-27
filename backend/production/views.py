@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 from facilities.services import scope_to_permitted_facilities
 from inventory.models import Supply
 
@@ -61,7 +62,7 @@ logger = logging.getLogger(__name__)
     partial_update=extend_schema(tags=["Production"]),
     destroy=extend_schema(tags=["Production"]),
 )
-class ProductionBatchViewSet(viewsets.ModelViewSet):
+class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = ProductionBatchSerializer
     permission_classes = [
         IsAuthenticated,

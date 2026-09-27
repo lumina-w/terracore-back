@@ -47,8 +47,9 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             "cost",
             "sale_price",
             "notes",
+            "version",
         ]
-        read_only_fields = ["id", "batch_code"]
+        read_only_fields = ["id", "batch_code", "version"]
 
     def validate_responsible(self, user):
         if user is None:

@@ -139,8 +139,9 @@ class LossRecordSerializer(serializers.ModelSerializer):
             "recorded_by",
             "recorded_by_name",
             "created_at",
+            "version",
         ]
-        read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at"]
+        read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at", "version"]
 
     def validate_facility(self, value):
         return _validate_tenant_fk(self, value)
@@ -169,8 +170,9 @@ class SupplierSerializer(serializers.ModelSerializer):
             "notes",
             "is_active",
             "created_at",
+            "version",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "version"]
 
 
 class PurchaseItemSerializer(serializers.ModelSerializer):
@@ -208,8 +210,9 @@ class PurchaseSerializer(serializers.ModelSerializer):
             "notes",
             "created_by",
             "items",
+            "version",
         ]
-        read_only_fields = ["id", "total_amount", "created_by"]
+        read_only_fields = ["id", "total_amount", "created_by", "version"]
 
     def validate_supplier(self, value):
         return _validate_tenant_fk(self, value)

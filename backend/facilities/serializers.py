@@ -6,8 +6,8 @@ from .models import Facility, UserFacilityPermission
 class FacilitySerializer(serializers.ModelSerializer):
     class Meta:
         model = Facility
-        fields = ["id", "name", "type", "address", "is_active", "created_at"]
-        read_only_fields = ["id", "created_at"]
+        fields = ["id", "name", "type", "address", "is_active", "created_at", "version"]
+        read_only_fields = ["id", "created_at", "version"]
 
 
 def _validate_tenant_fk(serializer, value):

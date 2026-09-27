@@ -37,8 +37,9 @@ class SupplySerializer(serializers.ModelSerializer):
             "unit_cost",
             "nota",
             "is_low_stock",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "version"]
 
     def get_fields(self):
         fields = super().get_fields()
@@ -132,8 +133,9 @@ class ToolSerializer(serializers.ModelSerializer):
             "notes",
             "purchase_cost",
             "maintenance_cost",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "version"]
 
     def validate_purchase_cost(self, value):
         if value is not None and value < Decimal("0"):

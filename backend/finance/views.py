@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 from core.permissions import (
     IsAdminRole,
     IsEnterprise,
@@ -223,8 +224,9 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
         return qs
 
 
-class _TenantSoftDeleteViewSet(viewsets.ModelViewSet):
-    """Base CRUD multitenant con soft-delete y log_action. get_queryset lo fijan las subclases."""
+class _TenantSoftDeleteViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    """Base CRUD multitenant con soft-delete, log_action y `version` que sube en cada
+    update. get_queryset lo fijan las subclases."""
 
     def _tenant(self):
         tenant = self.request.tenant
@@ -274,7 +276,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
         # deja la conexión usable para responder el 400.
         try:
             with transaction.atomic():
-                serializer.save()
+                super().perform_update(serializer)
         except IntegrityError:
             raise ValidationError({"name": _SUPPLIER_NAME_TAKEN}) from None
 

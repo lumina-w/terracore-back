@@ -153,8 +153,9 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "quantity_used",
             "is_expired",
             "is_due_soon",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "version"]
 
     def get_fields(self):
         fields = super().get_fields()
