@@ -112,24 +112,54 @@ class TestFacilityEndpoint:
         assert resp.status_code == 400
         assert "name" in resp.data["errors"]
 
-    def test_patch_to_soft_deleted_name_explains_the_clash(self):
-        # La sede borrada no sale en el listado: el mensaje tiene que decir
-        # contra qué choca el nombre.
+    def test_patch_to_soft_deleted_name_is_allowed(self):
+        # El nombre de una sede borrada (que el listado ya no muestra) queda libre.
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         Facility.objects.create(tenant=tenant, name="Vieja").soft_delete()
         actual = Facility.objects.create(tenant=tenant, name="Actual")
         resp = _api(user).patch(f"{FACILITIES_URL}{actual.id}/", {"name": "Vieja"}, format="json")
-        assert resp.status_code == 400
-        assert resp.data["errors"]["name"] == [
-            "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
-        ]
+        assert resp.status_code == 200
+        actual.refresh_from_db()
+        assert actual.name == "Vieja"
 
-    def test_create_with_soft_deleted_name_explains_the_clash(self):
+    def test_create_with_soft_deleted_name_is_allowed(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        old = Facility.objects.create(tenant=tenant, name="Vieja")
+        old.soft_delete()
+        resp = _api(user).post(FACILITIES_URL, {"name": "Vieja"}, format="json")
+        assert resp.status_code == 201
+        assert resp.data["id"] != str(old.id)
+        # La borrada sigue en la tabla, fuera del listado.
+        assert Facility.objects.filter(tenant=tenant, name="Vieja").count() == 2
+        listed = _rows(_api(user).get(FACILITIES_URL).data)
+        assert [row["id"] for row in listed] == [resp.data["id"]]
+
+    def test_delete_then_recreate_through_the_api(self):
+        _, user = _user(Tenant.Plan.PROFESIONAL)
+        api = _api(user)
+        first = api.post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        assert first.status_code == 201
+        assert api.delete(f"{FACILITIES_URL}{first.data['id']}/").status_code == 204
+        again = api.post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        assert again.status_code == 201
+
+    def test_recreated_name_is_still_taken_among_live_facilities(self):
+        # El contrato del duplicado activo no cambia: mismo 400 y mismo mensaje.
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         Facility.objects.create(tenant=tenant, name="Vieja").soft_delete()
+        Facility.objects.create(tenant=tenant, name="Vieja")
         resp = _api(user).post(FACILITIES_URL, {"name": "Vieja"}, format="json")
         assert resp.status_code == 400
-        assert "eliminada" in resp.data["errors"]["name"][0]
+        assert resp.data["errors"]["name"] == [
+            "Ya existe una sede con este nombre. Usa otro nombre."
+        ]
+
+    def test_same_name_in_another_tenant_can_be_created(self):
+        tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
+        _tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
+        Facility.objects.create(tenant=tenant_a, name="Norte")
+        resp = _api(user_b).post(FACILITIES_URL, {"name": "Norte"}, format="json")
+        assert resp.status_code == 201
 
     def test_patch_keeping_own_name_is_ok(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
