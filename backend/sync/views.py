@@ -39,7 +39,8 @@ class SyncView(APIView):
         ],
         description=(
             "A lo sumo 500 filas por modelo. Si hay más, la respuesta trae "
-            "`<key>_has_more` y `<key>_cursor`; repite el pull con `<key>_cursor`."
+            "`<key>_has_more` y `<key>_cursor`; repite el pull con `<key>_cursor`. "
+            "`tools` es Profesional+: en Semilla viaja como `[]`."
         ),
     )
     def get(self, request):

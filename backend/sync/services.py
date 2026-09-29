@@ -295,6 +295,15 @@ SYNC_MODELS = (
 SYNC_KEYS = tuple(spec.key for spec in SYNC_MODELS)
 
 
+def plan_allows(tenant, spec):
+    """Si el plan del tenant abre este modelo. Es la única regla de plan de
+    `/sync/`: el push (`_write_rejection`, `_delete_rejection`), el pull
+    (`build_pull`) y la re-entrega al subir de plan la leen de aquí, y el corte
+    de cada modelo vive en `SyncModel.allowed_plans`. Un modelo sin
+    `allowed_plans` está abierto a todos los planes."""
+    return spec.allowed_plans is None or tenant.plan in spec.allowed_plans
+
+
 # ── Pull ─────────────────────────────────────────────────────────────────────
 
 
@@ -351,11 +360,21 @@ def build_pull(tenant, user, params):
     Cuando un modelo tiene más, la respuesta lleva `<key>_has_more` y
     `<key>_cursor`; el cliente repite el pull con `<key>_cursor` (y `models`
     para no volver a pedir los modelos ya completos) hasta agotarlos.
+
+    Un modelo que el plan del tenant no abre (`plan_allows`, la regla del push
+    y del REST) viaja como lista vacía: la clave sigue en la respuesta, sin
+    filas, sin `<key>_has_more` ni `<key>_cursor` y sin error, porque el pull
+    es de un dispositivo que sincroniza todos los modelos y no debe fallar por
+    uno. Al subir de plan, `redeliver_unlocked_models` deja esas filas por
+    delante de cualquier `last_sync` para que el pull siguiente las entregue.
     """
     last_sync = parse_sync_timestamp(params.get("last_sync"))
     payload = {"server_timestamp": timezone.now().isoformat()}
 
     for spec in _requested_specs(params.get("models")):
+        if not plan_allows(tenant, spec):
+            payload[spec.key] = []
+            continue
         qs = spec.model.objects.filter(tenant=tenant)
         qs = scope_to_permitted_facilities(qs, user, field=spec.facility_field)
         if last_sync:
@@ -373,6 +392,30 @@ def build_pull(tenant, user, params):
             payload[f"{spec.key}_cursor"] = encode_cursor(page[-1])
 
     return payload
+
+
+def redeliver_unlocked_models(tenant, previous_plan):
+    """Al pasar de un plan sin acceso a uno con acceso, deja las filas de esos
+    modelos por delante de cualquier `last_sync`.
+
+    El pull es incremental (`updated_at > last_sync`) y el cliente guarda el
+    `server_timestamp` de cada pull como su siguiente `last_sync`, también el
+    de los que trajeron `[]` por el plan. Sin esto, las filas que el tenant ya
+    tenía quedarían detrás de ese corte y solo llegarían a un dispositivo
+    nuevo. Se mueve `updated_at` (no `version`: no es una edición) de las
+    filas del tenant, borradas incluidas, para que el pull siguiente las
+    entregue una vez. Devuelve las claves de los modelos re-entregados.
+    """
+    now = timezone.now()
+    redelivered = []
+    for spec in SYNC_MODELS:
+        if spec.allowed_plans is None or previous_plan in spec.allowed_plans:
+            continue
+        if not plan_allows(tenant, spec):
+            continue
+        spec.model.objects.filter(tenant=tenant).update(updated_at=now)
+        redelivered.append(spec.key)
+    return redelivered
 
 
 # ── Push ─────────────────────────────────────────────────────────────────────
@@ -454,7 +497,7 @@ def _same_id(a, b):
 def _write_rejection(ctx, spec):
     if ctx.role not in _WRITE_ROLES:
         return _Rejection("Tu rol no te permite crear ni editar registros.")
-    if spec.allowed_plans is not None and ctx.tenant.plan not in spec.allowed_plans:
+    if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
     return None
 
@@ -462,7 +505,7 @@ def _write_rejection(ctx, spec):
 def _delete_rejection(ctx, spec):
     if ctx.role not in _DELETE_ROLES:
         return _Rejection("Solo un administrador puede eliminar registros.")
-    if spec.allowed_plans is not None and ctx.tenant.plan not in spec.allowed_plans:
+    if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
     return None
 
