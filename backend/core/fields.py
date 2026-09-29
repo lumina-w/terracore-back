@@ -1,5 +1,8 @@
 from rest_framework import serializers
 
+from facilities.models import Facility
+from facilities.services import ensure_facility_permitted
+
 
 class TenantScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
     """
@@ -20,3 +23,33 @@ class TenantScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
         if tenant is None:
             return queryset.none()
         return queryset.filter(tenant=tenant)
+
+
+class PermittedFacilityField(TenantScopedPrimaryKeyRelatedField):
+    """FK `facility` de una escritura: del tenant y dentro de las sedes del usuario.
+
+    `TenantScopedPrimaryKeyRelatedField` solo aísla por tenant, así que un usuario
+    acotado por `UserFacilityPermission` podía crear o mover un registro a otra
+    sede de su mismo tenant. Este campo suma esa regla a la de tenant: una sede
+    fuera de las permitidas es un 400 por campo (`errors.facility`).
+
+    Qué sedes cuentan como permitidas, y qué pasa con un registro sin sede, lo
+    decide `facilities.services.ensure_facility_permitted`; aquí solo se aplica.
+    Sin sede (`null` o campo ausente) no se valida nada, y un usuario sin filas de
+    permiso no tiene restricción.
+
+    Como los `*SyncWriteSerializer` heredan de los serializers REST, la misma
+    regla corre también en el push de `/sync/`.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("queryset", Facility.objects.all())
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("allow_null", True)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        facility = super().to_internal_value(data)
+        user = getattr(self.context.get("request"), "user", None)
+        ensure_facility_permitted(user, facility.pk)
+        return facility

@@ -167,6 +167,24 @@ SIMPLE_JWT = {
     "UPDATE_LAST_LOGIN": True,
 }
 
+# Logging de los entornos desplegados: production.py y staging.py lo heredan tal
+# cual; local.py y test.py lo reemplazan. Todo sale por la salida estándar del
+# contenedor, que es lo que muestra `docker compose logs` (ver
+# docs/DEPLOYMENT.md § Monitor logs).
+#
+# - El root tiene el handler `console`, con fecha, nivel y logger en cada línea.
+#   Antes no tenía ninguno: en `web` un `logger.error` solo salía por el handler
+#   de último recurso de Python (sin fecha ni nivel), y los 500 de
+#   `django.request` no salían, porque el logger `django` traía los handlers por
+#   defecto de Django (consola solo con DEBUG y correo a ADMINS, que está vacío)
+#   y con ellos Python ya no recurre al de último recurso.
+# - `billing` y `celery` en INFO de forma explícita, aunque alguien suba el
+#   root: eventos de cobro, licencias y cancelaciones, y el marcador
+#   `[BILLING_DOUBLE_PAYMENT]` (`billing.services`, nivel error).
+# - `django.request` en ERROR: solo los 5xx. Cada 4xx (token vencido, 404 de un
+#   escáner) sería una línea más, y el access log de gunicorn ya registra cada
+#   request.
+# - `terracore.audit` conserva su handler y su formato, sin propagar.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -174,13 +192,26 @@ LOGGING = {
         "audit": {
             "format": "%(message)s",
         },
+        "console": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+            "datefmt": "%Y-%m-%dT%H:%M:%S%z",
+        },
     },
     "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": "console",
+        },
         "audit_console": {
             "class": "logging.StreamHandler",
             "formatter": "audit",
             "level": "INFO",
         },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "INFO",
     },
     "loggers": {
         "terracore.audit": {
@@ -188,6 +219,10 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        "django": {"level": "INFO"},
+        "django.request": {"level": "ERROR"},
+        "billing": {"level": "INFO"},
+        "celery": {"level": "INFO"},
     },
 }
 
@@ -208,6 +243,11 @@ CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://localhost:6379/
 CELERY_RESULT_BACKEND = config("CELERY_RESULT_BACKEND", default="redis://localhost:6379/0")
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
+# El worker y beat no reemplazan el root logger al arrancar. Con el default
+# (True) Celery borra el handler `console` de LOGGING y pone el suyo (stderr,
+# otro formato, sin el nombre del logger). Con False lo conserva y solo fija el
+# nivel del root al de `-l` (`info` en los compose).
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_BEAT_SCHEDULE = {
     "charge-monthly-subscriptions": {
         "task": "billing.tasks.charge_monthly_subscriptions",

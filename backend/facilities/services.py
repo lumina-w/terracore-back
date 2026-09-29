@@ -61,32 +61,58 @@ def scope_to_permitted_facilities(qs, user, field="facility"):
     return qs.filter(**{f"{field}__in": ids})
 
 
+FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a esta sede."
+ANIMAL_FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a la sede de este animal."
+
+
+def ensure_facility_permitted(
+    user, facility_id, message=FACILITY_NOT_PERMITTED_MSG, *, allow_unassigned=True
+):
+    """Rechaza la escritura si `facility_id` no es una sede permitida del usuario.
+
+    Es el equivalente de escritura de `scope_to_permitted_facilities`: un usuario
+    acotado no puede crear ni mover un registro a una sede que no ve. Sin filas de
+    `UserFacilityPermission` no hay restricción y no se comprueba nada.
+
+    `allow_unassigned` decide qué pasa con `facility_id=None`:
+
+    - `True` (por defecto, para el campo `facility` de un registro): crear o dejar
+      un registro sin sede se admite, igual que en `/sync/`. Queda en el
+      consolidado, que un usuario acotado no ve, pero no toca datos de ninguna
+      otra sede.
+    - `False` (para referencias a un registro que ya existe, como el animal de una
+      vacuna): un registro sin sede es del consolidado y este usuario no lo ve,
+      así que no puede escribir sobre él. Es la misma regla de las lecturas.
+
+    Levanta un `ValidationError` con código `facility_not_permitted`. Ese código
+    distingue este rechazo del `invalid` genérico en los importes CSV, que le dan
+    un texto propio a los `invalid`.
+    """
+    ids = permitted_facility_ids(user)
+    if ids is None:
+        return
+    if facility_id is None and allow_unassigned:
+        return
+    if facility_id not in ids:
+        raise ValidationError(message, code="facility_not_permitted")
+
+
 DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
-DELETED_DUPLICATE_NAME_MSG = (
-    "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
-)
 
 
 def save_facility(serializer, **extra):
     """Guarda la sede (alta o edición) y convierte un nombre repetido en un 400.
 
-    `unique_together = (tenant, name)` es la única restricción de la tabla y
-    también cubre las sedes con borrado suave, que el listado ya no muestra. Por
-    eso el mensaje distingue ese caso: sin él, el admin no encuentra la sede con
-    la que choca.
+    El nombre es único por tenant solo entre las sedes vigentes
+    (`facility_tenant_name_live_uniq`, parcial sobre `deleted_at IS NULL`): el de
+    una sede borrada con borrado suave se puede reutilizar, así que el único
+    choque posible es con otra sede que sí aparece en el listado.
 
     El `atomic` abre un savepoint: en PostgreSQL un IntegrityError deja abortada
-    la transacción en curso, y la consulta del mensaje fallaría sin él.
+    la transacción en curso y la vista no podría seguir usando la conexión.
     """
     try:
         with transaction.atomic():
             return serializer.save(**extra)
     except IntegrityError:
-        instance = serializer.instance
-        tenant = extra.get("tenant") or instance.tenant
-        name = serializer.validated_data.get("name", getattr(instance, "name", None))
-        deleted = (
-            Facility.objects.for_tenant(tenant).filter(name=name, deleted_at__isnull=False).exists()
-        )
-        msg = DELETED_DUPLICATE_NAME_MSG if deleted else DUPLICATE_NAME_MSG
-        raise ValidationError({"name": msg}) from None
+        raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None

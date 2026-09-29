@@ -3,10 +3,9 @@ import uuid
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from core.fields import PermittedFacilityField, TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
 from crops.models import Crop
-from facilities.models import Facility
 
 from .models import CATEGORY_GROUPS, ProductionBatch
 
@@ -19,11 +18,7 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
-    facility = TenantScopedPrimaryKeyRelatedField(
-        queryset=Facility.objects.all(),
-        required=False,
-        allow_null=True,
-    )
+    facility = PermittedFacilityField()
     crop = TenantScopedPrimaryKeyRelatedField(
         queryset=Crop.objects.all(),
         required=False,

@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.db.models import F, Q
 
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
@@ -52,6 +53,17 @@ class Supply(SyncFieldsMixin, models.Model):
 
     def __str__(self):
         return self.name
+
+    # Stock bajo: `quantity < min_quantity`, estricto. Un insumo justo en su
+    # mínimo no está bajo. Es el criterio de `is_low_stock`, de los filtros del
+    # listado (`?low_stock=true`, `?status=`), del conteo del dashboard, de la
+    # alerta diaria `stock_critico` y del front (`isLowStock` en
+    # `src/features/insumos/stock.ts`). `low_stock_q()` y `is_low_stock` son la
+    # misma regla, una para un queryset y otra para una fila ya cargada:
+    # cámbialas juntas.
+    @staticmethod
+    def low_stock_q():
+        return Q(quantity__lt=F("min_quantity"))
 
     @property
     def is_low_stock(self):

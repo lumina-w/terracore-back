@@ -340,6 +340,62 @@ docker compose -f backend/docker-compose.prod.yml logs -f db
 docker compose -f backend/docker-compose.prod.yml logs -f nginx
 docker compose -f backend/docker-compose.prod.yml logs -f celery
 docker compose -f backend/docker-compose.prod.yml logs -f celery-beat
+docker compose -f backend/docker-compose.prod.yml logs -f scheduler
+```
+
+Staging uses its own compose file and env file (same service names, containers
+prefixed `terracore-stg-`):
+
+```bash
+docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml logs -f web
+```
+
+**What the backend writes.** `web`, `celery`, `celery-beat` and `scheduler`
+run with `config.settings.production` (`staging` on stg), which both take
+`LOGGING` from `config/settings/base.py`: one `console` handler on the root
+logger, writing to the container's stdout, one line per record:
+
+```
+2026-09-29T02:00:04-0500 ERROR billing.services [BILLING_DOUBLE_PAYMENT] tenant=... payment=...
+```
+
+- The backend's loggers (apps, Django, Celery) reach that handler at `INFO`
+  and above, `billing` and `celery` included. `ERROR` always gets there,
+  tracebacks included (`logger.exception` and unhandled 500s).
+- `django.request` is set to `ERROR`: only 5xx responses are logged, not every
+  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile.prod`)
+  already prints one line per request in `web`.
+- Celery keeps that handler (`CELERY_WORKER_HIJACK_ROOT_LOGGER = False`), so
+  `celery` and `celery-beat` use the same format; `-l info` in the compose
+  files sets their level.
+- The audit trail (`terracore.audit`, `[AUDIT] ...` lines) keeps its own
+  handler on stderr. `docker compose logs` shows stdout and stderr together.
+
+**Filtering.** By level, keeping the service prefix compose adds to each line
+(tracebacks are the lines right after an `ERROR`, hence `-A`):
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs web celery celery-beat scheduler \
+  | grep -E -A 30 ' (ERROR|CRITICAL) '
+```
+
+Narrow it with `--since 24h` (or `--since 2026-09-29T00:00:00`), and add `-t`
+for Docker's own receive timestamp. For the double-payment marker, see
+§ Troubleshooting.
+
+**Retention.** The compose files set no `logging:` options, so each container
+uses the Docker daemon's default driver (`json-file` unless the VPS's
+`/etc/docker/daemon.json` says otherwise; check with
+`docker inspect --format '{{.HostConfig.LogConfig}}' terracore-web`). The repo
+defines no rotation: with the default `json-file` the log grows until the
+container is removed. `deploy.sh` recreates `web`, `scheduler`, `celery` and
+`celery-beat` on every deploy, and a recreated container starts with an empty
+log, so **the previous container's logs are gone after a deploy**. Save what
+you need before deploying, for example:
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs --no-color web celery \
+  > ~/terracore-logs-$(date +%F).txt
 ```
 
 ### SSL renewal (automatic)
@@ -397,10 +453,22 @@ late, after its retry was already approved, means the customer paid twice for
 the same period. Nothing is refunded or voided automatically (there is no Wompi
 refund integration): the backend logs one `error` line tagged
 `BILLING_DOUBLE_PAYMENT` with the tenant, both payment ids, their Wompi
-references and transactions, amounts and periods. Find them with
-`docker compose -f backend/docker-compose.prod.yml logs web celery | grep BILLING_DOUBLE_PAYMENT`
-and resolve it by hand with the customer (a refund through Wompi or a credit),
-outside the backend.
+references and transactions, amounts and periods. The same marker, with
+`covered_by=license` and the license id instead of a second payment, flags a
+charge left `pending` before the tenant activated a license and approved by
+Wompi afterwards: the customer paid for a period the license already covers.
+The payment is recorded as approved, but the tenant stays on its license
+(no `next_billing_date`, no monthly charges). The lines come from the webhook
+(`web`) or, for a charge Wompi approves on the spot, from the Celery worker
+(`celery`), so search both:
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs web celery | grep BILLING_DOUBLE_PAYMENT
+```
+
+Resolve it by hand with the customer (a refund through Wompi or a credit),
+outside the backend. These lines only live as long as the container: search
+them before a deploy recreates it (§ Monitor logs, Retention).
 
 **`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
 usuario `gh-runner` del runner self-hosted le falta la ACL sobre
