@@ -248,8 +248,15 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return Response(get_supply_stats(tenant, request.user, request.query_params))
 
+    # Solo Admin, igual que el DELETE individual: `IsOperatorOrAbove` deja fuera
+    # el método DELETE, pero esta acción es un POST y lo dejaba pasar.
     @extend_schema(tags=["Inventory"])
-    @action(detail=False, methods=["post"], url_path="bulk-delete")
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk-delete",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
     def bulk_delete(self, request):
         tenant = request.tenant
         if tenant is None:
@@ -276,6 +283,10 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             for instance in instances:
                 instance.soft_delete()
+        # Una línea de auditoría por insumo, la misma que deja el DELETE
+        # individual, y solo cuando el borrado de todos ya quedó guardado.
+        for instance in instances:
+            log_action(request.user, "DELETE", "Supply", instance.pk)
 
         return Response(
             {

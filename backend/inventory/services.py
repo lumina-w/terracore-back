@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.exceptions import ErrorDetail, PermissionDenied, ValidationError
 
@@ -42,7 +42,7 @@ def get_supply_queryset(tenant, params, user=None):
 
     # legacy filter
     if params.get("low_stock") == "true":
-        qs = qs.filter(quantity__lt=F("min_quantity"))
+        qs = qs.filter(Supply.low_stock_q())
 
     if name := params.get("name"):
         qs = qs.filter(name__icontains=name)
@@ -50,11 +50,14 @@ def get_supply_queryset(tenant, params, user=None):
     if category := params.get("category"):
         qs = qs.filter(category=category)
 
+    # Los tres estados reparten todo insumo en uno solo: `critico` sin stock,
+    # `bajo` con stock pero debajo del mínimo (el mismo criterio que
+    # `is_low_stock`) y `ok` el resto. Un insumo justo en su mínimo es `ok`.
     status = params.get("status")
     if status == "ok":
-        qs = qs.filter(quantity__gt=F("min_quantity"))
+        qs = qs.filter(~Supply.low_stock_q(), quantity__gt=0)
     elif status == "bajo":
-        qs = qs.filter(quantity__lte=F("min_quantity"), quantity__gt=0)
+        qs = qs.filter(Supply.low_stock_q(), quantity__gt=0)
     elif status == "critico":
         qs = qs.filter(quantity=0)
 
@@ -213,7 +216,11 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
         )
 
     locked.quantity = cantidad_nueva
-    locked.save(update_fields=["quantity"])
+    # `updated_at` para que el pull de /sync/ entregue el stock nuevo a los
+    # demás dispositivos (filtra por `updated_at`). `version` no: el consumo es
+    # consecuencia de crear otro registro, no una edición del insumo, y también
+    # corre dentro del push, que ya fija la versión de lo que recibe.
+    locked.save(update_fields=["quantity", "updated_at"])
     log_action(user, "UPDATE", "Supply", locked.pk)
 
     return {

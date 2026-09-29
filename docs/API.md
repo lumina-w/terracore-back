@@ -588,7 +588,7 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `DELETE` | `/inventory/supplies/{id}/` | Soft delete supply |
 | `GET` | `/inventory/supplies/stats/?facility=<uuid>` | Quantities grouped by category, sin insumos borrados |
 | `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list (Admin) |
-| `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas |
+| `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 | `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
 | `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` and optional `nota` |
 | `GET` | `/inventory/supplies/{id}/movements/` | Paginated movement history for that supply |
@@ -597,6 +597,15 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 `min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
 `is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
 lectura, ver [`version` y conflictos](#version-y-conflictos)).
+
+**Stock bajo** es `quantity < min_quantity`, estricto: un insumo justo en su
+mínimo no está bajo. Es el mismo criterio en `is_low_stock`, en los filtros
+del listado y en el conteo `supplies_low_stock` del dashboard. Filtros:
+`low_stock=true` devuelve los de `is_low_stock` verdadero; `status` reparte
+cada insumo en uno solo de `critico` (`quantity = 0`), `bajo` (con stock y
+debajo del mínimo) y `ok` (con stock y en el mínimo o por encima). Antes
+`status=bajo` incluía el insumo justo en su mínimo y `status=ok` lo excluía,
+al revés que `is_low_stock`.
 
 `quantity` solo se escribe al crear: ahí genera el movimiento
 "Inventario inicial" (también en `import/`). Un `PUT`/`PATCH` que la incluya
@@ -611,7 +620,10 @@ de errores (`available`, `requested`, `unit`). La respuesta `200` trae
 de `supply`.
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
-cuenta como no encontrado: `400` con la lista de ids que fallaron.
+cuenta como no encontrado: `400` con la lista de ids que fallaron. Solo Admin,
+igual que el `DELETE` individual: un Operario recibe `403` (antes pasaba,
+porque la acción es un `POST`). Deja una línea de auditoría por insumo borrado,
+la misma que el `DELETE` individual.
 
 #### Tools
 
@@ -759,7 +771,7 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `POST` | `/health/vaccines/` | Create vaccine record |
 | `GET` | `/health/vaccines/{id}/` | Vaccine detail |
 | `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
-| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record |
+| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve el insumo descontado (Admin) |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
 | `POST` | `/health/vaccines/import/` | Import de historiales sanitarios (admin) |
 
@@ -779,6 +791,27 @@ ya existe, un `PUT`/`PATCH` que los incluya los ignora (de solo lectura), sin
 mover el stock otra vez. `POST` con ambos descuenta el insumo indicado y deja
 un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
 `errors.quantity_used`, y el registro no se crea.
+
+**`DELETE /health/vaccines/{id}/`** (Admin) responde `204` y, en la misma
+transacción que el borrado suave, devuelve al insumo lo que el `POST`
+descontó: una entrada de `quantity_used` sobre `supply_used`, con un
+`StockMovement` de razón "Vacuna registrada" (la misma de la salida, así el
+historial filtrado por esa razón da el consumo neto) y nota
+`Devolución por borrado del registro de vacuna <código> (<uuid>)` (solo el
+uuid si el registro no tiene código). Sube `version` y `updated_at` del
+insumo, como `reverse`. Casos sin devolución (el registro se borra igual):
+
+- el registro no descontó nada: sin `supply_used` o sin `quantity_used`
+  (importados, sin insumo o creados antes de que existiera el campo);
+- el insumo ya está borrado: ese stock salió del inventario con él.
+
+Si el insumo cambió de `unit` después de la vacunación, se devuelve la misma
+cantidad sin convertir: el sistema no convierte unidades y cambiar la unidad
+tampoco convierte el stock. Un registro ya borrado responde `404`, también
+si dos `DELETE` llegan a la vez: el stock se devuelve una sola vez. Solo se
+devuelve lo que descontó el servidor: un descuento que el cliente hizo aparte
+con `decrease-stock` no queda ligado al registro. Un borrado que llega por el
+push de `/sync/` todavía no devuelve el stock.
 
 #### Import de historiales sanitarios
 
@@ -920,14 +953,16 @@ edición de la fila, entre por donde entre:
   que un cliente offline con la copia de antes de esa edición la pisaba sin
   conflicto;
 - las acciones REST que reescriben el stock de un insumo: `adjust-stock`,
-  `decrease-stock`, `DELETE /inventory/movements/{id}/` y
-  `POST /inventory/movements/{id}/reverse/`. También mueven `updated_at`, así
+  `decrease-stock`, `DELETE /inventory/movements/{id}/`,
+  `POST /inventory/movements/{id}/reverse/` y `DELETE /health/vaccines/{id}/`
+  (devuelve el insumo descontado). También mueven `updated_at`, así
   que el pull entrega el stock nuevo, cosa que antes no pasaba;
 - el borrado suave (`DELETE` y `bulk-delete`).
 
 No la suben: la creación (nace en `1`); el descuento de insumos al crear un lote
 o un registro de vacunación, por REST o por `/sync/`, porque es consecuencia de
-crear otro registro y no una edición del insumo; y el ajuste de stock relativo
+crear otro registro y no una edición del insumo (sí mueve `updated_at` del
+insumo, así que el pull entrega el stock descontado); y el ajuste de stock relativo
 que el push aplica sobre un registro con `version` vieja, que ya vuelve en
 `conflicts`.
 
