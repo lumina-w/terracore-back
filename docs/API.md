@@ -894,7 +894,7 @@ resto por `facility`).
   "server_timestamp": "2026-09-25T19:40:00.000000+00:00",
   "animals": [ { "...": "AnimalSerializer __all__" } ],
   "supplies": [ "..." ],
-  "tools": [ "..." ],
+  "tools": [ "... (siempre [] en Semilla)" ],
   "production_batches": [ "..." ],
   "vaccine_records": [ { "...": "__all__ + is_expired, is_due_soon" } ]
 }
@@ -912,6 +912,27 @@ Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
 `tenant`, `version`, `deleted_at`), más `is_expired`/`is_due_soon` para
 `vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
 cliente aplica localmente, no un registro vigente.
+
+**Plan.** `tools` es un módulo Profesional+, con el mismo corte que
+`/inventory/tools/` (`IsProfessionalOrEnterprise`) y que el push. En un tenant
+Semilla el pull no entrega herramientas: la clave `tools` **sigue en la
+respuesta con `[]`**, sin `tools_has_more` ni `tools_cursor` y sin error (el
+pull es de un dispositivo que sincroniza todos los modelos y no falla por uno).
+Lo mismo si pide `models=tools` o manda un `tools_cursor` de antes de bajar de
+plan; el resto de los modelos no cambia. Profesional y Enterprise las reciben
+como cualquier otro modelo.
+
+Al **subir** de plan (Semilla a Profesional/Enterprise, por activación de
+licencia, el admin o cualquier `save()` del tenant que cambie `plan`) el
+servidor mueve `updated_at` de las herramientas del tenant a ese momento, sin
+tocar `version`. El cliente guarda el `server_timestamp` de cada pull como su
+`last_sync`, también el de los que trajeron `tools: []`; sin ese movimiento las
+herramientas que ya existían quedarían detrás de su `last_sync` y solo
+llegarían a un dispositivo nuevo. Con él, el pull siguiente de cualquier
+dispositivo las entrega una vez. Un cambio de plan que no abre módulos nuevos
+(Profesional a Enterprise, o una bajada) no mueve nada. Un cambio hecho con
+`Tenant.objects.filter(...).update(plan=...)` no emite señales y no
+re-entrega: usa `save()`.
 
 #### `version` y conflictos
 
