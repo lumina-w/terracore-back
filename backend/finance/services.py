@@ -8,11 +8,11 @@ dar histórico inspeccionable, pero eso vive en el ViewSet, no aquí.
 """
 
 from calendar import monthrange
-from datetime import date
 from decimal import Decimal
 
 from django.db.models import DecimalField, F, Sum
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from animals.models import Animal
 from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
@@ -44,11 +44,37 @@ def tenant_plan_level(tenant):
     return plan_to_level(tenant.plan)
 
 
+# Nombres de mes propios: `strftime("%B")` depende del locale del contenedor, que
+# no es el español, y sacaba "September 2026" en el resumen.
+_MONTH_NAMES_ES = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+
 def current_month_bounds(today=None):
-    today = today or date.today()
+    """Primer y último día del mes de `today`; por defecto, el de hoy en la zona
+    del proyecto (`settings.TIME_ZONE`, America/Bogota) y no la del contenedor:
+    cerca de la medianoche UTC el mes de Colombia todavía es el anterior."""
+    today = today or timezone.localdate()
     start = today.replace(day=1)
     end = today.replace(day=monthrange(today.year, today.month)[1])
     return start, end
+
+
+def month_label(day):
+    """Mes en español para mostrar, en minúscula como se escribe: "septiembre 2026"."""
+    return f"{_MONTH_NAMES_ES[day.month - 1]} {day.year}"
 
 
 def _sum(qs, expr):

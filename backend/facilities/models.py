@@ -35,7 +35,15 @@ class Facility(SyncFieldsMixin, models.Model):
     class Meta:
         db_table = "facilities"
         ordering = ["name"]
-        unique_together = [("tenant", "name")]
+        constraints = [
+            # Solo las sedes vigentes reservan su nombre: el de una borrada
+            # (borrado suave, `deleted_at`) se puede volver a usar.
+            models.UniqueConstraint(
+                fields=["tenant", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="facility_tenant_name_live_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.name

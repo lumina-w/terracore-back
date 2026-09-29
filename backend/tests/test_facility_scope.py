@@ -378,6 +378,41 @@ class TestFinanceScope:
         _, user, _, _ = scoped
         assert _api(user).get(STATEMENTS_URL).status_code == 200
 
+    def test_statement_detail_rejects_the_facility_param_like_the_list(self, scoped):
+        """El detalle sirve la misma fila consolidada que el listado: con
+        `?facility=` responde el mismo 400 y el mismo mensaje."""
+        _, user, north, _ = scoped
+        api = _api(user)
+        statement_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
+        detail_url = f"{STATEMENTS_URL}{statement_id}/"
+
+        listed = api.get(STATEMENTS_URL, {"facility": str(north.id)})
+        resp = api.get(detail_url, {"facility": str(north.id)})
+
+        assert resp.status_code == 400
+        assert resp.data["detail"] == listed.data["detail"]
+        assert "consolidado" in str(resp.data["detail"]).lower()
+
+    def test_statement_detail_rejects_any_facility_value_like_the_list(self, scoped):
+        # Se rechaza el parámetro, no la sede: un uuid ajeno o mal formado da lo mismo.
+        _, user, _, _ = scoped
+        api = _api(user)
+        statement_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
+        for value in ("no-es-un-uuid", "00000000-0000-0000-0000-000000000000"):
+            resp = api.get(f"{STATEMENTS_URL}{statement_id}/", {"facility": value})
+            assert resp.status_code == 400, value
+            assert (
+                resp.data["detail"] == api.get(STATEMENTS_URL, {"facility": value}).data["detail"]
+            )
+
+    def test_statement_detail_still_works_without_the_param(self, scoped):
+        _, user, _, _ = scoped
+        api = _api(user)
+        statement_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
+        assert api.get(f"{STATEMENTS_URL}{statement_id}/").status_code == 200
+        # Un parámetro vacío no es un filtro, igual que en el listado.
+        assert api.get(f"{STATEMENTS_URL}{statement_id}/", {"facility": ""}).status_code == 200
+
 
 @pytest.mark.django_db
 class TestFinanceCrudScope:

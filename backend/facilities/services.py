@@ -98,31 +98,21 @@ def ensure_facility_permitted(
 
 
 DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
-DELETED_DUPLICATE_NAME_MSG = (
-    "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
-)
 
 
 def save_facility(serializer, **extra):
     """Guarda la sede (alta o edición) y convierte un nombre repetido en un 400.
 
-    `unique_together = (tenant, name)` es la única restricción de la tabla y
-    también cubre las sedes con borrado suave, que el listado ya no muestra. Por
-    eso el mensaje distingue ese caso: sin él, el admin no encuentra la sede con
-    la que choca.
+    El nombre es único por tenant solo entre las sedes vigentes
+    (`facility_tenant_name_live_uniq`, parcial sobre `deleted_at IS NULL`): el de
+    una sede borrada con borrado suave se puede reutilizar, así que el único
+    choque posible es con otra sede que sí aparece en el listado.
 
     El `atomic` abre un savepoint: en PostgreSQL un IntegrityError deja abortada
-    la transacción en curso, y la consulta del mensaje fallaría sin él.
+    la transacción en curso y la vista no podría seguir usando la conexión.
     """
     try:
         with transaction.atomic():
             return serializer.save(**extra)
     except IntegrityError:
-        instance = serializer.instance
-        tenant = extra.get("tenant") or instance.tenant
-        name = serializer.validated_data.get("name", getattr(instance, "name", None))
-        deleted = (
-            Facility.objects.for_tenant(tenant).filter(name=name, deleted_at__isnull=False).exists()
-        )
-        msg = DELETED_DUPLICATE_NAME_MSG if deleted else DUPLICATE_NAME_MSG
-        raise ValidationError({"name": msg}) from None
+        raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None

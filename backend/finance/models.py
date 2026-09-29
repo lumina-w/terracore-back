@@ -197,7 +197,15 @@ class Supplier(SyncFieldsMixin, models.Model):
     class Meta:
         db_table = "suppliers"
         ordering = ["name"]
-        unique_together = [("tenant", "name")]
+        constraints = [
+            # Solo los proveedores vigentes reservan su nombre: el de uno borrado
+            # (borrado suave, `deleted_at`) se puede volver a usar.
+            models.UniqueConstraint(
+                fields=["tenant", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="supplier_tenant_name_live_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.name

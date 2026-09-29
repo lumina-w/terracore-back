@@ -888,6 +888,11 @@ Read-only aggregated metrics for the authenticated tenant. Acepta
 `?facility=<uuid>` para acotar las métricas a una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
+`vaccines_expired` y `vaccines_due_soon` usan el mismo criterio que los filtros
+`expired=true` y `due_soon=true` de `GET /health/vaccines/`: una vacuna con
+`result=exitoso` no cuenta en ninguna de las dos, así que el número del panel
+coincide con las filas del listado filtrado.
+
 ---
 
 ### Sync — `/api/v1/sync/`
@@ -1116,7 +1121,7 @@ Niveles de plan usados abajo:
 |--------|------|:----:|------|-------------|
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
-| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede, igual que el listado |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
 | `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
@@ -1138,7 +1143,15 @@ fila vieja de Semilla sigue sin el bloque Profesional/Enterprise aunque el
 tenant ya esté en Enterprise).
 
 Un `name` de proveedor duplicado en `POST`/`PUT`/`PATCH /finance/suppliers/`
-responde `400` (`{"name": "..."}`), no `500`.
+responde `400` (`{"name": "..."}`), no `500`. El nombre es único por tenant solo
+entre los proveedores **vigentes**: el de un proveedor eliminado (borrado suave) queda
+libre y se puede reutilizar, igual que el de una sede eliminada.
+
+**`mes` de `/finance/summary/`.** Texto para mostrar, en español y en minúscula
+(`"septiembre 2026"`), y no depende del idioma del servidor. El mes en curso, y con
+él `period_start`/`period_end`, se decide con la fecha de Colombia
+(`America/Bogota`), no con la de UTC: entre las 19:00 y la medianoche de Bogotá
+sigue siendo el mes anterior.
 
 **Payload de `/finance/summary/` por plan:**
 - **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
@@ -1186,9 +1199,10 @@ usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al s
 `400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
 soft-delete no cuentan contra el tope.
 
-**Campos de `Facility`:** `name` (único por tenant), `type` (`farm`/`room`/`pen`/`other`,
-default `farm`), `address`, `is_active`, `version` (solo lectura). Un nombre duplicado
-devuelve `400`.
+**Campos de `Facility`:** `name` (único por tenant entre las sedes vigentes), `type`
+(`farm`/`room`/`pen`/`other`, default `farm`), `address`, `is_active`, `version` (solo
+lectura). Un nombre duplicado devuelve `400`. El nombre de una sede eliminada (borrado
+suave) queda libre: se puede crear otra sede, o renombrar una, con ese nombre.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
@@ -1272,10 +1286,10 @@ Reglas:
   "esta sede no tiene datos".
 - Los registros **sin sede asignada** solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
-- `GET /finance/statements/` **no** acepta el filtro y devuelve `400` si se le pasa: el
-  histórico persistido tiene una fila por (tenant, período) sin columna de sede, así que
-  guardarlo por sede pisaría el consolidado. Para el P&L de una sede está
-  `/finance/summary/?facility=`.
+- `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
+  devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila
+  por (tenant, período) sin columna de sede, así que guardarlo por sede pisaría el
+  consolidado. Para el P&L de una sede está `/finance/summary/?facility=`.
 - `GET /finance/suppliers/` es siempre consolidado: un proveedor se contrata a nivel de
   empresa y se le compra desde cualquier sede, así que `Supplier` no tiene columna de
   sede. El parámetro se ignora en vez de devolver `400`, para que un cliente con selector
