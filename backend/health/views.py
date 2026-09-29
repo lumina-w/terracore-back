@@ -32,6 +32,7 @@ from .serializers import (
     VacunaSerializer,
 )
 from .services import (
+    delete_vaccine_record,
     discount_vaccine_supply,
     get_filtered_dosis_vacunacion,
     get_filtered_registros_vacunacion,
@@ -216,8 +217,8 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
-        log_action(self.request.user, "DELETE", "VaccineRecord", instance.pk)
-        instance.soft_delete()
+        # Borra y devuelve al insumo lo que el create descontó, en una transacción.
+        delete_vaccine_record(self.request.tenant, instance, self.request.user)
 
     @extend_schema(
         tags=["Health"],

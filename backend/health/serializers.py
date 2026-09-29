@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
+from facilities.services import ANIMAL_FACILITY_NOT_PERMITTED_MSG, ensure_facility_permitted
 from inventory.models import Supply
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
@@ -169,9 +170,18 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         return validate_not_future(value, "La fecha de aplicación")
 
     def validate_animal(self, animal):
-        tenant = self.context["request"].tenant
-        if animal.tenant_id != tenant.id:
+        request = self.context["request"]
+        if animal.tenant_id != request.tenant.id:
             raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
+        # La vacuna no tiene sede propia: hereda la de su animal (`animal__facility`),
+        # así que registrarla contra un animal de otra sede es escribir en esa sede.
+        # Un animal sin sede es del consolidado, que un usuario acotado no ve.
+        ensure_facility_permitted(
+            getattr(request, "user", None),
+            animal.facility_id,
+            ANIMAL_FACILITY_NOT_PERMITTED_MSG,
+            allow_unassigned=False,
+        )
         return animal
 
     def validate_responsible(self, user):
