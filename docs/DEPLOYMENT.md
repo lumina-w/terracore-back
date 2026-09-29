@@ -488,7 +488,9 @@ them before a deploy recreates it (§ Monitor logs, Retention).
 signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
 tenant that signed up without a license and never added one is still `trial`
 with `trial_ends_at` NULL: its trial never expires and it never becomes
-read-only. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
+read-only. The data migration `core/0009_backfill_trial_ends_at` already gave a
+date (14 days from the day it ran) to every `trial` tenant that existed then,
+so the rows left are signups after that migration. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
 existing rows are **not** backfilled: setting the date can put an account in
 read-only overnight, so it is a per-case decision after talking to the
 customer. List them with this read-only query (no names or emails, the
