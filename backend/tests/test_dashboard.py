@@ -78,14 +78,16 @@ def _supply(tenant, name, quantity, min_quantity):
     )
 
 
-def _vaccine(tenant, animal, expires_at):
+def _vaccine(tenant, animal, expires_at, result=None):
     today = timezone.localdate()
+    extra = {} if result is None else {"result": result}
     return VaccineRecord.objects.create(
         tenant=tenant,
         animal=animal,
         vaccine_name="VacTest",
         applied_at=today,
         expires_at=expires_at,
+        **extra,
     )
 
 
@@ -245,6 +247,33 @@ class TestVaccinesExpired:
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["vaccines_expired"] == 0
 
+    def test_excludes_a_successful_vaccine_even_if_its_date_passed(self, tenant_admin, auth_client):
+        """Misma regla que `?expired=true` del listado: una vacuna con resultado
+        `exitoso` no cuenta como vencida."""
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        past = timezone.localdate() - timedelta(days=5)
+        _vaccine(tenant, animal, past, result=VaccineRecord.Result.EXITOSO)
+        resp = auth_client(user).get(DASHBOARD_URL)
+        assert resp.data["vaccines_expired"] == 0
+
+    def test_counts_expired_vaccines_that_are_not_successful(self, tenant_admin, auth_client):
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        past = timezone.localdate() - timedelta(days=5)
+        _vaccine(tenant, animal, past, result=VaccineRecord.Result.PENDIENTE)
+        _vaccine(tenant, animal, past, result=VaccineRecord.Result.REACCION)
+        _vaccine(tenant, animal, past, result=VaccineRecord.Result.EXITOSO)
+        resp = auth_client(user).get(DASHBOARD_URL)
+        assert resp.data["vaccines_expired"] == 2
+
+    def test_ignores_soft_deleted_vaccines(self, tenant_admin, auth_client):
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        _vaccine(tenant, animal, timezone.localdate() - timedelta(days=5)).soft_delete()
+        resp = auth_client(user).get(DASHBOARD_URL)
+        assert resp.data["vaccines_expired"] == 0
+
 
 # ── vaccines_due_soon ──────────────────────────────────────────────────────────
 
@@ -280,6 +309,48 @@ class TestVaccinesDueSoon:
         _vaccine(tenant, animal, timezone.localdate() + timedelta(days=31))
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["vaccines_due_soon"] == 0
+
+    def test_excludes_a_successful_vaccine(self, tenant_admin, auth_client):
+        """Misma regla que `?due_soon=true` del listado."""
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        soon = timezone.localdate() + timedelta(days=10)
+        _vaccine(tenant, animal, soon, result=VaccineRecord.Result.EXITOSO)
+        _vaccine(tenant, animal, soon, result=VaccineRecord.Result.PENDIENTE)
+        resp = auth_client(user).get(DASHBOARD_URL)
+        assert resp.data["vaccines_due_soon"] == 1
+
+
+# ── El panel y el listado de vacunas cuentan lo mismo ──────────────────────────
+
+
+@pytest.mark.django_db
+class TestVaccineMetricsMatchTheListFilters:
+    def test_dashboard_counts_equal_the_rows_of_the_list_filters(self, tenant_admin, auth_client):
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        today = timezone.localdate()
+        exitoso = VaccineRecord.Result.EXITOSO
+        reaccion = VaccineRecord.Result.REACCION
+        for days, result in (
+            (-40, None),
+            (-10, exitoso),
+            (-1, reaccion),
+            (0, exitoso),
+            (5, None),
+            (30, exitoso),
+            (30, reaccion),
+            (31, None),
+        ):
+            _vaccine(tenant, animal, today + timedelta(days=days), result=result)
+
+        client = auth_client(user)
+        metrics = client.get(DASHBOARD_URL).data
+        expired = client.get("/api/v1/health/vaccines/", {"expired": "true"}).data
+        due_soon = client.get("/api/v1/health/vaccines/", {"due_soon": "true"}).data
+
+        assert metrics["vaccines_expired"] == len(expired) == 2
+        assert metrics["vaccines_due_soon"] == len(due_soon) == 2
 
 
 # ── production_this_month / production_last_month ──────────────────────────────

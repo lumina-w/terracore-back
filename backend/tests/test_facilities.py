@@ -42,6 +42,20 @@ class TestFacilityModel:
         with pytest.raises(IntegrityError):
             Facility.objects.create(tenant=tenant, name="Finca 1")
 
+    def test_name_is_free_again_once_soft_deleted(self):
+        tenant = Tenant.objects.create(name="T")
+        Facility.objects.create(tenant=tenant, name="Finca 1").soft_delete()
+        Facility.objects.create(tenant=tenant, name="Finca 1")
+        # El nuevo sigue reservando el nombre entre las sedes vigentes.
+        with pytest.raises(IntegrityError):
+            Facility.objects.create(tenant=tenant, name="Finca 1")
+
+    def test_several_deleted_facilities_can_share_a_name(self):
+        tenant = Tenant.objects.create(name="T")
+        for _ in range(3):
+            Facility.objects.create(tenant=tenant, name="Finca 1").soft_delete()
+        assert Facility.objects.filter(tenant=tenant, name="Finca 1").count() == 3
+
     def test_same_name_different_tenant_ok(self):
         t1 = Tenant.objects.create(name="T1")
         t2 = Tenant.objects.create(name="T2")

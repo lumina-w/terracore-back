@@ -282,7 +282,9 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
 6. FK escribibles hacia modelos con tenant: usar `TenantScopedPrimaryKeyRelatedField`
-   (`core/fields.py`), no `PrimaryKeyRelatedField` con `.objects.all()`
+   (`core/fields.py`), no `PrimaryKeyRelatedField` con `.objects.all()`. Si la FK es
+   a `Facility`, usar `PermittedFacilityField` (mismo archivo): además del tenant exige
+   una de las sedes permitidas del usuario, o un usuario acotado escribiría en otra sede
 7. Endpoint público nuevo: `throttle_scope` obligatorio, y no revelar si un
    email, documento o NIT ya existe más allá de lo imprescindible
 8. CORS lo define solo `CORS_ALLOWED_ORIGINS` en Django. Nginx no toca CORS

@@ -888,6 +888,11 @@ Read-only aggregated metrics for the authenticated tenant. Acepta
 `?facility=<uuid>` para acotar las métricas a una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
+`vaccines_expired` y `vaccines_due_soon` usan el mismo criterio que los filtros
+`expired=true` y `due_soon=true` de `GET /health/vaccines/`: una vacuna con
+`result=exitoso` no cuenta en ninguna de las dos, así que el número del panel
+coincide con las filas del listado filtrado.
+
 ---
 
 ### Sync — `/api/v1/sync/`
@@ -1116,7 +1121,7 @@ Niveles de plan usados abajo:
 |--------|------|:----:|------|-------------|
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
-| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede, igual que el listado |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
 | `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
@@ -1138,7 +1143,15 @@ fila vieja de Semilla sigue sin el bloque Profesional/Enterprise aunque el
 tenant ya esté en Enterprise).
 
 Un `name` de proveedor duplicado en `POST`/`PUT`/`PATCH /finance/suppliers/`
-responde `400` (`{"name": "..."}`), no `500`.
+responde `400` (`{"name": "..."}`), no `500`. El nombre es único por tenant solo
+entre los proveedores **vigentes**: el de un proveedor eliminado (borrado suave) queda
+libre y se puede reutilizar, igual que el de una sede eliminada.
+
+**`mes` de `/finance/summary/`.** Texto para mostrar, en español y en minúscula
+(`"septiembre 2026"`), y no depende del idioma del servidor. El mes en curso, y con
+él `period_start`/`period_end`, se decide con la fecha de Colombia
+(`America/Bogota`), no con la de UTC: entre las 19:00 y la medianoche de Bogotá
+sigue siendo el mes anterior.
 
 **Payload de `/finance/summary/` por plan:**
 - **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
@@ -1186,9 +1199,10 @@ usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al s
 `400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
 soft-delete no cuentan contra el tope.
 
-**Campos de `Facility`:** `name` (único por tenant), `type` (`farm`/`room`/`pen`/`other`,
-default `farm`), `address`, `is_active`, `version` (solo lectura). Un nombre duplicado
-devuelve `400`.
+**Campos de `Facility`:** `name` (único por tenant entre las sedes vigentes), `type`
+(`farm`/`room`/`pen`/`other`, default `farm`), `address`, `is_active`, `version` (solo
+lectura). Un nombre duplicado devuelve `400`. El nombre de una sede eliminada (borrado
+suave) queda libre: se puede crear otra sede, o renombrar una, con ese nombre.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
@@ -1205,6 +1219,38 @@ histórico no tiene columna de sede, así que no se puede servir recortado. El d
 `GET /finance/statements/{id}/` se le rechaza igual, con el mismo `403` y el mismo
 `detail`: sirve la misma fila consolidada que el listado, así que negar solo el listado
 dejaba la lectura abierta por id.
+
+**Escritura con sede.** La restricción también vale al escribir, no solo al leer. Un
+usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
+las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una de sus sedes
+permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
+`inventory/supplies` e `inventory/tools`, a cada fila de sus importes (`.../import/`) y al
+push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no cambia.
+
+- Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
+  `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes
+  acceso a esta sede."]}}`. Una sede de otro tenant o inexistente sigue siendo el `400` de
+  siempre (`"Clave primaria ... inválida - objeto no existe."`).
+- `POST /health/vaccines/` (y su importe): la vacuna no tiene sede propia, así que la regla
+  cae sobre el animal. Un animal de una sede no permitida, o sin sede (es del consolidado,
+  que el usuario acotado no ve), responde `400` con
+  `"errors": {"animal": ["No tienes acceso a la sede de este animal."]}`.
+- Crear sin `facility` o con `facility: null` **se admite**, también a un usuario acotado
+  (igual que en `/sync/`): el registro queda en el consolidado, así que el usuario no lo
+  vuelve a ver en sus listados. Para que aparezca en su sede, el cliente debe mandarla.
+- Editar (`PUT`, `PATCH`) un registro que ya está en una sede no permitida, o sin sede,
+  responde `404`, igual que su detalle: el queryset lo oculta y el serializer no llega a
+  correr. Mover un registro propio a una sede no permitida es el `400` de arriba.
+- Importes: `production/batches`, `inventory/supplies` e `inventory/tools` reportan la fila
+  como error (`errors[].detail` trae el mensaje) y guardan las válidas, como con cualquier
+  fila inválida. `animals`, `crops` y `health/vaccines` rechazan el archivo entero
+  (`VALIDATION_FAILED`), con `errors[].fields.facility` (o `.animal`) en
+  `["Campo 'facility': No tienes acceso a esta sede."]`.
+- `POST /facilities/permissions/` no cambia de códigos: un `user` o `facility` de otro
+  tenant, y también uno inexistente, responden `400` con `"No pertenece a tu tenant."`.
+  Ahí el admin elige entre todas las sedes del tenant, no entre las suyas.
+- Todavía **no** aplica a `finance/purchases` ni `finance/losses`: su `facility` sigue
+  validándose solo contra el tenant.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
@@ -1240,10 +1286,10 @@ Reglas:
   "esta sede no tiene datos".
 - Los registros **sin sede asignada** solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
-- `GET /finance/statements/` **no** acepta el filtro y devuelve `400` si se le pasa: el
-  histórico persistido tiene una fila por (tenant, período) sin columna de sede, así que
-  guardarlo por sede pisaría el consolidado. Para el P&L de una sede está
-  `/finance/summary/?facility=`.
+- `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
+  devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila
+  por (tenant, período) sin columna de sede, así que guardarlo por sede pisaría el
+  consolidado. Para el P&L de una sede está `/finance/summary/?facility=`.
 - `GET /finance/suppliers/` es siempre consolidado: un proveedor se contrata a nivel de
   empresa y se le compra desde cualquier sede, así que `Supplier` no tiene columna de
   sede. El parámetro se ignora en vez de devolver `400`, para que un cliente con selector
