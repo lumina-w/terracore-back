@@ -54,6 +54,23 @@ def _memory_app():
     return app
 
 
+@pytest.fixture
+def beat_keeps_the_test_connection():
+    """Deja que `DatabaseScheduler` corra dentro de la transacción del test.
+
+    Beat llama a `django.db.close_old_connections()` en cada `sync()`, también
+    al construirse (`setup_schedule` lee `schedule`, que sincroniza). Es lo
+    correcto en un proceso largo, pero pytest-django envuelve cada test en una
+    transacción: con `autocommit` apagado, Django toma la conexión por dejada
+    en mal estado y la cierra. En PostgreSQL la siguiente consulta falla con
+    `InterfaceError: connection already closed`; en SQLite en memoria `close()`
+    no hace nada y el problema no se ve. Aquí la conexión es del test, así que
+    esa limpieza no aplica.
+    """
+    with patch("django_celery_beat.schedulers.close_old_connections"):
+        yield
+
+
 class TestEveryEntryExpires:
     @pytest.mark.parametrize("name", list(settings.CELERY_BEAT_SCHEDULE))
     def test_it_expires_before_the_next_daily_run(self, name):
@@ -64,6 +81,7 @@ class TestEveryEntryExpires:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("beat_keeps_the_test_connection")
 class TestDatabaseSchedulerKeepsTheExpiry:
     def test_setup_schedule_writes_it_on_each_periodic_task(self):
         DatabaseScheduler(app=_memory_app())
@@ -87,13 +105,16 @@ class TestDatabaseSchedulerKeepsTheExpiry:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("beat_keeps_the_test_connection")
 class TestThePublishedMessageExpires:
     def _publish(self, app, scheduler, name):
         with app.connection_for_write() as conn:
             queue = conn.SimpleQueue("celery", no_ack=True)
             queue.clear()
             with app.producer_or_acquire() as producer:
-                scheduler.apply_async(scheduler.schedule[name], producer=producer)
+                # `advance=False`, como en el tick real (`apply_entry`): no
+                # deja la entrada pendiente de guardar en el `sync()` de salida.
+                scheduler.apply_async(scheduler.schedule[name], producer=producer, advance=False)
             message = queue.get(timeout=1)
             queue.close()
         return message
