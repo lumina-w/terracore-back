@@ -433,6 +433,20 @@ Internet → Nginx (:80/:443)
 `scheduler` container is a separate, older mechanism (`django-apscheduler`) and
 still runs alongside it.
 
+Beat also runs the trial notices at 04:00 `America/Bogota`
+(`billing.tasks.check_trial_notifications`, a wrapper around the
+`check_trial_notifications` management command). Every `CELERY_BEAT_SCHEDULE`
+entry carries `"options": {"expire_seconds": 43200}`, so each message beat
+publishes expires 12 hours later: a copy no worker consumed in time is
+discarded when a worker reads it, instead of running next to the following
+night's copy (a declined card keeps `next_billing_date` in the past, so every
+extra copy of the monthly dispatcher charged it again). The key is
+`expire_seconds` because beat runs `DatabaseScheduler`, which stores it in
+`PeriodicTask.expire_seconds` and rewrites it on every start; Celery's own
+`expires` option is dropped when the entry is copied to the database. Only
+messages published after this change carry the expiry: anything already queued
+has none and still runs when a worker reads it.
+
 Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
 - `/static/*` → WhiteNoise via `web:8000`
