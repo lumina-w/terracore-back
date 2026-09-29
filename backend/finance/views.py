@@ -1,7 +1,6 @@
-from datetime import date
-
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -36,6 +35,7 @@ from .serializers import (
 from .services import (
     current_month_bounds,
     generate_statement,
+    month_label,
     tenant_plan_level,
 )
 
@@ -47,6 +47,13 @@ _STATEMENTS_SCOPED_USER_DENIED = (
     "El histórico de statements es consolidado de toda la empresa y "
     "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
     "para el P&L de las tuyas."
+)
+
+# Igual de compartido: el listado y el detalle rechazan `?facility=` con el mismo
+# 400, porque ninguno de los dos tiene columna de sede que filtrar.
+_STATEMENTS_FACILITY_PARAM_REFUSED = (
+    "El histórico de statements es consolidado. Para el P&L "
+    "de una sede usa /finance/summary/?facility=."
 )
 
 
@@ -74,7 +81,7 @@ class FinanceSummaryView(APIView):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        today = date.today()
+        today = timezone.localdate()
         period_start, period_end = current_month_bounds(today)
         level = tenant_plan_level(tenant)
         facility = resolve_facility(tenant, request.query_params)
@@ -89,7 +96,7 @@ class FinanceSummaryView(APIView):
         )
 
         payload = {
-            "mes": today.strftime("%B %Y"),
+            "mes": month_label(today),
             "period_start": period_start.isoformat(),
             "period_end": period_end.isoformat(),
             "plan_level": level,
@@ -161,24 +168,27 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
         if permitted_facility_ids(user) is not None:
             raise PermissionDenied(_STATEMENTS_SCOPED_USER_DENIED)
 
+    def _refuse_facility_param(self, request):
+        """El histórico persistido no tiene columna de sede: hay una fila por
+        período y tenant. Aceptar el filtro devolvería cifras consolidadas
+        bajo la etiqueta de una sede, que es peor que no ofrecerlo. Vale igual
+        para el detalle: leer una fila por id con `?facility=` es la misma
+        petición engañosa que en el listado."""
+        if request.query_params.get("facility"):
+            raise ValidationError({"detail": _STATEMENTS_FACILITY_PARAM_REFUSED})
+
     def get_object(self):
         self._deny_if_scoped_to_facilities(self.request.user)
         return super().get_object()
 
+    def retrieve(self, request, *args, **kwargs):
+        self._tenant()
+        self._refuse_facility_param(request)
+        return super().retrieve(request, *args, **kwargs)
+
     def list(self, request, *args, **kwargs):
         tenant = self._tenant()
-        # El histórico persistido no tiene columna de sede: hay una fila por
-        # período y tenant. Aceptar el filtro devolvería cifras consolidadas
-        # bajo la etiqueta de una sede, que es peor que no ofrecerlo.
-        if request.query_params.get("facility"):
-            raise ValidationError(
-                {
-                    "detail": (
-                        "El histórico de statements es consolidado. Para el P&L "
-                        "de una sede usa /finance/summary/?facility=."
-                    )
-                }
-            )
+        self._refuse_facility_param(request)
         self._deny_if_scoped_to_facilities(request.user)
         period_start, period_end = current_month_bounds()
         level = tenant_plan_level(tenant)
@@ -271,9 +281,10 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
         log_action(self.request.user, "CREATE", "Supplier", instance.pk)
 
     def perform_update(self, serializer):
-        # Mismo choque que al crear: (tenant, name) es único. Sin esto, renombrar
-        # un proveedor con el nombre de otro terminaba en un 500. El savepoint
-        # deja la conexión usable para responder el 400.
+        # Mismo choque que al crear: (tenant, name) es único entre los proveedores
+        # vigentes. Sin esto, renombrar un proveedor con el nombre de otro
+        # terminaba en un 500. El savepoint deja la conexión usable para responder
+        # el 400.
         try:
             with transaction.atomic():
                 super().perform_update(serializer)
