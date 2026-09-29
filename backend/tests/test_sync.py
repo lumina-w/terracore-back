@@ -297,6 +297,9 @@ def test_pull_acotado_a_las_sedes_permitidas(tenant_admin):
     from production.models import ProductionBatch
 
     tenant, _ = tenant_admin
+    # `tools` es un módulo Profesional+: el pull no lo entrega a un tenant Semilla.
+    tenant.plan = Tenant.Plan.PROFESIONAL
+    tenant.save(update_fields=["plan"])
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
     scoped = User.objects.create_user(
