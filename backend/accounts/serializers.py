@@ -99,7 +99,7 @@ class RegisterSerializer(serializers.Serializer):
         from django.db import transaction
         from django.utils import timezone
 
-        from billing.services import redeem_license
+        from billing.services import TRIAL_DAYS, redeem_license, start_trial
 
         code_str = validated_data.pop("license_code", "").strip().upper()
         ref_code = validated_data.pop("referral_code", None)
@@ -108,6 +108,7 @@ class RegisterSerializer(serializers.Serializer):
         nombre_legal = validated_data.pop("nombre_legal", "") or farm_name
 
         with transaction.atomic():
+            now = timezone.now()
             tenant = Tenant.objects.create(name=farm_name)
 
             if ref_code:
@@ -127,8 +128,11 @@ class RegisterSerializer(serializers.Serializer):
             else:
                 tenant.plan = "semilla"
                 tenant.save()
+                # La prueba corre desde el registro, sin tarjeta: es lo que
+                # vence y pasa la cuenta a solo lectura. Antes solo la abría la
+                # primera tarjeta y sin ella no vencía nunca.
+                start_trial(tenant, now)
 
-            now = timezone.now()
             user = User.objects.create_user(
                 email=validated_data["email"],
                 password=validated_data["password"],
@@ -140,7 +144,7 @@ class RegisterSerializer(serializers.Serializer):
                 position=validated_data.get("position", ""),
                 documento=validated_data.get("documento", ""),
                 trial_start_date=now,
-                trial_end_date=now + timedelta(days=14),
+                trial_end_date=now + timedelta(days=TRIAL_DAYS),
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
             )
@@ -337,10 +341,14 @@ class GoogleOAuthSerializer(serializers.Serializer):
 
             from django.utils import timezone
 
+            from billing.services import TRIAL_DAYS, start_trial
+
+            now = timezone.now()
             tenant = Tenant.objects.create(name=full_name)
             tenant.plan = "semilla"
             tenant.save()
-            now = timezone.now()
+            # Mismo alta que el registro sin licencia: la prueba corre desde ya.
+            start_trial(tenant, now)
             user = User.objects.create_user(
                 email=email,
                 password=None,
@@ -349,7 +357,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 role=User.Role.ADMIN,
                 is_active=True,
                 trial_start_date=now,
-                trial_end_date=now + timedelta(days=14),
+                trial_end_date=now + timedelta(days=TRIAL_DAYS),
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
             )

@@ -137,7 +137,7 @@ class ForgotPasswordView(APIView):
             try:
                 send_password_reset_email(user, token_str)
             except Exception:
-                logger.exception("Failed to send password reset email to %s", email)
+                logger.exception("Failed to send password reset email to user %s", user.pk)
         except _User.DoesNotExist:
             pass
 
@@ -226,7 +226,7 @@ class ResendConfirmationView(APIView):
             try:
                 send_confirmation_email(user.email, token.code)
             except Exception:
-                logger.exception("Failed to resend confirmation email to %s", email)
+                logger.exception("Failed to resend confirmation email to user %s", user.pk)
 
         cache.set(cache_key, attempts + 1, timeout=3600)
 
@@ -331,7 +331,7 @@ class UserListCreateView(APIView):
             send_password_reset_email(user, token_str)
         except Exception:
             invitation_sent = False
-            logger.exception("No se pudo enviar la invitación de acceso a %s", user.email)
+            logger.exception("No se pudo enviar la invitación de acceso al usuario %s", user.pk)
 
         return Response(
             {

@@ -828,37 +828,33 @@ class TestLatePaymentAfterTheCancellation:
         assert tenant.billing_status == "cancelled"
 
 
-class _Day(date):
-    """`date` con `today()` desplazado: simula la corrida de otro día.
-
-    Se parchea en `billing.tasks` y `billing.services`, que comparan y fechan con
-    `date.today()`. No hay freezegun en el proyecto.
-    """
-
-    offset = 0
-
-    @classmethod
-    def today(cls):
-        return date.fromordinal(date.today().toordinal() + cls.offset)
-
-
 def _on_day(offset):
-    day = type("_DayShifted", (_Day,), {"offset": offset})
-    return patch.multiple(tasks, date=day), patch.multiple(services, date=day)
+    """Simula la corrida de otro día: "hoy" desplazado `offset` días.
+
+    `billing.tasks` y `billing.services` comparan y fechan con
+    `timezone.localdate()`, así que se desplaza esa función. No hay freezegun en
+    el proyecto.
+    """
+    real_localdate = timezone.localdate
+
+    def shifted(value=None, timezone=None):
+        if value is not None:
+            return real_localdate(value, timezone)
+        return real_localdate(timezone=timezone) + timedelta(days=offset)
+
+    return patch("django.utils.timezone.localdate", shifted)
 
 
 def _run_dispatcher_on(offset):
     """Corre el dispatcher mensual `offset` días después de hoy y devuelve los ids
     que despachó, sin encolar nada."""
-    tasks_patch, services_patch = _on_day(offset)
-    with tasks_patch, services_patch, patch.object(tasks.charge_single_tenant, "delay") as delay:
+    with _on_day(offset), patch.object(tasks.charge_single_tenant, "delay") as delay:
         tasks.charge_monthly_subscriptions()
     return {call.args[0] for call in delay.call_args_list}
 
 
 def _charge_on(offset, tenant, status="APPROVED"):
-    tasks_patch, services_patch = _on_day(offset)
-    with tasks_patch, services_patch, _wompi_charge_returns(status) as charge:
+    with _on_day(offset), _wompi_charge_returns(status) as charge:
         result = tasks.charge_single_tenant(str(tenant.id))
     return result, charge
 

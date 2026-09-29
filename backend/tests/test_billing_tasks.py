@@ -91,12 +91,14 @@ class TestCheckExpiredTrialsDispatch:
             active=True,
             trial_ends_at=timezone.now() - timedelta(days=1),
         )
-        Tenant.objects.create(
+        _payment_method(expired)
+        running = Tenant.objects.create(
             name="Active trial",
             billing_status="trial",
             active=True,
             trial_ends_at=timezone.now() + timedelta(days=3),
         )
+        _payment_method(running)
 
         with patch.object(tasks.process_expired_trial, "delay") as delay:
             result = tasks.check_expired_trials()
@@ -104,21 +106,43 @@ class TestCheckExpiredTrialsDispatch:
         assert result == {"dispatched": 1}
         assert delay.call_args.args[0] == str(expired.id)
 
+    def test_skips_expired_trials_without_a_card(self):
+        """Sin tarjeta no hay nada que cobrar: no se despacha cada día."""
+        Tenant.objects.create(
+            name="Expired without card",
+            billing_status="trial",
+            active=True,
+            trial_ends_at=timezone.now() - timedelta(days=1),
+        )
+
+        with patch.object(tasks.process_expired_trial, "delay") as delay:
+            result = tasks.check_expired_trials()
+
+        assert result == {"dispatched": 0}
+        delay.assert_not_called()
+
 
 class TestProcessExpiredTrial:
-    def test_cancels_when_no_payment_method(self):
+    def test_keeps_the_tenant_readable_when_no_payment_method(self):
+        """Día 14 sin tarjeta: activo, en `trial` con la prueba vencida, sin cambios.
+
+        Antes pasaba a `active=False` y `cancelled`, y perdía hasta la lectura.
+        """
         tenant = Tenant.objects.create(
             name="T",
             billing_status="trial",
             active=True,
             trial_ends_at=timezone.now() - timedelta(days=1),
         )
-        result = tasks.process_expired_trial(str(tenant.id))
+        with patch.object(tasks.services, "process_charge") as charge:
+            result = tasks.process_expired_trial(str(tenant.id))
 
+        charge.assert_not_called()
         tenant.refresh_from_db()
-        assert result["status"] == "cancelled"
-        assert tenant.active is False
-        assert tenant.billing_status == "cancelled"
+        assert result == {"tenant_id": str(tenant.id), "status": "trial_expired_no_card"}
+        assert tenant.active is True
+        assert tenant.billing_status == "trial"
+        assert tenant.next_billing_date is None
 
     def test_charges_when_payment_method_present(self):
         tenant = Tenant.objects.create(

@@ -11,8 +11,8 @@ logger = logging.getLogger(__name__)
 class TenantMiddleware:
     """Resuelve `request.tenant` a partir del JWT.
 
-    Un tenant inactivo (`Tenant.active=False`, lo deja así una prueba vencida
-    sin método de pago) no llega a las vistas con `request.tenant=None`: eso
+    Un tenant inactivo (`Tenant.active=False`, hoy solo se pone a mano desde el
+    admin) no llega a las vistas con `request.tenant=None`: eso
     hacía que `billing/status/` fallara con 500 y que `auth/users/` filtrara por
     `tenant IS NULL`, que son los usuarios sin tenant (staff). Falla cerrado:
     responde 403 con un `detail` claro, salvo en las rutas que la cuenta

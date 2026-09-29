@@ -470,6 +470,37 @@ Resolve it by hand with the customer (a refund through Wompi or a credit),
 outside the backend. These lines only live as long as the container: search
 them before a deploy recreates it (§ Monitor logs, Retention).
 
+**Trial tenants with no trial end date (signed up before it was set at
+signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
+tenant that signed up without a license and never added one is still `trial`
+with `trial_ends_at` NULL: its trial never expires and it never becomes
+read-only. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
+existing rows are **not** backfilled: setting the date can put an account in
+read-only overnight, so it is a per-case decision after talking to the
+customer. List them with this read-only query (no names or emails, the
+transaction is read-only and rolled back):
+
+```bash
+docker exec -i terracore-db psql -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+BEGIN TRANSACTION READ ONLY;
+SELECT t.id,
+       t.created_at::date AS signed_up,
+       t.active,
+       EXISTS (SELECT 1 FROM payment_methods pm WHERE pm.tenant_id = t.id) AS has_card
+FROM tenants t
+WHERE t.billing_status = 'trial'
+  AND t.trial_ends_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM license_codes l WHERE l.used_by_id = t.id AND l.is_used
+  )
+ORDER BY t.created_at;
+ROLLBACK;
+SQL
+```
+
+The same filter through the ORM, from the `web` container:
+`Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
+
 **`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
 usuario `gh-runner` del runner self-hosted le falta la ACL sobre
 `/home/deploy` o sobre `backend/` del stack destino — ver § Permisos del

@@ -1,5 +1,5 @@
 import logging
-from datetime import date, timedelta
+from datetime import timedelta
 from uuid import uuid4
 
 from django.db import transaction
@@ -15,6 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 CANCELLATION_NOTICE_DAYS = 30
+
+# Días de la prueba gratuita. Corre desde el registro, con o sin tarjeta (ver
+# `start_trial`): es lo que promete la landing, "14 días sin tarjeta".
+TRIAL_DAYS = 14
 
 # Días que cubre un cobro aprobado.
 PAID_PERIOD_DAYS = 30
@@ -69,7 +73,7 @@ def mark_charge_failed(tenant) -> None:
         tenant.billing_status = "past_due"
         fields.append("billing_status")
     if tenant.next_billing_date is None and tenant.trial_ends_at is not None:
-        tenant.next_billing_date = date.today() + timedelta(days=1)
+        tenant.next_billing_date = timezone.localdate() + timedelta(days=1)
         fields.append("next_billing_date")
     if fields:
         tenant.save(update_fields=fields)
@@ -86,7 +90,9 @@ def schedule_cancellation(tenant):
         return tenant
 
     tenant.cancellation_requested_at = timezone.now()
-    tenant.cancellation_effective_at = date.today() + timedelta(days=CANCELLATION_NOTICE_DAYS)
+    tenant.cancellation_effective_at = timezone.localdate() + timedelta(
+        days=CANCELLATION_NOTICE_DAYS
+    )
     tenant.save(update_fields=["cancellation_requested_at", "cancellation_effective_at"])
     logger.info(
         "Cancelación programada para tenant %s con efecto %s",
@@ -235,8 +241,13 @@ def apply_cancellation(tenant) -> None:
     """Ejecuta una cancelación cuya fecha efectiva ya llegó.
 
     Se deja `active=True` a propósito: el acceso queda en solo lectura vía
-    TrialExpiredMiddleware, de modo que el cliente todavía puede consultar y
-    exportar sus datos. No se borra nada.
+    TrialExpiredMiddleware, de modo que el cliente todavía puede consultar sus
+    datos (las lecturas pasan). No se borra nada.
+
+    Exportar no: los pasos del flujo de exportación (`request`, `approve`,
+    `consume`) son escrituras, que TrialExpiredMiddleware bloquea para un
+    tenant `cancelled`, y el plan Semilla no incluye exportación en ningún
+    estado.
     """
     tenant.billing_status = "cancelled"
     tenant.next_billing_date = None
@@ -244,7 +255,30 @@ def apply_cancellation(tenant) -> None:
     logger.info("Cancelación aplicada para tenant %s", tenant.id)
 
 
+def start_trial(tenant, started_at) -> None:
+    """Abre la prueba de `TRIAL_DAYS` días de un tenant recién registrado.
+
+    La prueba corre desde el registro, sin tarjeta. Antes solo el primer
+    `save_payment_method` fijaba `trial_ends_at`, así que quien nunca agregaba
+    tarjeta quedaba en `trial` con `trial_ends_at` nulo: la prueba no vencía y
+    `TrialExpiredMiddleware` nunca lo pasaba a solo lectura.
+
+    `started_at` es el mismo instante con que el registro fija
+    `User.trial_end_date`, para que las dos fechas coincidan. Un registro con
+    licencia no la abre: `activate_license` deja `trial_ends_at` en nulo.
+    """
+    tenant.trial_ends_at = started_at + timedelta(days=TRIAL_DAYS)
+    tenant.save(update_fields=["trial_ends_at"])
+
+
 def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: str) -> PaymentMethod:
+    """Registra o reemplaza la tarjeta del tenant.
+
+    No toca una prueba que ya corre: desde que el registro fija `trial_ends_at`
+    (`start_trial`), agregar la tarjeta no la reinicia ni la alarga. Solo un
+    tenant en `trial` sin fecha, registrado antes de ese cambio, la abre aquí
+    con su primera tarjeta, como hacía siempre.
+    """
     is_first_card = not PaymentMethod.objects.filter(tenant=tenant).exists()
 
     pm, _ = PaymentMethod.objects.update_or_create(
@@ -257,7 +291,7 @@ def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: st
     )
 
     if is_first_card and tenant.billing_status == "trial" and tenant.trial_ends_at is None:
-        tenant.trial_ends_at = timezone.now() + timedelta(days=14)
+        tenant.trial_ends_at = timezone.now() + timedelta(days=TRIAL_DAYS)
         tenant.save(update_fields=["trial_ends_at"])
 
     return pm
@@ -481,7 +515,7 @@ def process_charge(tenant) -> Payment:
 
     amount = wompi_service.get_plan_amount_cents(tenant.plan)
     reference = f"TC-{tenant.id}-{uuid4().hex[:8].upper()}"
-    today = date.today()
+    today = timezone.localdate()
 
     with transaction.atomic():
         # Con la fila del tenant bloqueada, dos workers que cobran al mismo

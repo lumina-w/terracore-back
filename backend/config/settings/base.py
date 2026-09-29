@@ -261,6 +261,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.tasks.apply_scheduled_cancellations",
         "schedule": crontab(hour=3, minute=0),
     },
+    # Después de las de billing: un fin de prueba cobrado a la 01:00 ya dejó el
+    # tenant en `active` y no recibe el aviso de prueba vencida.
+    "check-trial-notifications": {
+        "task": "billing.tasks.check_trial_notifications",
+        "schedule": crontab(hour=4, minute=0),
+    },
 }
 
 # Wompi
