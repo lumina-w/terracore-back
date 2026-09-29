@@ -1230,7 +1230,7 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
-| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Deja al tenant en `past_due` |
+| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
 | `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
@@ -1248,6 +1248,19 @@ cancelaciones no lo vuelve a cancelar. Código vacío, que no es texto, inválid
 o usado: `400`; rol distinto de Admin: `403`. El canje bloquea la fila del
 código, así que de dos canjes simultáneos del mismo código solo uno lo activa y
 el otro recibe `400 {"detail": "Código inválido o ya utilizado."}`.
+
+Una licencia activa cubre el servicio: el tenant canjeó un código, su cuenta no
+está cancelada y no tiene ciclo de cobro propio (`next_billing_date=null`).
+Mientras lo esté, la tarjeta no es de lo que depende:
+
+- `DELETE /billing/payment-method/` borra la tarjeta (`204`) sin cambiar
+  `billing_status`. Antes lo dejaba en `past_due` (solo lectura) aunque la
+  licencia lo cubría. Sin licencia activa, un tenant `active` sin cancelación
+  programada sigue pasando a `past_due`; en prueba, moroso o cancelado no
+  cambia.
+- El resultado tardío por webhook de un cobro que quedó `pending` antes de
+  activar la licencia actualiza el pago, pero no el tenant (ver "Cobros
+  pendientes y pagos tardíos").
 
 #### Tipo de operación
 
@@ -1328,6 +1341,14 @@ El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.update
   `past_due`. `ERROR` antes se ignoraba. Un rechazo no degrada al tenant si ya
   tiene un cobro más reciente o si su cuenta está cancelada.
 - `PENDING` no cambia nada.
+
+Con una licencia activa (ver "Activar una licencia") el pago se actualiza
+igual, pero el tenant no cambia: un rechazo no lo deja `past_due` y un
+`APPROVED` no le pone `next_billing_date`, así que el dispatcher mensual no
+empieza a cobrarle. Antes pasaban las dos cosas con el resultado tardío de un
+cobro que quedó `pending` antes de activar la licencia. Ese `APPROVED` es un
+cobro por un período que la licencia ya cubre: deja el mismo log de doble
+cobro (abajo) con `covered_by=license`.
 
 Mientras un cobro esté `pending`, las tareas diarias (fin de prueba y
 renovación mensual) no abren otro para ese tenant. Si pasan 3 días sin
