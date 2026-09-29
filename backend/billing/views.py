@@ -153,16 +153,8 @@ class PaymentMethodView(APIView):
             pm = tenant.payment_method
         except PaymentMethod.DoesNotExist:
             return Response({"detail": "No tienes método de pago registrado."}, status=404)
-        pm.delete()
-
-        # Quitar la tarjeta es la cancelación de facto que intenta un cliente.
-        # Antes no tocaba el estado de facturación, así que el plan seguía
-        # 'active' y el servicio quedaba gratis de forma indefinida. Se marca
-        # moroso salvo que ya haya una cancelación programada, que tiene su
-        # propio calendario y no debe degradarse antes de tiempo.
-        if tenant.billing_status == "active" and not tenant.has_scheduled_cancellation:
-            services.mark_past_due(tenant)
-
+        # Cuándo pasa a moroso (y cuándo no) vive en el servicio.
+        services.remove_payment_method(tenant, pm)
         return Response(status=204)
 
 

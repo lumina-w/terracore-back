@@ -172,6 +172,65 @@ def activate_license(tenant, plan) -> None:
     logger.info("Licencia activada para tenant %s con plan %s", tenant.id, plan)
 
 
+def has_active_license(tenant) -> bool:
+    """Si una licencia canjeada cubre hoy el servicio del tenant.
+
+    Una licencia no vence ni se cobra: `activate_license` deja al tenant
+    `active`, sin prueba y sin `next_billing_date`. Lo cubre mientras se
+    cumplan las tres cosas:
+
+    - canjeó un código (`LicenseCode.used_by`), que es el único registro de que
+      tiene licencia. El estado solo (`active` sin fecha de cobro) no basta:
+      también lo tendría un tenant editado a mano desde el admin;
+    - la cuenta no está cancelada: una licencia cancelada ya no cubre nada;
+    - no tiene un ciclo de cobro propio (`next_billing_date` nulo): si paga mes
+      a mes, lo que cubre el período es ese pago, no la licencia.
+    """
+    if tenant.billing_status == "cancelled" or tenant.next_billing_date is not None:
+        return False
+    return LicenseCode.objects.filter(used_by=tenant, is_used=True).exists()
+
+
+def depends_on_payment_method(tenant) -> bool:
+    """Si el servicio del tenant depende de cobrarle una tarjeta guardada.
+
+    No depende si una licencia activa lo cubre (`has_active_license`) ni si le
+    queda otro método de pago con el que cobrarle. Hoy el modelo admite una
+    sola tarjeta por tenant (`PaymentMethod.tenant` es OneToOne), así que tras
+    borrarla no queda ninguna; la comprobación mantiene la regla completa si
+    eso cambia.
+    """
+    if has_active_license(tenant):
+        return False
+    return not PaymentMethod.objects.filter(tenant=tenant).exists()
+
+
+def remove_payment_method(tenant, payment_method) -> None:
+    """Borra la tarjeta del tenant y lo deja moroso si dependía de ella.
+
+    Quitar la tarjeta es la cancelación de facto que intenta un cliente: antes
+    no tocaba el estado de facturación, el plan seguía `active` y el servicio
+    quedaba gratis de forma indefinida. Por eso un tenant `active` pasa a
+    `past_due`, salvo que:
+
+    - tenga una cancelación programada, que tiene su propio calendario y no
+      debe degradarse antes de tiempo;
+    - no dependa de esa tarjeta (`depends_on_payment_method`). Un tenant con
+      licencia que borraba la tarjeta que le quedó de la prueba pasaba a
+      `past_due`, y a solo lectura, aunque la licencia lo cubre.
+
+    Un tenant en prueba, moroso o cancelado no cambia de estado.
+    """
+    with transaction.atomic():
+        payment_method.delete()
+        if (
+            tenant.billing_status == "active"
+            and not tenant.has_scheduled_cancellation
+            and depends_on_payment_method(tenant)
+        ):
+            mark_past_due(tenant)
+
+
 def apply_cancellation(tenant) -> None:
     """Ejecuta una cancelación cuya fecha efectiva ya llegó.
 
@@ -345,6 +404,57 @@ def flag_double_payment(payment) -> list:
     return others
 
 
+def flag_payment_covered_by_license(payment):
+    """Registra un cobro aprobado para un tenant al que ya cubre una licencia.
+
+    El caso: un cobro que quedó PENDING antes de activar la licencia y que
+    Wompi aprueba después. El cliente pagó un período que la licencia ya
+    cubría. Igual que `flag_double_payment`, no se reembolsa ni se anula nada:
+    queda un log de nivel error con el mismo marcador
+    `DOUBLE_PAYMENT_LOG_MARKER`, así ops encuentra los dos casos con una sola
+    búsqueda, y `covered_by=license` con la licencia en lugar del otro pago. Se
+    registra el id de la licencia, no su código.
+
+    Devuelve la licencia canjeada más reciente del tenant.
+    """
+    license_code = (
+        LicenseCode.objects.filter(used_by_id=payment.tenant_id, is_used=True)
+        .order_by("-used_at")
+        .first()
+    )
+    license_id = license_code.pk if license_code else None
+    license_plan = license_code.plan if license_code else None
+    license_used_at = license_code.used_at if license_code else None
+    logger.error(
+        "[%s] tenant=%s payment=%s reference=%s wompi_tx=%s amount_in_cents=%s "
+        "period=%s/%s covered_by=license license=%s license_plan=%s license_used_at=%s",
+        DOUBLE_PAYMENT_LOG_MARKER,
+        payment.tenant_id,
+        payment.pk,
+        payment.wompi_reference,
+        payment.wompi_transaction_id,
+        payment.amount_in_cents,
+        payment.period_start,
+        payment.period_end,
+        license_id,
+        license_plan,
+        license_used_at,
+        extra={
+            "billing_double_payment": {
+                "tenant_id": str(payment.tenant_id),
+                "covered_by": "license",
+                "payment_ids": [str(payment.pk)],
+                "wompi_references": [payment.wompi_reference],
+                "wompi_transaction_ids": [payment.wompi_transaction_id],
+                "amounts_in_cents": [payment.amount_in_cents],
+                "periods": [[str(payment.period_start), str(payment.period_end)]],
+                "license_id": str(license_id) if license_id else None,
+            }
+        },
+    )
+    return license_code
+
+
 def process_charge(tenant) -> Payment:
     """Cobra el plan con la tarjeta guardada.
 
@@ -455,6 +565,16 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
       rechazo tardío de un cobro viejo no debe tumbar a quien ya pagó uno más
       nuevo.
     - Cualquier otro estado (PENDING) no es final y no cambia nada.
+
+    Si el tenant tiene una licencia activa (`has_active_license`), el pago se
+    registra igual pero el tenant no cambia: un rechazo no lo degrada y un
+    aprobado no le abre un ciclo de cobro. Es el resultado tardío de un cobro
+    que quedó PENDING antes de activar la licencia. Antes el rechazo dejaba en
+    `past_due` (solo lectura) a quien la licencia cubre, y el aprobado le ponía
+    `next_billing_date` y el dispatcher empezaba a cobrarle cada mes. Ese
+    aprobado es dinero cobrado por un período que la licencia ya cubría, así
+    que se registra con el marcador del doble cobro
+    (`flag_payment_covered_by_license`) para resolverlo a mano.
     """
     tenant = payment.tenant
 
@@ -463,7 +583,11 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
         payment.status = Payment.Status.APPROVED
         payment.wompi_transaction_id = wompi_tx_id
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-        start_paid_period(tenant, timezone.localdate())
+        if has_active_license(tenant):
+            if not was_approved:
+                flag_payment_covered_by_license(payment)
+        else:
+            start_paid_period(tenant, timezone.localdate())
         if not was_approved:
             flag_double_payment(payment)
         return
@@ -472,6 +596,13 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
         payment.status = Payment.Status.DECLINED
         payment.wompi_transaction_id = wompi_tx_id
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+        if has_active_license(tenant):
+            logger.info(
+                "Tenant %s tiene licencia activa: el rechazo tardío del cobro %s no cambia su estado",
+                tenant.id,
+                payment.wompi_reference,
+            )
+            return
         newer_charge = Payment.objects.filter(
             tenant=tenant, created_at__gt=payment.created_at
         ).exists()
