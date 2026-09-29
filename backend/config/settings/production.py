@@ -47,32 +47,4 @@ CORS_ALLOW_CREDENTIALS = True
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-LOGGING = {
-    "version": 1,
-    "disable_existing_loggers": False,
-    "formatters": {
-        "audit": {
-            "format": "%(message)s",
-        },
-    },
-    "handlers": {
-        "console": {"class": "logging.StreamHandler"},
-        "audit_console": {
-            "class": "logging.StreamHandler",
-            "formatter": "audit",
-            "level": "INFO",
-        },
-    },
-    "loggers": {
-        "terracore.audit": {
-            "handlers": ["audit_console"],
-            "level": "INFO",
-            "propagate": False,
-        },
-        "django.security": {
-            "handlers": ["console"],
-            "level": "DEBUG",
-            "propagate": True,
-        },
-    },
-}
+# LOGGING es el de base.py: consola a stdout, que sale en `docker compose logs`.
