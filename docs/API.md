@@ -1206,6 +1206,38 @@ histórico no tiene columna de sede, así que no se puede servir recortado. El d
 `detail`: sirve la misma fila consolidada que el listado, así que negar solo el listado
 dejaba la lectura abierta por id.
 
+**Escritura con sede.** La restricción también vale al escribir, no solo al leer. Un
+usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
+las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una de sus sedes
+permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
+`inventory/supplies` e `inventory/tools`, a cada fila de sus importes (`.../import/`) y al
+push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no cambia.
+
+- Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
+  `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes
+  acceso a esta sede."]}}`. Una sede de otro tenant o inexistente sigue siendo el `400` de
+  siempre (`"Clave primaria ... inválida - objeto no existe."`).
+- `POST /health/vaccines/` (y su importe): la vacuna no tiene sede propia, así que la regla
+  cae sobre el animal. Un animal de una sede no permitida, o sin sede (es del consolidado,
+  que el usuario acotado no ve), responde `400` con
+  `"errors": {"animal": ["No tienes acceso a la sede de este animal."]}`.
+- Crear sin `facility` o con `facility: null` **se admite**, también a un usuario acotado
+  (igual que en `/sync/`): el registro queda en el consolidado, así que el usuario no lo
+  vuelve a ver en sus listados. Para que aparezca en su sede, el cliente debe mandarla.
+- Editar (`PUT`, `PATCH`) un registro que ya está en una sede no permitida, o sin sede,
+  responde `404`, igual que su detalle: el queryset lo oculta y el serializer no llega a
+  correr. Mover un registro propio a una sede no permitida es el `400` de arriba.
+- Importes: `production/batches`, `inventory/supplies` e `inventory/tools` reportan la fila
+  como error (`errors[].detail` trae el mensaje) y guardan las válidas, como con cualquier
+  fila inválida. `animals`, `crops` y `health/vaccines` rechazan el archivo entero
+  (`VALIDATION_FAILED`), con `errors[].fields.facility` (o `.animal`) en
+  `["Campo 'facility': No tienes acceso a esta sede."]`.
+- `POST /facilities/permissions/` no cambia de códigos: un `user` o `facility` de otro
+  tenant, y también uno inexistente, responden `400` con `"No pertenece a tu tenant."`.
+  Ahí el admin elige entre todas las sedes del tenant, no entre las suyas.
+- Todavía **no** aplica a `finance/purchases` ni `finance/losses`: su `facility` sigue
+  validándose solo contra el tenant.
+
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
 sus serializers. En `Animal` convive con el campo de texto `location` (aún no

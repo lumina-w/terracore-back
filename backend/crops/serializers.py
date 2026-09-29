@@ -1,8 +1,7 @@
 from rest_framework import serializers
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from core.fields import PermittedFacilityField
 from core.validators import validate_not_future
-from facilities.models import Facility
 
 from .models import Crop
 
@@ -10,11 +9,7 @@ from .models import Crop
 class CropSerializer(serializers.ModelSerializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     variety = serializers.CharField(required=False, allow_blank=True, max_length=100)
-    facility = TenantScopedPrimaryKeyRelatedField(
-        queryset=Facility.objects.all(),
-        required=False,
-        allow_null=True,
-    )
+    facility = PermittedFacilityField()
 
     class Meta:
         model = Crop

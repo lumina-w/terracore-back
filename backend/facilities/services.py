@@ -61,6 +61,42 @@ def scope_to_permitted_facilities(qs, user, field="facility"):
     return qs.filter(**{f"{field}__in": ids})
 
 
+FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a esta sede."
+ANIMAL_FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a la sede de este animal."
+
+
+def ensure_facility_permitted(
+    user, facility_id, message=FACILITY_NOT_PERMITTED_MSG, *, allow_unassigned=True
+):
+    """Rechaza la escritura si `facility_id` no es una sede permitida del usuario.
+
+    Es el equivalente de escritura de `scope_to_permitted_facilities`: un usuario
+    acotado no puede crear ni mover un registro a una sede que no ve. Sin filas de
+    `UserFacilityPermission` no hay restricción y no se comprueba nada.
+
+    `allow_unassigned` decide qué pasa con `facility_id=None`:
+
+    - `True` (por defecto, para el campo `facility` de un registro): crear o dejar
+      un registro sin sede se admite, igual que en `/sync/`. Queda en el
+      consolidado, que un usuario acotado no ve, pero no toca datos de ninguna
+      otra sede.
+    - `False` (para referencias a un registro que ya existe, como el animal de una
+      vacuna): un registro sin sede es del consolidado y este usuario no lo ve,
+      así que no puede escribir sobre él. Es la misma regla de las lecturas.
+
+    Levanta un `ValidationError` con código `facility_not_permitted`. Ese código
+    distingue este rechazo del `invalid` genérico en los importes CSV, que le dan
+    un texto propio a los `invalid`.
+    """
+    ids = permitted_facility_ids(user)
+    if ids is None:
+        return
+    if facility_id is None and allow_unassigned:
+        return
+    if facility_id not in ids:
+        raise ValidationError(message, code="facility_not_permitted")
+
+
 DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
 DELETED_DUPLICATE_NAME_MSG = (
     "Ya existe una sede eliminada con este nombre. Usa otro nombre para esta sede."
