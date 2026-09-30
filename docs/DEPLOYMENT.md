@@ -14,6 +14,34 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat`, `front` (static SPA server) |
 | Frontend | `ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}`, pulled by `deploy.sh`. Nginx proxies `/` to it over the compose network |
 
+### Isolation from other projects
+
+The VPS is shared with other projects of the organization. TerraCore shares
+nothing with them but the machine, and nothing it creates has a generic name:
+
+- **Directories:** `/opt/terracore/production` (branch `main`),
+  `/opt/terracore/staging` (branch `stg`), `/opt/terracore/certs/staging`
+  (staging TLS files) and `/opt/terracore/acme` (certbot webroot for the
+  production certificate).
+- **Compose projects:** `terracore-prod` and `terracore-stg`, pinned with `name:`
+  in each compose file and never derived from the directory name.
+- **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
+- **Networks:** `terracore_prod_net` and `terracore_stg_net`.
+- **Volumes:** `terracore_prod_postgres_data`, `terracore_prod_media_data`,
+  `terracore_stg_postgres_data` and `terracore_stg_media_data`.
+- **Env files:** `backend/.env` and `backend/.env.stg`, one per stack. No
+  variable, file or secret is shared between stacks or with another project.
+- **Backups:** `/opt/backups/terracore/{postgres,media}/{daily,weekly}/`, log in
+  `/var/log/terracore-backup.log`, one cron entry owned by `deploy`. The offsite
+  copy (`rclone`) syncs `/opt/backups/terracore` only.
+- **Ports 80 and 443:** one process per host can listen on them. Production's
+  `nginx` service publishes them and serves `backend/nginx/nginx.prod.conf` from
+  this repo and nothing else. Another project on the same host needs its own host,
+  or a proxy in front of both that belongs to neither project.
+
+Name every new container, network, volume, directory and cron entry with the
+`terracore` prefix, and never add a bind mount to a path another project owns.
+
 ## One-time Setup
 
 ### 1. SSH into the VPS
@@ -28,12 +56,15 @@ ssh deploy@77.37.49.224
 the repo can be cloned anywhere on the VPS.
 
 ```bash
-git clone git@github.com:lumina-w/terracore-back.git /home/deploy/terracore-back
-cd /home/deploy/terracore-back/backend
+sudo install -d -o deploy -g deploy -m 755 /opt/terracore
+git clone git@github.com:lumina-w/terracore-back.git /opt/terracore/production
+cd /opt/terracore/production/backend
 ```
 
-The path above (`/home/deploy/terracore-back`) is just this VPS's convention,
-not a requirement. If `deploy.sh` is ever invoked from outside the repo
+On this VPS every TerraCore environment has its own directory under
+`/opt/terracore/`, owned by `deploy`: `/opt/terracore/production` (branch
+`main`) and `/opt/terracore/staging` (branch `stg`). The path is this VPS's
+convention, not a requirement. If `deploy.sh` is ever invoked from outside the repo
 directory (for example a cron job with its own working directory), set
 `TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
 `.github/workflows/cd-production.yml` reads the same override from the
@@ -46,13 +77,17 @@ path. The staging equivalent (`deploy-stg.sh`, triggered by
 Both variables point at the **repo root**, not at `backend/`. The `.env` /
 `.env.stg` files and the compose files live under `backend/`, so anything
 reading them (`deploy.sh`, `deploy-stg.sh`,
-`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself.
+`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself. On this
+VPS: `TERRACORE_REPO_PATH=/opt/terracore/production` and
+`TERRACORE_STG_REPO_PATH=/opt/terracore/staging`. If a Deployment
+Environment (`staging`, `production`) also defines one of them, that value wins
+over the repository and organization ones: keep a single definition.
 
 ### 3. Configure environment
 
 ```bash
-cp /home/deploy/terracore-back/backend/.env.example /home/deploy/terracore-back/backend/.env
-nano /home/deploy/terracore-back/backend/.env
+cp /opt/terracore/production/backend/.env.example /opt/terracore/production/backend/.env
+nano /opt/terracore/production/backend/.env
 ```
 
 Required production values:
@@ -92,10 +127,17 @@ WOMPI_BASE_URL=https://production.wompi.co/v1
 
 ### 4. SSL Certificate (Let's Encrypt)
 
+The app is served on `app.terracoreapp.co`, and that is the name of the
+certificate (`terracoreapp.co` itself is the landing page, hosted elsewhere).
+The first issuance can use `--standalone` because nothing listens on port 80
+yet. Renewal cannot: once the stack is up, `nginx` holds ports 80 and 443, so
+switch the certificate to the webroot method right after the first start
+(§ SSL renewal).
+
 ```bash
 apt install -y certbot
-certbot certonly --standalone -d terracoreapp.co -d app.terracoreapp.co
-# Certificates at /etc/letsencrypt/live/terracoreapp.co/
+certbot certonly --standalone -d app.terracoreapp.co
+# Certificate at /etc/letsencrypt/live/app.terracoreapp.co/
 ```
 
 Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
@@ -103,7 +145,7 @@ Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 ### 5. Build and start
 
 ```bash
-cd /home/deploy/terracore-back/backend
+cd /opt/terracore/production/backend
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -139,7 +181,7 @@ touching Docker if that file is missing or `FRONT_IMAGE_TAG_STG` is empty.
 For manual deploy:
 
 ```bash
-cd /home/deploy/terracore-back
+cd /opt/terracore/production
 bash deploy.sh
 ```
 
@@ -203,63 +245,74 @@ El digest vivo sale del job *Build and push image to GHCR* del último `CD
 Staging` / `CD Production` verde de `terracore-front`. La validación rechaza
 un `environment` desconocido o un digest mal formado antes de tocar el VPS.
 
-#### Permisos del runner self-hosted (`gh-runner`)
+#### Runner permissions (`gh-runner`)
 
-El job *Deploy updated front image* corre como el usuario de sistema
-`gh-runner` directamente en el VPS (sin SSH, ver CLAUDE.md § Deploy). Ese
-usuario necesita poder atravesar `/home/deploy` y leer/escribir dentro de
-`backend/` del stack que le toque (`terracore-back` para `main`,
-`terracore-stg` para `stg`) — nada más.
+The *Deploy updated front image* job runs as the system user `gh-runner`,
+directly on the VPS (no SSH, see CLAUDE.md § Deploy). For the stack it deploys
+it needs exactly three things:
 
-`/home/deploy` es `750 deploy:deploy` y `gh-runner` no pertenece al grupo
-`deploy`, así que sin una ACL explícita el `cd` del job falla con `Permission
-denied` antes de llegar siquiera al checkout. El paso también hace `sed -i`
-sobre `.env` / `.env.stg`, que crea un archivo temporal en `backend/` y lo
-renombra encima del original — eso exige permiso de escritura en el
-directorio `backend/`, no solo en el archivo.
+1. **Reach the stack.** `/opt/terracore` and both checkouts are `755`, so
+   `gh-runner` can traverse them and read the compose file. No ACL is needed on
+   `backend/` and nothing of TerraCore depends on `/home/deploy`.
+2. **Read and rewrite one file:** `backend/.env` (production) or
+   `backend/.env.stg` (staging). The job updates the digest line in place
+   (`set_env_var` in `deploy-on-dispatch.yml`): the file keeps its inode,
+   owner, mode and ACL, so the runner needs write access to that file only, not
+   to the directory. `sed -i` would need write access on `backend/` and would
+   leave the file owned by `gh-runner`, which is why it is not used.
+3. **Talk to Docker and to GHCR.** `gh-runner` is in the `docker` group
+   (root-equivalent, see CLAUDE.md § Deploy) and needs its own GHCR login, see
+   below.
 
-El VPS no tiene `sudo` ni el paquete `acl` instalado. Como alternativa a
-`setfacl`, el ACL se puede fijar escribiendo directamente el xattr
-`system.posix_acl_access` (requiere ser dueño del directorio):
-
-```bash
-# Traversal minimo sobre /home/deploy (no lista, no lee nada mas alli)
-setfacl -m u:gh-runner:--x /home/deploy   # o el equivalente via xattr si falta el paquete acl
-
-# rwx sobre backend/ del stack correspondiente, para el cd + sed -i + docker compose
-setfacl -m u:gh-runner:rwx /home/deploy/terracore-stg/backend   # stg
-setfacl -m u:gh-runner:rwx /home/deploy/terracore-back/backend  # main — pendiente de aplicar
-```
-
-Deliberadamente **no** se agrega `gh-runner` al grupo `deploy` (le daría
-escritura sobre todo el checkout, no solo `backend/`) ni se abre
-`/home/deploy` a "otros" (quedaría legible por cualquier usuario local del
-VPS). El ACL de `/home/deploy` es solo de tránsito (`--x`): `gh-runner` no
-puede listar el directorio ni leer archivos como `.ssh` o `.bash_history`
-que también viven ahí.
-
-Para revertir el ACL de un path:
+The env files are owned by `deploy`, mode `640`, with one named ACL entry for
+the runner. Production is shown; staging is the same with `.env.stg`:
 
 ```bash
-python3 -c "import os; os.removexattr('<path>', 'system.posix_acl_access')"
+f=/opt/terracore/production/backend/.env
+sudo chown deploy:deploy "$f"
+sudo chmod 640 "$f"
+sudo setfacl -m u:gh-runner:rw "$f"     # after chmod, never before
+getfacl -p "$f"                         # must show user:gh-runner:rw-
 ```
 
-> ⚠️ **Pendiente:** el ACL de `main` (`/home/deploy/terracore-back/backend`)
-> no está aplicado todavía — solo se verificó y corrigió `stg`. Sin él, un
-> `workflow_dispatch`/`repository_dispatch` con `environment: main` fallará
-> en el mismo punto (`sed -i .env`) aunque el `cd` inicial funcione (el ACL de
-> `/home/deploy` sí cubre a ambos stacks).
->
-> ⚠️ **Pendiente:** `.env.stg` es `664` (legible por cualquier usuario local
-> del VPS) y contiene secretos. Debería quedar en `640` con una ACL de
-> lectura solo para `gh-runner`, igual que el resto de `.env*` en producción.
+`chmod` on a file that has an ACL rewrites the ACL mask from the group bits, so
+running it after `setfacl` silently removes the runner's write access. If you
+ever `chmod` the file again, run the `setfacl` line again. With the ACL in
+place `ls -l` shows `-rw-rw----+`; the `+` is the ACL and the group bits show
+the mask, not the `deploy` group's real access (`group::r--`).
+
+`gh-runner` is deliberately **not** added to the `deploy` group (that would give
+it write access to the whole checkout) and no ACL is set on `backend/` or on
+`/home/deploy`. To remove an ACL entry left from an older setup:
+
+```bash
+sudo setfacl -x u:gh-runner /opt/terracore/production/backend   # or .../staging/backend
+sudo setfacl -x u:gh-runner /home/deploy
+```
+
+**GHCR pull credentials.** The front image is a private GHCR package and
+each Docker user has its own credentials: `deploy` (used by `deploy.sh` and
+`deploy-stg.sh` on first deploys) and `gh-runner` (used by this job). Without a
+login the job dies at `docker compose up -d` with `error from registry:
+unauthorized`. Log in once as the runner, typing the token at the prompt so it
+never lands in a shell history, a ticket or a chat:
+
+```bash
+sudo -u gh-runner -H docker login ghcr.io -u <github-user>
+sudo -u gh-runner -H docker manifest inspect \
+  ghcr.io/lumina-w/terracore-front@sha256:<a digest that exists>   # JSON, not "unauthorized"
+```
+
+Use a token that can only read packages (`read:packages`). GHCR has historically
+required a classic personal access token for this; check GitHub's current
+documentation when creating it, and rotate it when it expires.
 
 ### Backups
 
 One cron entry drives everything. Install or repair it with:
 
 ```bash
-cd /home/deploy/terracore-back
+cd /opt/terracore/production
 ./ops/install-cron.sh --dry-run   # preview the resulting crontab
 ./ops/install-cron.sh             # apply (idempotent, safe to re-run)
 ```
@@ -268,8 +321,8 @@ That schedules `ops/backup-all.sh` nightly at 02:00, which runs both:
 
 | Script | Contents | Destination |
 |---|---|---|
-| `ops/backup-pg.sh` | `pg_dump` of the database, gzipped | `/opt/backups/postgres/{daily,weekly}/` |
-| `ops/backup-media.sh` | tar of the `media_data` volume (user uploads) | `/opt/backups/media/{daily,weekly}/` |
+| `ops/backup-pg.sh` | `pg_dump` of the database, gzipped | `/opt/backups/terracore/postgres/{daily,weekly}/` |
+| `ops/backup-media.sh` | tar of the `media_data` volume (user uploads) | `/opt/backups/terracore/media/{daily,weekly}/` |
 
 Retention for both: 7 daily, 4 weekly (a Sunday copy). Log at
 `/var/log/terracore-backup.log`.
@@ -286,8 +339,8 @@ Run it by hand with `./ops/backup-all.sh`.
 the `.sql.gz` file exactly as `backup-pg.sh` wrote it:
 
 ```bash
-ls -lt /opt/backups/postgres/daily/          # pick the one you want
-./ops/restore-pg.sh /opt/backups/postgres/daily/terracore_20260101_020000.sql.gz
+ls -lt /opt/backups/terracore/postgres/daily/          # pick the one you want
+./ops/restore-pg.sh /opt/backups/terracore/postgres/daily/terracore_20260101_020000.sql.gz
 ```
 
 It asks for confirmation, then **drops and recreates** the database.
@@ -295,14 +348,14 @@ It asks for confirmation, then **drops and recreates** the database.
 Media is a plain tar, restored straight into the volume:
 
 ```bash
-docker run --rm -v backend_media_data:/data -v /opt/backups/media/daily:/backup:ro \
+docker run --rm -v terracore_prod_media_data:/data -v /opt/backups/terracore/media/daily:/backup:ro \
   alpine:3 tar xzf /backup/media_20260101_020000.tar.gz -C /data
 ```
 
 > **No restore has ever been verified on this server.** A backup that has not
 > been restored is not a confirmed backup. Test into a throwaway database:
 > ```bash
-> LATEST=$(ls -t /opt/backups/postgres/daily/*.sql.gz | head -1)
+> LATEST=$(ls -t /opt/backups/terracore/postgres/daily/*.sql.gz | head -1)
 > docker exec terracore-db psql -U "$DB_USER" -d postgres -c 'CREATE DATABASE restore_test;'
 > gunzip -c "$LATEST" | docker exec -i terracore-db psql -U "$DB_USER" restore_test
 > docker exec terracore-db psql -U "$DB_USER" -d restore_test -c 'SELECT count(*) FROM tenants;'
@@ -311,7 +364,7 @@ docker run --rm -v backend_media_data:/data -v /opt/backups/media/daily:/backup:
 
 ### Offsite backups (not active)
 
-`ops/backup-all.sh` can replicate `/opt/backups` to any rclone-supported
+`ops/backup-all.sh` can replicate `/opt/backups/terracore` to any rclone-supported
 provider. It is off until credentials exist. To turn it on:
 
 ```bash
@@ -319,7 +372,7 @@ apt install -y rclone
 rclone config                     # create a remote, e.g. named "b2"
 ```
 
-Then in `/home/deploy/terracore-back/backend/.env`:
+Then in `/opt/terracore/production/backend/.env`:
 
 ```env
 BACKUP_OFFSITE_ENABLED=true
@@ -392,7 +445,7 @@ deletes the oldest. `docker compose logs` reads across the rotated files. Why
 these values:
 
 - Bounded disk: 50 MB per container, 200 MB per stack, 400 MB with prod and
-  stg on the same VPS, next to PostgreSQL, the images and `/opt/backups`.
+  stg on the same VPS, next to PostgreSQL, the images and `/opt/backups/terracore`.
 - Enough history where it matters: `celery`, `celery-beat` and `scheduler`
   write a few lines per night, so 50 MB is months of billing jobs. `web` is
   dominated by gunicorn's access log (one line per request, around 300 bytes
@@ -409,7 +462,7 @@ fastest there.
 Rotation bounds the log, it does not keep it: a container's json-file log lives
 in that container's directory under `/var/lib/docker/containers/` and is
 deleted with it. `deploy.sh` recreates `web`, `scheduler`, `celery` and
-`celery-beat` on every deploy (`deploy-stg.sh` recreates `web`), and a
+`celery-beat` on every deploy (`deploy-stg.sh` does the same on stg), and a
 recreated container starts with an empty log, so **the previous container's
 logs are gone after a deploy**. Save what you need before deploying, for
 example:
@@ -551,18 +604,18 @@ active_queues` must list `celery` and `default`, `LLEN celery` must fall to 0,
 and `docker compose -f backend/docker-compose.prod.yml logs celery | grep
 BILLING_DOUBLE_PAYMENT` should be empty (§ Troubleshooting).
 
-**Staging picks it up late.** `deploy-stg.sh` only rebuilds and recreates `web`
-and `nginx` on a redeploy, so the stg worker keeps running with `-Q default`
-until something recreates it: the next front deploy to stg
-(`deploy-on-dispatch.yml` runs a plain `up -d`, which recreates every service
-whose compose configuration changed, with the image it already has), or by
-hand with
+**Staging.** `deploy-stg.sh` rebuilds and recreates `web`, `scheduler`, `celery`
+and `celery-beat` on every redeploy, like `deploy.sh`, so the stg worker picks up
+`-Q celery,default` and the beat expiry on the first stg deploy after this
+change. Before it, the script only recreated `web` and `nginx`, and a stg stack
+last deployed by the old script keeps the old worker (`-Q default`) and a beat
+without `expire_seconds` until it is redeployed. A plain `up -d` from
+`deploy-on-dispatch.yml` is not enough for the beat: it recreates a service
+with the image it already has, and that old image writes its schedule back to
+the `PeriodicTask` rows without expiry on every start. To fix a stack by hand
+without a full redeploy:
 `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps --build celery celery-beat scheduler`.
-The drain above happens at that moment. The expiry needs the rebuild: after a
-plain `up -d`, stg's `celery-beat` still runs its old image, whose settings
-have no `expire_seconds`, and on every start it writes that schedule back to
-its `PeriodicTask` rows. So on stg beat keeps publishing without expiry until
-`celery-beat` is rebuilt with `--build`.
+The drain above happens when the worker restarts.
 
 **Removing `default`.** Once both of these hold in prod and in stg:
 
@@ -579,19 +632,153 @@ Then change `-Q celery,default` to `-Q celery` in `docker-compose.prod.yml` and
 command; `tests/test_celery_queues.py` keeps passing because nothing routes to
 `default`) and deploy.
 
+### Moving production to the isolated stack
+
+One-time operation. Until 2026-09 the production stack ran in the compose project
+`backend` (derived from the directory name), with the volumes
+`backend_postgres_data` and `backend_media_data` and the network
+`backend_default`. `docker-compose.prod.yml` now pins `name: terracore-prod` and
+its own volume and network names (§ Isolation from other projects), and
+`deploy.sh` refuses to run while `terracore-web` still belongs to another project.
+The move recreates every production container and copies the data into the new
+volumes. It needs a maintenance window of a few minutes. The old volumes are not
+touched, so they are the rollback.
+
+Preconditions:
+
+- The change is on `main`, and no CD Production or front dispatch run is in progress.
+- `deploy` is logged in to GHCR: `docker manifest inspect` of the digest in `.env`
+  answers as `deploy`.
+- Room on disk for a second copy of both volumes (`docker system df -v`).
+
+Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
+
+1. Record the current state and take a fresh dump while the database is up:
+
+   ```bash
+   docker ps --filter label=com.docker.compose.project=backend --format '{{.Names}}' | sort
+   bash ops/backup-pg.sh          # prints the file it wrote; check the size
+   docker exec terracore-web python manage.py shell -c \
+     "from django.contrib.auth import get_user_model; from core.models import Tenant; print(Tenant.objects.count(), get_user_model().objects.count())"
+   ```
+
+2. Stop the legacy containers, the database last so Postgres shuts down cleanly.
+   Nothing is removed yet:
+
+   ```bash
+   docker stop terracore-nginx terracore-front terracore-celery-beat terracore-celery \
+     terracore-scheduler terracore-web terracore-redis
+   docker stop -t 60 terracore-db
+   ```
+
+3. Create the new volumes and copy the data into them. The subshell stops at the
+   first error. A volume that already exists is accepted only if it is empty
+   (compose creates named volumes on any `up`, so a failed earlier run can leave
+   an empty one); one with data in it stops the copy:
+
+   ```bash
+   (
+     set -e
+     for v in terracore_prod_postgres_data terracore_prod_media_data; do
+       if docker volume inspect "$v" >/dev/null 2>&1; then
+         docker run --rm --entrypoint sh -v "$v":/v:ro postgres:16-alpine \
+           -c 'test -z "$(ls -A /v)"' \
+           || { echo "$v exists and is not empty: stop and check it" >&2; exit 1; }
+       else
+         docker volume create "$v"
+       fi
+     done
+     docker run --rm --entrypoint sh -v backend_postgres_data:/from:ro \
+       -v terracore_prod_postgres_data:/to postgres:16-alpine -c 'cp -a /from/. /to/'
+     docker run --rm --entrypoint sh -v backend_media_data:/from:ro \
+       -v terracore_prod_media_data:/to postgres:16-alpine -c 'cp -a /from/. /to/'
+   )
+   ```
+
+   Check both copies before going on; each command must print `identical`:
+
+   ```bash
+   docker run --rm --entrypoint sh -v backend_postgres_data:/a:ro \
+     -v terracore_prod_postgres_data:/b:ro postgres:16-alpine \
+     -c 'diff -rq /a /b && echo postgres: identical'
+   docker run --rm --entrypoint sh -v backend_media_data:/a:ro \
+     -v terracore_prod_media_data:/b:ro postgres:16-alpine \
+     -c 'diff -rq /a /b && echo media: identical'
+   ```
+
+4. Remove the stopped legacy containers. Never with `-v`: the old volumes stay.
+   Redis has no volume, so the Celery tasks it still held are dropped; beat
+   publishes the next ones on schedule.
+
+   ```bash
+   docker rm terracore-nginx terracore-front terracore-celery-beat terracore-celery \
+     terracore-scheduler terracore-web terracore-redis terracore-db
+   ```
+
+5. Deploy by re-running the failed CD Production run of `main` (or with the next
+   push to `main`). `deploy.sh` finds no `terracore-web`, takes the first-deploy
+   path (pull, build, `up -d`, health, `migrate`) and everything starts under
+   `terracore-prod`. If a hand-made nginx configuration existed in the legacy
+   container (for example a shared front-door config), it is not carried over: the
+   new `nginx` serves only `backend/nginx/nginx.prod.conf`.
+
+6. Verify: every container carries the label `com.docker.compose.project=terracore-prod`;
+   `docker volume ls` lists the two `terracore_prod_*` volumes; the counts printed
+   in step 1 are the same; `https://terracoreapp.co/api/v1/health/` answers; and
+   `docker exec terracore-celery celery -A config inspect active_queues` lists
+   `celery` and `default` (§ Celery queues).
+
+7. Keep `backend_postgres_data`, `backend_media_data` and the network
+   `backend_default` for a few days. Remove them only after the new stack has
+   completed a nightly backup, and only with an explicit decision: removing a
+   volume is irreversible (`docker volume rm backend_postgres_data
+   backend_media_data`, then `docker network rm backend_default` if it is empty).
+
+Rollback, while the old volumes are untouched: stop and remove the new containers
+(`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
+redeploy the previous `main` commit with its own compose file, which still uses
+`backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
+in `terracore-docs`).
+
+Staging has been isolated since it was created, but its TLS files used to live in
+`/home/deploy/certs-stg`. Before this change reaches `stg`, copy them:
+`install -d -m 750 /opt/terracore/certs && cp -a /home/deploy/certs-stg
+/opt/terracore/certs/staging`. The next `up -d` of the staging stack mounts the
+new path, and Docker would create it empty if it did not exist, leaving nginx
+without certificates. Remove `/home/deploy/certs-stg` once staging has been
+redeployed and answers.
+
 ### SSL renewal (automatic)
 
-Certbot auto-renews 30 days before expiry. Verify with:
+`certbot.timer` (systemd, runs as root) calls `certbot renew` twice a day, and a
+certificate is renewed 30 days before it expires. The `app.terracoreapp.co`
+certificate must use the **webroot** method. `--standalone` needs port 80 free
+and the production `nginx` holds it, so a standalone renewal would fail until
+the certificate expires. `nginx` answers the challenges from `/opt/terracore/acme`
+(mounted as `/var/www/certbot`, see `nginx.prod.conf`), on port 80 and on 443
+because a redirect to HTTPS in front of the origin makes the validator ask again.
+
+Switch an existing certificate once, after the stack is up. This does not issue a
+new certificate: `certbot reconfigure` updates the renewal file and proves the new
+setup with a dry run. The directory must exist before the stack starts (Docker would
+create it owned by root):
 
 ```bash
-certbot renew --dry-run
+sudo install -d -o deploy -g deploy -m 755 /opt/terracore/acme
+sudo certbot reconfigure --cert-name app.terracoreapp.co \
+  --authenticator webroot --webroot-path /opt/terracore/acme \
+  --deploy-hook 'docker exec terracore-nginx nginx -s reload'
+sudo grep -E '^(authenticator|webroot_path|renew_hook)' \
+  /etc/letsencrypt/renewal/app.terracoreapp.co.conf
 ```
 
-To force renewal and restart Nginx:
+The deploy hook reloads `nginx` after each renewal so it serves the new files
+(`/etc/letsencrypt` is mounted from the host). Verify, and force a renewal when
+needed, with:
 
 ```bash
-certbot renew --force-renewal
-docker compose -f backend/docker-compose.prod.yml restart nginx
+sudo certbot renew --cert-name app.terracoreapp.co --dry-run
+sudo certbot renew --cert-name app.terracoreapp.co --force-renewal   # reloads nginx via the hook
 ```
 
 ## Container Architecture
@@ -640,7 +827,7 @@ Nginx serves:
 
 **502 Bad Gateway:** Web container not healthy. Check `docker compose logs web`.
 
-**SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/terracoreapp.co/cert.pem -noout -dates`.
+**SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/app.terracoreapp.co/cert.pem -noout -dates`.
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
 
@@ -700,7 +887,9 @@ SQL
 The same filter through the ORM, from the `web` container:
 `Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
 
-**`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
-usuario `gh-runner` del runner self-hosted le falta la ACL sobre
-`/home/deploy` o sobre `backend/` del stack destino — ver § Permisos del
-runner self-hosted (`gh-runner`).
+**`Deploy updated front image` fails with `Permission denied`:** at the `cd`,
+check that `/opt/terracore` and the checkout are `755`. On `.env` or `.env.stg`,
+the runner's ACL entry is missing or its mask was reset by a later `chmod`
+(`getfacl -p` must show `user:gh-runner:rw-`); see § Runner permissions
+(`gh-runner`). With `error from registry: unauthorized` at `docker compose up`,
+the runner has no GHCR login (same section).

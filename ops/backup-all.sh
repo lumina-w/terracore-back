@@ -19,7 +19,7 @@ set -uo pipefail
 OPS_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$OPS_DIR/.." && pwd)"
 ENV_FILE="$REPO_DIR/backend/.env"
-BACKUP_ROOT="/opt/backups"
+BACKUP_ROOT="/opt/backups/terracore"
 status=0
 
 # ── Load config from .env (same pattern as the other ops scripts) ─────────────
@@ -45,7 +45,7 @@ if ! bash "$OPS_DIR/backup-media.sh"; then
 fi
 
 # ── Offsite replication ───────────────────────────────────────────────────────
-# NOT ACTIVE until credentials exist. Everything above writes to /opt/backups,
+# NOT ACTIVE until credentials exist. Everything above writes to /opt/backups/terracore,
 # the same disk PostgreSQL runs on: a disk failure or a lost VPS takes the data
 # and every backup of it at the same time. This block closes that gap once an
 # offsite provider is configured.
