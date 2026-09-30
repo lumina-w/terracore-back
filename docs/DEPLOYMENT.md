@@ -493,19 +493,30 @@ behind.
 What the first worker that reads `celery` does: it drains everything beat left
 there since the stack came up, one copy of `check_expired_trials`,
 `charge_monthly_subscriptions` and `apply_scheduled_cancellations` per night,
-oldest first, and then the per-tenant tasks those copies fan out. (The nightly
-`celery.backend_cleanup` copies are there too, but beat gives them a 12-hour
-expiry, so the worker discards the old ones; the billing entries have no
-expiry.) Every copy reads the database as it is at that moment, so
-the billing work of the missed nights runs now, at deploy time, not at 01:00 to
-03:00. Most duplicates are harmless: a tenant already charged, cancelled or
-moved out of `trial` by the first copy is skipped ("no longer eligible,
-skipping"), and a charge Wompi left `PENDING` blocks a second one. **One case
+oldest first, and then the per-tenant tasks those copies fan out. Those copies
+were published before beat restarted with the 12-hour expiry (`expire_seconds`
+43200 on every `CELERY_BEAT_SCHEDULE` entry, § Container Architecture), so they
+carry no `expires` header and run whatever their age. (The old
+`celery.backend_cleanup` copies are the exception: beat has always given that
+entry a 12-hour expiry, so the worker discards them.) Every copy reads the
+database as it is at that moment, so the billing work of the missed nights runs
+now, at deploy time, not at 01:00 to 03:00. Most duplicates are harmless: a
+tenant already charged, cancelled or moved out of `trial` by the first copy is
+skipped ("no longer eligible, skipping"), and a charge Wompi left `PENDING`
+blocks a second one. **One case
 is not:** a monthly charge that Wompi declines, or that fails with an error,
 keeps `next_billing_date` in the past (`billing.services.mark_charge_failed`),
 so each extra copy of `charge_single_tenant` charges that card again. With N
-stale nights in `celery`, a tenant with a declining card gets up to N charge
-attempts in a row.
+nights queued in `celery` before that restart, a tenant with a declining card
+gets up to N charge attempts in a row.
+
+This backlog is a one-off. Once beat runs with the expiry (in prod, the same
+`deploy.sh` run recreates `celery-beat` from the new image), every message it
+publishes expires 12 hours later: if the worker is ever down longer than that,
+the missed copies are discarded when a worker reads them instead of piling up,
+so at most one copy of each daily job is alive at a time and the repeated
+charge above cannot build up again. Only the list that is already there when
+beat restarts needs the decision below.
 
 Before the first deploy to each environment, with the read-only commands above
 and these counts:
@@ -525,8 +536,9 @@ SQL
 - `LLEN celery` of at most one night (one message per beat entry) or
   `due_charges` at 0: let it drain.
 - Several nights queued and `due_charges` above 0: the owner decides before
-  merging `stg -> main`. Letting it drain charges those tenants now, once per
-  approved card and up to N times per declining one. Emptying the list first
+  merging `stg -> main`. The expiry does not help here, since these copies have
+  none. Letting it drain charges those tenants now, once per approved card and
+  up to N times per declining one. Emptying the list first
   (`redis-cli -n 0 DEL celery`, only after the `LRANGE` count shows nothing but
   the `CELERY_BEAT_SCHEDULE` tasks and `celery.backend_cleanup`) skips the
   catch-up at deploy time; the next nightly run
@@ -546,7 +558,11 @@ until something recreates it: the next front deploy to stg
 whose compose configuration changed, with the image it already has), or by
 hand with
 `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps --build celery celery-beat scheduler`.
-The drain above happens at that moment.
+The drain above happens at that moment. The expiry needs the rebuild: after a
+plain `up -d`, stg's `celery-beat` still runs its old image, whose settings
+have no `expire_seconds`, and on every start it writes that schedule back to
+its `PeriodicTask` rows. So on stg beat keeps publishing without expiry until
+`celery-beat` is rebuilt with `--build`.
 
 **Removing `default`.** Once both of these hold in prod and in stg:
 
