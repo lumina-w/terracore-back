@@ -194,8 +194,13 @@ On a normal redeploy (an existing `terracore-web` container is present),
 (the last three build from the same `Dockerfile.prod` as `web`, so they need
 their own rebuild) and then recreates `web`, `scheduler`, `celery` and
 `celery-beat` so they pick up the freshly built image and the current `.env`;
-`nginx` is recreated only when its image actually changed. `db`, `redis` and
-`front` keep running untouched. Recreating the Celery containers and the
+`nginx` is recreated only when its image actually changed; otherwise it is
+reloaded (`nginx -t && nginx -s reload`). nginx resolves `web` and `front` once,
+when it loads its config, so a running nginx would keep sending traffic to the
+old address of a recreated container and answer 502. `db`, `redis` and `front`
+keep running untouched. The front image deploy
+(`.github/workflows/deploy-on-dispatch.yml`) recreates `front` with
+`docker compose up -d` and reloads nginx for the same reason. Recreating the Celery containers and the
 scheduler on every deploy is deliberate: previously they were left running and
 could keep serving a stale image or `.env` until someone recreated them by
 hand.

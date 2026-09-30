@@ -125,7 +125,10 @@ else
     echo "      nginx image changed, restarting nginx too"
     docker compose -f "$COMPOSE" up -d --no-deps --build nginx
   else
-    echo "      nginx image unchanged, skipping restart"
+    # A running nginx resolves web once, when it loads its config. web was just
+    # recreated (new address possible), so reload nginx to resolve it again.
+    echo "      nginx image unchanged, reloading it to resolve web again"
+    docker compose -f "$COMPOSE" exec -T nginx sh -c 'nginx -t && nginx -s reload'
   fi
 fi
 

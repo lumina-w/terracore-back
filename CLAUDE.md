@@ -125,7 +125,10 @@ expresiones que dependan de pasos del propio job — el valor tiene que venir de
   `main` → `production`. Los nombres internos que manda el front (`stg`/`main`, sus
   propias ramas) no son los nombres de los Environments de este repo.
 - `deploy` — `needs: validate`, `environment: ${{ needs.validate.outputs.environment }}`,
-  y hace el `docker compose up` directamente en el VPS (sin SSH). Conserva el mismo
+  y hace el `docker compose up` directamente en el VPS (sin SSH), seguido de
+  `nginx -t && nginx -s reload` en el contenedor nginx: nginx resuelve `web` y `front`
+  una sola vez al cargar su config, y sin la recarga sigue enviando tráfico a la IP vieja
+  del contenedor recreado (502). Conserva el mismo
   `concurrency` group que el job `deploy` de `cd-staging.yml`/`cd-production.yml`, para que
   un dispatch del front y un push directo a `stg`/`main` nunca corran a la vez contra la
   misma ruta del VPS.
