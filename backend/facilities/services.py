@@ -97,6 +97,33 @@ def ensure_facility_permitted(
         raise ValidationError(message, code="facility_not_permitted")
 
 
+FACILITY_DELETED_MSG = "Esa sede fue eliminada. Elige otra sede."
+
+
+def ensure_facility_not_deleted(facility, current_facility_id=None):
+    """Rechaza una escritura hacia una sede con borrado suave (`deleted_at`).
+
+    Las lecturas ya la tratan como inexistente: `?facility=` responde 400 "Sede no
+    encontrada." y `GET /facilities/` no la lista. Escribir contra ella dejaba un
+    registro huérfano, fuera de cualquier vista por sede, así que crear o mover un
+    registro a una sede eliminada es un 400 por campo (`errors.facility`).
+
+    `current_facility_id` es la sede que el registro ya tiene al editarlo. Borrar
+    una sede no toca los registros que la usan (el borrado suave no dispara el
+    `PROTECT` del FK), y un cliente que reenvía el registro entero, como un PUT o
+    el outbox de `/sync/`, manda de vuelta la misma sede. Eso no es elegirla de
+    nuevo, así que se admite: de lo contrario el registro quedaría imposible de
+    editar hasta que alguien lo mueva a otra sede.
+
+    Levanta un `ValidationError` con código `facility_deleted`, distinto del
+    `invalid` genérico que los importes CSV reescriben (mismo motivo que
+    `facility_not_permitted`).
+    """
+    if facility.deleted_at is None or facility.pk == current_facility_id:
+        return
+    raise ValidationError(FACILITY_DELETED_MSG, code="facility_deleted")
+
+
 DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
 
 
