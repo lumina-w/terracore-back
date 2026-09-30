@@ -646,17 +646,21 @@ Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
    ```
 
 3. Create the new volumes and copy the data into them. The subshell stops at the
-   first error and refuses to write into a volume that already exists:
+   first error. A volume that already exists is accepted only if it is empty
+   (compose creates named volumes on any `up`, so a failed earlier run can leave
+   an empty one); one with data in it stops the copy:
 
    ```bash
    (
      set -e
      for v in terracore_prod_postgres_data terracore_prod_media_data; do
        if docker volume inspect "$v" >/dev/null 2>&1; then
-         echo "$v already exists: stop and check it" >&2
-         exit 1
+         docker run --rm --entrypoint sh -v "$v":/v:ro postgres:16-alpine \
+           -c 'test -z "$(ls -A /v)"' \
+           || { echo "$v exists and is not empty: stop and check it" >&2; exit 1; }
+       else
+         docker volume create "$v"
        fi
-       docker volume create "$v"
      done
      docker run --rm --entrypoint sh -v backend_postgres_data:/from:ro \
        -v terracore_prod_postgres_data:/to postgres:16-alpine -c 'cp -a /from/. /to/'
