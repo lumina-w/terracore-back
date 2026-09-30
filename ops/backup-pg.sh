@@ -23,7 +23,7 @@ set -euo pipefail
 # ── Config ─────────────────────────────────────────────────────────────────────
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$REPO_DIR/backend/.env"
-BACKUP_DIR="/opt/backups/postgres"
+BACKUP_DIR="/opt/backups/terracore/postgres"
 DB_CONTAINER="terracore-db"
 RETAIN_DAILY=7    # days
 RETAIN_WEEKLY=28  # days (4 weeks)
@@ -73,4 +73,4 @@ find "$BACKUP_DIR/daily"  -name "terracore_*.sql.gz" -mtime +"$RETAIN_DAILY"  -d
 find "$BACKUP_DIR/weekly" -name "terracore_*.sql.gz" -mtime +"$RETAIN_WEEKLY" -delete
 
 # Offsite replication lives in ops/backup-all.sh, which copies the whole
-# /opt/backups tree (database + media) in one pass.
+# /opt/backups/terracore tree (database + media) in one pass.

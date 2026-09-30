@@ -27,6 +27,17 @@ if [ "$FIRST_DEPLOY" = "0" ] && ! docker inspect terracore-web >/dev/null 2>&1; 
   FIRST_DEPLOY=1
 fi
 
+# The production stack used to run in the generic compose project "backend" and
+# now runs in "terracore-prod". Deploying over the old one would try to create
+# containers whose names are taken, so stop before touching anything.
+STACK_PROJECT="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' terracore-web 2>/dev/null || true)"
+if [ -n "$STACK_PROJECT" ] && [ "$STACK_PROJECT" != "terracore-prod" ]; then
+  echo "❌ terracore-web belongs to the compose project '$STACK_PROJECT', not 'terracore-prod'." >&2
+  echo "   Do the one-time move first: docs/DEPLOYMENT.md § Moving production to the" >&2
+  echo "   isolated stack. Nothing was changed." >&2
+  exit 1
+fi
+
 cd "$REPO"
 
 echo "🚀 TerraCore Deploy from GitHub"
@@ -66,7 +77,7 @@ else
   # a rollback is `docker tag <web image>:previous <web image>:latest && up -d`
   # instead of reverting the commit and re-running this whole script.
   # web has no `image:` in the compose file, so compose names it <project>-web
-  # (backend-web today); reading it off the running container keeps the tag on
+  # (terracore-prod-web today); reading it off the running container keeps the tag on
   # the name compose actually runs. The source is the running image ID, not
   # :latest, which may already point at a build that was never deployed.
   echo "[2/5] Tagging current image for rollback..."

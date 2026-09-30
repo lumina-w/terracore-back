@@ -85,7 +85,7 @@ services:
       - "127.0.0.1:2053:443"
     volumes:
       - ./nginx/nginx.stg.conf:/etc/nginx/nginx.conf:ro
-      - /home/deploy/certs-stg:/etc/nginx-certs/stg:ro
+      - /opt/terracore/certs/staging:/etc/nginx-certs/stg:ro
       - media_data_stg:/app/media:ro
     depends_on:
       web:
