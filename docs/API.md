@@ -1050,7 +1050,8 @@ edición de la fila, entre por donde entre:
 - las acciones REST que reescriben el stock de un insumo: `adjust-stock`,
   `decrease-stock`, `DELETE /inventory/movements/{id}/`,
   `POST /inventory/movements/{id}/reverse/` y `DELETE /health/vaccines/{id}/`
-  (devuelve el insumo descontado). También mueven `updated_at`, así
+  (devuelve el insumo descontado), y el borrado de un `vaccine_records` por el
+  push de `/sync/`, que devuelve lo mismo. También mueven `updated_at`, así
   que el pull entrega el stock nuevo, cosa que antes no pasaba;
 - el borrado suave (`DELETE` y `bulk-delete`).
 
@@ -1089,7 +1090,7 @@ es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`
       "id": "<uuid>",
       "detail": "mensaje en español",
       "errors": { "campo": ["mensaje"] },
-      "record": { "...": "copia vigente del servidor, o null si nunca existió" }
+      "record": { "...": "copia vigente del servidor, o null (ver abajo)" }
     }
   ]
 }
@@ -1101,13 +1102,21 @@ Cada registro del outbox cae en una de tres listas:
   conexión, no había nada que hacer).
 - **`conflicts`**: la versión del servidor es más nueva que `version` del
   cliente (o el registro ya fue borrado del lado servidor); el servidor gana
-  y la fila trae su copia vigente para que el cliente reconcilie.
+  y la fila trae su copia vigente para que el cliente reconcilie. También
+  vuelve aquí un `supply` con `quantity` absoluta calculada sobre una copia
+  que el servidor ya movió (ver "Clientes anteriores" abajo): el resto del
+  update se guarda, la cantidad no, y la fila trae la copia vigente.
 - **`rejected`**: el registro no pasó una regla. `errors` aparece si fue un
   error de validación de campo, o el contexto adicional de un error de
   negocio con la forma del Caso 3 (por ejemplo `insufficient_supplies` en
   `production_batches`); en ambos casos `detail` trae el mensaje legible.
-  `record` es la copia vigente del servidor (o `null` si el id nunca
-  existió), para que el cliente pueda deshacer su cambio local.
+  `record` es la copia vigente del servidor, para que el cliente pueda
+  deshacer su cambio local, o `null` cuando el registro no existe para ese
+  usuario: el id nunca existió, es de otro tenant, está fuera de sus sedes
+  permitidas, o es de un modelo que el plan del tenant no abre (`tools` en
+  Semilla, con cualquier motivo de rechazo), igual que el pull, que no lo
+  entrega. Sin copia, `terracore-front` quita la fila local y, si era una
+  edición o un borrado, pide un pull completo.
 
 **Motivos de rechazo, además de los validadores de cada serializer REST:**
 
@@ -1128,7 +1137,14 @@ Cada registro del outbox cae en una de tres listas:
 autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 `quantity_used`) igual que el `create` REST, dentro de la misma transacción
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
-crea. `production_batches` valida el stock de `supplies_used` agrupado por
+crea. Borrarlo por el push devuelve al insumo lo descontado, igual que
+`DELETE /health/vaccines/{id}/` y en la misma transacción del borrado:
+movimiento de entrada "Vacuna registrada" con una nota que nombra el registro,
+y `version` del insumo sube. No devuelve nada si el registro no descontó (sin
+`supply_used` o sin `quantity_used`) ni si el insumo ya fue borrado. Un
+borrado repetido (o de un registro que ya se borró por REST) se acepta sin
+devolver otra vez; uno con `version` vieja es un conflicto y no borra ni
+devuelve. `production_batches` valida el stock de `supplies_used` agrupado por
 insumo (la suma de todas sus líneas contra el disponible, no cada línea por
 separado, para que un mismo insumo repetido en dos líneas no pase la
 validación y falle al descontar la suma) y, si alcanza, descuenta cada línea
@@ -1160,10 +1176,25 @@ por REST.
   `errors.adjustment_id`.
 
 `quantity_base` o `adjustment_id` mal formados se rechazan con el error en su
-campo. **Clientes anteriores** que no mandan `quantity_base` conservan el
-comportamiento de siempre: `quantity` es absoluta (el movimiento es
-`quantity - stock actual`) y un registro con `version` vieja es un conflicto
-que no mueve stock.
+campo. **Clientes anteriores** que no mandan `quantity_base` mandan `quantity`
+absoluta (el movimiento es `quantity - stock actual`), y un registro con
+`version` vieja es un conflicto que no mueve stock. El consumo de un insumo
+(un lote o una vacuna que lo descuentan al crearse) mueve el stock y
+`updated_at` sin subir `version`, así que esa comparación no lo ve: si el
+registro trae `updated_at` (el de la copia que el cliente bajó; los clientes
+anteriores mandan la fila entera) y el del servidor es más reciente, la
+`quantity` absoluta **no se aplica**, el resto del update sí, y el registro
+vuelve en `conflicts` con la copia vigente, sin movimiento de stock. Sin
+`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre.
+
+Alternativas descartadas: comparar `version` en vez de `updated_at` no sirve,
+porque el consumo no la sube (subirla volvería conflicto toda edición offline
+del insumo); aplicar la cantidad siempre y reconciliar tampoco, porque una
+cantidad absoluta no dice qué diferencia quiso aplicar el usuario, y
+reconstruir su base desde el historial de movimientos corrompería el stock sin
+aviso si el historial está incompleto. El conflicto pierde un ajuste viejo que
+el usuario puede repetir viendo el stock vigente; pisar el stock deshace el
+consumo de otro sin que nadie lo note.
 
 Un error inesperado (no una regla de negocio) no aparece en ninguna lista: el
 cliente conserva el registro en el outbox y lo reintenta en el siguiente push.
@@ -1180,6 +1211,14 @@ depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 `statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
+
+**`facility` al escribir compras y pérdidas.** `POST`, `PUT` y `PATCH` de `purchases/` y
+`losses/` validan la sede como el resto de los módulos con sede: debe ser del tenant, no estar
+eliminada (salvo que la compra o pérdida ya la tuviera) y, para un usuario acotado por
+`UserFacilityPermission`, una de sus sedes permitidas. Un usuario acotado no registra una
+compra ni una pérdida contra una sede que no ve, ni mueve una suya a ella. El detalle de las
+reglas y de los errores está en [Sedes](#sedes-apiv1facilities), sección "Escritura con
+sede".
 
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
@@ -1295,8 +1334,9 @@ dejaba la lectura abierta por id.
 usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
 las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una de sus sedes
 permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
-`inventory/supplies` e `inventory/tools`, a cada fila de sus importes (`.../import/`) y al
-push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no cambia.
+`inventory/supplies`, `inventory/tools`, `finance/purchases` y `finance/losses`, a cada fila
+de sus importes (`.../import/`) y al push de `/sync/`, que reutiliza los mismos serializers.
+Un usuario sin filas no cambia.
 
 - Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
   `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes
@@ -1320,8 +1360,24 @@ push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no 
 - `POST /facilities/permissions/` no cambia de códigos: un `user` o `facility` de otro
   tenant, y también uno inexistente, responden `400` con `"No pertenece a tu tenant."`.
   Ahí el admin elige entre todas las sedes del tenant, no entre las suyas.
-- Todavía **no** aplica a `finance/purchases` ni `finance/losses`: su `facility` sigue
-  validándose solo contra el tenant.
+- `finance/purchases` y `finance/losses` siguen exactamente la misma regla: una sede del
+  tenant fuera de las permitidas es el `400` de arriba (`errors.facility`), en `POST`, `PUT` y
+  `PATCH`; sin `facility` o con `null` se admite; editar una compra o una pérdida de una sede
+  que el usuario no ve es `404`. Una sede de otro tenant o inexistente cambió de texto en
+  estos dos módulos: era `"No pertenece a tu tenant."` y ahora es el mismo
+  `"Clave primaria ... inválida - objeto no existe."` que en los demás, que no confirma que
+  esa sede exista en otro tenant. Sigue siendo un `400` sobre `errors.facility`.
+- **Sede eliminada.** `facility` con una sede eliminada (borrado suave) se comporta como en las
+  lecturas, donde `?facility=` la trata como inexistente. Crear un registro con ella, o mover
+  uno a ella, responde `400` con `"errors": {"facility": ["Esa sede fue eliminada. Elige otra
+  sede."]}`; en los importes es `"Campo 'facility': Esa sede fue eliminada. Elige otra sede."`
+  (`animals`, `crops`) o el `detail` de la fila (`production/batches`, `inventory/*`), y en el
+  push de `/sync/` un `rejected` con el mismo `errors.facility`. La excepción es un registro
+  que **ya tenía** esa sede cuando se eliminó: borrar una sede no toca los registros que la
+  usan, así que un `PUT` (o el outbox de `/sync/`) que reenvía el registro entero con la
+  misma `facility` se acepta. Salir de la sede eliminada (a una viva o a `null`) siempre se
+  puede; volver a ella, no. La regla de permiso corre primero: a quien no tiene la sede se
+  le responde "No tienes acceso a esta sede.", sin decirle si está eliminada.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
