@@ -13,6 +13,7 @@ from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
 from facilities.services import scope_to_permitted_facilities
 from inventory.models import Supply
+from inventory.services import IMPORT_ROW_ERROR
 
 from .models import ProductionBatch
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -233,15 +234,7 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         # El texto de la excepción no sale al cliente: puede
                         # nombrar tablas, columnas o valores internos.
                         logger.exception("Production bulk import error at row %d", i + 1)
-                        errors.append(
-                            {
-                                "row": i + 1,
-                                "detail": (
-                                    "No se pudo importar esta fila. "
-                                    "Revisa sus datos e inténtalo de nuevo."
-                                ),
-                            }
-                        )
+                        errors.append({"row": i + 1, "detail": IMPORT_ROW_ERROR})
                 else:
                     first_error = next(iter(serializer.errors.values()), ["Error"])[0]
                     errors.append({"row": i + 1, "detail": str(first_error)})

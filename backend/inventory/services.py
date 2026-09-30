@@ -14,6 +14,11 @@ from .models import StockMovement, Supply, Tool
 # solo durante esta ventana. El admin no tiene límite.
 MOVEMENT_EDIT_WINDOW = timedelta(minutes=10)
 
+# Lo que ve el cliente cuando una fila de un `import/` falla por un error
+# inesperado (insumos, herramientas y lotes de producción). El texto de la
+# excepción puede nombrar tablas, columnas o valores internos: se queda en el log.
+IMPORT_ROW_ERROR = "No se pudo importar esta fila. Revisa sus datos e inténtalo de nuevo."
+
 VALID_SUPPLY_ORDER_FIELDS = {
     "name",
     "-name",
@@ -171,19 +176,30 @@ def check_can_modify_movement(user, movement, now=None):
         raise PermissionDenied("Ventana de edición cerrada")
 
 
-def validate_movement_reason(reason):
-    """La razón de un movimiento es una de `StockMovement.StockReason`.
+def validate_movement_update(data):
+    """Valida el body de un `PATCH` de movimiento antes de aplicar nada.
 
-    Es la misma lista que llena el modelo en todos los caminos que crean un
-    movimiento (insumo nuevo, ajuste, descuento, vacuna, lote, inversión), así
-    que el PATCH no puede dejar un texto que ninguno de ellos produce. Una razón
-    vacía tampoco vale: solo lo tienen las filas anteriores al campo. Los
-    `choices` del modelo no cambian: `PATCH` no pasa por `full_clean`, y por eso
-    la regla se comprueba aquí. Error por campo: `{"reason": "..."}`.
+    - `reason`: una de `StockMovement.StockReason`. Es la misma lista que llena
+      el modelo en todos los caminos que crean un movimiento (insumo nuevo,
+      ajuste, descuento, vacuna, lote, inversión), así que el PATCH no puede
+      dejar un texto que ninguno de ellos produce. Una razón vacía tampoco vale:
+      solo la tienen las filas anteriores al campo.
+    - `nota`: un texto. Puede ir vacío (el modelo la admite en blanco y es la
+      forma de borrarla), pero `null` violaba el NOT NULL de la columna (500) y
+      un número o un objeto se guardaba convertido a texto.
+
+    Los `choices` del modelo no cambian: `PATCH` no pasa por `full_clean`, y por
+    eso las reglas se comprueban aquí. Un campo que no viene no se valida. Los
+    errores salen por campo y juntos: `{"reason": "...", "nota": "..."}`.
     """
-    if reason not in StockMovement.StockReason.values:
+    errors = {}
+    if "reason" in data and data["reason"] not in StockMovement.StockReason.values:
         opciones = ", ".join(StockMovement.StockReason.values)
-        raise ValidationError({"reason": f"Razón inválida. Opciones: {opciones}."})
+        errors["reason"] = f"Razón inválida. Opciones: {opciones}."
+    if "nota" in data and not isinstance(data["nota"], str):
+        errors["nota"] = "La nota debe ser un texto."
+    if errors:
+        raise ValidationError(errors)
 
 
 class InsufficientStockError(ValidationError):

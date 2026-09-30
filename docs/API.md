@@ -633,6 +633,13 @@ igual que el `DELETE` individual: un Operario recibe `403` (antes pasaba,
 porque la acción es un `POST`). Deja una línea de auditoría por insumo borrado,
 la misma que el `DELETE` individual.
 
+**`POST .../import/`.** Una fila que falla por un error inesperado sale en
+`errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
+esta fila..."), el mismo que en `/inventory/tools/import/` y
+`/production/batches/import/`. El texto de la excepción ya no se devuelve
+(antes salía tal cual y podía nombrar tablas o columnas): queda solo en el log
+del servidor.
+
 #### Tools
 
 Disponible desde el plan Profesional.
@@ -650,6 +657,10 @@ Disponible desde el plan Profesional.
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
 opcionales, usados por Finanzas para el patrimonio y el gasto de
 mantenimiento; ninguno puede ser negativo), `version` (solo lectura).
+
+**`POST /inventory/tools/import/`.** Los errores inesperados por fila se
+devuelven igual que en `/inventory/supplies/import/`: mensaje genérico, sin el
+texto de la excepción.
 
 #### Stock movements
 
@@ -685,22 +696,6 @@ de solo lectura salvo por `PATCH` (`nota`/`reason`).
 Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.
 
-**`PATCH .../movements/{id}/`.** `reason` debe ser uno de los cuatro motivos que
-asignan los demás caminos (`Inventario inicial`, `Ajuste manual`,
-`Vacuna registrada`, `Producción registrada`, tal cual, con mayúscula y
-tilde). Cualquier otro valor, incluidos el texto vacío y `null`, responde `400`
-con error de campo y no aplica nada, tampoco la `nota` que viniera con él:
-
-```json
-{
-  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
-  "errors": { "reason": ["Razón inválida. Opciones: Inventario inicial, Ajuste manual, Vacuna registrada, Producción registrada."] }
-}
-```
-
-Si `reason` no viene en el body se queda como está. El permiso de edición
-(dueño del movimiento y ventana de 10 minutos) se comprueba antes que el valor.
-
 Ambos rechazan la operación si el stock resultante quedaría negativo, con
 `400`. `reverse` responde con el Caso 3 del contrato de errores: `available`,
 `requested` y `unit` al mismo nivel que `detail`, con `available` y
@@ -715,6 +710,33 @@ trae `detail`.
   "unit": "kg"
 }
 ```
+
+**`PATCH .../movements/{id}/`.** Acepta `nota` y `reason`; los dos son
+opcionales y el que no viene se queda como está.
+
+- `reason` debe ser uno de los cuatro motivos que asignan los demás caminos
+  (`Inventario inicial`, `Ajuste manual`, `Vacuna registrada`,
+  `Producción registrada`, tal cual, con mayúscula y tilde). Cualquier otro
+  valor, incluidos el texto vacío y `null`, es `400`.
+- `nota` debe ser un texto. El texto vacío es válido y la borra. `null`, un
+  número, un booleano, una lista o un objeto son `400` (antes `null` respondía
+  `500` y los demás se guardaban convertidos a texto).
+
+El `400` es un error de campo y no aplica nada: ni el campo inválido ni el otro
+que viniera en el mismo body. Si fallan los dos, salen los dos:
+
+```json
+{
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": {
+    "reason": ["Razón inválida. Opciones: Inventario inicial, Ajuste manual, Vacuna registrada, Producción registrada."],
+    "nota": ["La nota debe ser un texto."]
+  }
+}
+```
+
+El permiso de edición (dueño del movimiento y ventana de 10 minutos) se
+comprueba antes que los valores.
 
 ---
 
@@ -742,8 +764,8 @@ ya quedó guardado.
 
 **`POST .../import/`.** Una fila que falla por un error inesperado sale en
 `errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
-esta fila..."); el texto de la excepción ya no se devuelve, queda solo en el log
-del servidor.
+esta fila...", el mismo de los `import/` de inventario); el texto de la
+excepción ya no se devuelve, queda solo en el log del servidor.
 
 `batch_code` es de solo lectura: el servidor lo genera al guardar, con el
 formato `PREFIJO-YYYY-MM-DD-NNN` (prefijo por `product_type`, secuencial por

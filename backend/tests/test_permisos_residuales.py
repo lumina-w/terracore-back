@@ -3,8 +3,10 @@
 - `bulk-delete` de lotes y de animales exige Admin, como el DELETE individual, y
   deja una línea de auditoría por registro, escrita solo cuando el borrado de
   todos ya quedó guardado (igual que `bulk-delete` de insumos).
-- `bulk_import` de producción no devuelve el texto de la excepción al cliente.
-- El PATCH de un movimiento de stock valida `reason` contra `StockReason`.
+- `bulk_import` de lotes, insumos y herramientas no devuelve el texto de la
+  excepción al cliente.
+- El PATCH de un movimiento de stock valida `reason` contra `StockReason` y
+  exige que `nota` sea un texto.
 - "Stock bajo" de las notificaciones usa el criterio `<` de `Supply.is_low_stock`.
 - El detalle de una notificación de herramienta respeta el plan del tenant.
 """
@@ -22,6 +24,7 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
 from inventory.models import StockMovement, Supply, Tool
+from inventory.serializers import ToolSerializer
 from notifications.middleware import set_current_user
 from notifications.models import Notification
 from production.models import ProductionBatch
@@ -32,10 +35,12 @@ pytestmark = pytest.mark.django_db
 BATCHES_URL = "/api/v1/production/batches/"
 BATCHES_BULK_DELETE_URL = f"{BATCHES_URL}bulk-delete/"
 BATCHES_IMPORT_URL = f"{BATCHES_URL}import/"
+SUPPLIES_IMPORT_URL = "/api/v1/inventory/supplies/import/"
 ANIMALS_URL = "/api/v1/animals/"
 ANIMALS_BULK_DELETE_URL = f"{ANIMALS_URL}bulk-delete/"
 MOVEMENTS_URL = "/api/v1/inventory/movements/"
 TOOLS_URL = "/api/v1/inventory/tools/"
+TOOLS_IMPORT_URL = f"{TOOLS_URL}import/"
 NOTIFICATIONS_URL = "/api/v1/notifications/"
 
 
@@ -266,29 +271,56 @@ class TestAnimalBulkDelete:
         assert a1.deleted_at is None and a2.deleted_at is None
 
 
-# ── 2. bulk_import de producción: sin el texto de la excepción ──────────────────
+# ── 2. bulk_import (lotes, insumos, herramientas): sin el texto de la excepción ──
+
+LEAK = "relation prod_internal_table violates constraint zz_secret_idx"
 
 
-class TestProductionBulkImportErrors:
-    def test_unexpected_error_does_not_leak_the_exception_text(self, admin, tenant, caplog):
-        leak = "relation prod_internal_table violates constraint zz_secret_idx"
+def _assert_row_error_hides_the_exception(resp, caplog):
+    assert resp.status_code == 400
+    assert resp.data["created"] == 0
+    assert [e["row"] for e in resp.data["errors"]] == [1]
+    assert LEAK not in resp.content.decode()
+    # El detalle sigue en el log del servidor, con su traceback.
+    assert any(r.exc_info and LEAK in str(r.exc_info[1]) for r in caplog.records)
+
+
+class TestBulkImportErrors:
+    def test_production_does_not_leak_the_exception_text(self, admin, tenant, caplog):
         record = {"date": "2026-05-03", "product_type": "leche", "quantity": "10", "unit": "L"}
 
         with (
-            patch.object(ProductionBatchSerializer, "save", side_effect=RuntimeError(leak)),
+            patch.object(ProductionBatchSerializer, "save", side_effect=RuntimeError(LEAK)),
             caplog.at_level(logging.ERROR, logger="production.views"),
         ):
             resp = _client(admin).post(BATCHES_IMPORT_URL, {"records": [record]}, format="json")
 
-        assert resp.status_code == 400
-        assert resp.data["created"] == 0
-        assert [e["row"] for e in resp.data["errors"]] == [1]
-        assert leak not in resp.content.decode()
-        # El detalle sigue en el log del servidor, con su traceback.
-        assert any(r.exc_info and leak in str(r.exc_info[1]) for r in caplog.records)
+        _assert_row_error_hides_the_exception(resp, caplog)
+
+    def test_supplies_do_not_leak_the_exception_text(self, admin, tenant, caplog):
+        record = {"name": "Sal", "category": "alimento", "quantity": "5", "unit": "kg"}
+
+        with (
+            patch("inventory.views.create_supply", side_effect=RuntimeError(LEAK)),
+            caplog.at_level(logging.ERROR, logger="inventory.views"),
+        ):
+            resp = _client(admin).post(SUPPLIES_IMPORT_URL, {"records": [record]}, format="json")
+
+        _assert_row_error_hides_the_exception(resp, caplog)
+
+    def test_tools_do_not_leak_the_exception_text(self, admin, tenant, caplog):
+        record = {"name": "Pala", "condition": "bueno"}
+
+        with (
+            patch.object(ToolSerializer, "save", side_effect=RuntimeError(LEAK)),
+            caplog.at_level(logging.ERROR, logger="inventory.views"),
+        ):
+            resp = _client(admin).post(TOOLS_IMPORT_URL, {"records": [record]}, format="json")
+
+        _assert_row_error_hides_the_exception(resp, caplog)
 
 
-# ── 3. PATCH de movimientos: `reason` contra StockReason ────────────────────────
+# ── 3. PATCH de movimientos: `reason` contra StockReason y `nota` como texto ────
 
 
 @pytest.fixture
@@ -309,7 +341,7 @@ def movement(tenant, admin):
     )
 
 
-class TestMovementReasonValidation:
+class TestMovementEditValidation:
     @pytest.mark.parametrize("reason", list(StockMovement.StockReason))
     def test_every_stock_reason_is_accepted(self, admin, movement, reason):
         resp = _client(admin).patch(
@@ -337,6 +369,52 @@ class TestMovementReasonValidation:
         # Nada se aplica a medias: ni la razón ni la nota que venía con ella.
         assert movement.reason == StockMovement.StockReason.AJUSTE_MANUAL
         assert movement.nota == "original"
+
+    @pytest.mark.parametrize(
+        "bad",
+        [None, 5, 1.5, True, {"texto": "x"}, ["x"]],
+        ids=["null", "integer", "float", "boolean", "object", "list"],
+    )
+    def test_a_nota_that_is_not_a_string_is_a_field_error(self, admin, movement, bad):
+        resp = _client(admin).patch(
+            f"{MOVEMENTS_URL}{movement.pk}/",
+            {"nota": bad, "reason": "Vacuna registrada"},
+            format="json",
+        )
+
+        assert resp.status_code == 400
+        assert list(resp.data["errors"]) == ["nota"]
+        assert isinstance(resp.data["detail"], str)
+        movement.refresh_from_db()
+        # Nada se aplica a medias: ni la nota ni la razón válida que venía con ella.
+        assert movement.nota == "original"
+        assert movement.reason == StockMovement.StockReason.AJUSTE_MANUAL
+
+    def test_both_field_errors_come_back_together(self, admin, movement):
+        resp = _client(admin).patch(
+            f"{MOVEMENTS_URL}{movement.pk}/", {"reason": "Compra", "nota": None}, format="json"
+        )
+
+        assert resp.status_code == 400
+        assert sorted(resp.data["errors"]) == ["nota", "reason"]
+
+    @pytest.mark.parametrize("nota", ["corregida", "", "  con espacios  "])
+    def test_a_string_nota_is_saved_as_sent_and_can_be_cleared(self, admin, movement, nota):
+        resp = _client(admin).patch(f"{MOVEMENTS_URL}{movement.pk}/", {"nota": nota}, format="json")
+
+        assert resp.status_code == 200, resp.content
+        movement.refresh_from_db()
+        assert movement.nota == nota
+
+    def test_a_missing_nota_leaves_it_untouched(self, admin, movement):
+        resp = _client(admin).patch(
+            f"{MOVEMENTS_URL}{movement.pk}/", {"reason": "Vacuna registrada"}, format="json"
+        )
+
+        assert resp.status_code == 200
+        movement.refresh_from_db()
+        assert movement.nota == "original"
+        assert movement.reason == StockMovement.StockReason.VACUNA_REGISTRADA
 
     def test_a_missing_reason_leaves_it_untouched_and_still_updates_nota(self, admin, movement):
         resp = _client(admin).patch(

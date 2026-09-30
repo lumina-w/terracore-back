@@ -20,6 +20,7 @@ from .models import StockMovement, Supply, Tool
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
 from .services import (
+    IMPORT_ROW_ERROR,
     InsufficientStockError,
     check_can_modify_movement,
     create_supply,
@@ -27,7 +28,7 @@ from .services import (
     get_supply_queryset,
     get_supply_stats,
     get_tool_queryset,
-    validate_movement_reason,
+    validate_movement_update,
 )
 
 logger = logging.getLogger(__name__)
@@ -128,9 +129,9 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         errors.append(
                             {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
                         )
-                    except Exception as e:
+                    except Exception:
                         logger.exception("Supply bulk import error at row %d", i + 1)
-                        errors.append({"row": i + 1, "detail": str(e)})
+                        errors.append({"row": i + 1, "detail": IMPORT_ROW_ERROR})
                 else:
                     first_error = next(iter(serializer.errors.values()), ["Error"])[0]
                     errors.append({"row": i + 1, "detail": str(first_error)})
@@ -443,9 +444,9 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         errors.append(
                             {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
                         )
-                    except Exception as e:
+                    except Exception:
                         logger.exception("Tool bulk import error at row %d", i + 1)
-                        errors.append({"row": i + 1, "detail": str(e)})
+                        errors.append({"row": i + 1, "detail": IMPORT_ROW_ERROR})
                 else:
                     first_error = next(iter(serializer.errors.values()), ["Error"])[0]
                     errors.append({"row": i + 1, "detail": str(first_error)})
@@ -516,8 +517,7 @@ class StockMovementViewSet(
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         self._check_edit_window(instance)
-        if "reason" in request.data:
-            validate_movement_reason(request.data["reason"])
+        validate_movement_update(request.data)
         allowed = {"nota", "reason"}
         update_fields = []
         for field in allowed:
