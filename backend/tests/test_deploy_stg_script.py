@@ -51,6 +51,7 @@ def run_deploy(repo):
 def test_every_compose_call_interpolates_from_env_stg(stg_repo):
     (stg_repo / "backend" / ".env.stg").write_text(
         "DB_NAME=terracore_stg\nFRONT_IMAGE_TAG_STG=sha256:abc\n"
+        f"BACK_IMAGE_TAG_STG=sha256:{'a' * 64}\n"
     )
 
     result, compose_calls = run_deploy(stg_repo)
