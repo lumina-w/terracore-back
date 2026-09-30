@@ -14,6 +14,33 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat`, `front` (static SPA server) |
 | Frontend | `ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}`, pulled by `deploy.sh`. Nginx proxies `/` to it over the compose network |
 
+### Isolation from other projects
+
+The VPS is shared with other projects of the organization. TerraCore shares
+nothing with them but the machine, and nothing it creates has a generic name:
+
+- **Directories:** `/opt/terracore/production` (branch `main`),
+  `/opt/terracore/staging` (branch `stg`) and `/opt/terracore/certs/staging`
+  (staging TLS files).
+- **Compose projects:** `terracore-prod` and `terracore-stg`, pinned with `name:`
+  in each compose file and never derived from the directory name.
+- **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
+- **Networks:** `terracore_prod_net` and `terracore_stg_net`.
+- **Volumes:** `terracore_prod_postgres_data`, `terracore_prod_media_data`,
+  `terracore_stg_postgres_data` and `terracore_stg_media_data`.
+- **Env files:** `backend/.env` and `backend/.env.stg`, one per stack. No
+  variable, file or secret is shared between stacks or with another project.
+- **Backups:** `/opt/backups/terracore/{postgres,media}/{daily,weekly}/`, log in
+  `/var/log/terracore-backup.log`, one cron entry owned by `deploy`. The offsite
+  copy (`rclone`) syncs `/opt/backups/terracore` only.
+- **Ports 80 and 443:** one process per host can listen on them. Production's
+  `nginx` service publishes them and serves `backend/nginx/nginx.prod.conf` from
+  this repo and nothing else. Another project on the same host needs its own host,
+  or a proxy in front of both that belongs to neither project.
+
+Name every new container, network, volume, directory and cron entry with the
+`terracore` prefix, and never add a bind mount to a path another project owns.
+
 ## One-time Setup
 
 ### 1. SSH into the VPS
@@ -268,8 +295,8 @@ That schedules `ops/backup-all.sh` nightly at 02:00, which runs both:
 
 | Script | Contents | Destination |
 |---|---|---|
-| `ops/backup-pg.sh` | `pg_dump` of the database, gzipped | `/opt/backups/postgres/{daily,weekly}/` |
-| `ops/backup-media.sh` | tar of the `media_data` volume (user uploads) | `/opt/backups/media/{daily,weekly}/` |
+| `ops/backup-pg.sh` | `pg_dump` of the database, gzipped | `/opt/backups/terracore/postgres/{daily,weekly}/` |
+| `ops/backup-media.sh` | tar of the `media_data` volume (user uploads) | `/opt/backups/terracore/media/{daily,weekly}/` |
 
 Retention for both: 7 daily, 4 weekly (a Sunday copy). Log at
 `/var/log/terracore-backup.log`.
@@ -286,8 +313,8 @@ Run it by hand with `./ops/backup-all.sh`.
 the `.sql.gz` file exactly as `backup-pg.sh` wrote it:
 
 ```bash
-ls -lt /opt/backups/postgres/daily/          # pick the one you want
-./ops/restore-pg.sh /opt/backups/postgres/daily/terracore_20260101_020000.sql.gz
+ls -lt /opt/backups/terracore/postgres/daily/          # pick the one you want
+./ops/restore-pg.sh /opt/backups/terracore/postgres/daily/terracore_20260101_020000.sql.gz
 ```
 
 It asks for confirmation, then **drops and recreates** the database.
@@ -295,14 +322,14 @@ It asks for confirmation, then **drops and recreates** the database.
 Media is a plain tar, restored straight into the volume:
 
 ```bash
-docker run --rm -v backend_media_data:/data -v /opt/backups/media/daily:/backup:ro \
+docker run --rm -v terracore_prod_media_data:/data -v /opt/backups/terracore/media/daily:/backup:ro \
   alpine:3 tar xzf /backup/media_20260101_020000.tar.gz -C /data
 ```
 
 > **No restore has ever been verified on this server.** A backup that has not
 > been restored is not a confirmed backup. Test into a throwaway database:
 > ```bash
-> LATEST=$(ls -t /opt/backups/postgres/daily/*.sql.gz | head -1)
+> LATEST=$(ls -t /opt/backups/terracore/postgres/daily/*.sql.gz | head -1)
 > docker exec terracore-db psql -U "$DB_USER" -d postgres -c 'CREATE DATABASE restore_test;'
 > gunzip -c "$LATEST" | docker exec -i terracore-db psql -U "$DB_USER" restore_test
 > docker exec terracore-db psql -U "$DB_USER" -d restore_test -c 'SELECT count(*) FROM tenants;'
@@ -311,7 +338,7 @@ docker run --rm -v backend_media_data:/data -v /opt/backups/media/daily:/backup:
 
 ### Offsite backups (not active)
 
-`ops/backup-all.sh` can replicate `/opt/backups` to any rclone-supported
+`ops/backup-all.sh` can replicate `/opt/backups/terracore` to any rclone-supported
 provider. It is off until credentials exist. To turn it on:
 
 ```bash
@@ -392,7 +419,7 @@ deletes the oldest. `docker compose logs` reads across the rotated files. Why
 these values:
 
 - Bounded disk: 50 MB per container, 200 MB per stack, 400 MB with prod and
-  stg on the same VPS, next to PostgreSQL, the images and `/opt/backups`.
+  stg on the same VPS, next to PostgreSQL, the images and `/opt/backups/terracore`.
 - Enough history where it matters: `celery`, `celery-beat` and `scheduler`
   write a few lines per night, so 50 MB is months of billing jobs. `web` is
   dominated by gunicorn's access log (one line per request, around 300 bytes
@@ -578,6 +605,118 @@ Then change `-Q celery,default` to `-Q celery` in `docker-compose.prod.yml` and
 `docker-compose.stg.yml` in a PR (drop the transition comment above the
 command; `tests/test_celery_queues.py` keeps passing because nothing routes to
 `default`) and deploy.
+
+### Moving production to the isolated stack
+
+One-time operation. Until 2026-09 the production stack ran in the compose project
+`backend` (derived from the directory name), with the volumes
+`backend_postgres_data` and `backend_media_data` and the network
+`backend_default`. `docker-compose.prod.yml` now pins `name: terracore-prod` and
+its own volume and network names (§ Isolation from other projects), and
+`deploy.sh` refuses to run while `terracore-web` still belongs to another project.
+The move recreates every production container and copies the data into the new
+volumes. It needs a maintenance window of a few minutes. The old volumes are not
+touched, so they are the rollback.
+
+Preconditions:
+
+- The change is on `main`, and no CD Production or front dispatch run is in progress.
+- `deploy` is logged in to GHCR: `docker manifest inspect` of the digest in `.env`
+  answers as `deploy`.
+- Room on disk for a second copy of both volumes (`docker system df -v`).
+
+Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
+
+1. Record the current state and take a fresh dump while the database is up:
+
+   ```bash
+   docker ps --filter label=com.docker.compose.project=backend --format '{{.Names}}' | sort
+   bash ops/backup-pg.sh          # prints the file it wrote; check the size
+   docker exec terracore-web python manage.py shell -c \
+     "from django.contrib.auth import get_user_model; from core.models import Tenant; print(Tenant.objects.count(), get_user_model().objects.count())"
+   ```
+
+2. Stop the legacy containers, the database last so Postgres shuts down cleanly.
+   Nothing is removed yet:
+
+   ```bash
+   docker stop terracore-nginx terracore-front terracore-celery-beat terracore-celery \
+     terracore-scheduler terracore-web terracore-redis
+   docker stop -t 60 terracore-db
+   ```
+
+3. Create the new volumes and copy the data into them. The subshell stops at the
+   first error and refuses to write into a volume that already exists:
+
+   ```bash
+   (
+     set -e
+     for v in terracore_prod_postgres_data terracore_prod_media_data; do
+       if docker volume inspect "$v" >/dev/null 2>&1; then
+         echo "$v already exists: stop and check it" >&2
+         exit 1
+       fi
+       docker volume create "$v"
+     done
+     docker run --rm --entrypoint sh -v backend_postgres_data:/from:ro \
+       -v terracore_prod_postgres_data:/to postgres:16-alpine -c 'cp -a /from/. /to/'
+     docker run --rm --entrypoint sh -v backend_media_data:/from:ro \
+       -v terracore_prod_media_data:/to postgres:16-alpine -c 'cp -a /from/. /to/'
+   )
+   ```
+
+   Check both copies before going on; each command must print `identical`:
+
+   ```bash
+   docker run --rm --entrypoint sh -v backend_postgres_data:/a:ro \
+     -v terracore_prod_postgres_data:/b:ro postgres:16-alpine \
+     -c 'diff -rq /a /b && echo postgres: identical'
+   docker run --rm --entrypoint sh -v backend_media_data:/a:ro \
+     -v terracore_prod_media_data:/b:ro postgres:16-alpine \
+     -c 'diff -rq /a /b && echo media: identical'
+   ```
+
+4. Remove the stopped legacy containers. Never with `-v`: the old volumes stay.
+   Redis has no volume, so the Celery tasks it still held are dropped; beat
+   publishes the next ones on schedule.
+
+   ```bash
+   docker rm terracore-nginx terracore-front terracore-celery-beat terracore-celery \
+     terracore-scheduler terracore-web terracore-redis terracore-db
+   ```
+
+5. Deploy by re-running the failed CD Production run of `main` (or with the next
+   push to `main`). `deploy.sh` finds no `terracore-web`, takes the first-deploy
+   path (pull, build, `up -d`, health, `migrate`) and everything starts under
+   `terracore-prod`. If a hand-made nginx configuration existed in the legacy
+   container (for example a shared front-door config), it is not carried over: the
+   new `nginx` serves only `backend/nginx/nginx.prod.conf`.
+
+6. Verify: every container carries the label `com.docker.compose.project=terracore-prod`;
+   `docker volume ls` lists the two `terracore_prod_*` volumes; the counts printed
+   in step 1 are the same; `https://terracoreapp.co/api/v1/health/` answers; and
+   `docker exec terracore-celery celery -A config inspect active_queues` lists
+   `celery` and `default` (§ Celery queues).
+
+7. Keep `backend_postgres_data`, `backend_media_data` and the network
+   `backend_default` for a few days. Remove them only after the new stack has
+   completed a nightly backup, and only with an explicit decision: removing a
+   volume is irreversible (`docker volume rm backend_postgres_data
+   backend_media_data`, then `docker network rm backend_default` if it is empty).
+
+Rollback, while the old volumes are untouched: stop and remove the new containers
+(`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
+redeploy the previous `main` commit with its own compose file, which still uses
+`backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
+in `terracore-docs`).
+
+Staging has been isolated since it was created, but its TLS files used to live in
+`/home/deploy/certs-stg`. Before this change reaches `stg`, copy them:
+`install -d -m 750 /opt/terracore/certs && cp -a /home/deploy/certs-stg
+/opt/terracore/certs/staging`. The next `up -d` of the staging stack mounts the
+new path, and Docker would create it empty if it did not exist, leaving nginx
+without certificates. Remove `/home/deploy/certs-stg` once staging has been
+redeployed and answers.
 
 ### SSL renewal (automatic)
 
