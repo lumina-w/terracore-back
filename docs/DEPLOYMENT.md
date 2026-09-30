@@ -126,10 +126,17 @@ WOMPI_BASE_URL=https://production.wompi.co/v1
 
 ### 4. SSL Certificate (Let's Encrypt)
 
+The app is served on `app.terracoreapp.co`, and that is the name of the
+certificate (`terracoreapp.co` itself is the landing page, hosted elsewhere).
+The first issuance can use `--standalone` because nothing listens on port 80
+yet. Renewal cannot: once the stack is up, `nginx` holds ports 80 and 443, so
+switch the certificate to the webroot method right after the first start
+(§ SSL renewal).
+
 ```bash
 apt install -y certbot
-certbot certonly --standalone -d terracoreapp.co -d app.terracoreapp.co
-# Certificates at /etc/letsencrypt/live/terracoreapp.co/
+certbot certonly --standalone -d app.terracoreapp.co
+# Certificate at /etc/letsencrypt/live/app.terracoreapp.co/
 ```
 
 Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
@@ -742,17 +749,35 @@ redeployed and answers.
 
 ### SSL renewal (automatic)
 
-Certbot auto-renews 30 days before expiry. Verify with:
+`certbot.timer` (systemd, runs as root) calls `certbot renew` twice a day, and a
+certificate is renewed 30 days before it expires. The `app.terracoreapp.co`
+certificate must use the **webroot** method. `--standalone` needs port 80 free
+and the production `nginx` holds it, so a standalone renewal would fail until
+the certificate expires. `nginx` answers the challenges from `/opt/terracore/acme`
+(mounted as `/var/www/certbot`, see `nginx.prod.conf`), on port 80 and on 443
+because a redirect to HTTPS in front of the origin makes the validator ask again.
+
+Switch an existing certificate once, after the stack is up. This does not issue a
+new certificate: `certbot reconfigure` updates the renewal file and proves the new
+setup with a dry run. The directory must exist before the stack starts (Docker would
+create it owned by root):
 
 ```bash
-certbot renew --dry-run
+sudo install -d -o deploy -g deploy -m 755 /opt/terracore/acme
+sudo certbot reconfigure --cert-name app.terracoreapp.co \
+  --authenticator webroot --webroot-path /opt/terracore/acme \
+  --deploy-hook 'docker exec terracore-nginx nginx -s reload'
+sudo grep -E '^(authenticator|webroot_path|renew_hook)' \
+  /etc/letsencrypt/renewal/app.terracoreapp.co.conf
 ```
 
-To force renewal and restart Nginx:
+The deploy hook reloads `nginx` after each renewal so it serves the new files
+(`/etc/letsencrypt` is mounted from the host). Verify, and force a renewal when
+needed, with:
 
 ```bash
-certbot renew --force-renewal
-docker compose -f backend/docker-compose.prod.yml restart nginx
+sudo certbot renew --cert-name app.terracoreapp.co --dry-run
+sudo certbot renew --cert-name app.terracoreapp.co --force-renewal   # reloads nginx via the hook
 ```
 
 ## Container Architecture
@@ -801,7 +826,7 @@ Nginx serves:
 
 **502 Bad Gateway:** Web container not healthy. Check `docker compose logs web`.
 
-**SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/terracoreapp.co/cert.pem -noout -dates`.
+**SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/app.terracoreapp.co/cert.pem -noout -dates`.
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
 
