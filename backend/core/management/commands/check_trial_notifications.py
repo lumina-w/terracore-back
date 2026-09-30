@@ -5,7 +5,18 @@ from django.utils import timezone
 
 
 class Command(BaseCommand):
-    help = "Check trial expiry and create trial notifications. Run daily via cron."
+    """Avisos de prueba (a 10 y 5 días, y vencida) para los usuarios.
+
+    Solo cuenta a los usuarios de un tenant que sigue en `trial`: el registro
+    fija `User.trial_end_date` también con licencia, y un tenant que ya pagó o
+    canjeó una licencia no debe recibir "tu trial ha expirado, adquiere un
+    plan".
+    """
+
+    help = (
+        "Check trial expiry and create trial notifications. Runs daily from "
+        "Celery Beat (billing.tasks.check_trial_notifications)."
+    )
 
     def handle(self, *args, **options):
         self._notify_expiring(10)
@@ -26,6 +37,7 @@ class Command(BaseCommand):
         # usuarios sin ningún aviso de vencimiento.
         users = User.objects.filter(
             trial_status="active",
+            tenant__billing_status="trial",
             trial_end_date__gte=window_center - timedelta(hours=12),
             trial_end_date__lt=window_center + timedelta(hours=12),
         ).select_related("tenant")
@@ -50,6 +62,7 @@ class Command(BaseCommand):
 
         expired_users = User.objects.filter(
             trial_status="active",
+            tenant__billing_status="trial",
             trial_end_date__lt=timezone.now(),
         ).select_related("tenant")
 

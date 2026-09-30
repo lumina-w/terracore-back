@@ -599,6 +599,20 @@ to the `celery` queue, which the `celery` worker consumes (§ Celery queues). Th
 `scheduler` container is a separate, older mechanism (`django-apscheduler`) and
 still runs alongside it.
 
+Beat also runs the trial notices at 04:00 `America/Bogota`
+(`billing.tasks.check_trial_notifications`, a wrapper around the
+`check_trial_notifications` management command). Every `CELERY_BEAT_SCHEDULE`
+entry carries `"options": {"expire_seconds": 43200}`, so each message beat
+publishes expires 12 hours later: a copy no worker consumed in time is
+discarded when a worker reads it, instead of running next to the following
+night's copy (a declined card keeps `next_billing_date` in the past, so every
+extra copy of the monthly dispatcher charged it again). The key is
+`expire_seconds` because beat runs `DatabaseScheduler`, which stores it in
+`PeriodicTask.expire_seconds` and rewrites it on every start; Celery's own
+`expires` option is dropped when the entry is copied to the database. Only
+messages published after this change carry the expiry: anything already queued
+has none and still runs when a worker reads it.
+
 Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
 - `/static/*` → WhiteNoise via `web:8000`
@@ -636,6 +650,39 @@ Resolve it by hand with the customer (a refund through Wompi or a credit),
 outside the backend. These lines only live as long as the container, and only
 within its last 50 MB of log: search them before a deploy recreates it
 (§ Monitor logs, Retention).
+
+**Trial tenants with no trial end date (signed up before it was set at
+signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
+tenant that signed up without a license and never added one is still `trial`
+with `trial_ends_at` NULL: its trial never expires and it never becomes
+read-only. The data migration `core/0009_backfill_trial_ends_at` already gave a
+date (14 days from the day it ran) to every `trial` tenant that existed then,
+so the rows left are signups after that migration. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
+existing rows are **not** backfilled: setting the date can put an account in
+read-only overnight, so it is a per-case decision after talking to the
+customer. List them with this read-only query (no names or emails, the
+transaction is read-only and rolled back):
+
+```bash
+docker exec -i terracore-db psql -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+BEGIN TRANSACTION READ ONLY;
+SELECT t.id,
+       t.created_at::date AS signed_up,
+       t.active,
+       EXISTS (SELECT 1 FROM payment_methods pm WHERE pm.tenant_id = t.id) AS has_card
+FROM tenants t
+WHERE t.billing_status = 'trial'
+  AND t.trial_ends_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM license_codes l WHERE l.used_by_id = t.id AND l.is_used
+  )
+ORDER BY t.created_at;
+ROLLBACK;
+SQL
+```
+
+The same filter through the ORM, from the `web` container:
+`Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
 
 **`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
 usuario `gh-runner` del runner self-hosted le falta la ACL sobre

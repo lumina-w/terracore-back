@@ -244,9 +244,10 @@ opcional. `password` pasa por la misma política que `change-password/` y
 una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
 únicos; el mensaje de `documento`/`nit` solo dice que ya está en uso, nunca de
 qué tenant, porque el endpoint es público. `license_code` válido activa el
-plan de la licencia de una vez (`billing_status="active"`); sin código el
-tenant nace en `semilla` con trial de 14 días. `nombre_legal` vacío toma
-`farm_name`.
+plan de la licencia de una vez (`billing_status="active"`, sin prueba); sin
+código el tenant nace en `semilla` con trial de 14 días que corre desde el
+registro, sin tarjeta: `trial_ends_at` queda fijado en ese momento (ver
+Billing, "Fin de la prueba"). `nombre_legal` vacío toma `farm_name`.
 
 **Response (201):** `{ "detail": "Cuenta creada. Revisa tu email para confirmar." }`
 
@@ -337,7 +338,8 @@ el endpoint rechaza todo, no pasa de largo.
 
 **Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true }`.
 Un email de Google que no existe todavía crea tenant (plan `semilla`, trial de
-14 días) y usuario admin activo de una vez, sin paso de confirmación.
+14 días con `trial_ends_at` fijado desde el alta, igual que el registro) y
+usuario admin activo de una vez, sin paso de confirmación.
 
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
@@ -426,8 +428,9 @@ colaboradores. Sin tope por plan (a diferencia de las sedes).
 
 #### Tenant inactivo
 
-Un tenant con `Tenant.active=False` (lo deja así una prueba vencida sin
-método de pago) responde `403 {"detail": "...", "code": "tenant_inactive"}`
+Un tenant con `Tenant.active=False` (hoy solo se pone a mano desde el admin:
+una prueba vencida sin tarjeta ya no desactiva la cuenta, ver Billing, "Fin de
+la prueba") responde `403 {"detail": "...", "code": "tenant_inactive"}`
 en **todo** endpoint, salvo el allowlist que necesita para entender qué pasa y
 reactivarse: las rutas públicas (`login`, `register`, `refresh`,
 `confirm-email`, `resend-confirmation`, `google`, `forgot-password`,
@@ -1396,6 +1399,35 @@ registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
 pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
 
+#### Fin de la prueba
+
+La prueba dura 14 días desde el alta (`POST /auth/register/` sin
+`license_code`, o una cuenta nueva por `POST /auth/google/`), con o sin
+tarjeta: el alta fija `trial_ends_at`, que `GET /billing/status/` devuelve con
+`is_trial=true` y `days_remaining` desde el primer día. Registrar la tarjeta
+después no la reinicia ni la alarga. Un registro con licencia no tiene prueba
+(`trial_ends_at=null`). Antes `trial_ends_at` quedaba en `null` hasta la
+primera tarjeta, así que sin tarjeta la prueba no vencía nunca.
+
+Cuando vence (`trial_expired=true`):
+
+- **Con tarjeta**, la tarea diaria de fin de prueba la cobra (ver "Cobros
+  pendientes y pagos tardíos").
+- **Sin tarjeta**, la cuenta no cambia: sigue `active=true` y
+  `billing_status="trial"`, en solo lectura. Las lecturas responden normal y
+  las escrituras fuera de las rutas exentas responden
+  `403 {"detail": "Tu acceso es de solo lectura. ...", "billing_status": "trial"}`.
+  `POST /billing/payment-method/` y `POST /billing/activate/` siguen abiertas:
+  con una tarjeta, la corrida diaria siguiente la cobra como cualquier fin de
+  prueba; con una licencia, sale de la prueba en el acto. **Cambio de
+  contrato:** antes pasaba a `active=false` y `billing_status="cancelled"`, y
+  respondía `403 tenant_inactive` en todo endpoint, lecturas incluidas.
+
+Los avisos de prueba (a 10 y 5 días del fin, y el de prueba vencida) los crea
+cada día a las 04:00 (hora de Bogotá) la tarea
+`billing.tasks.check_trial_notifications`, solo para usuarios de tenants que
+siguen en `trial`.
+
 #### Cancelación de suscripción
 
 `POST /billing/cancel/` no corta el servicio en el momento. Fija
@@ -1431,7 +1463,13 @@ Es idempotente: repetir el `POST` devuelve la misma fecha, no la desplaza.
 Llegada la fecha, la tarea diaria `billing.tasks.apply_scheduled_cancellations`
 pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant queda
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
-consultando y exportando su información.
+consultando su información: las lecturas responden normal.
+
+Hoy no puede exportarla: los pasos del flujo de exportación
+(`POST /exports/request/`, `PATCH /exports/{id}/approve/` y
+`POST /exports/{id}/consume/`) son escrituras, que `TrialExpiredMiddleware`
+bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
+Semilla no incluye exportación en ningún estado.
 
 #### Cobros pendientes y pagos tardíos
 

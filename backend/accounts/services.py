@@ -89,10 +89,11 @@ def send_confirmation_email(email: str, code: str) -> None:
             fail_silently=False,
         )
     except smtplib.SMTPException:
-        logger.exception("SMTP error sending confirmation email to %s", email)
+        # Sin el email: el log no es lugar para datos personales del usuario.
+        logger.exception("SMTP error sending confirmation email")
         raise
     except Exception:
-        logger.exception("Unexpected error sending confirmation email to %s", email)
+        logger.exception("Unexpected error sending confirmation email")
         raise
 
 
@@ -125,10 +126,10 @@ def send_password_reset_email(user, token: str) -> None:
             fail_silently=False,
         )
     except smtplib.SMTPException:
-        logger.exception("SMTP error sending password reset email to %s", user.email)
+        logger.exception("SMTP error sending password reset email to user %s", user.pk)
         raise
     except Exception:
-        logger.exception("Unexpected error sending password reset email to %s", user.email)
+        logger.exception("Unexpected error sending password reset email to user %s", user.pk)
         raise
 
 

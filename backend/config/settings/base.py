@@ -255,18 +255,40 @@ CELERY_TASK_DEFAULT_QUEUE = "celery"
 # otro formato, sin el nombre del logger). Con False lo conserva y solo fija el
 # nivel del root al de `-l` (`info` en los compose).
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# Caducidad de cada mensaje que publica beat: 12 horas. Un mensaje que nadie
+# consumió a tiempo (worker caído, cola sin consumidor) lo descarta el worker al
+# leerlo, en vez de correr después junto a la copia de la noche siguiente: con
+# un cobro rechazado, `next_billing_date` sigue vencida y cada copia extra de
+# `charge_monthly_subscriptions` volvía a cobrar la tarjeta. 12 horas cubre un
+# deploy o una caída de horas, mantiene cada corrida en el mismo día de Bogotá
+# (la última sale a las 04:00 y caduca a las 16:00) y, por ser menos de 24,
+# deja viva a lo sumo una copia de cada tarea diaria.
+# La clave es `expire_seconds`, la de `DatabaseScheduler` (el de los compose):
+# la guarda en `PeriodicTask.expire_seconds` y la reescribe en cada arranque
+# de beat. `expires`, la de Celery, se descarta al copiar la entrada a la base.
+_BEAT_EXPIRE_SECONDS = 12 * 60 * 60
 CELERY_BEAT_SCHEDULE = {
     "charge-monthly-subscriptions": {
         "task": "billing.tasks.charge_monthly_subscriptions",
         "schedule": crontab(hour=2, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
     "check-expired-trials": {
         "task": "billing.tasks.check_expired_trials",
         "schedule": crontab(hour=1, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
     "apply-scheduled-cancellations": {
         "task": "billing.tasks.apply_scheduled_cancellations",
         "schedule": crontab(hour=3, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
+    },
+    # Después de las de billing: un fin de prueba cobrado a la 01:00 ya dejó el
+    # tenant en `active` y no recibe el aviso de prueba vencida.
+    "check-trial-notifications": {
+        "task": "billing.tasks.check_trial_notifications",
+        "schedule": crontab(hour=4, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
 }
 
