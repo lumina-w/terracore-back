@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+REPO_DIR = BACKEND_DIR.parent
 APP_SERVICES = ["web", "scheduler", "celery", "celery-beat"]
 DEPLOYED = [
     ("docker-compose.prod.yml", "BACK_IMAGE_TAG", ".env"),
@@ -52,3 +53,18 @@ def test_docker_build_context_leaves_every_env_file_out():
 
     assert ".env" in patterns
     assert ".env.*" in patterns
+
+
+def test_ci_compose_builds_the_dockerfiles_that_ship():
+    services = _load("docker-compose.ci.yml")["services"]
+
+    assert services["web"]["build"]["dockerfile"] == "Dockerfile.prod"
+    assert services["nginx"]["build"]["dockerfile"] == "Dockerfile.nginx"
+
+
+def test_ci_docker_build_check_uses_the_ci_compose_file():
+    ci = yaml.safe_load((REPO_DIR / ".github" / "workflows" / "ci.yml").read_text())
+
+    inputs = ci["jobs"]["ci"]["with"]
+    assert inputs["compose-file"] == "docker-compose.ci.yml"
+    assert inputs["compose-services"] == "web nginx"

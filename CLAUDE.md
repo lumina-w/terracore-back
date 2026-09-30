@@ -147,6 +147,9 @@ fijado al commit del build (`DEPLOY_SHA`). Los scripts registran el digest en
 `BACK_IMAGE_TAG_STG` (`.env.stg`) / `BACK_IMAGE_TAG` (`.env`) solo después de migrar, y el VPS
 ya no construye la imagen de la app (solo nginx). El usuario `deploy` del VPS necesita
 `docker login ghcr.io` con un token de solo lectura de paquetes.
+El check `ci / Docker build (backend)` construye `web` y `nginx` con `backend/docker-compose.ci.yml`
+(solo CI, inputs `compose-file` / `compose-services` de `ci.yml`): los compose de stg y prod ya no
+tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 
 ## CI — runner efímero `[self-hosted, build, lumina-w]`
 
