@@ -77,8 +77,11 @@ else
   # Staging has no pre-migration backup step: unlike deploy.sh, ops/backup-pg.sh
   # is hardcoded to the production DB container and .env, so it can't back up
   # the stg database. Staging data is disposable by design.
+  # scheduler, celery and celery-beat build from the same Dockerfile.prod as web
+  # but get their own images, so they are rebuilt and recreated too. Otherwise
+  # they keep the code and the worker command (-Q) of the first deploy.
   echo "[2/4] Building images (old stack still serving)..."
-  "${DC[@]}" build web nginx
+  "${DC[@]}" build web nginx scheduler celery celery-beat
 
   echo "[3/4] Restarting containers and migrating..."
   "${DC[@]}" up -d --no-deps db
@@ -88,7 +91,7 @@ else
   PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-stg-nginx 2>/dev/null || true)"
   NEW_NGINX_IMAGE="$("${DC[@]}" images -q nginx 2>/dev/null || true)"
 
-  "${DC[@]}" up -d --no-deps --build web
+  "${DC[@]}" up -d --no-deps --build web scheduler celery celery-beat
 
   if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
     echo "      nginx image changed, restarting nginx too"
