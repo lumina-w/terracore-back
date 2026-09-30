@@ -243,6 +243,13 @@ CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://localhost:6379/
 CELERY_RESULT_BACKEND = config("CELERY_RESULT_BACKEND", default="redis://localhost:6379/0")
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
+# Cola única del proyecto. Es el mismo nombre que Celery usa por defecto, ahora
+# explícito: beat y cada `.delay`/`.apply_async` sin `queue=` publican aquí, y el
+# worker de los compose tiene que consumirla (`-Q celery`). Antes el worker
+# leía solo `default` y nada publicaba en ella, así que los cobros, el fin de
+# prueba y las cancelaciones programadas se encolaban y no corrían nunca. Ver
+# docs/DEPLOYMENT.md § Celery queues y tests/test_celery_queues.py.
+CELERY_TASK_DEFAULT_QUEUE = "celery"
 # El worker y beat no reemplazan el root logger al arrancar. Con el default
 # (True) Celery borra el handler `console` de LOGGING y pone el suyo (stderr,
 # otro formato, sin el nombre del logger). Con False lo conserva y solo fija el
