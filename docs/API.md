@@ -469,7 +469,7 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
 | `DELETE` | `/animals/{id}/` | Soft-delete animal |
 | `POST` | `/animals/import/` | Bulk CSV import (admin only), mismo contrato que `/crops/import/` |
-| `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario |
+| `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 
 **Animal fields:**
@@ -521,7 +521,10 @@ responde `404`, no `500`. Devuelve:
 **`POST /animals/bulk-delete/`.** Body `{"ids": [...]}`. Un id fuera de las
 sedes permitidas del usuario cuenta como no encontrado, igual que uno
 inexistente o de otro tenant: `400` con la lista de ids que fallaron, todo o
-nada (no borra un subconjunto).
+nada (no borra un subconjunto). Solo Admin, igual que el `DELETE` individual: un
+Operario recibe `403` (antes pasaba, porque la acción es un `POST`). Deja una
+línea de auditoría por animal borrado, la misma que el `DELETE` individual, y
+solo cuando el borrado de todos ya quedó guardado.
 
 ---
 
@@ -603,7 +606,9 @@ lectura, ver [`version` y conflictos](#version-y-conflictos)).
 
 **Stock bajo** es `quantity < min_quantity`, estricto: un insumo justo en su
 mínimo no está bajo. Es el mismo criterio en `is_low_stock`, en los filtros
-del listado y en el conteo `supplies_low_stock` del dashboard. Filtros:
+del listado, en el conteo `supplies_low_stock` del dashboard y en la
+notificación `stock_low`, que ya no salta con el insumo justo en su mínimo (antes
+usaba `<=`) ni con mínimo `0` y stock `0`. Filtros:
 `low_stock=true` devuelve los de `is_low_stock` verdadero; `status` reparte
 cada insumo en uno solo de `critico` (`quantity = 0`), `bajo` (con stock y
 debajo del mínimo) y `ok` (con stock y en el mínimo o por encima). Antes
@@ -680,6 +685,22 @@ de solo lectura salvo por `PATCH` (`nota`/`reason`).
 Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.
 
+**`PATCH .../movements/{id}/`.** `reason` debe ser uno de los cuatro motivos que
+asignan los demás caminos (`Inventario inicial`, `Ajuste manual`,
+`Vacuna registrada`, `Producción registrada`, tal cual, con mayúscula y
+tilde). Cualquier otro valor, incluidos el texto vacío y `null`, responde `400`
+con error de campo y no aplica nada, tampoco la `nota` que viniera con él:
+
+```json
+{
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": { "reason": ["Razón inválida. Opciones: Inventario inicial, Ajuste manual, Vacuna registrada, Producción registrada."] }
+}
+```
+
+Si `reason` no viene en el body se queda como está. El permiso de edición
+(dueño del movimiento y ventana de 10 minutos) se comprueba antes que el valor.
+
 Ambos rechazan la operación si el stock resultante quedaría negativo, con
 `400`. `reverse` responde con el Caso 3 del contrato de errores: `available`,
 `requested` y `unit` al mismo nivel que `detail`, con `available` y
@@ -710,7 +731,19 @@ tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuu
 | `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
 | `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
 | `POST` | `/production/batches/import/` | Bulk CSV import (admin only) |
-| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas |
+| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
+
+**`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
+cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
+Solo Admin, igual que el `DELETE` individual: un Operario recibe `403` (antes
+pasaba, porque la acción es un `POST`). Deja una línea de auditoría por lote
+borrado, la misma que el `DELETE` individual, y solo cuando el borrado de todos
+ya quedó guardado.
+
+**`POST .../import/`.** Una fila que falla por un error inesperado sale en
+`errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
+esta fila..."); el texto de la excepción ya no se devuelve, queda solo en el log
+del servidor.
 
 `batch_code` es de solo lectura: el servidor lo genera al guardar, con el
 formato `PREFIJO-YYYY-MM-DD-NNN` (prefijo por `product_type`, secuencial por
@@ -854,7 +887,7 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
-| `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida |
+| `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida. Las de herramientas exigen plan Profesional o Enterprise |
 | `PATCH` | `/notifications/{id}/` | Yes | Marca esa notificación como leída |
 | `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
 | `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
@@ -882,6 +915,17 @@ badge de no leídas debe leer `unread_count`.
 Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
 dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
 si la notificación existe para otro usuario.
+
+**`GET /notifications/{id}/` de una herramienta** (`tool_created`,
+`tool_updated`, `tool_deleted`, o cualquier notificación cuya `metadata.model`
+sea `tool`) completa la `metadata` leyendo la herramienta viva, así que exige el
+mismo plan que el módulo: en Semilla responde `403` con el cuerpo de
+`module_not_available` (`errors.current_plan`, `errors.required_plan`,
+`errors.upgrade_url`), igual que `/inventory/tools/`. El `404` de una
+notificación ajena va antes. Las notificaciones de los demás módulos no dependen
+del plan. `PATCH` y `DELETE` siguen abiertos en cualquier plan, para poder marcar
+como leída o quitar una notificación de herramienta que quedó de un plan
+anterior; el listado (`/notifications/`, `/recent/`) las sigue incluyendo.
 
 ---
 
@@ -1198,7 +1242,9 @@ todas las operaciones (`IsAdminRole`).
 | `DELETE` | `/facilities/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
 
 **Tope de sedes por plan** (validado al crear, mismo formato de error que el límite de
-usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al superarlo,
+usuarios): Semilla `1`, Profesional `5`, Enterprise sin límite (`FACILITY_LIMITS`
+en `facilities/views.py`). No existe un plan `trial`: una prueba tiene el tope del
+plan que está probando. Al superarlo,
 `400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
 soft-delete no cuentan contra el tope.
 

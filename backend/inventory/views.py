@@ -27,6 +27,7 @@ from .services import (
     get_supply_queryset,
     get_supply_stats,
     get_tool_queryset,
+    validate_movement_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -515,6 +516,8 @@ class StockMovementViewSet(
     def partial_update(self, request, *args, **kwargs):
         instance = self.get_object()
         self._check_edit_window(instance)
+        if "reason" in request.data:
+            validate_movement_reason(request.data["reason"])
         allowed = {"nota", "reason"}
         update_fields = []
         for field in allowed:

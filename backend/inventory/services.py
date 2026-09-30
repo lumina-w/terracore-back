@@ -171,6 +171,21 @@ def check_can_modify_movement(user, movement, now=None):
         raise PermissionDenied("Ventana de edición cerrada")
 
 
+def validate_movement_reason(reason):
+    """La razón de un movimiento es una de `StockMovement.StockReason`.
+
+    Es la misma lista que llena el modelo en todos los caminos que crean un
+    movimiento (insumo nuevo, ajuste, descuento, vacuna, lote, inversión), así
+    que el PATCH no puede dejar un texto que ninguno de ellos produce. Una razón
+    vacía tampoco vale: solo lo tienen las filas anteriores al campo. Los
+    `choices` del modelo no cambian: `PATCH` no pasa por `full_clean`, y por eso
+    la regla se comprueba aquí. Error por campo: `{"reason": "..."}`.
+    """
+    if reason not in StockMovement.StockReason.values:
+        opciones = ", ".join(StockMovement.StockReason.values)
+        raise ValidationError({"reason": f"Razón inválida. Opciones: {opciones}."})
+
+
 class InsufficientStockError(ValidationError):
     """Stock insuficiente con la forma del Caso 3 del contrato de errores:
     `{"detail": "...", "available": 5.0, "requested": 10.0, "unit": "kg"}`.
