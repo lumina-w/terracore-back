@@ -46,7 +46,9 @@ services:
       DB_HOST: db
       DB_PORT: 5432
       DJANGO_SETTINGS_MODULE: config.settings.local
-    command: celery -A config worker -l info -Q default
+    # `celery` is CELERY_TASK_DEFAULT_QUEUE: beat and every .delay publish there
+    # (docs/DEPLOYMENT.md § Celery queues).
+    command: celery -A config worker -l info -Q celery
     depends_on:
       - web
       - redis

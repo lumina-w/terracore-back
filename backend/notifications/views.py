@@ -10,6 +10,7 @@ from accounts.models import User
 
 from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
+from .services import ensure_notification_plan_access
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +242,7 @@ class NotificationDetailView(APIView):
         n = self._get_notification(request, pk)
         if n is None:
             return Response({"detail": "No encontrado."}, status=404)
+        ensure_notification_plan_access(request, n)
         data = NotificationSerializer(n).data
         data["metadata"] = _enrich_metadata(n)
         return Response(data)

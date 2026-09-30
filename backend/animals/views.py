@@ -285,7 +285,9 @@ class AnimalHealthView(APIView):
 
 @extend_schema(tags=["Animals"])
 class BulkDeleteAnimalView(APIView):
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove]
+    # Solo Admin, igual que el DELETE individual (`AnimalViewSet` deja fuera a
+    # Operador en ese método). Esta vista es un POST y no pasa por ese corte.
+    permission_classes = [IsAuthenticated, IsAdminRole]
 
     def post(self, request):
         tenant = request.tenant
@@ -312,6 +314,10 @@ class BulkDeleteAnimalView(APIView):
         with transaction.atomic():
             for instance in instances:
                 instance.soft_delete()
+        # Una línea de auditoría por animal, la misma que deja el DELETE
+        # individual, y solo cuando el borrado de todos ya quedó guardado.
+        for instance in instances:
+            log_action(request.user, "DELETE", "Animal", instance.pk)
 
         return Response(
             {

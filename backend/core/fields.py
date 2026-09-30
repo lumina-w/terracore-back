@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from facilities.models import Facility
-from facilities.services import ensure_facility_permitted
+from facilities.services import ensure_facility_not_deleted, ensure_facility_permitted
 
 
 class TenantScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
@@ -38,6 +38,13 @@ class PermittedFacilityField(TenantScopedPrimaryKeyRelatedField):
     Sin sede (`null` o campo ausente) no se valida nada, y un usuario sin filas de
     permiso no tiene restricción.
 
+    Una sede con borrado suave se rechaza al crear o al cambiar la sede del
+    registro, igual que las lecturas con `?facility=` (ver
+    `ensure_facility_not_deleted`). Reenviar la misma sede que el registro ya
+    tiene se admite aunque se haya borrado, para no bloquear un PUT del registro
+    entero. La regla de permiso corre primero: quien no tiene una sede no se
+    entera de si está borrada.
+
     Como los `*SyncWriteSerializer` heredan de los serializers REST, la misma
     regla corre también en el push de `/sync/`.
     """
@@ -52,4 +59,14 @@ class PermittedFacilityField(TenantScopedPrimaryKeyRelatedField):
         facility = super().to_internal_value(data)
         user = getattr(self.context.get("request"), "user", None)
         ensure_facility_permitted(user, facility.pk)
+        ensure_facility_not_deleted(facility, self._current_facility_id())
         return facility
+
+    def _current_facility_id(self):
+        """La sede que el registro en edición ya tiene, o `None` al crear.
+
+        Se lee del serializer que declara el campo: en un serializer anidado o de
+        lista no hay una instancia propia y la regla queda estricta.
+        """
+        instance = getattr(self.parent, "instance", None)
+        return getattr(instance, f"{self.source}_id", None)

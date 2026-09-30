@@ -1,3 +1,14 @@
+# Docker log rotation for the app services (web, scheduler, celery, celery-beat):
+# at most 5 files of 10 MB per container. Without it json-file grows until the
+# container is removed. Rotation does not keep logs across a deploy: deploy.sh
+# recreates these containers and their log goes with them (docs/DEPLOYMENT.md
+# § Monitor logs).
+x-app-logging: &app-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:16-alpine
@@ -31,6 +42,7 @@ services:
     volumes:
       - media_data:/app/media
     restart: unless-stopped
+    logging: *app-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://localhost:8000/api/v1/health/"]
       interval: 15s
@@ -54,6 +66,7 @@ services:
       web:
         condition: service_healthy
     restart: unless-stopped
+    logging: *app-logging
 
   nginx:
     container_name: terracore-nginx
@@ -93,11 +106,18 @@ services:
     environment:
       DB_HOST: db
       DJANGO_SETTINGS_MODULE: config.settings.production
-    command: celery -A config worker -l info -Q default
+    # `celery` is CELERY_TASK_DEFAULT_QUEUE: beat and every .delay publish there.
+    # `default` is the queue this worker used to read, kept only for the
+    # transition so nothing already routed to it is left unconsumed. Drop
+    # `,default` once `LLEN default` is 0 in Redis and no django_celery_beat
+    # PeriodicTask row names queue/routing_key `default` (docs/DEPLOYMENT.md
+    # § Celery queues, "Removing default").
+    command: celery -A config worker -l info -Q celery,default
     depends_on:
       - web
       - redis
     restart: unless-stopped
+    logging: *app-logging
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d celery@$$HOSTNAME"]
       interval: 30s
@@ -119,6 +139,7 @@ services:
       - web
       - redis
     restart: unless-stopped
+    logging: *app-logging
     healthcheck:
       # beat has no inspect/ping like a worker does, so this only proves the
       # process is alive, not that it is actually ticking the schedule.

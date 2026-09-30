@@ -244,9 +244,10 @@ opcional. `password` pasa por la misma política que `change-password/` y
 una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
 únicos; el mensaje de `documento`/`nit` solo dice que ya está en uso, nunca de
 qué tenant, porque el endpoint es público. `license_code` válido activa el
-plan de la licencia de una vez (`billing_status="active"`); sin código el
-tenant nace en `semilla` con trial de 14 días. `nombre_legal` vacío toma
-`farm_name`.
+plan de la licencia de una vez (`billing_status="active"`, sin prueba); sin
+código el tenant nace en `semilla` con trial de 14 días que corre desde el
+registro, sin tarjeta: `trial_ends_at` queda fijado en ese momento (ver
+Billing, "Fin de la prueba"). `nombre_legal` vacío toma `farm_name`.
 
 **Response (201):** `{ "detail": "Cuenta creada. Revisa tu email para confirmar." }`
 
@@ -337,7 +338,8 @@ el endpoint rechaza todo, no pasa de largo.
 
 **Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true }`.
 Un email de Google que no existe todavía crea tenant (plan `semilla`, trial de
-14 días) y usuario admin activo de una vez, sin paso de confirmación.
+14 días con `trial_ends_at` fijado desde el alta, igual que el registro) y
+usuario admin activo de una vez, sin paso de confirmación.
 
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
@@ -426,8 +428,9 @@ colaboradores. Sin tope por plan (a diferencia de las sedes).
 
 #### Tenant inactivo
 
-Un tenant con `Tenant.active=False` (lo deja así una prueba vencida sin
-método de pago) responde `403 {"detail": "...", "code": "tenant_inactive"}`
+Un tenant con `Tenant.active=False` (hoy solo se pone a mano desde el admin:
+una prueba vencida sin tarjeta ya no desactiva la cuenta, ver Billing, "Fin de
+la prueba") responde `403 {"detail": "...", "code": "tenant_inactive"}`
 en **todo** endpoint, salvo el allowlist que necesita para entender qué pasa y
 reactivarse: las rutas públicas (`login`, `register`, `refresh`,
 `confirm-email`, `resend-confirmation`, `google`, `forgot-password`,
@@ -466,7 +469,7 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
 | `DELETE` | `/animals/{id}/` | Soft-delete animal |
 | `POST` | `/animals/import/` | Bulk CSV import (admin only), mismo contrato que `/crops/import/` |
-| `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario |
+| `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 
 **Animal fields:**
@@ -518,7 +521,10 @@ responde `404`, no `500`. Devuelve:
 **`POST /animals/bulk-delete/`.** Body `{"ids": [...]}`. Un id fuera de las
 sedes permitidas del usuario cuenta como no encontrado, igual que uno
 inexistente o de otro tenant: `400` con la lista de ids que fallaron, todo o
-nada (no borra un subconjunto).
+nada (no borra un subconjunto). Solo Admin, igual que el `DELETE` individual: un
+Operario recibe `403` (antes pasaba, porque la acción es un `POST`). Deja una
+línea de auditoría por animal borrado, la misma que el `DELETE` individual, y
+solo cuando el borrado de todos ya quedó guardado.
 
 ---
 
@@ -600,7 +606,9 @@ lectura, ver [`version` y conflictos](#version-y-conflictos)).
 
 **Stock bajo** es `quantity < min_quantity`, estricto: un insumo justo en su
 mínimo no está bajo. Es el mismo criterio en `is_low_stock`, en los filtros
-del listado y en el conteo `supplies_low_stock` del dashboard. Filtros:
+del listado, en el conteo `supplies_low_stock` del dashboard y en la
+notificación `stock_low`, que ya no salta con el insumo justo en su mínimo (antes
+usaba `<=`) ni con mínimo `0` y stock `0`. Filtros:
 `low_stock=true` devuelve los de `is_low_stock` verdadero; `status` reparte
 cada insumo en uno solo de `critico` (`quantity = 0`), `bajo` (con stock y
 debajo del mínimo) y `ok` (con stock y en el mínimo o por encima). Antes
@@ -625,6 +633,13 @@ igual que el `DELETE` individual: un Operario recibe `403` (antes pasaba,
 porque la acción es un `POST`). Deja una línea de auditoría por insumo borrado,
 la misma que el `DELETE` individual.
 
+**`POST .../import/`.** Una fila que falla por un error inesperado sale en
+`errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
+esta fila..."), el mismo que en `/inventory/tools/import/` y
+`/production/batches/import/`. El texto de la excepción ya no se devuelve
+(antes salía tal cual y podía nombrar tablas o columnas): queda solo en el log
+del servidor.
+
 #### Tools
 
 Disponible desde el plan Profesional.
@@ -642,6 +657,10 @@ Disponible desde el plan Profesional.
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
 opcionales, usados por Finanzas para el patrimonio y el gasto de
 mantenimiento; ninguno puede ser negativo), `version` (solo lectura).
+
+**`POST /inventory/tools/import/`.** Los errores inesperados por fila se
+devuelven igual que en `/inventory/supplies/import/`: mensaje genérico, sin el
+texto de la excepción.
 
 #### Stock movements
 
@@ -692,6 +711,33 @@ trae `detail`.
 }
 ```
 
+**`PATCH .../movements/{id}/`.** Acepta `nota` y `reason`; los dos son
+opcionales y el que no viene se queda como está.
+
+- `reason` debe ser uno de los cuatro motivos que asignan los demás caminos
+  (`Inventario inicial`, `Ajuste manual`, `Vacuna registrada`,
+  `Producción registrada`, tal cual, con mayúscula y tilde). Cualquier otro
+  valor, incluidos el texto vacío y `null`, es `400`.
+- `nota` debe ser un texto. El texto vacío es válido y la borra. `null`, un
+  número, un booleano, una lista o un objeto son `400` (antes `null` respondía
+  `500` y los demás se guardaban convertidos a texto).
+
+El `400` es un error de campo y no aplica nada: ni el campo inválido ni el otro
+que viniera en el mismo body. Si fallan los dos, salen los dos:
+
+```json
+{
+  "detail": "Hay errores en los campos enviados. Revisa la información e intenta de nuevo.",
+  "errors": {
+    "reason": ["Razón inválida. Opciones: Inventario inicial, Ajuste manual, Vacuna registrada, Producción registrada."],
+    "nota": ["La nota debe ser un texto."]
+  }
+}
+```
+
+El permiso de edición (dueño del movimiento y ventana de 10 minutos) se
+comprueba antes que los valores.
+
 ---
 
 ### Production — `/api/v1/production/batches/`
@@ -707,7 +753,19 @@ tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuu
 | `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
 | `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
 | `POST` | `/production/batches/import/` | Bulk CSV import (admin only) |
-| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas |
+| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
+
+**`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
+cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
+Solo Admin, igual que el `DELETE` individual: un Operario recibe `403` (antes
+pasaba, porque la acción es un `POST`). Deja una línea de auditoría por lote
+borrado, la misma que el `DELETE` individual, y solo cuando el borrado de todos
+ya quedó guardado.
+
+**`POST .../import/`.** Una fila que falla por un error inesperado sale en
+`errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
+esta fila...", el mismo de los `import/` de inventario); el texto de la
+excepción ya no se devuelve, queda solo en el log del servidor.
 
 `batch_code` es de solo lectura: el servidor lo genera al guardar, con el
 formato `PREFIJO-YYYY-MM-DD-NNN` (prefijo por `product_type`, secuencial por
@@ -851,7 +909,7 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
-| `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida |
+| `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida. Las de herramientas exigen plan Profesional o Enterprise |
 | `PATCH` | `/notifications/{id}/` | Yes | Marca esa notificación como leída |
 | `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
 | `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
@@ -879,6 +937,17 @@ badge de no leídas debe leer `unread_count`.
 Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
 dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
 si la notificación existe para otro usuario.
+
+**`GET /notifications/{id}/` de una herramienta** (`tool_created`,
+`tool_updated`, `tool_deleted`, o cualquier notificación cuya `metadata.model`
+sea `tool`) completa la `metadata` leyendo la herramienta viva, así que exige el
+mismo plan que el módulo: en Semilla responde `403` con el cuerpo de
+`module_not_available` (`errors.current_plan`, `errors.required_plan`,
+`errors.upgrade_url`), igual que `/inventory/tools/`. El `404` de una
+notificación ajena va antes. Las notificaciones de los demás módulos no dependen
+del plan. `PATCH` y `DELETE` siguen abiertos en cualquier plan, para poder marcar
+como leída o quitar una notificación de herramienta que quedó de un plan
+anterior; el listado (`/notifications/`, `/recent/`) las sigue incluyendo.
 
 ---
 
@@ -981,7 +1050,8 @@ edición de la fila, entre por donde entre:
 - las acciones REST que reescriben el stock de un insumo: `adjust-stock`,
   `decrease-stock`, `DELETE /inventory/movements/{id}/`,
   `POST /inventory/movements/{id}/reverse/` y `DELETE /health/vaccines/{id}/`
-  (devuelve el insumo descontado). También mueven `updated_at`, así
+  (devuelve el insumo descontado), y el borrado de un `vaccine_records` por el
+  push de `/sync/`, que devuelve lo mismo. También mueven `updated_at`, así
   que el pull entrega el stock nuevo, cosa que antes no pasaba;
 - el borrado suave (`DELETE` y `bulk-delete`).
 
@@ -1020,7 +1090,7 @@ es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`
       "id": "<uuid>",
       "detail": "mensaje en español",
       "errors": { "campo": ["mensaje"] },
-      "record": { "...": "copia vigente del servidor, o null si nunca existió" }
+      "record": { "...": "copia vigente del servidor, o null (ver abajo)" }
     }
   ]
 }
@@ -1032,13 +1102,21 @@ Cada registro del outbox cae en una de tres listas:
   conexión, no había nada que hacer).
 - **`conflicts`**: la versión del servidor es más nueva que `version` del
   cliente (o el registro ya fue borrado del lado servidor); el servidor gana
-  y la fila trae su copia vigente para que el cliente reconcilie.
+  y la fila trae su copia vigente para que el cliente reconcilie. También
+  vuelve aquí un `supply` con `quantity` absoluta calculada sobre una copia
+  que el servidor ya movió (ver "Clientes anteriores" abajo): el resto del
+  update se guarda, la cantidad no, y la fila trae la copia vigente.
 - **`rejected`**: el registro no pasó una regla. `errors` aparece si fue un
   error de validación de campo, o el contexto adicional de un error de
   negocio con la forma del Caso 3 (por ejemplo `insufficient_supplies` en
   `production_batches`); en ambos casos `detail` trae el mensaje legible.
-  `record` es la copia vigente del servidor (o `null` si el id nunca
-  existió), para que el cliente pueda deshacer su cambio local.
+  `record` es la copia vigente del servidor, para que el cliente pueda
+  deshacer su cambio local, o `null` cuando el registro no existe para ese
+  usuario: el id nunca existió, es de otro tenant, está fuera de sus sedes
+  permitidas, o es de un modelo que el plan del tenant no abre (`tools` en
+  Semilla, con cualquier motivo de rechazo), igual que el pull, que no lo
+  entrega. Sin copia, `terracore-front` quita la fila local y, si era una
+  edición o un borrado, pide un pull completo.
 
 **Motivos de rechazo, además de los validadores de cada serializer REST:**
 
@@ -1059,7 +1137,14 @@ Cada registro del outbox cae en una de tres listas:
 autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 `quantity_used`) igual que el `create` REST, dentro de la misma transacción
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
-crea. `production_batches` valida el stock de `supplies_used` agrupado por
+crea. Borrarlo por el push devuelve al insumo lo descontado, igual que
+`DELETE /health/vaccines/{id}/` y en la misma transacción del borrado:
+movimiento de entrada "Vacuna registrada" con una nota que nombra el registro,
+y `version` del insumo sube. No devuelve nada si el registro no descontó (sin
+`supply_used` o sin `quantity_used`) ni si el insumo ya fue borrado. Un
+borrado repetido (o de un registro que ya se borró por REST) se acepta sin
+devolver otra vez; uno con `version` vieja es un conflicto y no borra ni
+devuelve. `production_batches` valida el stock de `supplies_used` agrupado por
 insumo (la suma de todas sus líneas contra el disponible, no cada línea por
 separado, para que un mismo insumo repetido en dos líneas no pase la
 validación y falle al descontar la suma) y, si alcanza, descuenta cada línea
@@ -1091,10 +1176,25 @@ por REST.
   `errors.adjustment_id`.
 
 `quantity_base` o `adjustment_id` mal formados se rechazan con el error en su
-campo. **Clientes anteriores** que no mandan `quantity_base` conservan el
-comportamiento de siempre: `quantity` es absoluta (el movimiento es
-`quantity - stock actual`) y un registro con `version` vieja es un conflicto
-que no mueve stock.
+campo. **Clientes anteriores** que no mandan `quantity_base` mandan `quantity`
+absoluta (el movimiento es `quantity - stock actual`), y un registro con
+`version` vieja es un conflicto que no mueve stock. El consumo de un insumo
+(un lote o una vacuna que lo descuentan al crearse) mueve el stock y
+`updated_at` sin subir `version`, así que esa comparación no lo ve: si el
+registro trae `updated_at` (el de la copia que el cliente bajó; los clientes
+anteriores mandan la fila entera) y el del servidor es más reciente, la
+`quantity` absoluta **no se aplica**, el resto del update sí, y el registro
+vuelve en `conflicts` con la copia vigente, sin movimiento de stock. Sin
+`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre.
+
+Alternativas descartadas: comparar `version` en vez de `updated_at` no sirve,
+porque el consumo no la sube (subirla volvería conflicto toda edición offline
+del insumo); aplicar la cantidad siempre y reconciliar tampoco, porque una
+cantidad absoluta no dice qué diferencia quiso aplicar el usuario, y
+reconstruir su base desde el historial de movimientos corrompería el stock sin
+aviso si el historial está incompleto. El conflicto pierde un ajuste viejo que
+el usuario puede repetir viendo el stock vigente; pisar el stock deshace el
+consumo de otro sin que nadie lo note.
 
 Un error inesperado (no una regla de negocio) no aparece en ninguna lista: el
 cliente conserva el registro en el outbox y lo reintenta en el siguiente push.
@@ -1111,6 +1211,14 @@ depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 `statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
+
+**`facility` al escribir compras y pérdidas.** `POST`, `PUT` y `PATCH` de `purchases/` y
+`losses/` validan la sede como el resto de los módulos con sede: debe ser del tenant, no estar
+eliminada (salvo que la compra o pérdida ya la tuviera) y, para un usuario acotado por
+`UserFacilityPermission`, una de sus sedes permitidas. Un usuario acotado no registra una
+compra ni una pérdida contra una sede que no ve, ni mueve una suya a ella. El detalle de las
+reglas y de los errores está en [Sedes](#sedes-apiv1facilities), sección "Escritura con
+sede".
 
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
@@ -1195,7 +1303,9 @@ todas las operaciones (`IsAdminRole`).
 | `DELETE` | `/facilities/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
 
 **Tope de sedes por plan** (validado al crear, mismo formato de error que el límite de
-usuarios): Trial `1`, Semilla `1`, Profesional `5`, Enterprise sin límite. Al superarlo,
+usuarios): Semilla `1`, Profesional `5`, Enterprise sin límite (`FACILITY_LIMITS`
+en `facilities/views.py`). No existe un plan `trial`: una prueba tiene el tope del
+plan que está probando. Al superarlo,
 `400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
 soft-delete no cuentan contra el tope.
 
@@ -1224,8 +1334,9 @@ dejaba la lectura abierta por id.
 usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
 las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una de sus sedes
 permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
-`inventory/supplies` e `inventory/tools`, a cada fila de sus importes (`.../import/`) y al
-push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no cambia.
+`inventory/supplies`, `inventory/tools`, `finance/purchases` y `finance/losses`, a cada fila
+de sus importes (`.../import/`) y al push de `/sync/`, que reutiliza los mismos serializers.
+Un usuario sin filas no cambia.
 
 - Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
   `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes
@@ -1249,8 +1360,24 @@ push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no 
 - `POST /facilities/permissions/` no cambia de códigos: un `user` o `facility` de otro
   tenant, y también uno inexistente, responden `400` con `"No pertenece a tu tenant."`.
   Ahí el admin elige entre todas las sedes del tenant, no entre las suyas.
-- Todavía **no** aplica a `finance/purchases` ni `finance/losses`: su `facility` sigue
-  validándose solo contra el tenant.
+- `finance/purchases` y `finance/losses` siguen exactamente la misma regla: una sede del
+  tenant fuera de las permitidas es el `400` de arriba (`errors.facility`), en `POST`, `PUT` y
+  `PATCH`; sin `facility` o con `null` se admite; editar una compra o una pérdida de una sede
+  que el usuario no ve es `404`. Una sede de otro tenant o inexistente cambió de texto en
+  estos dos módulos: era `"No pertenece a tu tenant."` y ahora es el mismo
+  `"Clave primaria ... inválida - objeto no existe."` que en los demás, que no confirma que
+  esa sede exista en otro tenant. Sigue siendo un `400` sobre `errors.facility`.
+- **Sede eliminada.** `facility` con una sede eliminada (borrado suave) se comporta como en las
+  lecturas, donde `?facility=` la trata como inexistente. Crear un registro con ella, o mover
+  uno a ella, responde `400` con `"errors": {"facility": ["Esa sede fue eliminada. Elige otra
+  sede."]}`; en los importes es `"Campo 'facility': Esa sede fue eliminada. Elige otra sede."`
+  (`animals`, `crops`) o el `detail` de la fila (`production/batches`, `inventory/*`), y en el
+  push de `/sync/` un `rejected` con el mismo `errors.facility`. La excepción es un registro
+  que **ya tenía** esa sede cuando se eliminó: borrar una sede no toca los registros que la
+  usan, así que un `PUT` (o el outbox de `/sync/`) que reenvía el registro entero con la
+  misma `facility` se acepta. Salir de la sede eliminada (a una viva o a `null`) siempre se
+  puede; volver a ella, no. La regla de permiso corre primero: a quien no tiene la sede se
+  le responde "No tienes acceso a esta sede.", sin decirle si está eliminada.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
@@ -1396,6 +1523,35 @@ registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
 pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
 
+#### Fin de la prueba
+
+La prueba dura 14 días desde el alta (`POST /auth/register/` sin
+`license_code`, o una cuenta nueva por `POST /auth/google/`), con o sin
+tarjeta: el alta fija `trial_ends_at`, que `GET /billing/status/` devuelve con
+`is_trial=true` y `days_remaining` desde el primer día. Registrar la tarjeta
+después no la reinicia ni la alarga. Un registro con licencia no tiene prueba
+(`trial_ends_at=null`). Antes `trial_ends_at` quedaba en `null` hasta la
+primera tarjeta, así que sin tarjeta la prueba no vencía nunca.
+
+Cuando vence (`trial_expired=true`):
+
+- **Con tarjeta**, la tarea diaria de fin de prueba la cobra (ver "Cobros
+  pendientes y pagos tardíos").
+- **Sin tarjeta**, la cuenta no cambia: sigue `active=true` y
+  `billing_status="trial"`, en solo lectura. Las lecturas responden normal y
+  las escrituras fuera de las rutas exentas responden
+  `403 {"detail": "Tu acceso es de solo lectura. ...", "billing_status": "trial"}`.
+  `POST /billing/payment-method/` y `POST /billing/activate/` siguen abiertas:
+  con una tarjeta, la corrida diaria siguiente la cobra como cualquier fin de
+  prueba; con una licencia, sale de la prueba en el acto. **Cambio de
+  contrato:** antes pasaba a `active=false` y `billing_status="cancelled"`, y
+  respondía `403 tenant_inactive` en todo endpoint, lecturas incluidas.
+
+Los avisos de prueba (a 10 y 5 días del fin, y el de prueba vencida) los crea
+cada día a las 04:00 (hora de Bogotá) la tarea
+`billing.tasks.check_trial_notifications`, solo para usuarios de tenants que
+siguen en `trial`.
+
 #### Cancelación de suscripción
 
 `POST /billing/cancel/` no corta el servicio en el momento. Fija
@@ -1431,7 +1587,13 @@ Es idempotente: repetir el `POST` devuelve la misma fecha, no la desplaza.
 Llegada la fecha, la tarea diaria `billing.tasks.apply_scheduled_cancellations`
 pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant queda
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
-consultando y exportando su información.
+consultando su información: las lecturas responden normal.
+
+Hoy no puede exportarla: los pasos del flujo de exportación
+(`POST /exports/request/`, `PATCH /exports/{id}/approve/` y
+`POST /exports/{id}/consume/`) son escrituras, que `TrialExpiredMiddleware`
+bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
+Semilla no incluye exportación en ningún estado.
 
 #### Cobros pendientes y pagos tardíos
 

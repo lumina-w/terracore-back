@@ -104,14 +104,15 @@ def _licensed_with_pending_charge():
 
 def _dispatched_on(offset):
     """Ids que el dispatcher mensual despacharía `offset` días después de hoy."""
+    real_localdate = timezone.localdate
 
-    class _Day(date):
-        @classmethod
-        def today(cls):
-            return date.fromordinal(date.today().toordinal() + offset)
+    def shifted(value=None, timezone=None):
+        if value is not None:
+            return real_localdate(value, timezone)
+        return real_localdate(timezone=timezone) + timedelta(days=offset)
 
     with (
-        patch.object(tasks, "date", _Day),
+        patch("django.utils.timezone.localdate", shifted),
         patch.object(tasks.charge_single_tenant, "delay") as delay,
     ):
         tasks.charge_monthly_subscriptions()
