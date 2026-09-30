@@ -25,7 +25,7 @@ from core.audit import log_action
 from core.models import Tenant
 from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
 from health.models import VaccineRecord
-from health.services import discount_vaccine_supply
+from health.services import discount_vaccine_supply, return_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
 from production.services import (
@@ -72,6 +72,20 @@ def _discount_vaccine_stock(ctx, record):
     sobre `quantity_used` y el registro tampoco se crea."""
     if record.supply_used_id and record.quantity_used:
         discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
+
+
+def _return_vaccine_stock(ctx, record):
+    """Lo mismo que el DELETE REST de vacunas (`delete_vaccine_record`): lo que
+    la creación descontó vuelve al insumo, con su movimiento de entrada, en la
+    misma transacción que el borrado. `return_vaccine_supply` decide qué se
+    devuelve: nada si el registro no descontó (sin `supply_used` o sin
+    `quantity_used`) ni si el insumo ya fue borrado. Como por REST, sube
+    `version` y `updated_at` del insumo.
+
+    `_apply_record` la llama con el registro bloqueado y todavía vivo: un
+    segundo borrado del mismo registro lo encuentra ya borrado y se acepta sin
+    devolver otra vez."""
+    return_vaccine_supply(ctx.tenant, record, ctx.user)
 
 
 def _consume_batch_supplies(ctx, batch):
@@ -140,8 +154,10 @@ def _apply_offline_stock(ctx, supply, record):
     si ese movimiento ya existe, el push es un reintento de uno ya aplicado y
     no se vuelve a sumar.
 
-    Sin `quantity_base` (clientes anteriores) se conserva el comportamiento de
-    siempre: `quantity` es absoluta y el ajuste es `quantity - stock actual`.
+    Sin `quantity_base` (clientes anteriores) `quantity` es absoluta y el
+    ajuste es `quantity - stock actual`. Una absoluta calculada sobre una copia
+    que el servidor movió después (`_outdated_absolute_stock`) no llega aquí:
+    `_apply_record` la quita del registro antes de guardar.
     """
     if record.get("quantity") is None:
         return
@@ -203,6 +219,30 @@ def _apply_stale_stock(ctx, supply, record):
     _apply_offline_stock(ctx, supply, record)
 
 
+def _outdated_absolute_stock(supply, record):
+    """Los campos de un update de insumo que pierden contra el servidor aunque
+    la `version` coincida: la `quantity` absoluta (sin `quantity_base`, de un
+    cliente anterior) calculada sobre una copia que el servidor ya movió.
+
+    El consumo (un lote o una vacuna que descuentan el insumo al crearse) y el
+    ajuste relativo que el push aplica sobre una `version` vieja mueven el
+    stock y `updated_at` sin subir `version`. Aplicar esa cantidad absoluta
+    desharía ese movimiento con un "Ajuste manual". Por eso, si el registro
+    trae el `updated_at` de su copia y el del servidor es más reciente,
+    `quantity` no se aplica: el resto del update sí, y el cliente recibe la
+    copia del servidor en `conflicts`.
+
+    Sin `updated_at`, o con uno que no es una fecha, no hay con qué comparar y
+    se conserva el comportamiento de siempre: la absoluta se aplica.
+    """
+    if record.get("quantity") is None or record.get("quantity_base") is not None:
+        return ()
+    seen = parse_sync_timestamp(record.get("updated_at"))
+    if seen is None or supply.updated_at <= seen:
+        return ()
+    return ("quantity",)
+
+
 def _record_initial_stock(ctx, supply):
     """Lo mismo que `SupplyViewSet.perform_create`: un insumo que nace con
     existencias deja su entrada de inventario inicial, o el kárdex no cuadra."""
@@ -237,6 +277,13 @@ class SyncModel:
     # Recibe (ctx, instance, record): lo que un update con versión vieja todavía
     # aplica aunque sus campos pierdan contra el servidor.
     stale_update: Callable | None = None
+    # Recibe (instance, record) antes de guardar un update con versión vigente
+    # y devuelve los campos que aun así pierden contra el servidor: no se
+    # aplican y el registro vuelve en `conflicts` con la copia del servidor.
+    outdated_fields: Callable | None = None
+    # Recibe (ctx, instance): lo que el borrado deshace además de marcar la
+    # fila, en la misma transacción, con la fila bloqueada y todavía viva.
+    after_delete: Callable | None = None
 
 
 SYNC_MODELS = (
@@ -258,6 +305,7 @@ SYNC_MODELS = (
         after_create=_record_initial_stock,
         after_update=_apply_offline_stock,
         stale_update=_apply_stale_stock,
+        outdated_fields=_outdated_absolute_stock,
     ),
     SyncModel(
         key="tools",
@@ -289,6 +337,7 @@ SYNC_MODELS = (
         facility_field="animal__facility",
         has_responsible=True,
         after_create=_discount_vaccine_stock,
+        after_delete=_return_vaccine_stock,
     ),
 )
 
@@ -625,12 +674,16 @@ def _apply_record(ctx, spec, record, record_id, outcome):
     """Aplica un registro y deja el resultado en `outcome`."""
 
     def reject(rejection, instance=None):
+        # La copia del servidor, para que el cliente deshaga su cambio local.
+        # No viaja la de un modelo que el plan no abre: el pull tampoco la
+        # entrega (`build_pull`), y sin ella el cliente quita la fila y pide un
+        # pull completo, que deja fuera las demás del modelo.
+        copy = instance is not None and plan_allows(ctx.tenant, spec)
         entry = {
             "model": spec.key,
             "id": str(record_id),
             "detail": rejection.detail,
-            # La copia del servidor, para que el cliente deshaga su cambio local.
-            "record": spec.read_serializer(instance).data if instance is not None else None,
+            "record": spec.read_serializer(instance).data if copy else None,
         }
         if rejection.errors:
             entry["errors"] = rejection.errors
@@ -675,6 +728,8 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         if client_version < instance.version:
             outcome.conflicts.append(spec.read_serializer(instance).data)
             return
+        if spec.after_delete:
+            spec.after_delete(ctx, instance)
         instance.soft_delete()
         log_action(ctx.user, "DELETE", spec.audit_name, instance.pk)
         outcome.accepted.append(str(record_id))
@@ -695,10 +750,17 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         outcome.conflicts.append(spec.read_serializer(instance).data)
         return
 
+    outdated = spec.outdated_fields(instance, record) if spec.outdated_fields else ()
+    if outdated:
+        record = {name: value for name, value in record.items() if name not in outdated}
     rejection = _update(ctx, spec, record, instance, record_id)
     if rejection:
         instance.refresh_from_db()
         reject(rejection, instance)
+    elif outdated:
+        # Lo demás se guardó; lo que perdió vuelve con la copia del servidor.
+        instance.refresh_from_db()
+        outcome.conflicts.append(spec.read_serializer(instance).data)
     else:
         outcome.accepted.append(str(record_id))
 
@@ -707,7 +769,8 @@ def apply_push(request, tenant, data):
     """Aplica el outbox del cliente: `{<key>: [registros]}`.
 
     Responde `accepted` (ids guardados), `conflicts` (copias del servidor cuando
-    su versión es más nueva) y `rejected` (`{model, id, detail, errors?,
+    su versión es más nueva, o cuando parte de lo enviado perdió contra ella:
+    `SyncModel.outdated_fields`) y `rejected` (`{model, id, detail, errors?,
     record}` por cada registro que no pasó rol, plan, sede o validación).
     Un registro que falla por un error inesperado no aparece en ninguna lista:
     el cliente lo conserva y lo reintenta.
