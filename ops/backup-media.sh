@@ -15,15 +15,14 @@ set -euo pipefail
 # ── Config ─────────────────────────────────────────────────────────────────────
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$REPO_DIR/backend/.env"
-BACKUP_DIR="/opt/backups/media"
+BACKUP_DIR="/opt/backups/terracore/media"
 RETAIN_DAILY=7    # days
 RETAIN_WEEKLY=28  # days (4 weeks)
 
-# Compose prefixes volumes with the project name, which is the directory
-# holding the compose file: backend/ -> backend_media_data. Corroborated by
-# deploy.sh, which removes the matching network `backend_default`.
-# Override in .env if the project name ever changes; `docker volume ls` confirms.
-DEFAULT_MEDIA_VOLUME="backend_media_data"
+# The volume name is fixed in backend/docker-compose.prod.yml (media_data ->
+# terracore_prod_media_data), independent of the directory holding the compose
+# file. Override in .env if it ever changes; `docker volume ls` confirms.
+DEFAULT_MEDIA_VOLUME="terracore_prod_media_data"
 
 # ── Load config from .env (same pattern as backup-pg.sh) ──────────────────────
 if [[ ! -f "$ENV_FILE" ]]; then

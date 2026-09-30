@@ -2,7 +2,7 @@
 # restore-pg.sh — Restore a backup into the running terracore-db container
 #
 # Usage:
-#   ./ops/restore-pg.sh /opt/backups/postgres/daily/terracore_20260503_020000.sql.gz
+#   ./ops/restore-pg.sh /opt/backups/terracore/postgres/daily/terracore_20260503_020000.sql.gz
 #
 # WARNING: drops all existing data in DB_NAME before restoring.
 
