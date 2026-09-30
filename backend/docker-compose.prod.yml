@@ -79,6 +79,10 @@ services:
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
+      # Webroot certbot writes the HTTP-01 challenges to when it renews the
+      # certificate (docs/DEPLOYMENT.md § SSL renewal). The directory must exist
+      # on the host: Docker would create it owned by root otherwise.
+      - /opt/terracore/acme:/var/www/certbot:ro
       - media_data:/app/media:ro
     depends_on:
       web:
