@@ -427,7 +427,7 @@ fastest there.
 Rotation bounds the log, it does not keep it: a container's json-file log lives
 in that container's directory under `/var/lib/docker/containers/` and is
 deleted with it. `deploy.sh` recreates `web`, `scheduler`, `celery` and
-`celery-beat` on every deploy (`deploy-stg.sh` recreates `web`), and a
+`celery-beat` on every deploy (`deploy-stg.sh` does the same on stg), and a
 recreated container starts with an empty log, so **the previous container's
 logs are gone after a deploy**. Save what you need before deploying, for
 example:
@@ -569,18 +569,18 @@ active_queues` must list `celery` and `default`, `LLEN celery` must fall to 0,
 and `docker compose -f backend/docker-compose.prod.yml logs celery | grep
 BILLING_DOUBLE_PAYMENT` should be empty (§ Troubleshooting).
 
-**Staging picks it up late.** `deploy-stg.sh` only rebuilds and recreates `web`
-and `nginx` on a redeploy, so the stg worker keeps running with `-Q default`
-until something recreates it: the next front deploy to stg
-(`deploy-on-dispatch.yml` runs a plain `up -d`, which recreates every service
-whose compose configuration changed, with the image it already has), or by
-hand with
+**Staging.** `deploy-stg.sh` rebuilds and recreates `web`, `scheduler`, `celery`
+and `celery-beat` on every redeploy, like `deploy.sh`, so the stg worker picks up
+`-Q celery,default` and the beat expiry on the first stg deploy after this
+change. Before it, the script only recreated `web` and `nginx`, and a stg stack
+last deployed by the old script keeps the old worker (`-Q default`) and a beat
+without `expire_seconds` until it is redeployed. A plain `up -d` from
+`deploy-on-dispatch.yml` is not enough for the beat: it recreates a service
+with the image it already has, and that old image writes its schedule back to
+the `PeriodicTask` rows without expiry on every start. To fix a stack by hand
+without a full redeploy:
 `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps --build celery celery-beat scheduler`.
-The drain above happens at that moment. The expiry needs the rebuild: after a
-plain `up -d`, stg's `celery-beat` still runs its old image, whose settings
-have no `expire_seconds`, and on every start it writes that schedule back to
-its `PeriodicTask` rows. So on stg beat keeps publishing without expiry until
-`celery-beat` is rebuilt with `--build`.
+The drain above happens when the worker restarts.
 
 **Removing `default`.** Once both of these hold in prod and in stg:
 
