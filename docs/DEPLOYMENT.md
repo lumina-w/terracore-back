@@ -20,8 +20,9 @@ The VPS is shared with other projects of the organization. TerraCore shares
 nothing with them but the machine, and nothing it creates has a generic name:
 
 - **Directories:** `/opt/terracore/production` (branch `main`),
-  `/opt/terracore/staging` (branch `stg`) and `/opt/terracore/certs/staging`
-  (staging TLS files).
+  `/opt/terracore/staging` (branch `stg`), `/opt/terracore/certs/staging`
+  (staging TLS files) and `/opt/terracore/acme` (certbot webroot for the
+  production certificate).
 - **Compose projects:** `terracore-prod` and `terracore-stg`, pinned with `name:`
   in each compose file and never derived from the directory name.
 - **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
