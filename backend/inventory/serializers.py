@@ -2,24 +2,15 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from core.fields import PermittedFacilityField
 from core.validators import validate_not_future
-from facilities.models import Facility
 
 from .models import StockMovement, Supply, Tool
 
 
-def _facility_field():
-    return TenantScopedPrimaryKeyRelatedField(
-        queryset=Facility.objects.all(),
-        required=False,
-        allow_null=True,
-    )
-
-
 class SupplySerializer(serializers.ModelSerializer):
     is_low_stock = serializers.BooleanField(read_only=True)
-    facility = _facility_field()
+    facility = PermittedFacilityField()
 
     class Meta:
         model = Supply
@@ -37,8 +28,20 @@ class SupplySerializer(serializers.ModelSerializer):
             "unit_cost",
             "nota",
             "is_low_stock",
+            "version",
         ]
-        read_only_fields = ["id"]
+        read_only_fields = ["id", "version"]
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # `quantity` is write-once: it sets the initial stock on create, which
+        # is recorded as an "Inventario inicial" movement. After that stock only
+        # moves through adjust-stock/decrease-stock, which leave a movement. An
+        # update that carries `quantity` (older clients always send it) is
+        # accepted and the field ignored, never a silent overwrite of the stock.
+        if self.instance is not None:
+            fields["quantity"].read_only = True
+        return fields
 
     def validate_last_purchase(self, value):
         return validate_not_future(value, "La fecha de última compra")
@@ -62,17 +65,33 @@ class SupplySerializer(serializers.ModelSerializer):
 class StockMovementSerializer(serializers.ModelSerializer):
     user_name = serializers.SerializerMethodField()
     user_full_name = serializers.SerializerMethodField()
+    # The supply the movement belongs to, so a list of movements across supplies
+    # can be rendered without one request per supply. `supply_quantity` is the
+    # supply's current stock, not the stock at the time of the movement (that is
+    # `cantidad_nueva`).
+    supply_name = serializers.CharField(source="supply.name", read_only=True)
+    supply_code = serializers.CharField(source="supply.code", read_only=True)
+    supply_unit = serializers.CharField(source="supply.unit", read_only=True)
+    supply_quantity = serializers.DecimalField(
+        source="supply.quantity", max_digits=10, decimal_places=2, read_only=True
+    )
 
     class Meta:
         model = StockMovement
         fields = [
             "id",
+            "supply",
+            "supply_name",
+            "supply_code",
+            "supply_unit",
+            "supply_quantity",
             "tipo",
             "cantidad",
             "cantidad_anterior",
             "cantidad_nueva",
             "reason",
             "nota",
+            "user_id",
             "user_name",
             "user_full_name",
             "created_at",
@@ -91,9 +110,30 @@ class StockMovementSerializer(serializers.ModelSerializer):
 
 
 class ToolSerializer(serializers.ModelSerializer):
-    facility = _facility_field()
+    facility = PermittedFacilityField()
 
     class Meta:
         model = Tool
-        fields = ["id", "facility", "code", "name", "condition", "last_maintenance", "notes"]
-        read_only_fields = ["id"]
+        fields = [
+            "id",
+            "facility",
+            "code",
+            "name",
+            "condition",
+            "last_maintenance",
+            "notes",
+            "purchase_cost",
+            "maintenance_cost",
+            "version",
+        ]
+        read_only_fields = ["id", "version"]
+
+    def validate_purchase_cost(self, value):
+        if value is not None and value < Decimal("0"):
+            raise serializers.ValidationError("El costo de compra no puede ser negativo.")
+        return value
+
+    def validate_maintenance_cost(self, value):
+        if value is not None and value < Decimal("0"):
+            raise serializers.ValidationError("El costo de mantenimiento no puede ser negativo.")
+        return value

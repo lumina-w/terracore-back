@@ -121,6 +121,41 @@ def test_import_accepts_several_rows(tenant_admin, animal):
     assert VaccineRecord.objects.filter(tenant=tenant).count() == 2
 
 
+def test_import_stores_the_treatment_cost(tenant_admin, animal):
+    """La plantilla anuncia la columna: el import no puede descartarla."""
+    tenant, admin = tenant_admin
+
+    response = _client(admin).post(
+        IMPORT_URL,
+        {
+            "records": [
+                _row(treatment_cost="25000"),
+                _row(vaccine_name="Sin costo", treatment_cost=""),
+            ]
+        },
+        format="json",
+    )
+
+    assert response.status_code == 201
+    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Aftosa").treatment_cost == (
+        Decimal("25000")
+    )
+    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Sin costo").treatment_cost is None
+
+
+def test_invalid_treatment_cost_is_reported_with_its_row(tenant_admin, animal):
+    tenant, admin = tenant_admin
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_row(), _row(treatment_cost="mucho")]}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert response.data["error_rows"] == [2]
+    assert "treatment_cost" in response.data["errors"][0]["fields"]
+    assert VaccineRecord.objects.filter(tenant=tenant).count() == 0
+
+
 def test_unknown_animal_code_fails_the_file(tenant_admin, animal):
     tenant, admin = tenant_admin
 

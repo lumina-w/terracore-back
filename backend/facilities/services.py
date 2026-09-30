@@ -2,6 +2,7 @@
 `UserFacilityPermission`. Compartido por listados, dashboard y finanzas."""
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
 from .models import Facility, UserFacilityPermission
@@ -58,3 +59,87 @@ def scope_to_permitted_facilities(qs, user, field="facility"):
     if ids is None:
         return qs
     return qs.filter(**{f"{field}__in": ids})
+
+
+FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a esta sede."
+ANIMAL_FACILITY_NOT_PERMITTED_MSG = "No tienes acceso a la sede de este animal."
+
+
+def ensure_facility_permitted(
+    user, facility_id, message=FACILITY_NOT_PERMITTED_MSG, *, allow_unassigned=True
+):
+    """Rechaza la escritura si `facility_id` no es una sede permitida del usuario.
+
+    Es el equivalente de escritura de `scope_to_permitted_facilities`: un usuario
+    acotado no puede crear ni mover un registro a una sede que no ve. Sin filas de
+    `UserFacilityPermission` no hay restricción y no se comprueba nada.
+
+    `allow_unassigned` decide qué pasa con `facility_id=None`:
+
+    - `True` (por defecto, para el campo `facility` de un registro): crear o dejar
+      un registro sin sede se admite, igual que en `/sync/`. Queda en el
+      consolidado, que un usuario acotado no ve, pero no toca datos de ninguna
+      otra sede.
+    - `False` (para referencias a un registro que ya existe, como el animal de una
+      vacuna): un registro sin sede es del consolidado y este usuario no lo ve,
+      así que no puede escribir sobre él. Es la misma regla de las lecturas.
+
+    Levanta un `ValidationError` con código `facility_not_permitted`. Ese código
+    distingue este rechazo del `invalid` genérico en los importes CSV, que le dan
+    un texto propio a los `invalid`.
+    """
+    ids = permitted_facility_ids(user)
+    if ids is None:
+        return
+    if facility_id is None and allow_unassigned:
+        return
+    if facility_id not in ids:
+        raise ValidationError(message, code="facility_not_permitted")
+
+
+FACILITY_DELETED_MSG = "Esa sede fue eliminada. Elige otra sede."
+
+
+def ensure_facility_not_deleted(facility, current_facility_id=None):
+    """Rechaza una escritura hacia una sede con borrado suave (`deleted_at`).
+
+    Las lecturas ya la tratan como inexistente: `?facility=` responde 400 "Sede no
+    encontrada." y `GET /facilities/` no la lista. Escribir contra ella dejaba un
+    registro huérfano, fuera de cualquier vista por sede, así que crear o mover un
+    registro a una sede eliminada es un 400 por campo (`errors.facility`).
+
+    `current_facility_id` es la sede que el registro ya tiene al editarlo. Borrar
+    una sede no toca los registros que la usan (el borrado suave no dispara el
+    `PROTECT` del FK), y un cliente que reenvía el registro entero, como un PUT o
+    el outbox de `/sync/`, manda de vuelta la misma sede. Eso no es elegirla de
+    nuevo, así que se admite: de lo contrario el registro quedaría imposible de
+    editar hasta que alguien lo mueva a otra sede.
+
+    Levanta un `ValidationError` con código `facility_deleted`, distinto del
+    `invalid` genérico que los importes CSV reescriben (mismo motivo que
+    `facility_not_permitted`).
+    """
+    if facility.deleted_at is None or facility.pk == current_facility_id:
+        return
+    raise ValidationError(FACILITY_DELETED_MSG, code="facility_deleted")
+
+
+DUPLICATE_NAME_MSG = "Ya existe una sede con este nombre. Usa otro nombre."
+
+
+def save_facility(serializer, **extra):
+    """Guarda la sede (alta o edición) y convierte un nombre repetido en un 400.
+
+    El nombre es único por tenant solo entre las sedes vigentes
+    (`facility_tenant_name_live_uniq`, parcial sobre `deleted_at IS NULL`): el de
+    una sede borrada con borrado suave se puede reutilizar, así que el único
+    choque posible es con otra sede que sí aparece en el listado.
+
+    El `atomic` abre un savepoint: en PostgreSQL un IntegrityError deja abortada
+    la transacción en curso y la vista no podría seguir usando la conexión.
+    """
+    try:
+        with transaction.atomic():
+            return serializer.save(**extra)
+    except IntegrityError:
+        raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None

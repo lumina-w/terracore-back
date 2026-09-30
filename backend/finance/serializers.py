@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from core.fields import PermittedFacilityField
+
 from .models import (
     FinancialStatement,
     LossRecord,
@@ -16,13 +18,24 @@ from .services import plan_to_level
 _PROFESIONAL_FIELDS = {"supply_expenses", "production_costs", "tool_expenses"}
 _ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_structure"}
 
+_LEVEL_RANK = {
+    FinancialStatement.PlanLevel.SEMILLA: 0,
+    FinancialStatement.PlanLevel.PROFESIONAL: 1,
+    FinancialStatement.PlanLevel.ENTERPRISE: 2,
+}
+
 
 class FinancialStatementSerializer(serializers.ModelSerializer):
     """
     Snapshot P&L de solo lectura. Poblado por el servicio de generación, nunca
-    editado. Expone el subconjunto de campos según el plan del tenant que
-    consulta (Semilla no ve el desglose de gastos; Profesional no ve el detalle
-    Enterprise).
+    editado. Expone el subconjunto de campos del menor de dos niveles: el
+    `plan_level` con que se generó la fila y el plan actual del tenant.
+
+    - La fila manda porque una línea que no se calculó en su momento quedó en 0
+      en la base: tras un upgrade, mostrarla daría un $0 que parece dato real.
+      Se omite, igual que se omite para un plan que no la incluye.
+    - El plan actual manda porque es el gate: tras un downgrade, las filas
+      viejas no le devuelven al tenant el detalle que ya no tiene contratado.
     """
 
     class Meta:
@@ -56,14 +69,15 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        request = self.context.get("request")
-        tenant = getattr(request, "tenant", None)
-        plan = getattr(tenant, "plan", "semilla")
-        level = plan_to_level(plan)
-        if level == FinancialStatement.PlanLevel.SEMILLA:
+        tenant = getattr(self.context.get("request"), "tenant", None)
+        plan_rank = _LEVEL_RANK[plan_to_level(getattr(tenant, "plan", "semilla"))]
+        # Un plan_level desconocido en la fila cuenta como Semilla: falla cerrado.
+        row_rank = _LEVEL_RANK.get(instance.plan_level, 0)
+        rank = min(plan_rank, row_rank)
+        if rank < _LEVEL_RANK[FinancialStatement.PlanLevel.PROFESIONAL]:
             for field in _PROFESIONAL_FIELDS | _ENTERPRISE_FIELDS:
                 data.pop(field, None)
-        elif level == FinancialStatement.PlanLevel.PROFESIONAL:
+        elif rank < _LEVEL_RANK[FinancialStatement.PlanLevel.ENTERPRISE]:
             for field in _ENTERPRISE_FIELDS:
                 data.pop(field, None)
         return data
@@ -110,6 +124,9 @@ def _validate_tenant_fk(serializer, value):
 
 class LossRecordSerializer(serializers.ModelSerializer):
     recorded_by_name = serializers.CharField(source="recorded_by.full_name", read_only=True)
+    # Del tenant y dentro de las sedes del usuario (`PermittedFacilityField`): un
+    # usuario acotado a la sede A no registra una pérdida en la B.
+    facility = PermittedFacilityField()
 
     class Meta:
         model = LossRecord
@@ -127,11 +144,9 @@ class LossRecordSerializer(serializers.ModelSerializer):
             "recorded_by",
             "recorded_by_name",
             "created_at",
+            "version",
         ]
-        read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at"]
-
-    def validate_facility(self, value):
-        return _validate_tenant_fk(self, value)
+        read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at", "version"]
 
     def validate_animal(self, value):
         return _validate_tenant_fk(self, value)
@@ -157,8 +172,9 @@ class SupplierSerializer(serializers.ModelSerializer):
             "notes",
             "is_active",
             "created_at",
+            "version",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "version"]
 
 
 class PurchaseItemSerializer(serializers.ModelSerializer):
@@ -181,6 +197,8 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
 class PurchaseSerializer(serializers.ModelSerializer):
     items = PurchaseItemSerializer(many=True)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
+    # Igual que en `LossRecordSerializer`: del tenant y dentro de las sedes del usuario.
+    facility = PermittedFacilityField()
 
     class Meta:
         model = Purchase
@@ -196,13 +214,11 @@ class PurchaseSerializer(serializers.ModelSerializer):
             "notes",
             "created_by",
             "items",
+            "version",
         ]
-        read_only_fields = ["id", "total_amount", "created_by"]
+        read_only_fields = ["id", "total_amount", "created_by", "version"]
 
     def validate_supplier(self, value):
-        return _validate_tenant_fk(self, value)
-
-    def validate_facility(self, value):
         return _validate_tenant_fk(self, value)
 
     def validate_items(self, value):

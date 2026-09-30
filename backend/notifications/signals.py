@@ -210,7 +210,10 @@ def supply_saved(sender, instance, created, **kwargs):
     if not actor:
         return
     old = getattr(instance, "_old_snapshot", None)
-    if not created and instance.quantity <= instance.min_quantity:
+    # Mismo criterio que el listado, el dashboard y la alerta diaria
+    # (`Supply.is_low_stock`, `quantity < min_quantity`): un insumo justo en su
+    # mínimo no está bajo, y con mínimo 0 nunca lo está (0 < 0 es falso).
+    if not created and instance.is_low_stock:
         notify_admins(
             tenant=instance.tenant,
             actor=actor,

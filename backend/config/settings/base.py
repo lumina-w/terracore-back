@@ -131,6 +131,7 @@ REST_FRAMEWORK = {
         "auth_password_reset": "5/hour",
         "auth_email_confirm": "20/hour",
         "auth_google": "20/hour",
+        "auth_logout": "30/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -166,6 +167,24 @@ SIMPLE_JWT = {
     "UPDATE_LAST_LOGIN": True,
 }
 
+# Logging de los entornos desplegados: production.py y staging.py lo heredan tal
+# cual; local.py y test.py lo reemplazan. Todo sale por la salida estándar del
+# contenedor, que es lo que muestra `docker compose logs` (ver
+# docs/DEPLOYMENT.md § Monitor logs).
+#
+# - El root tiene el handler `console`, con fecha, nivel y logger en cada línea.
+#   Antes no tenía ninguno: en `web` un `logger.error` solo salía por el handler
+#   de último recurso de Python (sin fecha ni nivel), y los 500 de
+#   `django.request` no salían, porque el logger `django` traía los handlers por
+#   defecto de Django (consola solo con DEBUG y correo a ADMINS, que está vacío)
+#   y con ellos Python ya no recurre al de último recurso.
+# - `billing` y `celery` en INFO de forma explícita, aunque alguien suba el
+#   root: eventos de cobro, licencias y cancelaciones, y el marcador
+#   `[BILLING_DOUBLE_PAYMENT]` (`billing.services`, nivel error).
+# - `django.request` en ERROR: solo los 5xx. Cada 4xx (token vencido, 404 de un
+#   escáner) sería una línea más, y el access log de gunicorn ya registra cada
+#   request.
+# - `terracore.audit` conserva su handler y su formato, sin propagar.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -173,13 +192,26 @@ LOGGING = {
         "audit": {
             "format": "%(message)s",
         },
+        "console": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+            "datefmt": "%Y-%m-%dT%H:%M:%S%z",
+        },
     },
     "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": "console",
+        },
         "audit_console": {
             "class": "logging.StreamHandler",
             "formatter": "audit",
             "level": "INFO",
         },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "INFO",
     },
     "loggers": {
         "terracore.audit": {
@@ -187,6 +219,10 @@ LOGGING = {
             "level": "INFO",
             "propagate": False,
         },
+        "django": {"level": "INFO"},
+        "django.request": {"level": "ERROR"},
+        "billing": {"level": "INFO"},
+        "celery": {"level": "INFO"},
     },
 }
 
@@ -207,18 +243,52 @@ CELERY_BROKER_URL = config("CELERY_BROKER_URL", default="redis://localhost:6379/
 CELERY_RESULT_BACKEND = config("CELERY_RESULT_BACKEND", default="redis://localhost:6379/0")
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
+# Cola única del proyecto. Es el mismo nombre que Celery usa por defecto, ahora
+# explícito: beat y cada `.delay`/`.apply_async` sin `queue=` publican aquí, y el
+# worker de los compose tiene que consumirla (`-Q celery`). Antes el worker
+# leía solo `default` y nada publicaba en ella, así que los cobros, el fin de
+# prueba y las cancelaciones programadas se encolaban y no corrían nunca. Ver
+# docs/DEPLOYMENT.md § Celery queues y tests/test_celery_queues.py.
+CELERY_TASK_DEFAULT_QUEUE = "celery"
+# El worker y beat no reemplazan el root logger al arrancar. Con el default
+# (True) Celery borra el handler `console` de LOGGING y pone el suyo (stderr,
+# otro formato, sin el nombre del logger). Con False lo conserva y solo fija el
+# nivel del root al de `-l` (`info` en los compose).
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# Caducidad de cada mensaje que publica beat: 12 horas. Un mensaje que nadie
+# consumió a tiempo (worker caído, cola sin consumidor) lo descarta el worker al
+# leerlo, en vez de correr después junto a la copia de la noche siguiente: con
+# un cobro rechazado, `next_billing_date` sigue vencida y cada copia extra de
+# `charge_monthly_subscriptions` volvía a cobrar la tarjeta. 12 horas cubre un
+# deploy o una caída de horas, mantiene cada corrida en el mismo día de Bogotá
+# (la última sale a las 04:00 y caduca a las 16:00) y, por ser menos de 24,
+# deja viva a lo sumo una copia de cada tarea diaria.
+# La clave es `expire_seconds`, la de `DatabaseScheduler` (el de los compose):
+# la guarda en `PeriodicTask.expire_seconds` y la reescribe en cada arranque
+# de beat. `expires`, la de Celery, se descarta al copiar la entrada a la base.
+_BEAT_EXPIRE_SECONDS = 12 * 60 * 60
 CELERY_BEAT_SCHEDULE = {
     "charge-monthly-subscriptions": {
         "task": "billing.tasks.charge_monthly_subscriptions",
         "schedule": crontab(hour=2, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
     "check-expired-trials": {
         "task": "billing.tasks.check_expired_trials",
         "schedule": crontab(hour=1, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
     "apply-scheduled-cancellations": {
         "task": "billing.tasks.apply_scheduled_cancellations",
         "schedule": crontab(hour=3, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
+    },
+    # Después de las de billing: un fin de prueba cobrado a la 01:00 ya dejó el
+    # tenant en `active` y no recibe el aviso de prueba vencida.
+    "check-trial-notifications": {
+        "task": "billing.tasks.check_trial_notifications",
+        "schedule": crontab(hour=4, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
 }
 

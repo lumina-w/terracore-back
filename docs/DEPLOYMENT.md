@@ -340,7 +340,244 @@ docker compose -f backend/docker-compose.prod.yml logs -f db
 docker compose -f backend/docker-compose.prod.yml logs -f nginx
 docker compose -f backend/docker-compose.prod.yml logs -f celery
 docker compose -f backend/docker-compose.prod.yml logs -f celery-beat
+docker compose -f backend/docker-compose.prod.yml logs -f scheduler
 ```
+
+Staging uses its own compose file and env file (same service names, containers
+prefixed `terracore-stg-`):
+
+```bash
+docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml logs -f web
+```
+
+**What the backend writes.** `web`, `celery`, `celery-beat` and `scheduler`
+run with `config.settings.production` (`staging` on stg), which both take
+`LOGGING` from `config/settings/base.py`: one `console` handler on the root
+logger, writing to the container's stdout, one line per record:
+
+```
+2026-09-29T02:00:04-0500 ERROR billing.services [BILLING_DOUBLE_PAYMENT] tenant=... payment=...
+```
+
+- The backend's loggers (apps, Django, Celery) reach that handler at `INFO`
+  and above, `billing` and `celery` included. `ERROR` always gets there,
+  tracebacks included (`logger.exception` and unhandled 500s).
+- `django.request` is set to `ERROR`: only 5xx responses are logged, not every
+  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile.prod`)
+  already prints one line per request in `web`.
+- Celery keeps that handler (`CELERY_WORKER_HIJACK_ROOT_LOGGER = False`), so
+  `celery` and `celery-beat` use the same format; `-l info` in the compose
+  files sets their level.
+- The audit trail (`terracore.audit`, `[AUDIT] ...` lines) keeps its own
+  handler on stderr. `docker compose logs` shows stdout and stderr together.
+
+**Filtering.** By level, keeping the service prefix compose adds to each line
+(tracebacks are the lines right after an `ERROR`, hence `-A`):
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs web celery celery-beat scheduler \
+  | grep -E -A 30 ' (ERROR|CRITICAL) '
+```
+
+Narrow it with `--since 24h` (or `--since 2026-09-29T00:00:00`), and add `-t`
+for Docker's own receive timestamp. For the double-payment marker, see
+§ Troubleshooting.
+
+**Retention.** `web`, `scheduler`, `celery` and `celery-beat` log with the
+`json-file` driver and rotation, set once in the `x-app-logging` block of
+`docker-compose.prod.yml` and `docker-compose.stg.yml` (`logging: *app-logging`
+in each service): `max-size: "10m"`, `max-file: "5"`. Each container keeps at
+most 5 files of 10 MB; when the current one fills up Docker starts a new one and
+deletes the oldest. `docker compose logs` reads across the rotated files. Why
+these values:
+
+- Bounded disk: 50 MB per container, 200 MB per stack, 400 MB with prod and
+  stg on the same VPS, next to PostgreSQL, the images and `/opt/backups`.
+- Enough history where it matters: `celery`, `celery-beat` and `scheduler`
+  write a few lines per night, so 50 MB is months of billing jobs. `web` is
+  dominated by gunicorn's access log (one line per request, around 300 bytes
+  once json-file wraps it), so 50 MB is on the order of 150,000 requests.
+- `max-file` above 1, so a rotation never drops the whole history at once.
+
+Check what a running container uses with
+`docker inspect --format '{{.HostConfig.LogConfig}}' terracore-web`. `db`,
+`nginx`, `redis` and `front` have no `logging:` block and still use the Docker
+daemon's default (`json-file` without rotation, unless the VPS's
+`/etc/docker/daemon.json` sets one); `nginx`'s access log is the one that grows
+fastest there.
+
+Rotation bounds the log, it does not keep it: a container's json-file log lives
+in that container's directory under `/var/lib/docker/containers/` and is
+deleted with it. `deploy.sh` recreates `web`, `scheduler`, `celery` and
+`celery-beat` on every deploy (`deploy-stg.sh` recreates `web`), and a
+recreated container starts with an empty log, so **the previous container's
+logs are gone after a deploy**. Save what you need before deploying, for
+example:
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs --no-color web celery \
+  > ~/terracore-logs-$(date +%F).txt
+```
+
+**Keeping logs across deploys (not implemented, pending a decision).** Options,
+none of them in the repo today:
+
+| Option | How | Pros | Cons |
+|---|---|---|---|
+| `journald` driver | `logging: {driver: journald}` in the compose files instead of `json-file`; read with `journalctl CONTAINER_NAME=terracore-celery --since ...` | One compose change, no new service. Lines go to the host's systemd journal and outlive the container. `docker logs`/`docker compose logs` keep working. Stays on the VPS. | Survives reboots only if the journal is persistent (`Storage=persistent`, or `auto` with `/var/log/journal` present): check on the VPS. Retention (`SystemMaxUse=` in `journald.conf`) is host-wide, outside the repo and shared with system logs. `journalctl` needs root or the `systemd-journal` group. |
+| `syslog` driver to host files | `logging: {driver: syslog}` to the host's rsyslog, a rule writing `/var/log/terracore/<service>.log`, and `logrotate` | Plain files on the host, independent of the containers, retention by logrotate. | rsyslog listener, rules and logrotate policy all live on the host, outside the repo. If rsyslog is not listening when a container starts, Docker does not start it; with `mode: non-blocking`, lines are dropped when the buffer fills. `docker logs` only works through Docker's dual-logging cache, which is per container again. |
+| External collector | `fluentd`/`gelf`/Loki driver, or an agent shipping to a hosted service | Survives even the VPS. Search and alerts (for example on `BILLING_DOUBLE_PAYMENT`). Retention by plan. | Another service to run or pay for. Logs leave the VPS, and some lines carry personal data (user emails in some `logger.exception` messages), so it needs a data-processing review. Lines can be delayed or dropped when the network fails, depending on the mode. |
+| Dump before recreating | `deploy.sh` runs `docker compose logs --no-color --timestamps` for the four services into a host directory before `up -d`, pruned by cron | Keeps `json-file` and this rotation. Smallest change, no new infrastructure. | Only covers recreations done by `deploy.sh`: not `deploy-on-dispatch.yml`'s `up -d` nor a manual one. A snapshot per deploy, not a continuous log. Needs its own pruning. |
+| Application log file on a volume | A `WatchedFileHandler` in `LOGGING` writing to a named volume, rotated by the host's `logrotate` | Independent of Docker's log driver. | A second destination to keep in sync with stdout. Python's `RotatingFileHandler` is not safe with several gunicorn workers writing one file, so rotation has to be external. `LOGGING` changes plus a volume per service. |
+
+Suggested: `journald`, if the VPS journal turns out to be persistent. It is one
+line per service in the two compose files and keeps history across deploys and
+reboots under a host-wide cap. Decide once the VPS audit reports the daemon's
+log driver and the journal settings.
+
+### Celery queues
+
+The project uses one queue, `celery`. `CELERY_TASK_DEFAULT_QUEUE = "celery"` in
+`config/settings/base.py` makes Celery's own default explicit: beat's billing
+jobs (`CELERY_BEAT_SCHEDULE`), the per-tenant tasks they fan out
+(`charge_single_tenant.delay` and `process_expired_trial.delay` in
+`billing/tasks.py`) and Celery's `celery.backend_cleanup` all publish there. No
+task sets `queue=` and there are no `CELERY_TASK_ROUTES`.
+
+| Compose file | Worker command |
+|---|---|
+| `docker-compose.yml` (local) | `celery -A config worker -l info -Q celery` |
+| `docker-compose.prod.yml` | `celery -A config worker -l info -Q celery,default` (transition) |
+| `docker-compose.stg.yml` | `celery -A config worker -l info -Q celery,default` (transition) |
+
+**What was wrong.** The worker used to run with `-Q default` while nothing set
+a default queue, so everything went to Celery's built-in default, `celery`,
+and no worker read it: monthly charges, trial expiry and scheduled
+cancellations were enqueued every night and never ran (unless a
+`django_celery_beat` row had its queue set to `default` by hand, which nobody
+has checked yet).
+
+`tests/test_celery_queues.py` guards it without Docker: it routes every
+registered task, every `CELERY_BEAT_SCHEDULE` entry (with its `options`) and
+every literal `queue=` in a publishing call through Celery's router, reads the
+worker's `-Q` from the three compose files, and fails if something goes to a
+queue no worker consumes. A new queue has to be added to `-Q` in the three
+files in the same change.
+
+**Checking a running stack** (read-only; `db 0` is the broker database in the
+`.env` template, use the number at the end of `CELERY_BROKER_URL`):
+
+```bash
+# Queues the worker really consumes, as it reports them (not the compose file)
+docker exec terracore-celery celery -A config inspect active_queues
+# Messages waiting in each queue
+docker exec terracore-redis redis-cli -n 0 LLEN celery
+docker exec terracore-redis redis-cli -n 0 LLEN default
+# Which tasks are waiting in `celery`, counted by name
+docker exec terracore-redis redis-cli -n 0 LRANGE celery 0 -1 \
+  | grep -oE '"task": ?"[^"]+"' | sort | uniq -c
+# Beat rows that carry a queue of their own (DatabaseScheduler reads the
+# schedule from the database; NULL means the default queue, `celery`)
+docker exec terracore-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT name, task, queue, exchange, routing_key, enabled, last_run_at FROM django_celery_beat_periodictask ORDER BY name;"'
+```
+
+On stg the containers are `terracore-stg-celery`, `terracore-stg-redis` and
+`terracore-stg-db`.
+
+**Transition: the first deploy of this change.** The VPS had not been audited
+when this changed, so prod and stg assume the worst case: something may still
+be routed to `default` (a hand-edited beat row), so the worker consumes both
+queues until that is ruled out. Nothing already queued in either one is left
+behind.
+
+What the first worker that reads `celery` does: it drains everything beat left
+there since the stack came up, one copy of `check_expired_trials`,
+`charge_monthly_subscriptions` and `apply_scheduled_cancellations` per night,
+oldest first, and then the per-tenant tasks those copies fan out. Those copies
+were published before beat restarted with the 12-hour expiry (`expire_seconds`
+43200 on every `CELERY_BEAT_SCHEDULE` entry, § Container Architecture), so they
+carry no `expires` header and run whatever their age. (The old
+`celery.backend_cleanup` copies are the exception: beat has always given that
+entry a 12-hour expiry, so the worker discards them.) Every copy reads the
+database as it is at that moment, so the billing work of the missed nights runs
+now, at deploy time, not at 01:00 to 03:00. Most duplicates are harmless: a
+tenant already charged, cancelled or moved out of `trial` by the first copy is
+skipped ("no longer eligible, skipping"), and a charge Wompi left `PENDING`
+blocks a second one. **One case
+is not:** a monthly charge that Wompi declines, or that fails with an error,
+keeps `next_billing_date` in the past (`billing.services.mark_charge_failed`),
+so each extra copy of `charge_single_tenant` charges that card again. With N
+nights queued in `celery` before that restart, a tenant with a declining card
+gets up to N charge attempts in a row.
+
+This backlog is a one-off. Once beat runs with the expiry (in prod, the same
+`deploy.sh` run recreates `celery-beat` from the new image), every message it
+publishes expires 12 hours later: if the worker is ever down longer than that,
+the missed copies are discarded when a worker reads them instead of piling up,
+so at most one copy of each daily job is alive at a time and the repeated
+charge above cannot build up again. Only the list that is already there when
+beat restarts needs the decision below.
+
+Before the first deploy to each environment, with the read-only commands above
+and these counts:
+
+```bash
+docker exec -i terracore-db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT
+  (SELECT count(*) FROM tenants WHERE active AND billing_status IN ('active', 'past_due')
+     AND next_billing_date <= CURRENT_DATE AND cancellation_effective_at IS NULL) AS due_charges,
+  (SELECT count(*) FROM tenants WHERE active AND billing_status = 'trial'
+     AND trial_ends_at < now()) AS expired_trials,
+  (SELECT count(*) FROM tenants WHERE active AND billing_status <> 'cancelled'
+     AND cancellation_effective_at <= CURRENT_DATE) AS due_cancellations;
+SQL
+```
+
+- `LLEN celery` of at most one night (one message per beat entry) or
+  `due_charges` at 0: let it drain.
+- Several nights queued and `due_charges` above 0: the owner decides before
+  merging `stg -> main`. The expiry does not help here, since these copies have
+  none. Letting it drain charges those tenants now, once per approved card and
+  up to N times per declining one. Emptying the list first
+  (`redis-cli -n 0 DEL celery`, only after the `LRANGE` count shows nothing but
+  the `CELERY_BEAT_SCHEDULE` tasks and `celery.backend_cleanup`) skips the
+  catch-up at deploy time; the next nightly run
+  does the same work once, since every job recomputes from the database. Both
+  are billing decisions and a destructive Redis write; this guide does not make
+  them.
+
+After the deploy, `docker exec terracore-celery celery -A config inspect
+active_queues` must list `celery` and `default`, `LLEN celery` must fall to 0,
+and `docker compose -f backend/docker-compose.prod.yml logs celery | grep
+BILLING_DOUBLE_PAYMENT` should be empty (§ Troubleshooting).
+
+**Staging picks it up late.** `deploy-stg.sh` only rebuilds and recreates `web`
+and `nginx` on a redeploy, so the stg worker keeps running with `-Q default`
+until something recreates it: the next front deploy to stg
+(`deploy-on-dispatch.yml` runs a plain `up -d`, which recreates every service
+whose compose configuration changed, with the image it already has), or by
+hand with
+`docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps --build celery celery-beat scheduler`.
+The drain above happens at that moment. The expiry needs the rebuild: after a
+plain `up -d`, stg's `celery-beat` still runs its old image, whose settings
+have no `expire_seconds`, and on every start it writes that schedule back to
+its `PeriodicTask` rows. So on stg beat keeps publishing without expiry until
+`celery-beat` is rebuilt with `--build`.
+
+**Removing `default`.** Once both of these hold in prod and in stg:
+
+1. `LLEN default` is 0, and
+2. no row of the `django_celery_beat_periodictask` query above has `default` in
+   `queue`, `exchange` or `routing_key`. Rows named like a `CELERY_BEAT_SCHEDULE`
+   key are rewritten from the settings (queue included) every time beat starts,
+   so a hand-set queue only survives on rows created elsewhere, for example
+   from `/lw-console/`. A row that names `default` has to be cleared there
+   first, by hand.
+
+Then change `-Q celery,default` to `-Q celery` in `docker-compose.prod.yml` and
+`docker-compose.stg.yml` in a PR (drop the transition comment above the
+command; `tests/test_celery_queues.py` keeps passing because nothing routes to
+`default`) and deploy.
 
 ### SSL renewal (automatic)
 
@@ -373,9 +610,24 @@ Internet → Nginx (:80/:443)
 
 `celery-beat` enqueues the billing jobs defined in `CELERY_BEAT_SCHEDULE`
 (`config/settings/base.py`): monthly charges at 02:00, trial expiry checks at
-01:00 and scheduled cancellations at 03:00, all in `America/Bogota`. The
+01:00 and scheduled cancellations at 03:00, all in `America/Bogota`. They go
+to the `celery` queue, which the `celery` worker consumes (§ Celery queues). The
 `scheduler` container is a separate, older mechanism (`django-apscheduler`) and
 still runs alongside it.
+
+Beat also runs the trial notices at 04:00 `America/Bogota`
+(`billing.tasks.check_trial_notifications`, a wrapper around the
+`check_trial_notifications` management command). Every `CELERY_BEAT_SCHEDULE`
+entry carries `"options": {"expire_seconds": 43200}`, so each message beat
+publishes expires 12 hours later: a copy no worker consumed in time is
+discarded when a worker reads it, instead of running next to the following
+night's copy (a declined card keeps `next_billing_date` in the past, so every
+extra copy of the monthly dispatcher charged it again). The key is
+`expire_seconds` because beat runs `DatabaseScheduler`, which stores it in
+`PeriodicTask.expire_seconds` and rewrites it on every start; Celery's own
+`expires` option is dropped when the entry is copied to the database. Only
+messages published after this change carry the expiry: anything already queued
+has none and still runs when a worker reads it.
 
 Nginx serves:
 - `/api/v1/*` → proxied to `web:8000`
@@ -391,6 +643,62 @@ Nginx serves:
 **SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/terracoreapp.co/cert.pem -noout -dates`.
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
+
+**Double payment (billing):** a charge given up as failed that Wompi approves
+late, after its retry was already approved, means the customer paid twice for
+the same period. Nothing is refunded or voided automatically (there is no Wompi
+refund integration): the backend logs one `error` line tagged
+`BILLING_DOUBLE_PAYMENT` with the tenant, both payment ids, their Wompi
+references and transactions, amounts and periods. The same marker, with
+`covered_by=license` and the license id instead of a second payment, flags a
+charge left `pending` before the tenant activated a license and approved by
+Wompi afterwards: the customer paid for a period the license already covers.
+The payment is recorded as approved, but the tenant stays on its license
+(no `next_billing_date`, no monthly charges). The lines come from the webhook
+(`web`) or, for a charge Wompi approves on the spot, from the Celery worker
+(`celery`), so search both:
+
+```bash
+docker compose -f backend/docker-compose.prod.yml logs web celery | grep BILLING_DOUBLE_PAYMENT
+```
+
+Resolve it by hand with the customer (a refund through Wompi or a credit),
+outside the backend. These lines only live as long as the container, and only
+within its last 50 MB of log: search them before a deploy recreates it
+(§ Monitor logs, Retention).
+
+**Trial tenants with no trial end date (signed up before it was set at
+signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
+tenant that signed up without a license and never added one is still `trial`
+with `trial_ends_at` NULL: its trial never expires and it never becomes
+read-only. The data migration `core/0009_backfill_trial_ends_at` already gave a
+date (14 days from the day it ran) to every `trial` tenant that existed then,
+so the rows left are signups after that migration. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
+existing rows are **not** backfilled: setting the date can put an account in
+read-only overnight, so it is a per-case decision after talking to the
+customer. List them with this read-only query (no names or emails, the
+transaction is read-only and rolled back):
+
+```bash
+docker exec -i terracore-db psql -U "$DB_USER" -d "$DB_NAME" <<'SQL'
+BEGIN TRANSACTION READ ONLY;
+SELECT t.id,
+       t.created_at::date AS signed_up,
+       t.active,
+       EXISTS (SELECT 1 FROM payment_methods pm WHERE pm.tenant_id = t.id) AS has_card
+FROM tenants t
+WHERE t.billing_status = 'trial'
+  AND t.trial_ends_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM license_codes l WHERE l.used_by_id = t.id AND l.is_used
+  )
+ORDER BY t.created_at;
+ROLLBACK;
+SQL
+```
+
+The same filter through the ORM, from the `web` container:
+`Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
 
 **`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
 usuario `gh-runner` del runner self-hosted le falta la ACL sobre

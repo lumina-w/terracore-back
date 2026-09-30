@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
+from core.mixins import VersionedUpdateMixin
 
 from .models import Crop
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly, IsSemillaOrAbove
@@ -24,6 +25,10 @@ _FIELD_LABELS = {
     "planting_date": "Fecha de siembra",
     "status": "Estado",
 }
+
+# Mismo mensaje en create y update: el código es único por tenant, y la fila
+# borrada con borrado suave también lo ocupa (unique_together no mira deleted_at).
+_DUPLICATE_CODE_MSG = "Ya existe un cultivo con este código en esta finca."
 
 _TYPE_DISPLAY = [label for _, label in Crop.Type.choices]
 _STATUS_DISPLAY = [label for _, label in Crop.Status.choices]
@@ -98,7 +103,7 @@ def _format_import_errors(serializer_errors, record):
     partial_update=extend_schema(tags=["Crops"]),
     destroy=extend_schema(tags=["Crops"]),
 )
-class CropViewSet(viewsets.ModelViewSet):
+class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     serializer_class = CropSerializer
     permission_classes = [
         IsAuthenticated,
@@ -120,10 +125,17 @@ class CropViewSet(viewsets.ModelViewSet):
         try:
             instance = serializer.save(tenant=tenant)
         except IntegrityError:
-            raise ValidationError(
-                {"code": "Ya existe un cultivo con este código en esta finca."}
-            ) from None
+            raise ValidationError({"code": _DUPLICATE_CODE_MSG}) from None
         log_action(self.request.user, "CREATE", "Crop", instance.pk)
+
+    def perform_update(self, serializer):
+        # Sin este manejo, un código duplicado en PATCH/PUT salía como 500. El
+        # savepoint deja la conexión usable después del IntegrityError.
+        try:
+            with transaction.atomic():
+                super().perform_update(serializer)
+        except IntegrityError:
+            raise ValidationError({"code": _DUPLICATE_CODE_MSG}) from None
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Crop", instance.pk)

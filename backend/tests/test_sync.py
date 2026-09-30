@@ -201,3 +201,144 @@ def test_soft_delete_via_sync(tenant_admin):
     sync_resp = _client(user).get(SYNC_URL)
     sync_ids = [a["id"] for a in sync_resp.json()["animals"]]
     assert str(animal.pk) in sync_ids
+
+
+# ── Pull: last_sync, paginación y sede ─────────────────────────────────────
+
+
+@pytest.mark.django_db
+def test_pull_acepta_el_server_timestamp_que_emite(tenant_admin):
+    """El cliente reenvía `server_timestamp` tal cual (`+00:00`): antes no se
+    parseaba y cada pull era completo."""
+    tenant, user = tenant_admin
+    old = _make_animal(tenant, code="OLD2")
+    Animal.objects.filter(pk=old.pk).update(updated_at=timezone.now() - timedelta(hours=1))
+
+    first = _client(user).get(SYNC_URL).json()
+    assert "+00:00" in first["server_timestamp"]
+    new = _make_animal(tenant, code="NEW2")
+
+    resp = _client(user).get(SYNC_URL, {"last_sync": first["server_timestamp"]})
+
+    ids = [r["id"] for r in resp.json()["animals"]]
+    assert ids == [str(new.pk)]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "2026-09-25T10:00:00+00:00",
+        "2026-09-25T05:00:00-05:00",
+        "2026-09-25T10:00:00.000000Z",
+        "2026-09-25T10:00:00Z",
+        "2026-09-25T10:00:00",
+        "2026-09-25T10:00:00 00:00",
+    ],
+)
+def test_parse_sync_timestamp_acepta_iso_8601(raw):
+    from datetime import UTC, datetime
+
+    from sync.services import parse_sync_timestamp
+
+    assert parse_sync_timestamp(raw) == datetime(2026, 9, 25, 10, 0, tzinfo=UTC)
+
+
+def test_parse_sync_timestamp_basura_es_none():
+    from sync.services import parse_sync_timestamp
+
+    assert parse_sync_timestamp("ayer") is None
+    assert parse_sync_timestamp("") is None
+
+
+@pytest.mark.django_db
+def test_pull_pagina_sin_perder_filas_con_el_mismo_updated_at(tenant_admin, monkeypatch):
+    """Cinco filas con el mismo `updated_at` y páginas de 2: con un corte solo
+    por timestamp se perderían las que quedan al otro lado de cada página."""
+    monkeypatch.setattr("sync.services.PAGE_SIZE", 2)
+    tenant, user = tenant_admin
+    animals = [_make_animal(tenant, code=f"P{i}") for i in range(5)]
+    same = timezone.now() - timedelta(minutes=5)
+    Animal.objects.filter(tenant=tenant).update(updated_at=same)
+
+    seen = []
+    params = {}
+    for _ in range(10):
+        data = _client(user).get(SYNC_URL, params).json()
+        seen.extend(r["id"] for r in data["animals"])
+        if not data.get("animals_has_more"):
+            assert "animals_cursor" not in data
+            break
+        params = {"models": "animals", "animals_cursor": data["animals_cursor"]}
+
+    assert sorted(seen) == sorted(str(a.pk) for a in animals)
+    assert len(seen) == len(set(seen))
+
+
+@pytest.mark.django_db
+def test_pull_models_limita_los_modelos(tenant_admin):
+    _, user = tenant_admin
+    data = _client(user).get(SYNC_URL, {"models": "animals,tools"}).json()
+    assert set(data) == {"server_timestamp", "animals", "tools"}
+
+
+@pytest.mark.django_db
+def test_pull_cursor_invalido_es_400(tenant_admin):
+    _, user = tenant_admin
+    resp = _client(user).get(SYNC_URL, {"animals_cursor": "nada"})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "El cursor de sincronización no es válido."
+
+
+@pytest.mark.django_db
+def test_pull_acotado_a_las_sedes_permitidas(tenant_admin):
+    from facilities.models import Facility, UserFacilityPermission
+    from health.models import VaccineRecord
+    from inventory.models import Supply, Tool
+    from production.models import ProductionBatch
+
+    tenant, _ = tenant_admin
+    # `tools` es un módulo Profesional+: el pull no lo entrega a un tenant Semilla.
+    tenant.plan = Tenant.Plan.PROFESIONAL
+    tenant.save(update_fields=["plan"])
+    a = Facility.objects.create(tenant=tenant, name="Sede A")
+    b = Facility.objects.create(tenant=tenant, name="Sede B")
+    scoped = User.objects.create_user(
+        email="scoped@syncfarm.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+    )
+    UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
+
+    mine = {}
+    for facility, tag in ((a, "A"), (b, "B"), (None, "N")):
+        animal = _make_animal(tenant, code=f"S{tag}", facility=facility)
+        supply = Supply.objects.create(
+            tenant=tenant, name=f"Sal {tag}", category="alimento", unit="kg", facility=facility
+        )
+        tool = Tool.objects.create(tenant=tenant, name=f"Pala {tag}", facility=facility)
+        batch = ProductionBatch.objects.create(
+            tenant=tenant,
+            date=date(2026, 1, 1),
+            product_type="leche",
+            quantity=Decimal("1"),
+            unit="L",
+            facility=facility,
+        )
+        vaccine = VaccineRecord.objects.create(
+            tenant=tenant,
+            animal=animal,
+            vaccine_name="Aftosa",
+            applied_at=timezone.now(),
+            expires_at=date(2027, 1, 1),
+        )
+        if tag == "A":
+            mine = {
+                "animals": animal,
+                "supplies": supply,
+                "tools": tool,
+                "production_batches": batch,
+                "vaccine_records": vaccine,
+            }
+
+    data = _client(scoped).get(SYNC_URL).json()
+
+    for key, obj in mine.items():
+        assert [r["id"] for r in data[key]] == [str(obj.pk)], key

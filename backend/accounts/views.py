@@ -21,12 +21,14 @@ from .serializers import (
     ResetPasswordSerializer,
 )
 from .serializers_users import (
+    CompanyProfileSerializer,
     MeSerializer,
     UserCreateSerializer,
+    UserDirectorySerializer,
     UserListSerializer,
     UserUpdateSerializer,
 )
-from .services import blacklist_refresh_token
+from .services import blacklist_refresh_token, password_policy_errors, update_tenant_company
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +54,24 @@ class RefreshView(TokenRefreshView):
     },
 )
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    """Pone en blacklist el refresh token, igual que la rotación.
+
+    La credencial es el propio refresh: quien lo tiene puede revocarlo. No se
+    exige un access vigente porque el cliente suele cerrar sesión justo cuando
+    el access ya venció (dura 15 minutos), y con `IsAuthenticated` ese logout
+    respondía 401 sin tocar el refresh, que seguía sirviendo 7 días. Tampoco se
+    autentica el header: un access vencido en `Authorization` no debe tumbar el
+    logout.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_scope = "auth_logout"
 
     def post(self, request):
-        token_str = request.data.get("refresh")
-        if not token_str:
+        data = request.data if isinstance(request.data, dict) else {}
+        token_str = data.get("refresh")
+        if not token_str or not isinstance(token_str, str):
             return Response(
                 {"detail": "Refresh token requerido."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -122,7 +137,7 @@ class ForgotPasswordView(APIView):
             try:
                 send_password_reset_email(user, token_str)
             except Exception:
-                logger.exception("Failed to send password reset email to %s", email)
+                logger.exception("Failed to send password reset email to user %s", user.pk)
         except _User.DoesNotExist:
             pass
 
@@ -163,6 +178,10 @@ class ResetPasswordView(APIView):
 
         with transaction.atomic():
             user.set_password(new_password)
+            # La contraseña la eligió el propio usuario con un enlace que solo
+            # él recibe (también es el enlace de la invitación): no hay nada
+            # temporal que obligarle a cambiar al entrar.
+            user.must_change_password = False
             user.save()
             reset_token.used_at = timezone.now()
             reset_token.save()
@@ -207,7 +226,7 @@ class ResendConfirmationView(APIView):
             try:
                 send_confirmation_email(user.email, token.code)
             except Exception:
-                logger.exception("Failed to resend confirmation email to %s", email)
+                logger.exception("Failed to resend confirmation email to user %s", user.pk)
 
         cache.set(cache_key, attempts + 1, timeout=3600)
 
@@ -247,7 +266,13 @@ class UserListCreateView(APIView):
             qs = qs.filter(position__icontains=position)
         paginator = FlexiblePageNumberPagination()
         page = paginator.paginate_queryset(qs, request)
-        return paginator.get_paginated_response(UserListSerializer(page, many=True).data)
+        # Cualquier rol puede listar a su equipo (los selectores de responsable
+        # y de veterinario lo necesitan), pero solo el admin ve los datos de
+        # contacto e identificación de cada usuario.
+        serializer_class = (
+            UserListSerializer if request.user.role == User.Role.ADMIN else UserDirectorySerializer
+        )
+        return paginator.get_paginated_response(serializer_class(page, many=True).data)
 
     def post(self, request):
         tenant_plan = request.tenant.plan
@@ -306,7 +331,7 @@ class UserListCreateView(APIView):
             send_password_reset_email(user, token_str)
         except Exception:
             invitation_sent = False
-            logger.exception("No se pudo enviar la invitación de acceso a %s", user.email)
+            logger.exception("No se pudo enviar la invitación de acceso al usuario %s", user.pk)
 
         return Response(
             {
@@ -390,34 +415,22 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
     def patch(self, request):
-        farm_name = request.data.get("farm_name", "").strip()
-        nit = request.data.get("nit", None)
-        company_direction = request.data.get("company_direction", None)
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        company_fields = None
+        if request.user.role == User.Role.ADMIN and request.user.tenant:
+            company = CompanyProfileSerializer(data=request.data)
+            company.is_valid(raise_exception=True)
+            company_fields = company.validated_data
         serializer.save()
-        if request.user.role == "admin" and request.user.tenant:
-            from core.models import Company
-
-            if farm_name:
-                request.user.tenant.name = farm_name
-                request.user.tenant.save()
-            if nit is not None or company_direction is not None:
-                company = request.user.tenant.companies.order_by("created_at").first()
-                if company is None:
-                    company = Company.objects.create(
-                        tenant=request.user.tenant,
-                        owner=request.user,
-                        nombre_legal=request.user.tenant.name,
-                    )
-                update_fields = []
-                if nit is not None:
-                    company.nit = nit.strip()
-                    update_fields.append("nit")
-                if company_direction is not None:
-                    company.direction = company_direction.strip()
-                    update_fields.append("direction")
-                company.save(update_fields=update_fields)
+        if company_fields is not None:
+            update_tenant_company(
+                request.user,
+                farm_name=company_fields.get("farm_name") or "",
+                nit=company_fields.get("nit"),
+                company_direction=company_fields.get("company_direction"),
+                nombre_legal=company_fields.get("nombre_legal"),
+            )
         return Response(MeSerializer(request.user).data)
 
 
@@ -425,12 +438,10 @@ class MeView(APIView):
 class CompanyListCreateView(APIView):
     """List companies for tenant or create a new one (trial limited to 1)."""
 
+    # Solo admin, también para leer: cada Company lleva NIT, dirección y el
+    # código de licencia del tenant, que no son datos para operarios ni
+    # colaboradores.
     permission_classes = [IsAuthenticated, IsAdminRole]
-
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsAdminRole()]
 
     def get(self, request):
         from core.models import Company
@@ -465,17 +476,7 @@ class ChangePasswordView(APIView):
         new_pw = request.data.get("new_password", "")
         if not request.user.check_password(current):
             return Response({"detail": "Contraseña actual incorrecta."}, status=400)
-        import re
-
-        errors = []
-        if len(new_pw) < 10:
-            errors.append("Mínimo 10 caracteres.")
-        if not re.search(r"[A-Z]", new_pw):
-            errors.append("Al menos una mayúscula.")
-        if not re.search(r"[a-z]", new_pw):
-            errors.append("Al menos una minúscula.")
-        if not re.search(r"[^A-Za-z0-9]", new_pw):
-            errors.append("Al menos un carácter especial.")
+        errors = password_policy_errors(new_pw)
         if errors:
             return Response({"detail": " ".join(errors)}, status=400)
         request.user.set_password(new_pw)

@@ -65,6 +65,58 @@ class TestLogout:
         resp = client.post(LOGOUT_URL, {"refresh": refresh_token})
         assert resp.status_code == 400
 
+    def test_refresh_is_rejected_after_logout(self, auth_client):
+        user, refresh_token = self._login("logout3@t.com")
+        assert auth_client(user).post(LOGOUT_URL, {"refresh": refresh_token}).status_code == 205
+
+        resp = APIClient().post(REFRESH_URL, {"refresh": refresh_token})
+
+        assert resp.status_code == 401
+
+    def test_logout_works_with_an_expired_access_token(self):
+        """El cliente cierra sesión cuando el access ya venció: el refresh es la
+        credencial y tiene que quedar en blacklist igual."""
+        user, refresh_token = self._login("logout4@t.com")
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer vencido.o.basura")
+
+        resp = client.post(LOGOUT_URL, {"refresh": refresh_token})
+
+        assert resp.status_code == 205
+        assert APIClient().post(REFRESH_URL, {"refresh": refresh_token}).status_code == 401
+
+    def test_logout_without_access_token_blacklists_the_refresh(self):
+        user, refresh_token = self._login("logout5@t.com")
+
+        resp = APIClient().post(LOGOUT_URL, {"refresh": refresh_token})
+
+        assert resp.status_code == 205
+        assert APIClient().post(REFRESH_URL, {"refresh": refresh_token}).status_code == 401
+
+    @pytest.mark.parametrize(
+        "body",
+        [{}, {"refresh": ""}, {"refresh": 123}, {"refresh": ["a"]}, ["no", "objeto"]],
+    )
+    def test_missing_or_malformed_refresh_is_400(self, body):
+        resp = APIClient().post(LOGOUT_URL, body, format="json")
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Refresh token requerido."
+
+    def test_invalid_refresh_is_400(self):
+        resp = APIClient().post(LOGOUT_URL, {"refresh": "no.es.un-token"}, format="json")
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Token inválido o expirado."
+
+    def test_access_token_in_place_of_refresh_is_400(self):
+        user, _ = self._login("logout6@t.com")
+        access = APIClient().post(LOGIN_URL, {"email": "logout6@t.com", "password": "pass1234"})
+
+        resp = APIClient().post(LOGOUT_URL, {"refresh": access.data["access"]}, format="json")
+
+        assert resp.status_code == 400
+
 
 # ── Resend Confirmation ────────────────────────────────────────────────────────
 

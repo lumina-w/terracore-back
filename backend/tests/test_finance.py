@@ -1,7 +1,8 @@
 """Finance module: derived models (FinancialStatement, LoteCost)."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.db import IntegrityError
@@ -18,6 +19,7 @@ from finance.models import (
     PurchaseItem,
     Supplier,
 )
+from finance.services import current_month_bounds, month_label
 from production.models import ProductionBatch
 
 
@@ -129,6 +131,19 @@ class TestCrudModels:
         with pytest.raises(IntegrityError):
             Supplier.objects.create(tenant=tenant, name="Agroinsumos")
 
+    def test_supplier_name_is_free_again_once_soft_deleted(self, tenant):
+        Supplier.objects.create(tenant=tenant, name="Agroinsumos").soft_delete()
+        again = Supplier.objects.create(tenant=tenant, name="Agroinsumos")
+        assert again.deleted_at is None
+        # Y el nuevo sigue reservando el nombre entre los vigentes.
+        with pytest.raises(IntegrityError):
+            Supplier.objects.create(tenant=tenant, name="Agroinsumos")
+
+    def test_several_deleted_suppliers_can_share_a_name(self, tenant):
+        for _ in range(3):
+            Supplier.objects.create(tenant=tenant, name="Agroinsumos").soft_delete()
+        assert Supplier.objects.filter(tenant=tenant, name="Agroinsumos").count() == 3
+
     def test_purchase_with_items(self, tenant):
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         purchase = Purchase.objects.create(
@@ -210,6 +225,10 @@ def _user(plan, tenant=None):
         role=User.Role.ADMIN,
     )
     return tenant, user
+
+
+def _rows(data):
+    return data["results"] if isinstance(data, dict) else data
 
 
 def _this_month_batch(tenant):
@@ -294,6 +313,55 @@ class TestStatementsEndpoint:
         row = (resp.data["results"] if isinstance(resp.data, dict) else resp.data)[0]
         assert "supply_expenses" in row
         assert "loss_total" in row
+
+    def test_row_from_a_lower_plan_hides_lines_it_never_computed(self):
+        """Tras un upgrade, una fila generada en Semilla no muestra el desglose
+        Profesional/Enterprise: esas líneas nunca se calcularon y en la base
+        están en 0, que en pantalla se leería como un gasto real de $0."""
+        tenant, user = _user(Tenant.Plan.ENTERPRISE)
+        _statement(tenant, plan_level=FinancialStatement.PlanLevel.SEMILLA)
+        _statement(
+            tenant,
+            period_start=date(2026, 8, 1),
+            period_end=date(2026, 8, 31),
+            plan_level=FinancialStatement.PlanLevel.PROFESIONAL,
+            supply_expenses=Decimal("1500.00"),
+        )
+        rows = _rows(_api(user).get(STATEMENTS_URL).data)
+        by_start = {r["period_start"]: r for r in rows}
+
+        semilla_row = by_start["2026-07-01"]
+        assert semilla_row["plan_level"] == "semilla"
+        assert "revenue_total" in semilla_row
+        assert "supply_expenses" not in semilla_row
+        assert "loss_total" not in semilla_row
+        assert "fixed_costs" not in semilla_row
+
+        pro_row = by_start["2026-08-01"]
+        assert pro_row["supply_expenses"] == "1500.00"
+        assert "loss_total" not in pro_row
+        assert "fixed_costs" not in pro_row
+
+        # La fila del mes en curso se generó con el plan actual: trae todo.
+        current = by_start[date.today().replace(day=1).isoformat()]
+        assert current["plan_level"] == "enterprise"
+        assert "loss_total" in current
+
+    def test_current_plan_still_caps_rows_from_a_higher_plan(self):
+        """Tras un downgrade, las filas viejas no devuelven el detalle que el
+        tenant ya no tiene contratado."""
+        tenant, user = _user(Tenant.Plan.SEMILLA)
+        _statement(
+            tenant,
+            plan_level=FinancialStatement.PlanLevel.ENTERPRISE,
+            supply_expenses=Decimal("1500.00"),
+            loss_total=Decimal("900.00"),
+        )
+        rows = _rows(_api(user).get(STATEMENTS_URL).data)
+        old = next(r for r in rows if r["period_start"] == "2026-07-01")
+        assert old["plan_level"] == "enterprise"
+        assert "supply_expenses" not in old
+        assert "loss_total" not in old
 
     def test_statements_tenant_isolation(self):
         tenant_a, user_a = _user(Tenant.Plan.PROFESIONAL)
@@ -475,6 +543,98 @@ class TestBackfillLoteCostsCommand:
         assert not LoteCost.objects.filter(batch=batch).exists()
 
 
+def _clock_at(year, month, day, hour, minute=0):
+    """Fija el reloj de Django en un instante UTC. No hay freezegun en el proyecto;
+    `timezone.localdate()` lo convierte a la zona del proyecto (America/Bogota)."""
+    return patch(
+        "django.utils.timezone.now",
+        return_value=datetime(year, month, day, hour, minute, tzinfo=UTC),
+    )
+
+
+@pytest.mark.django_db
+class TestCurrentMonthInBogota:
+    """El mes en curso se decide con la fecha de Colombia (UTC-5), no con la del
+    contenedor: entre las 19:00 y la medianoche de Bogotá, UTC ya cambió de día."""
+
+    def test_utc_is_already_next_month_but_bogota_is_not(self):
+        # 2026-10-01 02:00 UTC == 2026-09-30 21:00 en Bogotá
+        with _clock_at(2026, 10, 1, 2):
+            assert current_month_bounds() == (date(2026, 9, 1), date(2026, 9, 30))
+
+    def test_utc_is_already_next_year_but_bogota_is_not(self):
+        # 2027-01-01 03:00 UTC == 2026-12-31 22:00 en Bogotá
+        with _clock_at(2027, 1, 1, 3):
+            assert current_month_bounds() == (date(2026, 12, 1), date(2026, 12, 31))
+
+    def test_at_bogota_midnight_the_new_month_starts(self):
+        # 2026-10-01 05:00 UTC == 2026-10-01 00:00 en Bogotá
+        with _clock_at(2026, 10, 1, 5):
+            assert current_month_bounds() == (date(2026, 10, 1), date(2026, 10, 31))
+
+    def test_an_explicit_day_is_used_as_given(self):
+        assert current_month_bounds(date(2028, 2, 10)) == (date(2028, 2, 1), date(2028, 2, 29))
+
+    @pytest.mark.parametrize(
+        ("utc_instant", "start", "end", "mes"),
+        [
+            # 2026-09-30 21:00 en Bogotá
+            ((2026, 10, 1, 2), "2026-09-01", "2026-09-30", "septiembre 2026"),
+            # 2026-12-31 22:00 en Bogotá
+            ((2027, 1, 1, 3), "2026-12-01", "2026-12-31", "diciembre 2026"),
+        ],
+    )
+    def test_summary_reports_the_bogota_month(self, utc_instant, start, end, mes):
+        _, user = _user(Tenant.Plan.SEMILLA)
+        with _clock_at(*utc_instant):
+            resp = _api(user).get(SUMMARY_URL)
+        assert resp.status_code == 200
+        assert resp.data["period_start"] == start
+        assert resp.data["period_end"] == end
+        assert resp.data["mes"] == mes
+
+    def test_statements_list_persists_the_bogota_month(self):
+        tenant, user = _user(Tenant.Plan.SEMILLA)
+        # 2027-01-01 03:00 UTC == 2026-12-31 22:00 en Bogotá
+        with _clock_at(2027, 1, 1, 3):
+            resp = _api(user).get(STATEMENTS_URL)
+        assert resp.status_code == 200
+        assert list(
+            FinancialStatement.objects.filter(tenant=tenant).values_list(
+                "period_start", "period_end"
+            )
+        ) == [(date(2026, 12, 1), date(2026, 12, 31))]
+
+
+@pytest.mark.django_db
+class TestMonthLabel:
+    @pytest.mark.parametrize(
+        ("month", "label"),
+        [
+            (1, "enero 2026"),
+            (2, "febrero 2026"),
+            (3, "marzo 2026"),
+            (4, "abril 2026"),
+            (5, "mayo 2026"),
+            (6, "junio 2026"),
+            (7, "julio 2026"),
+            (8, "agosto 2026"),
+            (9, "septiembre 2026"),
+            (10, "octubre 2026"),
+            (11, "noviembre 2026"),
+            (12, "diciembre 2026"),
+        ],
+    )
+    def test_month_is_spelled_in_spanish_lowercase(self, month, label):
+        assert month_label(date(2026, month, 15)) == label
+
+    def test_summary_mes_is_spanish_whatever_the_container_locale(self):
+        _, user = _user(Tenant.Plan.SEMILLA)
+        with _clock_at(2026, 3, 15, 12):
+            resp = _api(user).get(SUMMARY_URL)
+        assert resp.data["mes"] == "marzo 2026"
+
+
 SUPPLIERS_URL = "/api/v1/finance/suppliers/"
 PURCHASES_URL = "/api/v1/finance/purchases/"
 LOSSES_URL = "/api/v1/finance/losses/"
@@ -497,6 +657,82 @@ class TestSupplierEndpoint:
         _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         resp = _api(user).post(SUPPLIERS_URL, {"name": "Dup"}, format="json")
         assert resp.status_code == 400
+
+    def test_a_deleted_suppliers_name_can_be_reused(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        api = _api(user)
+        first = api.post(SUPPLIERS_URL, {"name": "Agro SAS"}, format="json")
+        assert first.status_code == 201
+        assert api.delete(f"{SUPPLIERS_URL}{first.data['id']}/").status_code == 204
+
+        again = api.post(SUPPLIERS_URL, {"name": "Agro SAS"}, format="json")
+        assert again.status_code == 201
+        assert again.data["id"] != first.data["id"]
+        # El borrado sigue en la tabla, fuera del listado.
+        assert Supplier.objects.filter(tenant=tenant, name="Agro SAS").count() == 2
+        listed = _rows(api.get(SUPPLIERS_URL).data)
+        assert [row["id"] for row in listed] == [again.data["id"]]
+
+    def test_the_recreated_name_is_still_taken_for_a_third_live_supplier(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant, name="Agro SAS").soft_delete()
+        Supplier.objects.create(tenant=tenant, name="Agro SAS")
+        resp = _api(user).post(SUPPLIERS_URL, {"name": "Agro SAS"}, format="json")
+        assert resp.status_code == 400
+        assert resp.json()["errors"]["name"] == ["Ya existe un proveedor con este nombre."]
+
+    def test_rename_to_a_deleted_suppliers_name_is_allowed(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant, name="Agro SAS").soft_delete()
+        other = Supplier.objects.create(tenant=tenant, name="Campo Ltda")
+        resp = _api(user).patch(f"{SUPPLIERS_URL}{other.id}/", {"name": "Agro SAS"}, format="json")
+        assert resp.status_code == 200
+        other.refresh_from_db()
+        assert other.name == "Agro SAS"
+
+    def test_same_name_in_another_tenant_can_be_created(self):
+        tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
+        _tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant_a, name="Agro SAS")
+        resp = _api(user_b).post(SUPPLIERS_URL, {"name": "Agro SAS"}, format="json")
+        assert resp.status_code == 201
+
+    def test_rename_to_an_existing_name_returns_400_not_500(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant, name="Agro SAS")
+        other = Supplier.objects.create(tenant=tenant, name="Campo Ltda")
+
+        for method in ("patch", "put"):
+            resp = getattr(_api(user), method)(
+                f"{SUPPLIERS_URL}{other.id}/", {"name": "Agro SAS"}, format="json"
+            )
+            assert resp.status_code == 400, method
+            body = resp.json()
+            assert body["errors"]["name"] == ["Ya existe un proveedor con este nombre."]
+            assert isinstance(body["detail"], str)
+
+        other.refresh_from_db()
+        assert other.name == "Campo Ltda"
+
+    def test_update_keeping_its_own_name_is_fine(self):
+        tenant, user = _user(Tenant.Plan.PROFESIONAL)
+        supplier = Supplier.objects.create(tenant=tenant, name="Agro SAS")
+        resp = _api(user).patch(
+            f"{SUPPLIERS_URL}{supplier.id}/",
+            {"name": "Agro SAS", "phone": "3001234567"},
+            format="json",
+        )
+        assert resp.status_code == 200
+        supplier.refresh_from_db()
+        assert supplier.phone == "3001234567"
+
+    def test_same_name_in_another_tenant_does_not_clash_on_update(self):
+        tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
+        tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
+        Supplier.objects.create(tenant=tenant_a, name="Agro SAS")
+        mine = Supplier.objects.create(tenant=tenant_b, name="Otro")
+        resp = _api(user_b).patch(f"{SUPPLIERS_URL}{mine.id}/", {"name": "Agro SAS"}, format="json")
+        assert resp.status_code == 200
 
     def test_readonly_cannot_write(self):
         tenant = Tenant.objects.create(name="FarmRO", plan="profesional")

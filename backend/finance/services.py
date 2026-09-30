@@ -8,11 +8,11 @@ dar histórico inspeccionable, pero eso vive en el ViewSet, no aquí.
 """
 
 from calendar import monthrange
-from datetime import date
 from decimal import Decimal
 
 from django.db.models import DecimalField, F, Sum
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from animals.models import Animal
 from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
@@ -44,11 +44,37 @@ def tenant_plan_level(tenant):
     return plan_to_level(tenant.plan)
 
 
+# Nombres de mes propios: `strftime("%B")` depende del locale del contenedor, que
+# no es el español, y sacaba "September 2026" en el resumen.
+_MONTH_NAMES_ES = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+
+
 def current_month_bounds(today=None):
-    today = today or date.today()
+    """Primer y último día del mes de `today`; por defecto, el de hoy en la zona
+    del proyecto (`settings.TIME_ZONE`, America/Bogota) y no la del contenedor:
+    cerca de la medianoche UTC el mes de Colombia todavía es el anterior."""
+    today = today or timezone.localdate()
     start = today.replace(day=1)
     end = today.replace(day=monthrange(today.year, today.month)[1])
     return start, end
+
+
+def month_label(day):
+    """Mes en español para mostrar, en minúscula como se escribe: "septiembre 2026"."""
+    return f"{_MONTH_NAMES_ES[day.month - 1]} {day.year}"
 
 
 def _sum(qs, expr):
@@ -57,15 +83,22 @@ def _sum(qs, expr):
     ]
 
 
-def _scope(qs, facility, field="facility", user=None):
+def _scope(qs, facility, user, field="facility"):
     """Acota un queryset a la sede pedida y a las que el usuario tiene permitidas.
 
     Son dos recortes distintos: `facility` es lo que pide el cliente y `user`
     es lo que le deja ver `UserFacilityPermission`. Se aplican los dos, así que
-    pedir una sede ajena devuelve vacío en vez de datos de otra.
+    pedir una sede ajena devuelve vacío en vez de datos de otra. `user` es
+    obligatorio a propósito: con un valor por defecto, un bloque que lo olvidaba
+    le servía el consolidado del tenant a un usuario acotado a una sede.
     """
     qs = scope_to_permitted_facilities(qs, user, field=field)
     return qs if facility is None else qs.filter(**{field: facility})
+
+
+def _live(model, tenant):
+    """Registros vigentes del tenant: lo borrado (suave) no cuenta en el P&L."""
+    return model.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
 
 def build_statement_data(tenant, period_start, period_end, plan_level, facility=None, user=None):
@@ -86,11 +119,11 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     is_enterprise = plan_level == FinancialStatement.PlanLevel.ENTERPRISE
 
     batches = _scope(
-        ProductionBatch.objects.for_tenant(tenant).filter(
+        _live(ProductionBatch, tenant).filter(
             date__range=(period_start, period_end), sale_price__isnull=False
         ),
         facility,
-        user=user,
+        user,
     )
     revenue_total = _sum(batches, F("quantity") * F("sale_price"))
     revenue_by_product = {
@@ -106,26 +139,20 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
 
     # La vacuna hereda la sede del animal: no tiene una propia (ver dashboard).
     vaccines = _scope(
-        VaccineRecord.objects.for_tenant(tenant).filter(
-            applied_at__date__range=(period_start, period_end)
-        ),
+        _live(VaccineRecord, tenant).filter(applied_at__date__range=(period_start, period_end)),
         facility,
+        user,
         field="animal__facility",
-        user=user,
     )
     health_expenses = _sum(vaccines, "treatment_cost")
 
     # Patrimonio: valuación actual del stock, no acotada al período.
     inventory_value = _sum(
-        _scope(Supply.objects.for_tenant(tenant), facility, user=user),
+        _scope(_live(Supply, tenant), facility, user),
         F("quantity") * F("unit_cost"),
     )
-    tools_value = _sum(
-        _scope(Tool.objects.for_tenant(tenant), facility, user=user), "purchase_cost"
-    )
-    livestock_value = _sum(
-        _scope(Animal.objects.for_tenant(tenant), facility, user=user), "purchase_price"
-    )
+    tools_value = _sum(_scope(_live(Tool, tenant), facility, user), "purchase_cost")
+    livestock_value = _sum(_scope(_live(Animal, tenant), facility, user), "purchase_price")
     estimated_equity = inventory_value + tools_value + livestock_value
 
     data = {
@@ -151,28 +178,31 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     if is_pro:
         # Compras del período (Purchase.total_amount) = gasto en insumos.
         purchases = _scope(
-            Purchase.objects.for_tenant(tenant)
+            _live(Purchase, tenant)
             .filter(date__range=(period_start, period_end))
             .exclude(status=Purchase.Status.CANCELADA),
             facility,
+            user,
         )
         data["supply_expenses"] = _sum(purchases, "total_amount")
         data["production_costs"] = _sum(
             _scope(
-                ProductionBatch.objects.for_tenant(tenant).filter(
+                _live(ProductionBatch, tenant).filter(
                     date__range=(period_start, period_end), cost__isnull=False
                 ),
                 facility,
+                user,
             ),
             "cost",
         )
         data["tool_expenses"] = _sum(
             _scope(
-                Tool.objects.for_tenant(tenant).filter(
+                _live(Tool, tenant).filter(
                     last_maintenance__range=(period_start, period_end),
                     maintenance_cost__isnull=False,
                 ),
                 facility,
+                user,
             ),
             "maintenance_cost",
         )
@@ -180,11 +210,9 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     if is_enterprise:
         data["loss_total"] = _sum(
             _scope(
-                LossRecord.objects.for_tenant(tenant).filter(
-                    occurred_at__range=(period_start, period_end),
-                    deleted_at__isnull=True,
-                ),
+                _live(LossRecord, tenant).filter(occurred_at__range=(period_start, period_end)),
                 facility,
+                user,
             ),
             "estimated_value",
         )

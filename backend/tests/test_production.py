@@ -571,7 +571,8 @@ class TestBulkDelete:
 
     # ── Role-based access ─────────────────────────────────────────────────────
 
-    def test_operator_can_bulk_delete(self, db):
+    def test_operator_cannot_bulk_delete(self, db):
+        # Solo Admin, igual que el DELETE individual.
         tenant = Tenant.objects.create(name="FarmOp")
         admin = User.objects.create_user(
             email="admin@farmop.com", password="pass", tenant=tenant, role=User.Role.ADMIN
@@ -581,7 +582,8 @@ class TestBulkDelete:
         )
         batch_id = _create_batch(_client(admin))
         resp = _client(operator).post(BULK_DELETE_URL, {"ids": [batch_id]}, format="json")
-        assert resp.status_code == 200
+        assert resp.status_code == 403
+        assert ProductionBatch.objects.get(pk=batch_id).deleted_at is None
 
     def test_readonly_user_cannot_bulk_delete(self, db):
         tenant = Tenant.objects.create(name="FarmRO")
