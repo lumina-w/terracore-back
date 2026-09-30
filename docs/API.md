@@ -1146,6 +1146,14 @@ depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
+**`facility` al escribir compras y pérdidas.** `POST`, `PUT` y `PATCH` de `purchases/` y
+`losses/` validan la sede como el resto de los módulos con sede: debe ser del tenant, no estar
+eliminada (salvo que la compra o pérdida ya la tuviera) y, para un usuario acotado por
+`UserFacilityPermission`, una de sus sedes permitidas. Un usuario acotado no registra una
+compra ni una pérdida contra una sede que no ve, ni mueve una suya a ella. El detalle de las
+reglas y de los errores está en [Sedes](#sedes-apiv1facilities), sección "Escritura con
+sede".
+
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
 - **Profesional+** = `IsProfessionalOrEnterprise`.
@@ -1258,8 +1266,9 @@ dejaba la lectura abierta por id.
 usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
 las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una de sus sedes
 permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
-`inventory/supplies` e `inventory/tools`, a cada fila de sus importes (`.../import/`) y al
-push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no cambia.
+`inventory/supplies`, `inventory/tools`, `finance/purchases` y `finance/losses`, a cada fila
+de sus importes (`.../import/`) y al push de `/sync/`, que reutiliza los mismos serializers.
+Un usuario sin filas no cambia.
 
 - Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
   `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes
@@ -1283,8 +1292,24 @@ push de `/sync/`, que reutiliza los mismos serializers. Un usuario sin filas no 
 - `POST /facilities/permissions/` no cambia de códigos: un `user` o `facility` de otro
   tenant, y también uno inexistente, responden `400` con `"No pertenece a tu tenant."`.
   Ahí el admin elige entre todas las sedes del tenant, no entre las suyas.
-- Todavía **no** aplica a `finance/purchases` ni `finance/losses`: su `facility` sigue
-  validándose solo contra el tenant.
+- `finance/purchases` y `finance/losses` siguen exactamente la misma regla: una sede del
+  tenant fuera de las permitidas es el `400` de arriba (`errors.facility`), en `POST`, `PUT` y
+  `PATCH`; sin `facility` o con `null` se admite; editar una compra o una pérdida de una sede
+  que el usuario no ve es `404`. Una sede de otro tenant o inexistente cambió de texto en
+  estos dos módulos: era `"No pertenece a tu tenant."` y ahora es el mismo
+  `"Clave primaria ... inválida - objeto no existe."` que en los demás, que no confirma que
+  esa sede exista en otro tenant. Sigue siendo un `400` sobre `errors.facility`.
+- **Sede eliminada.** `facility` con una sede eliminada (borrado suave) se comporta como en las
+  lecturas, donde `?facility=` la trata como inexistente. Crear un registro con ella, o mover
+  uno a ella, responde `400` con `"errors": {"facility": ["Esa sede fue eliminada. Elige otra
+  sede."]}`; en los importes es `"Campo 'facility': Esa sede fue eliminada. Elige otra sede."`
+  (`animals`, `crops`) o el `detail` de la fila (`production/batches`, `inventory/*`), y en el
+  push de `/sync/` un `rejected` con el mismo `errors.facility`. La excepción es un registro
+  que **ya tenía** esa sede cuando se eliminó: borrar una sede no toca los registros que la
+  usan, así que un `PUT` (o el outbox de `/sync/`) que reenvía el registro entero con la
+  misma `facility` se acepta. Salir de la sede eliminada (a una viva o a `null`) siempre se
+  puede; volver a ella, no. La regla de permiso corre primero: a quien no tiene la sede se
+  le responde "No tienes acceso a esta sede.", sin decirle si está eliminada.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
 `LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
