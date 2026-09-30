@@ -28,12 +28,15 @@ ssh deploy@77.37.49.224
 the repo can be cloned anywhere on the VPS.
 
 ```bash
-git clone git@github.com:lumina-w/terracore-back.git /home/deploy/terracore-back
-cd /home/deploy/terracore-back/backend
+sudo install -d -o deploy -g deploy -m 755 /opt/terracore
+git clone git@github.com:lumina-w/terracore-back.git /opt/terracore/production
+cd /opt/terracore/production/backend
 ```
 
-The path above (`/home/deploy/terracore-back`) is just this VPS's convention,
-not a requirement. If `deploy.sh` is ever invoked from outside the repo
+On this VPS every TerraCore environment has its own directory under
+`/opt/terracore/`, owned by `deploy`: `/opt/terracore/production` (branch
+`main`) and `/opt/terracore/staging` (branch `stg`). The path is this VPS's
+convention, not a requirement. If `deploy.sh` is ever invoked from outside the repo
 directory (for example a cron job with its own working directory), set
 `TERRACORE_REPO_PATH` to override the self-located path. The `deploy` job in
 `.github/workflows/cd-production.yml` reads the same override from the
@@ -46,13 +49,17 @@ path. The staging equivalent (`deploy-stg.sh`, triggered by
 Both variables point at the **repo root**, not at `backend/`. The `.env` /
 `.env.stg` files and the compose files live under `backend/`, so anything
 reading them (`deploy.sh`, `deploy-stg.sh`,
-`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself.
+`.github/workflows/deploy-on-dispatch.yml`) appends `/backend` itself. On this
+VPS: `TERRACORE_REPO_PATH=/opt/terracore/production` and
+`TERRACORE_STG_REPO_PATH=/opt/terracore/staging`. If a Deployment
+Environment (`staging`, `production`) also defines one of them, that value wins
+over the repository and organization ones: keep a single definition.
 
 ### 3. Configure environment
 
 ```bash
-cp /home/deploy/terracore-back/backend/.env.example /home/deploy/terracore-back/backend/.env
-nano /home/deploy/terracore-back/backend/.env
+cp /opt/terracore/production/backend/.env.example /opt/terracore/production/backend/.env
+nano /opt/terracore/production/backend/.env
 ```
 
 Required production values:
@@ -103,7 +110,7 @@ Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 ### 5. Build and start
 
 ```bash
-cd /home/deploy/terracore-back/backend
+cd /opt/terracore/production/backend
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 ```
@@ -139,7 +146,7 @@ touching Docker if that file is missing or `FRONT_IMAGE_TAG_STG` is empty.
 For manual deploy:
 
 ```bash
-cd /home/deploy/terracore-back
+cd /opt/terracore/production
 bash deploy.sh
 ```
 
@@ -203,63 +210,74 @@ El digest vivo sale del job *Build and push image to GHCR* del último `CD
 Staging` / `CD Production` verde de `terracore-front`. La validación rechaza
 un `environment` desconocido o un digest mal formado antes de tocar el VPS.
 
-#### Permisos del runner self-hosted (`gh-runner`)
+#### Runner permissions (`gh-runner`)
 
-El job *Deploy updated front image* corre como el usuario de sistema
-`gh-runner` directamente en el VPS (sin SSH, ver CLAUDE.md § Deploy). Ese
-usuario necesita poder atravesar `/home/deploy` y leer/escribir dentro de
-`backend/` del stack que le toque (`terracore-back` para `main`,
-`terracore-stg` para `stg`) — nada más.
+The *Deploy updated front image* job runs as the system user `gh-runner`,
+directly on the VPS (no SSH, see CLAUDE.md § Deploy). For the stack it deploys
+it needs exactly three things:
 
-`/home/deploy` es `750 deploy:deploy` y `gh-runner` no pertenece al grupo
-`deploy`, así que sin una ACL explícita el `cd` del job falla con `Permission
-denied` antes de llegar siquiera al checkout. El paso también hace `sed -i`
-sobre `.env` / `.env.stg`, que crea un archivo temporal en `backend/` y lo
-renombra encima del original — eso exige permiso de escritura en el
-directorio `backend/`, no solo en el archivo.
+1. **Reach the stack.** `/opt/terracore` and both checkouts are `755`, so
+   `gh-runner` can traverse them and read the compose file. No ACL is needed on
+   `backend/` and nothing of TerraCore depends on `/home/deploy`.
+2. **Read and rewrite one file:** `backend/.env` (production) or
+   `backend/.env.stg` (staging). The job updates the digest line in place
+   (`set_env_var` in `deploy-on-dispatch.yml`): the file keeps its inode,
+   owner, mode and ACL, so the runner needs write access to that file only, not
+   to the directory. `sed -i` would need write access on `backend/` and would
+   leave the file owned by `gh-runner`, which is why it is not used.
+3. **Talk to Docker and to GHCR.** `gh-runner` is in the `docker` group
+   (root-equivalent, see CLAUDE.md § Deploy) and needs its own GHCR login, see
+   below.
 
-El VPS no tiene `sudo` ni el paquete `acl` instalado. Como alternativa a
-`setfacl`, el ACL se puede fijar escribiendo directamente el xattr
-`system.posix_acl_access` (requiere ser dueño del directorio):
-
-```bash
-# Traversal minimo sobre /home/deploy (no lista, no lee nada mas alli)
-setfacl -m u:gh-runner:--x /home/deploy   # o el equivalente via xattr si falta el paquete acl
-
-# rwx sobre backend/ del stack correspondiente, para el cd + sed -i + docker compose
-setfacl -m u:gh-runner:rwx /home/deploy/terracore-stg/backend   # stg
-setfacl -m u:gh-runner:rwx /home/deploy/terracore-back/backend  # main — pendiente de aplicar
-```
-
-Deliberadamente **no** se agrega `gh-runner` al grupo `deploy` (le daría
-escritura sobre todo el checkout, no solo `backend/`) ni se abre
-`/home/deploy` a "otros" (quedaría legible por cualquier usuario local del
-VPS). El ACL de `/home/deploy` es solo de tránsito (`--x`): `gh-runner` no
-puede listar el directorio ni leer archivos como `.ssh` o `.bash_history`
-que también viven ahí.
-
-Para revertir el ACL de un path:
+The env files are owned by `deploy`, mode `640`, with one named ACL entry for
+the runner. Production is shown; staging is the same with `.env.stg`:
 
 ```bash
-python3 -c "import os; os.removexattr('<path>', 'system.posix_acl_access')"
+f=/opt/terracore/production/backend/.env
+sudo chown deploy:deploy "$f"
+sudo chmod 640 "$f"
+sudo setfacl -m u:gh-runner:rw "$f"     # after chmod, never before
+getfacl -p "$f"                         # must show user:gh-runner:rw-
 ```
 
-> ⚠️ **Pendiente:** el ACL de `main` (`/home/deploy/terracore-back/backend`)
-> no está aplicado todavía — solo se verificó y corrigió `stg`. Sin él, un
-> `workflow_dispatch`/`repository_dispatch` con `environment: main` fallará
-> en el mismo punto (`sed -i .env`) aunque el `cd` inicial funcione (el ACL de
-> `/home/deploy` sí cubre a ambos stacks).
->
-> ⚠️ **Pendiente:** `.env.stg` es `664` (legible por cualquier usuario local
-> del VPS) y contiene secretos. Debería quedar en `640` con una ACL de
-> lectura solo para `gh-runner`, igual que el resto de `.env*` en producción.
+`chmod` on a file that has an ACL rewrites the ACL mask from the group bits, so
+running it after `setfacl` silently removes the runner's write access. If you
+ever `chmod` the file again, run the `setfacl` line again. With the ACL in
+place `ls -l` shows `-rw-rw----+`; the `+` is the ACL and the group bits show
+the mask, not the `deploy` group's real access (`group::r--`).
+
+`gh-runner` is deliberately **not** added to the `deploy` group (that would give
+it write access to the whole checkout) and no ACL is set on `backend/` or on
+`/home/deploy`. To remove an ACL entry left from an older setup:
+
+```bash
+sudo setfacl -x u:gh-runner /opt/terracore/production/backend   # or .../staging/backend
+sudo setfacl -x u:gh-runner /home/deploy
+```
+
+**GHCR pull credentials.** The front image is a private GHCR package and
+each Docker user has its own credentials: `deploy` (used by `deploy.sh` and
+`deploy-stg.sh` on first deploys) and `gh-runner` (used by this job). Without a
+login the job dies at `docker compose up -d` with `error from registry:
+unauthorized`. Log in once as the runner, typing the token at the prompt so it
+never lands in a shell history, a ticket or a chat:
+
+```bash
+sudo -u gh-runner -H docker login ghcr.io -u <github-user>
+sudo -u gh-runner -H docker manifest inspect \
+  ghcr.io/lumina-w/terracore-front@sha256:<a digest that exists>   # JSON, not "unauthorized"
+```
+
+Use a token that can only read packages (`read:packages`). GHCR has historically
+required a classic personal access token for this; check GitHub's current
+documentation when creating it, and rotate it when it expires.
 
 ### Backups
 
 One cron entry drives everything. Install or repair it with:
 
 ```bash
-cd /home/deploy/terracore-back
+cd /opt/terracore/production
 ./ops/install-cron.sh --dry-run   # preview the resulting crontab
 ./ops/install-cron.sh             # apply (idempotent, safe to re-run)
 ```
@@ -319,7 +337,7 @@ apt install -y rclone
 rclone config                     # create a remote, e.g. named "b2"
 ```
 
-Then in `/home/deploy/terracore-back/backend/.env`:
+Then in `/opt/terracore/production/backend/.env`:
 
 ```env
 BACKUP_OFFSITE_ENABLED=true
@@ -700,7 +718,9 @@ SQL
 The same filter through the ORM, from the `web` container:
 `Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
 
-**`Deploy updated front image` falla con `Permission denied` en el `cd`:** el
-usuario `gh-runner` del runner self-hosted le falta la ACL sobre
-`/home/deploy` o sobre `backend/` del stack destino — ver § Permisos del
-runner self-hosted (`gh-runner`).
+**`Deploy updated front image` fails with `Permission denied`:** at the `cd`,
+check that `/opt/terracore` and the checkout are `755`. On `.env` or `.env.stg`,
+the runner's ACL entry is missing or its mask was reset by a later `chmod`
+(`getfacl -p` must show `user:gh-runner:rw-`); see § Runner permissions
+(`gh-runner`). With `error from registry: unauthorized` at `docker compose up`,
+the runner has no GHCR login (same section).

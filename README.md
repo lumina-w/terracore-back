@@ -429,7 +429,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full guide.
 **Quick deploy (from VPS):**
 
 ```bash
-cd <repo-clone>/backend   # /home/deploy/terracore-back/backend on the current VPS
+cd <repo-clone>/backend   # /opt/terracore/production/backend on the current VPS
 git pull origin main
 docker compose -f docker-compose.prod.yml down
 docker compose -f docker-compose.prod.yml up -d --build
