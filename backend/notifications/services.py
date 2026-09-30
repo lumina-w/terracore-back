@@ -2,12 +2,48 @@ from datetime import timedelta
 
 from django.db.models import F
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.models import User
+from core.permissions import IsProfessionalOrEnterprise
 from health.models import DosisVacunacion
 from inventory.models import Supply
 
 from .models import Notification
+
+_TOOL_NOTIFICATION_TYPES = frozenset(
+    {
+        Notification.Type.TOOL_CREATED,
+        Notification.Type.TOOL_UPDATED,
+        Notification.Type.TOOL_DELETED,
+    }
+)
+
+
+def is_tool_notification(notification):
+    """La notificación habla de una herramienta: por su tipo, o porque su
+    metadata apunta a una (`model == "tool"`, lo que escriben las señales)."""
+    if notification.type in _TOOL_NOTIFICATION_TYPES:
+        return True
+    metadata = notification.metadata
+    return isinstance(metadata, dict) and metadata.get("model") == "tool"
+
+
+def ensure_notification_plan_access(request, notification):
+    """Abre el detalle de una notificación solo si el plan del tenant abre el
+    módulo del que habla.
+
+    El detalle de una herramienta lee el estado vivo de la fila (nombre, costos,
+    notas), así que no puede abrirse en un plan sin Herramientas: se aplica la
+    misma regla del módulo (`IsProfessionalOrEnterprise`, la de `ToolViewSet` y
+    del pull de `/sync/`) y se responde igual que `/inventory/tools/`: 403
+    `module_not_available`, con el mismo cuerpo (`current_plan`, `required_plan`
+    y `upgrade_url`). Las notificaciones de los demás módulos no dependen del
+    plan.
+    """
+    if is_tool_notification(notification):
+        if not IsProfessionalOrEnterprise().has_permission(request, None):
+            raise PermissionDenied("Este módulo no está disponible en tu plan.")
 
 
 def _notify_tenant_admins(tenant, ntype, message, titulo="", metadata=None, referencia_id=None):

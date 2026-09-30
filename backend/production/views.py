@@ -13,6 +13,7 @@ from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
 from facilities.services import scope_to_permitted_facilities
 from inventory.models import Supply
+from inventory.services import IMPORT_ROW_ERROR
 
 from .models import ProductionBatch
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -154,8 +155,15 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
         instance.soft_delete()
 
+    # Solo Admin, igual que el DELETE individual: `IsOperatorOrAbove` deja fuera
+    # el método DELETE, pero esta acción es un POST y lo dejaba pasar.
     @extend_schema(tags=["Production"])
-    @action(detail=False, methods=["post"], url_path="bulk-delete")
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk-delete",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
     def bulk_delete(self, request):
         tenant = request.tenant
         if tenant is None:
@@ -180,6 +188,10 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             for instance in instances:
                 instance.soft_delete()
+        # Una línea de auditoría por lote, la misma que deja el DELETE
+        # individual, y solo cuando el borrado de todos ya quedó guardado.
+        for instance in instances:
+            log_action(request.user, "DELETE", "ProductionBatch", instance.pk)
 
         return Response(
             {
@@ -218,9 +230,11 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                                 "detail": "Código de lote duplicado o restricción de unicidad.",
                             }
                         )
-                    except Exception as e:
+                    except Exception:
+                        # El texto de la excepción no sale al cliente: puede
+                        # nombrar tablas, columnas o valores internos.
                         logger.exception("Production bulk import error at row %d", i + 1)
-                        errors.append({"row": i + 1, "detail": str(e)})
+                        errors.append({"row": i + 1, "detail": IMPORT_ROW_ERROR})
                 else:
                     first_error = next(iter(serializer.errors.values()), ["Error"])[0]
                     errors.append({"row": i + 1, "detail": str(first_error)})
