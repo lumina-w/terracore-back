@@ -2,6 +2,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from core.fields import PermittedFacilityField
+
 from .models import (
     FinancialStatement,
     LossRecord,
@@ -122,6 +124,9 @@ def _validate_tenant_fk(serializer, value):
 
 class LossRecordSerializer(serializers.ModelSerializer):
     recorded_by_name = serializers.CharField(source="recorded_by.full_name", read_only=True)
+    # Del tenant y dentro de las sedes del usuario (`PermittedFacilityField`): un
+    # usuario acotado a la sede A no registra una pérdida en la B.
+    facility = PermittedFacilityField()
 
     class Meta:
         model = LossRecord
@@ -142,9 +147,6 @@ class LossRecordSerializer(serializers.ModelSerializer):
             "version",
         ]
         read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at", "version"]
-
-    def validate_facility(self, value):
-        return _validate_tenant_fk(self, value)
 
     def validate_animal(self, value):
         return _validate_tenant_fk(self, value)
@@ -195,6 +197,8 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
 class PurchaseSerializer(serializers.ModelSerializer):
     items = PurchaseItemSerializer(many=True)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
+    # Igual que en `LossRecordSerializer`: del tenant y dentro de las sedes del usuario.
+    facility = PermittedFacilityField()
 
     class Meta:
         model = Purchase
@@ -215,9 +219,6 @@ class PurchaseSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "total_amount", "created_by", "version"]
 
     def validate_supplier(self, value):
-        return _validate_tenant_fk(self, value)
-
-    def validate_facility(self, value):
         return _validate_tenant_fk(self, value)
 
     def validate_items(self, value):
