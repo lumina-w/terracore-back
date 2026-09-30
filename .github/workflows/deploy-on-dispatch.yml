@@ -93,6 +93,11 @@ jobs:
       # No SSH hop anymore: this step runs directly on the VPS as the
       # gh-runner service user (member of the docker group), so it edits the
       # .env files and runs docker compose in place.
+      # The digest line is rewritten IN PLACE (set_env_var below), not with
+      # `sed -i`: sed -i writes a new file and renames it over the original,
+      # which needs write access on backend/ and leaves the file owned by
+      # gh-runner. In place, the file keeps its owner (deploy), mode (640) and
+      # ACL, and gh-runner only needs a read/write ACL on that one file.
       # TERRACORE_REPO_PATH / TERRACORE_STG_REPO_PATH point at the repo root
       # (same contract as deploy.sh / deploy-stg.sh), but the .env files and
       # the compose files live under backend/ - hence the "/backend" suffix.
@@ -109,15 +114,40 @@ jobs:
           DIGEST: ${{ github.event.client_payload.image_digest || inputs.image_digest }}
         run: |
           set -euo pipefail
+
+          # set_env_var FILE NAME VALUE: set NAME=VALUE in FILE without
+          # replacing the file. The digest was validated as sha256:<64 hex> by
+          # the validate job, so it cannot contain the sed delimiter.
+          set_env_var() {
+            local file="$1" name="$2" value="$3" tmp
+            if ! grep -q "^${name}=" "$file"; then
+              echo "::error::${name} is not defined in ${file}"
+              return 1
+            fi
+            tmp="$(mktemp)"
+            sed "s|^${name}=.*|${name}=${value}|" "$file" > "$tmp"
+            if [ ! -s "$tmp" ]; then
+              rm -f "$tmp"
+              echo "::error::refusing to overwrite ${file} with an empty file"
+              return 1
+            fi
+            cat "$tmp" > "$file"
+            rm -f "$tmp"
+            if ! grep -qxF "${name}=${value}" "$file"; then
+              echo "::error::${name} was not updated in ${file}"
+              return 1
+            fi
+          }
+
           case "$ENVIRONMENT" in
             main)
               cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}/backend"
-              sed -i "s|^FRONT_IMAGE_TAG=.*|FRONT_IMAGE_TAG=${DIGEST}|" .env
+              set_env_var .env FRONT_IMAGE_TAG "$DIGEST"
               docker compose -f docker-compose.prod.yml up -d
               ;;
             stg)
               cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
-              sed -i "s|^FRONT_IMAGE_TAG_STG=.*|FRONT_IMAGE_TAG_STG=${DIGEST}|" .env.stg
+              set_env_var .env.stg FRONT_IMAGE_TAG_STG "$DIGEST"
               # --env-file is required here: compose only auto-loads ".env",
               # so without it FRONT_IMAGE_TAG_STG resolves empty and the
               # image reference in docker-compose.stg.yml becomes invalid.
