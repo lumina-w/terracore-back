@@ -4,6 +4,8 @@
 
 ✅ Backend en producción: **https://terracoreapp.co** (Hostinger VPS, IP `77.37.49.224`)
 
+Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `2053:443` y una Origin Rule de Cloudflare envía ese hostname a ese puerto (`docs/DEPLOYMENT.md § Staging behind Cloudflare`).
+
 ## Stack
 
 | Capa | Tecnología |
@@ -75,7 +77,7 @@ backend/
 ```
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
-  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then SSH deploy by digest), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
