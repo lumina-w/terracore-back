@@ -139,11 +139,22 @@ jobs:
             fi
           }
 
+          # reload_nginx COMPOSE_ARGS...: nginx resolves "web" and "front" once,
+          # when it loads its config, and keeps those addresses. `up -d`
+          # recreates whichever container changed (usually with a new address)
+          # and leaves a running nginx untouched, so nginx keeps sending
+          # traffic to the old address and answers 502. Test the config and
+          # reload it so it resolves both names again; the reload is graceful.
+          reload_nginx() {
+            docker compose "$@" exec -T nginx sh -c 'nginx -t && nginx -s reload'
+          }
+
           case "$ENVIRONMENT" in
             main)
               cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}/backend"
               set_env_var .env FRONT_IMAGE_TAG "$DIGEST"
               docker compose -f docker-compose.prod.yml up -d
+              reload_nginx -f docker-compose.prod.yml
               ;;
             stg)
               cd "${TERRACORE_STG_REPO_PATH:?TERRACORE_STG_REPO_PATH no esta definida}/backend"
@@ -152,6 +163,7 @@ jobs:
               # so without it FRONT_IMAGE_TAG_STG resolves empty and the
               # image reference in docker-compose.stg.yml becomes invalid.
               docker compose --env-file .env.stg -f docker-compose.stg.yml up -d
+              reload_nginx --env-file .env.stg -f docker-compose.stg.yml
               ;;
           esac
 

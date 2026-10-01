@@ -64,11 +64,101 @@ jobs:
       - name: Run tests
         run: python3 -m pytest --tb=short -q
 
-  deploy:
-    name: Deploy to Production
+  # Builds the application image once per push, scans it and pushes it to GHCR. The
+  # deploy job pulls that exact digest on the VPS; nothing is built there. No
+  # `environment:` on purpose: the build uses no secrets (collectstatic runs with dummy
+  # values in the Dockerfile) and GITHUB_TOKEN is enough to push.
+  image:
+    name: Build, scan and push image to GHCR
     needs: [test]
     runs-on: ubuntu-latest
-    # deploy.sh alone can take ~10 min (npm build + image build + health wait).
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+      packages: write
+
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=main-${{ github.sha }}
+
+      # Build into the local daemon first so Trivy scans the image before
+      # anything reaches GHCR.
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          file: backend/Dockerfile.prod
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Unfixed findings are ignored: a CRITICAL with no patched package would
+      # block every deploy with nothing to upgrade to.
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      # Same inputs as "Build image", so every layer comes from the local
+      # cache and the pushed image is the one that was scanned.
+      - name: Push image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: backend
+          file: backend/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Check and report the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          TAG: main-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::the push did not return a sha256 digest"
+            exit 1
+          fi
+          {
+            echo "### Backend image pushed (production)"
+            echo ""
+            echo "- **Image:** \`$IMAGE@$DIGEST\`"
+            echo "- **Tag:** \`$TAG\`"
+            echo "- **Rollback:** pass an older digest to \`deploy.sh\` on the VPS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Production
+    needs: [test, image]
+    runs-on: ubuntu-latest
+    # deploy.sh: image pull + backup + migrations + health wait.
     timeout-minutes: 25
 
     # Ata el job al GitHub Environment "production": sus secrets/vars y sus
@@ -107,7 +197,11 @@ jobs:
           host: 77.37.49.224
           username: deploy
           key: ${{ secrets.HOSTINGER_SSH_KEY }}
-          envs: TERRACORE_REPO_PATH
-          script: bash -c 'cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}" && git fetch origin main && git reset --hard origin/main && bash deploy.sh'
+          envs: TERRACORE_REPO_PATH,BACK_IMAGE_DIGEST,DEPLOY_SHA
+          # The checkout goes to the commit the image was built from (not whatever
+          # origin/main is by now) and deploy.sh pulls that image by digest.
+          script: bash -c 'cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}" && git fetch origin main && git reset --hard "$DEPLOY_SHA" && bash deploy.sh "$BACK_IMAGE_DIGEST"'
         env:
           TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
+          BACK_IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
+          DEPLOY_SHA: ${{ github.sha }}
