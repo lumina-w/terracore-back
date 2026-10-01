@@ -35,7 +35,7 @@
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
 | **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
 | **OAuth** | Google OAuth via `google-auth`: access_token validated against Google tokeninfo (`aud` + `email_verified`) |
-| **Email** | SMTP (Gmail / SendGrid) — confirmation + password reset |
+| **Email** | SMTP via Brevo relay (`smtp-relay.brevo.com:587`): confirmation and password reset |
 | **API Docs** | OpenAPI 3 + Swagger UI + ReDoc via `drf-spectacular` |
 | **Static Files** | WhiteNoise |
 | **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
