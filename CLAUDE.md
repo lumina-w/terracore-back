@@ -78,7 +78,7 @@ terracore-back/
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, then SSH deploy), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then SSH deploy by digest), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -138,9 +138,18 @@ expresiones que dependan de pasos del propio job — el valor tiene que venir de
 run va a usar, nunca la llave — útil cuando un deploy por SSH falla por auth. No aplica a
 `deploy-on-dispatch.yml`, que ya no usa SSH.
 
-`ci.yml` no despliega ni publica imagen — solo hace un build de comprobación. La imagen de
-producción se construye en el VPS con `deploy.sh`, así que no hay Environment ni llave SSH
-que declarar ahí.
+`ci.yml` no despliega ni publica imagen, solo hace un build de comprobación, así que no hay
+Environment ni llave SSH que declarar ahí. La imagen del backend la construye, escanea (Trivy)
+y publica en GHCR el job `image` de `cd-staging.yml` / `cd-production.yml` (tag `stg-<sha>` /
+`main-<sha>`), sin `environment:` porque el build no usa secrets. El job `deploy` baja esa imagen
+en el VPS por digest: SSH a `deploy-stg.sh <digest>` / `deploy.sh <digest>`, con el checkout
+fijado al commit del build (`DEPLOY_SHA`). Los scripts registran el digest en
+`BACK_IMAGE_TAG_STG` (`.env.stg`) / `BACK_IMAGE_TAG` (`.env`) solo después de migrar, y el VPS
+ya no construye la imagen de la app (solo nginx). El usuario `deploy` del VPS necesita
+`docker login ghcr.io` con un token de solo lectura de paquetes.
+El check `ci / Docker build (backend)` construye `web` y `nginx` con `backend/docker-compose.ci.yml`
+(solo CI, inputs `compose-file` / `compose-services` de `ci.yml`): los compose de stg y prod ya no
+tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 
 ## CI — runner efímero `[self-hosted, build, lumina-w]`
 
@@ -157,6 +166,7 @@ Los workflows compartidos de `lumina-w/agents` reciben el runner por su input
 | Migrado a `[self-hosted, build, lumina-w]` | Sigue en `ubuntu-latest` | Por qué |
 |---|---|---|
 | `ci.yml` → `gitleaks`; `commit-lint.yml`; `promote-dev-to-stg.yml`; `automerge-dev.yml`, `delete-merged-branches.yml`, `claude.yml` | `ci.yml` → `lint-and-test`; `cd-*.yml` → `test` | Usan `services:` (Postgres) y el runner efímero no tiene daemon Docker |
+| | `cd-*.yml` → `image` | Construye la imagen de la app: necesita daemon Docker |
 | `codeql.yml`, `security.yml`, `pr-title.yml`, `validate-pr-base.yml` | `ci.yml` → `docker-build` | Build de imagen: pendiente del diseño con kaniko (build sin daemon Docker) |
 | `deploy-on-dispatch.yml` → `validate` | `cd-*.yml` → `deploy` | Llevan las llaves SSH de producción/staging; no se mueven al build VPS sin decisión explícita |
 
