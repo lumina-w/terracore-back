@@ -21,9 +21,9 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
   containers running, the new volumes and network created that day, all migrations
   applied, 0 tenants and 0 users, and production unchanged. That is the path
   production takes on its first deploy.
-- **Production starts with an empty database** (founder's decision, 2026-10-01). See
-  § 2 and DEPLOYMENT.md § Moving production to the isolated stack, variant "Starting
-  empty".
+- **Production starts with an empty database** (founder's decision, 2026-10-01), and
+  the old volumes are removed too once the new stack checks out. See § 2 and
+  DEPLOYMENT.md § Moving production to the isolated stack, variant "Starting empty".
 - **Production** runs, as of the 2026-09-30 audit, as the legacy compose project
   `backend` with containers built on the host and the volumes
   `backend_postgres_data` and `backend_media_data`. It has not been moved.
@@ -74,12 +74,15 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
 
 - [x] **What "from scratch" means for the production database.** Decided on
   2026-10-01: production starts with an empty database, and the one tenant and one user
-  of 2026-09-30 are not carried over. The move does not copy the data, so the old
-  volumes `backend_postgres_data` and `backend_media_data` stay untouched as the
-  rollback and as the only copy of that data.
-- [ ] **What happens to the old volumes.** Kept for several days after the move and
-  removed only with an explicit decision, because `docker volume rm` is irreversible
-  (§ 4). Not decided yet.
+  of 2026-09-30 are not carried over. The move does not copy the data, so during the
+  window the old volumes `backend_postgres_data` and `backend_media_data` stay untouched
+  as the rollback and as the only copy of that data.
+- [x] **What happens to the old volumes.** Decided on 2026-10-01: they are removed too
+  ("everything from zero", production only; staging was already rebuilt). It happens at
+  the end of the window, after the checks of the runbook's step 6 pass, and only with a
+  separate written confirmation in the VPS session, because `docker volume rm` is
+  irreversible. The founder can postpone that last step; until it runs, the volumes are
+  the rollback. The dump taken in step 1 stays on disk.
 - [ ] **The maintenance window** (15 to 20 minutes) and its date.
 - [ ] **Offsite backups.** Pick a provider for the rclone copy, or accept disk-only
   backups for the launch. See § 5.
@@ -118,9 +121,11 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
 - [ ] A fresh dump taken right before the move (runbook step 1) and its size
   checked. It is the only portable copy of the data that is not carried over, and it
   can feed the restore test in § 5.
-- [ ] The old volumes stay untouched as the rollback and are removed only after the
-  new stack has completed a nightly backup, with an explicit decision. They are the
-  only place the pre-move data lives besides that dump.
+- [ ] The old volumes stay untouched during the move as the rollback. Per the decision
+  of 2026-10-01 they are removed at the end of the window, after step 6 passes, with a
+  separate written confirmation (§ 2). The new stack has no nightly backup yet at that
+  point and holds no data, so after that step nothing but the step 1 dump is left of
+  the pre-move data.
 - [ ] No `terracore_prod_*` volume exists with data before the move (the empty start
   relies on the first deploy creating them; one that already holds data would be
   adopted as is). `docker volume ls --filter name=terracore_prod_` is empty.
@@ -267,8 +272,10 @@ Details and file references: `open-findings-2026-09-30.md` in `terracore-docs`.
 7. Verify: health through `https://terracoreapp.co/api/v1/health/`, the counts are 0
    and 0, every migration applied, a first sign-up on `https://app.terracoreapp.co`,
    Celery queues, a manual backup.
-8. Keep the old volumes for several days; remove them later, with an explicit
-   decision.
+8. Remove the old volumes (`backend_postgres_data`, `backend_media_data` and, if empty,
+   the network `backend_default`) only after step 7 passes and with a separate written
+   confirmation. Decided on 2026-10-01; it can be postponed, and until it runs the old
+   volumes are the rollback.
 
 Rollback while the old volumes are untouched: DEPLOYMENT.md § Moving production to
 the isolated stack, last paragraph.

@@ -902,9 +902,13 @@ differences:
   with `docker exec -it terracore-web python manage.py createsuperuser` (the command
   the README uses locally; it has not been run in production). Both panels stay closed
   to the internet and are reached through an SSH tunnel.
-- Step 7 keeps its meaning with a different weight: `backend_postgres_data` and
-  `backend_media_data` now hold the only copy of the old data besides the dump. Removing
-  them is a separate, explicit decision.
+- Step 7 changes: the founder decided on 2026-10-01 that the old volumes are removed
+  too, so there is no waiting period. After the checks of step 6 pass, and only with a
+  separate written confirmation, remove them by name, one by one:
+  `docker volume rm backend_postgres_data`, `docker volume rm backend_media_data`, and
+  `docker network rm backend_default` if it has no endpoints. Never `prune`. That is
+  irreversible and the founder can postpone it; until it runs they hold the only copy of
+  the old data besides the dump of step 1 and are the rollback.
 
 Rollback, while the old volumes are untouched: stop and remove the new containers
 (`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
