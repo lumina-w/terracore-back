@@ -74,7 +74,10 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
         # Un plan_level desconocido en la fila cuenta como Semilla: falla cerrado.
         row_rank = _LEVEL_RANK.get(instance.plan_level, 0)
         rank = min(plan_rank, row_rank)
+        # Herramientas solo existe desde Profesional: en Semilla el valor no aplica.
+        data["tools_applicable"] = rank >= _LEVEL_RANK[FinancialStatement.PlanLevel.PROFESIONAL]
         if rank < _LEVEL_RANK[FinancialStatement.PlanLevel.PROFESIONAL]:
+            data.pop("tools_value", None)
             for field in _PROFESIONAL_FIELDS | _ENTERPRISE_FIELDS:
                 data.pop(field, None)
         elif rank < _LEVEL_RANK[FinancialStatement.PlanLevel.ENTERPRISE]:

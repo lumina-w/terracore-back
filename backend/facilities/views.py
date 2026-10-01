@@ -5,6 +5,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from core import plan_limits as plan_limits_module
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsAdminRole, IsSafeMethodOnly
@@ -13,9 +14,10 @@ from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
 from .services import save_facility
 
-# Tope de sedes por plan. enterprise no aparece: sin límite. `Tenant.plan` no
-# tiene valor `trial`, así que no hace falta esa clave aquí.
-FACILITY_LIMITS = {"semilla": 1, "profesional": 5}
+# Tope de sedes por plan: vive en `core.plan_limits` (semilla 1, profesional 5,
+# enterprise sin límite). Se re-exporta aquí porque los tests y otros módulos lo
+# importan desde este archivo.
+FACILITY_LIMITS = plan_limits_module.FACILITY_LIMITS
 
 
 @extend_schema_view(
@@ -46,25 +48,9 @@ class FacilityViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         tenant = self._tenant()
-        plan = tenant.plan
-        limit = FACILITY_LIMITS.get(plan)
-        if limit is not None:
-            count = Facility.objects.for_tenant(tenant).filter(deleted_at__isnull=True).count()
-            if count >= limit:
-                return Response(
-                    {
-                        "detail": (
-                            f"Alcanzaste el límite de {limit} "
-                            f"sede{'s' if limit != 1 else ''} en tu plan "
-                            f"{plan.upper()}. Mejora tu plan para agregar más."
-                        ),
-                        "current_count": count,
-                        "limit": limit,
-                        "plan": plan.upper(),
-                        "upgrade_url": "https://terracoreapp.co/#precios",
-                    },
-                    status=400,
-                )
+        body = plan_limits_module.limit_reached_body(tenant, plan_limits_module.RESOURCE_FACILITIES)
+        if body is not None:
+            return Response(body, status=400)
         return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):

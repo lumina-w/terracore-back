@@ -160,8 +160,11 @@ SPECTACULAR_SETTINGS = {
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    # La sesión debe sobrevivir al menos 24 h sin pedir login (también cuando el
+    # cliente trabaja sin internet y no puede refrescar): el access dura 24 h y el
+    # refresh 30 días, que se renuevan con la rotación.
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=24),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
@@ -230,6 +233,9 @@ LOGGING = {
 EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = config("EMAIL_PORT", cast=int, default=587)
+# Sin timeout, un relay SMTP caído deja colgada la petición (p. ej. crear un
+# usuario) hasta que gunicorn mata el worker.
+EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", cast=int, default=15)
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", cast=bool, default=True)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")

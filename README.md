@@ -192,7 +192,7 @@ All endpoints prefixed with `/api/v1/`. Authenticated endpoints require:
 Authorization: Bearer <access_token>
 ```
 
-Tokens: 15 min access / 7 day refresh (rotation + blacklist enabled).
+Tokens: 24 h access / 30 day refresh (rotation + blacklist enabled).
 
 Error responses always contain `{"detail": "Mensaje en español."}` at minimum.
 Field-level errors add `"errors": {"campo": ["msg"]}`. Business context (stock, plan limits) adds extra keys at the same level.

@@ -1,0 +1,186 @@
+"""Registro de actividad: eventos sueltos y por lotes.
+
+Cada cambio de un módulo llega aquí desde `notifications/signals.py`. Fuera de un
+lote el evento se notifica en el acto. Dentro de `activity_batch()` (una
+importación CSV, un push de `/sync/`) los eventos se acumulan y al salir se
+resumen en una sola entrada por modelo y verbo, o, con `import_module`, en una
+sola entrada de importación CSV con lo creado y lo actualizado. Así importar 300
+filas no deja 300 notificaciones.
+"""
+
+import logging
+import threading
+from contextlib import contextmanager
+
+from .models import Notification, notify_admins
+
+logger = logging.getLogger(__name__)
+
+_state = threading.local()
+
+_PAST = {"created": "creó", "updated": "actualizó", "deleted": "eliminó"}
+_MAX_ITEMS = 20
+
+
+def current_batch():
+    return getattr(_state, "batch", None)
+
+
+def actor_name(actor):
+    return getattr(actor, "full_name", "") or getattr(actor, "email", "") or "Alguien"
+
+
+class _Event:
+    __slots__ = ("tenant", "actor", "key", "verb", "plural", "ntype", "kwargs", "label")
+
+    def __init__(self, tenant, actor, key, verb, plural, ntype, kwargs, label):
+        self.tenant = tenant
+        self.actor = actor
+        self.key = key
+        self.verb = verb
+        self.plural = plural
+        self.ntype = ntype
+        self.kwargs = kwargs
+        self.label = label
+
+
+class ActivityBatch:
+    def __init__(self, import_module=None):
+        self.import_module = import_module
+        self.events = []
+
+    def mark(self):
+        return len(self.events)
+
+    def discard_since(self, mark):
+        del self.events[mark:]
+
+    def add(self, event):
+        self.events.append(event)
+
+    def flush(self):
+        events, self.events = self.events, []
+        if not events:
+            return
+        if self.import_module:
+            self._flush_import(events)
+        else:
+            self._flush_grouped(events)
+
+    def _flush_import(self, events):
+        by_actor = {}
+        for ev in events:
+            if ev.actor is None:
+                continue
+            by_actor.setdefault((ev.tenant.pk, ev.actor.pk), []).append(ev)
+        for evs in by_actor.values():
+            created = sum(1 for e in evs if e.verb == "created")
+            updated = sum(1 for e in evs if e.verb == "updated")
+            if not created and not updated:
+                continue
+            log_csv_import(
+                evs[0].tenant,
+                evs[0].actor,
+                self.import_module,
+                created=created,
+                updated=updated,
+            )
+
+    def _flush_grouped(self, events):
+        groups = {}
+        for ev in events:
+            gk = (ev.tenant.pk, ev.actor.pk if ev.actor else None, ev.key, ev.verb)
+            groups.setdefault(gk, []).append(ev)
+        for evs in groups.values():
+            if len(evs) == 1:
+                notify_admins(**evs[0].kwargs)
+                continue
+            first = evs[0]
+            n = len(evs)
+            past = _PAST[first.verb]
+            items = [e.label for e in evs[:_MAX_ITEMS]]
+            shown = ", ".join(items)
+            more = f" y {n - _MAX_ITEMS} más" if n > _MAX_ITEMS else ""
+            notify_admins(
+                tenant=first.tenant,
+                actor=first.actor,
+                ntype=first.ntype,
+                titulo=f"{n} {first.plural} {_past_participle(first.verb)}",
+                message=f"{actor_name(first.actor)} {past} {n} {first.plural}: {shown}{more}",
+                metadata={
+                    "model": first.key,
+                    "agrupado": True,
+                    "cantidad": n,
+                    "items": items,
+                },
+            )
+
+
+def _past_participle(verb):
+    return {"created": "registrados", "updated": "actualizados", "deleted": "eliminados"}[verb]
+
+
+@contextmanager
+def activity_batch(import_module=None):
+    """Acumula los eventos del bloque y los resume al terminar bien.
+
+    Si el bloque lanza, se descartan: lo que hizo se deshace con la transacción y
+    no debe quedar un registro de algo que no pasó. Anidado, usa el lote de
+    afuera.
+    """
+    outer = current_batch()
+    if outer is not None:
+        yield outer
+        return
+    batch = ActivityBatch(import_module)
+    _state.batch = batch
+    try:
+        yield batch
+    except BaseException:
+        _state.batch = None
+        batch.events = []
+        raise
+    _state.batch = None
+    try:
+        batch.flush()
+    except Exception:
+        logger.exception("No se pudo registrar la actividad del lote")
+
+
+def emit(tenant, actor, key, verb, plural, ntype, label, **kwargs):
+    """Notifica el evento, o lo acumula si hay un lote abierto."""
+    kwargs.update(tenant=tenant, actor=actor, ntype=ntype)
+    batch = current_batch()
+    if batch is not None:
+        batch.add(_Event(tenant, actor, key, verb, plural, ntype, kwargs, label))
+        return
+    notify_admins(**kwargs)
+
+
+def log_csv_import(tenant, actor, module, *, created=0, updated=0, row_count=None):
+    """Una entrada resumen por importación CSV (`csv_import_request`)."""
+    from .labels import MODULE_LABELS
+
+    label = MODULE_LABELS.get(module, module)
+    total = row_count if row_count is not None else created + updated
+    parts = []
+    if created:
+        parts.append(f"{created} creados")
+    if updated:
+        parts.append(f"{updated} actualizados")
+    detail = f" ({', '.join(parts)})" if parts else ""
+    return notify_admins(
+        tenant=tenant,
+        actor=actor,
+        ntype=Notification.Type.CSV_IMPORT_REQUEST,
+        titulo=f"Importación CSV: {label}",
+        message=f"{actor_name(actor)} importó {total} registros en {label}{detail}",
+        metadata={
+            "action": "importacion",
+            "module": module,
+            "row_count": total,
+            "created": created,
+            "updated": updated,
+            "source": "server",
+        },
+    )

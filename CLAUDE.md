@@ -46,6 +46,11 @@ por tipo de operación. Quien decide el acceso sigue siendo el plan y el rol.
 usuarios, sedes y el rol Colaborador. `User` no guarda plan, y `/auth/users/me/` no lo
 expone: el cliente lo lee en `GET /api/v1/billing/status/`.
 
+Los topes de usuarios y sedes viven en `core/plan_limits.py` (Semilla 5/1, Profesional 10/5,
+Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit_reached"`,
+`resource` y `next_plan`, y `GET /billing/status/` los publica en `limits` junto con
+`tools_enabled`. El JWT dura 24 h (access) y 30 días (refresh con rotación).
+
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
@@ -64,9 +69,9 @@ backend/
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede); tope por plan
+  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
-  notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
+  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
   sync/          # sincronización offline
   console/       # panel interno de solo lectura (ops)

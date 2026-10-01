@@ -42,8 +42,8 @@ def world(db):
         email="scoped@dos.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
-    # `bulk-delete` es solo de Admin: el recorte por sede se prueba con un Admin
-    # acotado a la sede A, no con el operario.
+    # `bulk-delete` es solo de Admin y el Admin ve todas las sedes: una fila de
+    # permiso suya no lo acota (ver `test_an_admin_with_a_permission_row_is_not_scoped`).
     scoped_admin = User.objects.create_user(
         email="scoped-admin@dos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
     )
@@ -104,28 +104,22 @@ def _payload_consuming(supply, quantity=12, **overrides):
 
 @pytest.mark.django_db
 class TestBulkDeleteFacilityScope:
-    def test_scoped_user_cannot_delete_a_batch_of_another_facility(self, world):
+    def test_scoped_operator_cannot_bulk_delete_at_all(self, world):
         other = world["batches"]["B"]
-        resp = _api(world["scoped_admin"]).post(
-            BULK_DELETE_URL, {"ids": [str(other.id)]}, format="json"
-        )
+        resp = _api(world["scoped"]).post(BULK_DELETE_URL, {"ids": [str(other.id)]}, format="json")
 
-        assert resp.status_code == 400
-        assert isinstance(resp.data["detail"], str)
+        assert resp.status_code == 403
         other.refresh_from_db()
         assert other.deleted_at is None
 
-    def test_mixing_an_allowed_and_a_forbidden_id_deletes_nothing(self, world):
+    def test_an_admin_with_a_permission_row_is_not_scoped(self, world):
         mine, other = world["batches"]["A"], world["batches"]["B"]
         resp = _api(world["scoped_admin"]).post(
             BULK_DELETE_URL, {"ids": [str(mine.id), str(other.id)]}, format="json"
         )
 
-        assert resp.status_code == 400
-        mine.refresh_from_db()
-        other.refresh_from_db()
-        assert mine.deleted_at is None
-        assert other.deleted_at is None
+        assert resp.status_code == 200
+        assert resp.data["deleted_count"] == 2
 
     def test_scoped_user_deletes_a_batch_of_their_own_facility(self, world):
         mine = world["batches"]["A"]

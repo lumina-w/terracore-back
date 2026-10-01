@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from animals.models import Animal
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from notifications.activity import activity_batch
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
 from .permissions import (
@@ -331,7 +332,7 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             )
 
         # Fase 3: todas válidas, se crean de forma atómica
-        with transaction.atomic():
+        with activity_batch(import_module="salud"), transaction.atomic():
             created = []
             for payload in prepared:
                 serializer = self.get_serializer(data=payload)
@@ -342,6 +343,9 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             {
                 "status": "SUCCESS",
                 "created": len(created),
+                # El backend ya dejó la entrada de actividad: el cliente no
+                # necesita llamar a /notifications/log-csv/.
+                "activity_logged": True,
                 "message": f"{len(created)} registros sanitarios importados exitosamente",
             },
             status=201,

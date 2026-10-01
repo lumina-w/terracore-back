@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from notifications.activity import activity_batch
 
 from .models import Crop
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly, IsSemillaOrAbove
@@ -203,7 +204,7 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             )
 
         # Fase 3: todas válidas, se crean de forma atómica
-        with transaction.atomic():
+        with activity_batch(import_module="cultivos"), transaction.atomic():
             created = []
             for record in records:
                 serializer = self.get_serializer(data=record)
@@ -214,6 +215,9 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             {
                 "status": "SUCCESS",
                 "created": len(created),
+                # El backend ya dejó la entrada de actividad: el cliente no
+                # necesita llamar a /notifications/log-csv/.
+                "activity_logged": True,
                 "message": f"{len(created)} cultivos importados exitosamente",
             },
             status=201,
