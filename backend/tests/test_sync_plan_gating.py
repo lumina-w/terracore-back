@@ -124,11 +124,16 @@ def test_pull_semilla_no_cambia_el_resto_de_los_modelos():
 
     assert set(data) == {
         "server_timestamp",
+        "facilities",
         "animals",
+        "crops",
         "supplies",
         "tools",
+        "suppliers",
         "production_batches",
         "vaccine_records",
+        "purchases",
+        "losses",
     }
     assert [row["id"] for row in data["animals"]] == [str(animal.pk)]
 
