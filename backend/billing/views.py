@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
@@ -51,6 +52,11 @@ class TenantStatusView(APIView):
             {
                 "plan": tenant.plan,
                 "operation_type": tenant.operation_type,
+                # Topes y uso actual de usuarios y sedes, y el plan al que hay
+                # que subir para ampliarlos (`next_plan`, null en enterprise).
+                "limits": plan_limits.plan_limits(tenant),
+                # El módulo Herramientas solo existe en profesional y enterprise.
+                "tools_enabled": plan_limits.tools_enabled(tenant.plan),
                 "is_trial": is_trial,
                 "trial_ends_at": trial_ends,
                 "trial_expired": expired,

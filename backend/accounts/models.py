@@ -98,6 +98,10 @@ class PasswordResetToken(models.Model):
     token = models.CharField(max_length=64, unique=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     used_at = models.DateTimeField(null=True, blank=True)
+    # Vencimiento propio. Sin valor rige la hora de siempre desde `created_at`;
+    # la invitación de un usuario nuevo lo fija a varios días, porque quien la
+    # recibe no siempre abre el correo en la hora siguiente.
+    expires_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         indexes = [models.Index(fields=["user", "used_at"])]
@@ -108,7 +112,11 @@ class PasswordResetToken(models.Model):
     def is_valid(self) -> bool:
         from datetime import timedelta
 
-        return self.used_at is None and (timezone.now() - self.created_at) <= timedelta(hours=1)
+        if self.used_at is not None:
+            return False
+        if self.expires_at is not None:
+            return timezone.now() <= self.expires_at
+        return (timezone.now() - self.created_at) <= timedelta(hours=1)
 
 
 class EmailConfirmationToken(models.Model):

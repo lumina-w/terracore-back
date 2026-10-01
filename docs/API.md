@@ -18,8 +18,8 @@ Authorization: Bearer <access_token>
 
 | Token | Lifetime | Notes |
 |-------|----------|-------|
-| Access | 15 minutes | Include in every request |
-| Refresh | 7 days | Rotate on use — old token invalidated |
+| Access | 24 hours | Include in every request |
+| Refresh | 30 days | Rotate on use — old token invalidated |
 
 ## Response Format
 
@@ -124,16 +124,23 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 }
 ```
 
-**Límite de usuarios del plan:**
+**Límite de usuarios o sedes del plan** (`POST /auth/users/`, `POST /facilities/`), `400`:
 ```json
 {
   "detail": "Alcanzaste el límite de 5 usuarios en tu plan SEMILLA. Mejora a Profesional para agregar más miembros a tu equipo.",
+  "code": "plan_limit_reached",
+  "resource": "users",
   "current_count": 5,
   "limit": 5,
   "plan": "SEMILLA",
+  "next_plan": "profesional",
   "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
+`code` (`plan_limit_reached`) y `resource` (`users` | `facilities`) son la clave estable para
+abrir el modal "mejora a `next_plan` para añadir más usuarios/sedes" sin leer el texto.
+`next_plan` es el plan al que hay que subir (`profesional` o `enterprise`). Los topes y el
+uso actual también viajan antes de intentar el alta, en `GET /billing/status/` → `limits`.
 
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
@@ -282,7 +289,7 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
 (`AllowAny`, sin autenticar el header, `throttle_scope = "auth_logout"`, 30/min):
 la credencial es el propio refresh. El cliente suele cerrar sesión con el
-access ya vencido, y exigir auth dejaba el refresh vivo sus 7 días.
+access ya vencido, y exigir auth dejaba el refresh vivo sus 30 días.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
 
@@ -366,12 +373,16 @@ Animal), sin correo, teléfono ni documento de sus compañeros.
 contraseña inutilizable y le envía un enlace de invitación (mismo mecanismo
 que `forgot-password/`). Responde
 `{"user": <fila admin>, "email", "invitation_sent", "detail"}`; si el envío
-del correo falla, `invitation_sent: false` y el `detail` indica reenviar con
-`reset-password/` del usuario. En plan Semilla, `role` omitido o distinto de
+del correo falla, `invitation_sent: false` y el `detail` ("Usuario creado, pero no
+pudimos enviar el correo...") indica reenviar con `reset-password/` del usuario; la cuenta
+queda creada. El correo es el de invitación ("Te invitaron a TerraCore") con el enlace para
+crear la contraseña, que vence a los 7 días (`PasswordResetToken.expires_at`; el de
+`forgot-password/` sigue venciendo a la hora). El envío tiene timeout
+(`EMAIL_TIMEOUT`, 15 s por defecto). En plan Semilla, `role` omitido o distinto de
 Admin/Operario es `400` (el rol Colaborador no existe en ese plan); reenviar
 el rol que el usuario ya tiene sí se permite. `email` duplicado es `400`.
 Semilla tope 5 usuarios, Profesional tope 10, Enterprise sin tope (Caso 3 del
-contrato de errores, "Límite de usuarios del plan").
+contrato de errores, "Límite de usuarios o sedes del plan"; topes en `core/plan_limits.py`).
 
 #### GET, PATCH, DELETE `/users/{id}/`
 Detalle, edición (Admin) o baja definitiva (Admin, hard-delete) de un usuario
@@ -382,7 +393,9 @@ del tenant. `PATCH` acepta los mismos campos que `POST /users/` más
 #### POST `/users/{id}/reset-password/`
 Admin envía un enlace de restablecimiento a otro usuario del tenant.
 Apuntar a la propia cuenta es `403` ("Usa 'Cambiar contraseña' en tu
-perfil."). Respuesta: `{"detail": "Enlace enviado a {email}."}`.
+perfil."). Reenvía el correo de invitación/acceso (enlace de 7 días). Respuesta `200`:
+`{"detail": "Enlace enviado a {email}.", "invitation_sent": true}`. Si el correo no sale,
+`502` con `{"detail": "No pudimos enviar el correo a {email}...", "invitation_sent": false}`.
 
 #### GET `/users/me/`
 Return authenticated user profile. **Requires auth.**
@@ -905,7 +918,7 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
-| `GET` | `/notifications/?global=true` | Yes | Solo para Admin: todas las del tenant, no solo las tuyas, `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
+| `GET` | `/notifications/?global=true` | Yes | Solo para Admin: la actividad de todo el tenant, un solo registro por evento (las copias de otros destinatarios con el mismo `event_id` no se repiten), `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
@@ -929,10 +942,54 @@ leídas no se tocan ni cambian su `leida_at`.
 `count` se conserva por compatibilidad (tamaño de la página, no el total); el
 badge de no leídas debe leer `unread_count`.
 
-**`POST /notifications/log-csv/`.** Body `{"action": "exportacion"|"importacion", "module", "row_count"}`.
-`module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
-`produccion`, `salud`. Genera una notificación para los admins del tenant;
-`action`, `module` o `row_count` inválidos son `400`.
+**`POST /notifications/log-csv/`.** Body `{"action": "exportacion"|"importacion", "module", "row_count"}`;
+para importaciones acepta además `created` y `updated` (enteros opcionales; si falta `row_count`
+se toma `created + updated`). `module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
+`produccion`, `salud`. Genera una notificación para los admins y operarios del tenant **y para
+quien la hizo** (ya leída); `action`, `module` o `row_count` inválidos son `400`. Si el propio
+backend ya registró esa importación (`activity_logged: true`, ver abajo) en los últimos 2
+minutos, responde `200 {"detail": "Actividad ya registrada."}` sin duplicarla.
+
+#### Actividad registrada
+
+Todo cambio queda registrado, también el que hace la propia usuaria (su copia nace leída:
+`read: true`). Antes el autor se excluía y quien trabajaba solo no veía nada. Las copias de un
+mismo evento comparten `event_id` (interno, no se serializa). `metadata.model` dice de qué
+modelo habla; las ediciones traen `metadata.cambios`.
+
+- **Borrado suave**: eliminar un registro emite `*_deleted` (antes salía como `*_updated`).
+- **Importaciones CSV** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
+  una sola entrada `csv_import_request` con `metadata = {"action": "importacion", "module",
+  "row_count", "created", "updated", "source": "server"}` y la respuesta `SUCCESS` trae
+  `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
+  insumos, herramientas y producción las hace el cliente (outbox de `/sync/` o REST fila a
+  fila): las registra `log-csv`, y el push de `/sync/` agrupa las filas.
+- **`/sync/` (push)**: una entrada por modelo y verbo; con varios registros es una agrupada
+  (`metadata.agrupado: true`, `cantidad`, `items`, mismo `type` que la individual, p. ej.
+  `animal_created` con "creó 4 animales: ..."). Un registro rechazado no deja entrada.
+- **Sin usuario** (comandos, admin interno, otro tenant) no se registra, salvo `plan_changed`
+  y `payment_*`, que llegan por webhook y avisan a los admins sin actor.
+- Retención: 90 días (antes 30).
+
+Tipos añadidos (además de los existentes, `Notification.Type`):
+
+| Tipo | Cuándo |
+|------|--------|
+| `crop_created` / `crop_updated` / `crop_deleted` | Cultivos |
+| `facility_created` / `facility_updated` / `facility_deleted` | Sedes |
+| `facility_access_granted` / `facility_access_revoked` | Permisos usuario-sede |
+| `user_created` / `user_updated` / `user_deleted` | Usuarios (rol, estado, datos; no el login) |
+| `supplier_created` / `supplier_updated` / `supplier_deleted` | Proveedores |
+| `purchase_created` / `purchase_updated` / `purchase_deleted` | Compras |
+| `loss_created` / `loss_updated` / `loss_deleted` | Pérdidas |
+| `company_updated` | Datos de la empresa (nombre legal, NIT, dirección) |
+| `plan_changed` | Cambio de `Tenant.plan` (licencia, pago) |
+| `operation_type_changed` | `PATCH /billing/status/` |
+| `payment_method_updated` | Alta o cambio de tarjeta |
+| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi) |
+
+`csv_import_request` es la entrada de importación (cliente o backend); el resto de tipos
+anteriores no cambia.
 
 Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
 dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
@@ -1220,6 +1277,11 @@ compra ni una pérdida contra una sede que no ve, ni mueve una suya a ella. El d
 reglas y de los errores está en [Sedes](#sedes-apiv1facilities), sección "Escritura con
 sede".
 
+**Cómo se calcula cada valor del resumen.** `GET /finance/summary/` incluye `calculo`
+(`{campo: {"label", "formula"}}`, solo los campos que el plan muestra) y `herramientas_aplica`
+(`false` en Semilla: el plan no incluye Herramientas, `valor_herramientas` es `0.0` y no suma al
+patrimonio). `GET /finance/statements/` añade `tools_applicable` y omite `tools_value` en Semilla.
+
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
 - **Profesional+** = `IsProfessionalOrEnterprise`.
@@ -1306,8 +1368,15 @@ todas las operaciones (`IsAdminRole`).
 usuarios): Semilla `1`, Profesional `5`, Enterprise sin límite (`FACILITY_LIMITS`
 en `facilities/views.py`). No existe un plan `trial`: una prueba tiene el tope del
 plan que está probando. Al superarlo,
-`400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
-soft-delete no cuentan contra el tope.
+`400` con `{"detail", "code": "plan_limit_reached", "resource": "facilities", "current_count",
+"limit", "plan", "next_plan", "upgrade_url"}`. Las sedes con soft-delete no cuentan contra el
+tope. Los topes viven en `core/plan_limits.py`.
+
+**El admin ve todas las sedes.** `permitted_facility_ids(user)` devuelve `None` (sin restricción)
+para el rol `admin`, tenga o no filas de `UserFacilityPermission`: ve y escribe en todas las
+sedes del tenant, la recién creada incluida, y lee el histórico de finanzas. Asignar acceso a un
+admin es `400` ("Los administradores ya tienen acceso a todas las sedes."). Las filas de
+`GET /facilities/permissions/` traen `user_role` y `has_all_access`.
 
 **Campos de `Facility`:** `name` (único por tenant entre las sedes vigentes), `type`
 (`farm`/`room`/`pen`/`other`, default `farm`), `address`, `is_active`, `version` (solo
@@ -1454,7 +1523,7 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`) |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`) |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
@@ -1464,6 +1533,20 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Límites del plan y Herramientas
+
+`GET /billing/status/` incluye `tools_enabled` (`true` en Profesional y Enterprise: el módulo
+Herramientas, `/inventory/tools/`, exige `IsProfessionalOrEnterprise`) y `limits`:
+
+```json
+"limits": {
+  "users":      {"limit": 5, "used": 3, "remaining": 2, "reached": false, "next_plan": "profesional"},
+  "facilities": {"limit": 1, "used": 1, "remaining": 0, "reached": true,  "next_plan": "profesional"}
+}
+```
+`limit`/`remaining` son `null` en Enterprise (sin tope) y `next_plan` es `null` cuando no hay un
+plan superior. Semilla: 5 usuarios y 1 sede; Profesional: 10 usuarios y 5 sedes.
 
 #### Activar una licencia
 

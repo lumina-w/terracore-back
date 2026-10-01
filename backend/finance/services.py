@@ -39,6 +39,119 @@ def plan_to_level(plan):
     return _LEVEL_BY_PLAN.get(plan, FinancialStatement.PlanLevel.SEMILLA)
 
 
+def tools_apply(plan_level):
+    """El valor de herramientas solo existe donde el plan abre el módulo."""
+    return plan_level != FinancialStatement.PlanLevel.SEMILLA
+
+
+# Cómo se obtiene cada valor del resumen, por campo y con el nivel mínimo en que
+# aparece. `GET /finance/summary/` lo publica en `calculo` (solo lo que aplica al
+# plan) para que el cliente explique cada cifra sin duplicar las reglas.
+_METHODOLOGY = (
+    (
+        "ingresos_mes",
+        "semilla",
+        "Ingresos del mes",
+        "Suma de cantidad x precio de venta de los lotes de producción del mes "
+        "que tienen precio de venta. Los lotes sin precio no suman.",
+    ),
+    (
+        "gastos_salud_mes",
+        "semilla",
+        "Gastos de salud",
+        "Suma del costo de tratamiento de los registros de vacunación aplicados en el mes.",
+    ),
+    (
+        "utilidad_estimada",
+        "semilla",
+        "Utilidad estimada",
+        "Ingresos del mes menos los gastos que tu plan calcula: en Semilla solo "
+        "los de salud; en Profesional suma insumos, producción y mantenimiento "
+        "de herramientas; en Enterprise suma además las pérdidas.",
+    ),
+    (
+        "valor_inventario",
+        "semilla",
+        "Valor del inventario",
+        "Suma de cantidad x costo unitario de los insumos vigentes hoy, sin " "importar el mes.",
+    ),
+    (
+        "valor_hato",
+        "semilla",
+        "Valor del hato",
+        "Suma del precio de compra de los animales vigentes hoy, sin importar el mes.",
+    ),
+    (
+        "valor_herramientas",
+        "profesional",
+        "Valor de herramientas",
+        "Suma del costo de adquisición de las herramientas vigentes hoy. Solo "
+        "aplica en Profesional y Enterprise, que incluyen el módulo Herramientas.",
+    ),
+    (
+        "patrimonio_estimado",
+        "semilla",
+        "Patrimonio estimado",
+        "Inventario + hato + herramientas (esta última solo si tu plan incluye " "Herramientas).",
+    ),
+    (
+        "gastos.insumos",
+        "profesional",
+        "Gasto en insumos",
+        "Total de las compras del mes, sin contar las canceladas.",
+    ),
+    (
+        "gastos.produccion",
+        "profesional",
+        "Costos de producción",
+        "Suma del costo registrado en los lotes de producción del mes.",
+    ),
+    (
+        "gastos.herramientas",
+        "profesional",
+        "Mantenimiento de herramientas",
+        "Suma del costo de mantenimiento de las herramientas cuyo último "
+        "mantenimiento fue en el mes.",
+    ),
+    (
+        "gastos.total",
+        "profesional",
+        "Total de gastos",
+        "Salud + insumos + producción + mantenimiento de herramientas.",
+    ),
+    (
+        "perdidas",
+        "enterprise",
+        "Pérdidas",
+        "Suma del valor estimado de las pérdidas registradas con fecha del mes.",
+    ),
+    (
+        "costos_fijos",
+        "enterprise",
+        "Costos fijos",
+        "Todavía no hay una fuente de datos para costos fijos: se muestra en 0.",
+    ),
+    (
+        "costos_variables",
+        "enterprise",
+        "Costos variables",
+        "Todavía no hay una fuente de datos para costos variables: se muestra en 0.",
+    ),
+)
+
+_LEVEL_ORDER = {"semilla": 0, "profesional": 1, "enterprise": 2}
+
+
+def summary_methodology(plan_level):
+    """`{campo: {label, formula}}` de los valores que el plan muestra."""
+    rank = _LEVEL_ORDER.get(plan_level, 0)
+    return {
+        key: {"label": label, "formula": formula}
+        for key, min_level, label, formula in _METHODOLOGY
+        if _LEVEL_ORDER[min_level] <= rank
+    }
+
+
 def tenant_plan_level(tenant):
     """Nivel de detalle canónico del tenant, según `Tenant.plan` (única fuente)."""
     return plan_to_level(tenant.plan)
@@ -151,7 +264,13 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         _scope(_live(Supply, tenant), facility, user),
         F("quantity") * F("unit_cost"),
     )
-    tools_value = _sum(_scope(_live(Tool, tenant), facility, user), "purchase_cost")
+    # Semilla no incluye el módulo Herramientas: su valor no aplica y no suma al
+    # patrimonio (aunque queden filas de un plan anterior).
+    tools_value = (
+        _sum(_scope(_live(Tool, tenant), facility, user), "purchase_cost")
+        if tools_apply(plan_level)
+        else _ZERO
+    )
     livestock_value = _sum(_scope(_live(Animal, tenant), facility, user), "purchase_price")
     estimated_equity = inventory_value + tools_value + livestock_value
 

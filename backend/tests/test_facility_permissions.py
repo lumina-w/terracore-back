@@ -71,7 +71,7 @@ def world(db):
         email="scoped@dos.com",
         password="pass1234",
         tenant=tenant,
-        role=User.Role.ADMIN,
+        role=User.Role.OPERATOR,
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 

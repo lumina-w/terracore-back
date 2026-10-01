@@ -30,12 +30,19 @@ def resolve_facility(tenant, params, key="facility"):
 def permitted_facility_ids(user):
     """Sedes a las que el usuario está restringido, o `None` si no lo está.
 
-    Sin ningún `UserFacilityPermission` el usuario ve el consolidado del tenant,
+    El rol admin nunca está restringido. Para el resto, sin ningún
+    `UserFacilityPermission` el usuario ve el consolidado del tenant,
     que es como funcionó siempre y sigue siendo el caso normal. Los permisos son
     una restricción que se activa al asignar el primero: quien tiene uno ve solo
     esas sedes.
     """
     if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    # El admin del tenant ve y escribe en todas sus sedes, también en la que
+    # acaba de crear, sin que nadie le asigne acceso. Un `UserFacilityPermission`
+    # suyo (por ejemplo uno creado a mano) no lo acota: si lo hiciera, la
+    # primera fila lo dejaría sin las demás sedes y sin el histórico de finanzas.
+    if getattr(user, "role", None) == "admin":
         return None
     ids = set(
         UserFacilityPermission.objects.filter(user=user).values_list("facility_id", flat=True)

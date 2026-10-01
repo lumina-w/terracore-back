@@ -27,6 +27,7 @@ from facilities.services import permitted_facility_ids, scope_to_permitted_facil
 from health.models import VaccineRecord
 from health.services import discount_vaccine_supply, return_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
+from notifications.activity import activity_batch, current_batch
 from production.models import ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
@@ -590,6 +591,8 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     """Guarda en un savepoint: un código duplicado, o un descuento de stock que
     no alcanza, rechaza este registro sin tumbar la transacción ni el resto del
     lote, y deshace lo que ya se hubiera escrito de él."""
+    batch = current_batch()
+    mark = batch.mark() if batch is not None else 0
     try:
         with transaction.atomic():
             obj = serializer.save(**kwargs)
@@ -598,12 +601,20 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
             elif not created and spec.after_update:
                 spec.after_update(ctx, obj, record or {})
     except IntegrityError:
+        _discard_activity(batch, mark)
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
     except ValidationError as exc:
+        _discard_activity(batch, mark)
         logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
         return None, _validation_rejection(exc.detail)
     return obj, None
+
+
+def _discard_activity(batch, mark):
+    """El savepoint deshizo el guardado: su actividad no debe quedar registrada."""
+    if batch is not None:
+        batch.discard_since(mark)
 
 
 def _apply_stale(ctx, spec, record, instance, record_id):
@@ -789,6 +800,20 @@ def apply_push(request, tenant, data):
     outcome = _Outcome()
     server_timestamp = timezone.now().isoformat()
 
+    # Un push puede traer cientos de registros (p. ej. una importación CSV hecha
+    # sin conexión): la actividad se resume por modelo en vez de una entrada por fila.
+    with activity_batch():
+        _apply_all(ctx, data, outcome)
+
+    return {
+        "server_timestamp": server_timestamp,
+        "conflicts": outcome.conflicts,
+        "accepted": outcome.accepted,
+        "rejected": outcome.rejected,
+    }
+
+
+def _apply_all(ctx, data, outcome):
     for spec in SYNC_MODELS:
         records = data.get(spec.key, [])
         if not isinstance(records, list):
@@ -810,15 +835,11 @@ def apply_push(request, tenant, data):
                     }
                 )
                 continue
+            batch = current_batch()
+            mark = batch.mark() if batch is not None else 0
             try:
                 with transaction.atomic():
                     _apply_record(ctx, spec, record, record_id, outcome)
             except Exception:
+                _discard_activity(batch, mark)
                 logger.exception("Sync push error for %s %s", spec.key, record_id)
-
-    return {
-        "server_timestamp": server_timestamp,
-        "conflicts": outcome.conflicts,
-        "accepted": outcome.accepted,
-        "rejected": outcome.rejected,
-    }

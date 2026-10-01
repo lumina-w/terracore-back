@@ -333,7 +333,7 @@ def test_id_invalido_se_rechaza(tenant):
 def two_sites(tenant):
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
-    scoped = _user(tenant, tag="scoped")
+    scoped = _user(tenant, User.Role.OPERATOR, tag="scoped")
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
     return a, b, scoped
 

@@ -1,6 +1,7 @@
 import uuid
 
 from django.db import models
+from django.utils import timezone
 
 from accounts.models import User
 from core.models import Tenant
@@ -42,6 +43,34 @@ class Notification(models.Model):
         EXPORT_REQUEST_PENDING = "export_request_pending", "Solicitud de exportación pendiente"
         EXPORT_REQUEST_APPROVED = "export_request_approved", "Exportación aprobada"
         EXPORT_REQUEST_REJECTED = "export_request_rejected", "Exportación rechazada"
+        # Actividad de los módulos que antes no se registraban. Mismo patrón
+        # `<modelo>_created|updated|deleted` que animales o insumos.
+        CROP_CREATED = "crop_created", "Cultivo creado"
+        CROP_UPDATED = "crop_updated", "Cultivo actualizado"
+        CROP_DELETED = "crop_deleted", "Cultivo eliminado"
+        FACILITY_CREATED = "facility_created", "Sede creada"
+        FACILITY_UPDATED = "facility_updated", "Sede actualizada"
+        FACILITY_DELETED = "facility_deleted", "Sede eliminada"
+        FACILITY_ACCESS_GRANTED = "facility_access_granted", "Acceso a sede otorgado"
+        FACILITY_ACCESS_REVOKED = "facility_access_revoked", "Acceso a sede retirado"
+        USER_CREATED = "user_created", "Usuario creado"
+        USER_UPDATED = "user_updated", "Usuario actualizado"
+        USER_DELETED = "user_deleted", "Usuario eliminado"
+        SUPPLIER_CREATED = "supplier_created", "Proveedor creado"
+        SUPPLIER_UPDATED = "supplier_updated", "Proveedor actualizado"
+        SUPPLIER_DELETED = "supplier_deleted", "Proveedor eliminado"
+        PURCHASE_CREATED = "purchase_created", "Compra registrada"
+        PURCHASE_UPDATED = "purchase_updated", "Compra actualizada"
+        PURCHASE_DELETED = "purchase_deleted", "Compra eliminada"
+        LOSS_CREATED = "loss_created", "Pérdida registrada"
+        LOSS_UPDATED = "loss_updated", "Pérdida actualizada"
+        LOSS_DELETED = "loss_deleted", "Pérdida eliminada"
+        COMPANY_UPDATED = "company_updated", "Datos de la empresa actualizados"
+        PLAN_CHANGED = "plan_changed", "Plan cambiado"
+        OPERATION_TYPE_CHANGED = "operation_type_changed", "Tipo de operación cambiado"
+        PAYMENT_METHOD_UPDATED = "payment_method_updated", "Método de pago actualizado"
+        PAYMENT_APPROVED = "payment_approved", "Pago aprobado"
+        PAYMENT_DECLINED = "payment_declined", "Pago rechazado"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="notifications")
@@ -61,6 +90,9 @@ class Notification(models.Model):
     referencia_id = models.UUIDField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     metadata = models.JSONField(default=dict, blank=True)
+    # Todas las copias de un mismo evento (una por destinatario) comparten este
+    # id. Sirve para no mostrar el evento N veces en el feed global del admin.
+    event_id = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
         db_table = "notifications"
@@ -70,22 +102,52 @@ class Notification(models.Model):
         return f"Notification({self.type}, {self.recipient.email})"
 
 
-def notify_admins(tenant, actor, ntype, message, metadata=None, titulo="", referencia_id=None):
-    admins = User.objects.filter(
-        tenant=tenant, role__in=["admin", "operator"], is_active=True
-    ).exclude(pk=actor.pk if actor else None)
+def notify_admins(
+    tenant,
+    actor,
+    ntype,
+    message,
+    metadata=None,
+    titulo="",
+    referencia_id=None,
+    include_actor=True,
+):
+    """Registra un evento para los admin y operarios activos del tenant.
+
+    El actor también recibe su copia (ya leída): antes se le excluía, y quien
+    trabaja solo, o el único admin, no veía en su actividad ni en su historial
+    nada de lo que hacía. Las copias comparten `event_id`.
+    """
+    recipients = {
+        u.pk: u
+        for u in User.objects.filter(tenant=tenant, role__in=["admin", "operator"], is_active=True)
+    }
+    if actor is not None and include_actor and getattr(actor, "tenant_id", None) == tenant.pk:
+        recipients[actor.pk] = actor
+    elif actor is not None:
+        recipients.pop(actor.pk, None)
+    if not recipients:
+        return None
+
+    event_id = uuid.uuid4()
+    now = timezone.now()
+    actor_pk = actor.pk if actor is not None else None
     Notification.objects.bulk_create(
         [
             Notification(
                 tenant=tenant,
-                recipient=admin,
+                recipient=recipient,
                 actor=actor,
                 type=ntype,
                 message=message,
                 metadata=metadata or {},
                 titulo=titulo,
                 referencia_id=referencia_id,
+                event_id=event_id,
+                read=recipient.pk == actor_pk,
+                leida_at=now if recipient.pk == actor_pk else None,
             )
-            for admin in admins
+            for recipient in recipients.values()
         ]
     )
+    return event_id
