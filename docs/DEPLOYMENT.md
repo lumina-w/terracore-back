@@ -43,6 +43,31 @@ nothing with them but the machine, and nothing it creates has a generic name:
 Name every new container, network, volume, directory and cron entry with the
 `terracore` prefix, and never add a bind mount to a path another project owns.
 
+### Staging behind Cloudflare
+
+`stg.terracoreapp.co` and `app.terracoreapp.co` both resolve to Cloudflare, and both
+reach the VPS on 443, which belongs to the production nginx. Without more, the staging
+hostname lands on the production nginx and serves the production UI. The staging nginx
+therefore publishes `2053:443` on every interface, and a Cloudflare Origin Rule sends
+`stg.terracoreapp.co` to origin port 2053 (one of the HTTPS ports Cloudflare proxies).
+
+One-time setup, done by a person, in this order:
+
+1. Open `2053/tcp` in the VPS provider firewall, ideally only for Cloudflare's published
+   IP ranges. Docker publishes the port through its own iptables rules, which `ufw`
+   does not filter, so a `ufw` rule alone neither opens nor closes it.
+2. Recreate `terracore-stg-nginx` with the new port mapping. A change in a service's
+   configuration recreates it on `docker compose up -d`, but `deploy-stg.sh` recreates
+   nginx only when its image changed. If the deploy left it as it was, run once:
+   `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps nginx`.
+3. In Cloudflare, create an Origin Rule for the hostname `stg.terracoreapp.co` with
+   destination port 2053, and set SSL/TLS to Full or Full (strict).
+
+Check: `https://stg.terracoreapp.co/` returns the staging front and
+`https://stg.terracoreapp.co/api/v1/health/` answers 200. `/console/` and `/lw-console/`
+stay closed: `nginx.stg.conf` allows only loopback and private ranges there, so nothing
+that arrives from the internet, Cloudflare included, reaches them.
+
 ## One-time Setup
 
 ### 1. SSH into the VPS
