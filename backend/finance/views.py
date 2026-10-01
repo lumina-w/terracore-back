@@ -36,7 +36,9 @@ from .services import (
     current_month_bounds,
     generate_statement,
     month_label,
+    summary_methodology,
     tenant_plan_level,
+    tools_apply,
 )
 
 _WRITE_PERMS = IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly
@@ -107,6 +109,8 @@ class FinanceSummaryView(APIView):
             "utilidad_estimada": _f(stmt.net_profit),
             "valor_inventario": _f(stmt.inventory_value),
             "valor_herramientas": _f(stmt.tools_value),
+            # false en Semilla: el plan no incluye Herramientas, el valor no aplica.
+            "herramientas_aplica": tools_apply(level),
             "valor_hato": _f(stmt.livestock_value),
             "patrimonio_estimado": _f(stmt.estimated_equity),
         }
@@ -127,6 +131,9 @@ class FinanceSummaryView(APIView):
             payload["costos_fijos"] = _f(stmt.fixed_costs)
             payload["costos_variables"] = _f(stmt.variable_costs)
             payload["perdidas"] = _f(stmt.loss_total)
+
+        # Cómo se obtiene cada valor que este plan muestra.
+        payload["calculo"] = summary_methodology(level)
 
         return Response(payload)
 

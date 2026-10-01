@@ -114,7 +114,7 @@ def world(db):
         email="boss@pl.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
     )
     scoped = User.objects.create_user(
-        email="scoped@pl.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="scoped@pl.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
     supplier = Supplier.objects.create(tenant=tenant, name="Proveedor Único")

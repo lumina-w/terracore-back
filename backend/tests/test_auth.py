@@ -195,7 +195,7 @@ class TestDocumentoUnique:
 
     def test_duplicate_documento_rejected(self, mailoutbox):
         self._existing_user_with_doc("99887766")
-        payload = {**_REGISTER_BASE, "documento": "99887766"}
+        payload = {**_REGISTER_BASE, "documento_tipo": "CC", "documento": "99887766"}
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 400
         assert "documento" in resp.data.get("errors", {})
@@ -204,7 +204,12 @@ class TestDocumentoUnique:
 
     def test_unique_documento_accepted(self, mailoutbox):
         self._existing_user_with_doc("11111111")
-        payload = {**_REGISTER_BASE, "email": "new2@test.com", "documento": "22222222"}
+        payload = {
+            **_REGISTER_BASE,
+            "email": "new2@test.com",
+            "documento_tipo": "CC",
+            "documento": "22222222",
+        }
         resp = APIClient().post(REGISTER_URL, payload, format="json")
         assert resp.status_code == 201
 

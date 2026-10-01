@@ -145,3 +145,53 @@ def generate_tokens_for_user(user) -> dict:
     except Exception:
         logger.exception("Error generating tokens for user %s", user.pk)
         raise
+
+
+INVITATION_TTL_DAYS = 7
+
+
+def send_invitation_email(user, token: str, invited_by=None) -> None:
+    """Correo de invitación a un usuario recién creado por un admin.
+
+    El enlace es el mismo de restablecer contraseña (`/reset-password?token=`),
+    pero el texto dice que lo invitaron y vence en `INVITATION_TTL_DAYS` días.
+    Levanta la excepción del envío: quien llama decide qué responder.
+    """
+    full_name = user.full_name or user.email
+    name = _ascii_safe(full_name)
+    tenant_name = _ascii_safe(user.tenant.name) if user.tenant else "TerraCore"
+    inviter = ""
+    if invited_by is not None:
+        inviter = _ascii_safe(invited_by.full_name or invited_by.email)
+    url = f"{settings.FRONTEND_URL}/reset-password?token={token}"
+    who = f"{inviter} te invito" if inviter else "Te invitaron"
+    text_body = (
+        f"Hola {name},\n\n"
+        f"{who} a {tenant_name} en TerraCore.\n"
+        f"Crea tu contrasena para entrar:\n{url}\n\n"
+        f"El enlace vence en {INVITATION_TTL_DAYS} dias.\n"
+    )
+    html_body = (
+        f"<p>Hola {name},</p>"
+        f"<p>{who} a <strong>{tenant_name}</strong> en TerraCore.</p>"
+        f'<p><a href="{url}" style="background:#16a34a;color:#fff;padding:10px 20px;'
+        f'border-radius:6px;text-decoration:none;font-weight:bold;">Crear mi contrasena</a></p>'
+        f"<p>O copia este enlace:</p>"
+        f"<pre>{url}</pre>"
+        f"<p>El enlace vence en {INVITATION_TTL_DAYS} dias.</p>"
+    )
+    try:
+        send_mail(
+            subject="Te invitaron a TerraCore",
+            message=text_body,
+            from_email=settings.DEFAULT_FROM_EMAIL or None,
+            recipient_list=[user.email],
+            html_message=html_body,
+            fail_silently=False,
+        )
+    except smtplib.SMTPException:
+        logger.exception("SMTP error sending invitation email to user %s", user.pk)
+        raise
+    except Exception:
+        logger.exception("Unexpected error sending invitation email to user %s", user.pk)
+        raise

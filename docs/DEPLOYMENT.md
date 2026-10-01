@@ -50,23 +50,84 @@ reach the VPS on 443, which belongs to the production nginx. Without more, the s
 hostname lands on the production nginx and serves the production UI. The staging nginx
 therefore publishes `2053:443` on every interface, and a Cloudflare Origin Rule sends
 `stg.terracoreapp.co` to origin port 2053 (one of the HTTPS ports Cloudflare proxies).
+Staging has been reachable at `https://stg.terracoreapp.co` since 2026-09-30.
 
 One-time setup, done by a person, in this order:
 
-1. Open `2053/tcp` in the VPS provider firewall, ideally only for Cloudflare's published
-   IP ranges. Docker publishes the port through its own iptables rules, which `ufw`
-   does not filter, so a `ufw` rule alone neither opens nor closes it.
-2. Recreate `terracore-stg-nginx` with the new port mapping. A change in a service's
-   configuration recreates it on `docker compose up -d`, but `deploy-stg.sh` recreates
-   nginx only when its image changed. If the deploy left it as it was, run once:
+1. Provider firewall. If the VPS provider firewall is active, allow `2053/tcp`, ideally
+   only from Cloudflare's published IP ranges. Docker publishes the port through its
+   own iptables rules, which `ufw` does not filter, so a `ufw` rule alone neither opens
+   nor closes it. On 2026-09-30 no firewall change was needed: the port answered
+   through Cloudflare as it was. Whether it also answers directly on the VPS IP,
+   outside Cloudflare, has not been checked.
+2. Recreate `terracore-stg-nginx` with the new port mapping. The first image deploy of
+   2026-09-30 did it (the log said `nginx image changed, restarting nginx too`) and
+   `docker port terracore-stg-nginx` then showed `443/tcp -> 0.0.0.0:2053`. If a deploy
+   ever leaves it as it was, run once:
    `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps nginx`.
-3. In Cloudflare, create an Origin Rule for the hostname `stg.terracoreapp.co` with
-   destination port 2053, and set SSL/TLS to Full or Full (strict).
+3. In Cloudflare:
+   - The DNS record of `stg` is proxied (orange cloud).
+   - SSL/TLS mode of the zone: Full or Full (strict). It is Full, and no Configuration
+     Rule was needed.
+   - Origin Rule `stg a puerto 2053`: filter `Hostname equals stg.terracoreapp.co`
+     (the expression `(http.host eq "stg.terracoreapp.co")`), action Rewrite port to
+     2053. Leave the Host header, the SNI and the hostname alone. Build the filter in
+     the rule's expression editor: the first attempt pasted the expression as text
+     into the `URI Full wildcard` field, which is a different filter, and had to be
+     redone.
 
-Check: `https://stg.terracoreapp.co/` returns the staging front and
-`https://stg.terracoreapp.co/api/v1/health/` answers 200. `/console/` and `/lw-console/`
-stay closed: `nginx.stg.conf` allows only loopback and private ranges there, so nothing
-that arrives from the internet, Cloudflare included, reaches them.
+Check: `https://stg.terracoreapp.co/api/v1/health/` answers 200, and the JavaScript
+bundle served at `https://stg.terracoreapp.co/` is not the one served at
+`https://app.terracoreapp.co/` (different `assets/index-*.js`), which proves the
+hostname reaches the staging nginx and not the production one. From the VPS the same
+health check goes through loopback with the staging Host, as `deploy-stg.sh` does:
+`curl -k -H 'Host: stg.terracoreapp.co' https://127.0.0.1:2053/api/v1/health/`.
+`/console/` and `/lw-console/` stay closed: `nginx.stg.conf` allows only loopback and
+private ranges there, so nothing that arrives from the internet, Cloudflare included,
+reaches them.
+
+#### Testing flows in staging: what must point to staging
+
+Staging shares the VPS, the Cloudflare zone and some accounts with production, so a
+flow tested there is only meaningful if nothing in it points at production. Before
+trusting a test, check:
+
+- **The front bundle talks to staging.** `VITE_API_URL` comes from the `staging` GitHub
+  Environment of `terracore-front` and is baked into the bundle at build time. It must
+  be `https://stg.terracoreapp.co/api/v1` (same origin as the front). A value of
+  `https://terracoreapp.co/api/v1` makes the staging UI call the production API.
+  Verify on the VPS, printing only domains and key prefixes:
+
+  ```bash
+  D=/usr/share/nginx/html
+  docker exec terracore-stg-front sh -c "grep -rhoE 'https://[A-Za-z0-9.-]*terracoreapp\.co[A-Za-z0-9/._-]*' $D | sort | uniq -c"
+  docker exec terracore-stg-front sh -c "grep -rhoE 'pub_(test|prod)_|(sandbox|production)\.wompi\.co' $D | sort | uniq -c"
+  ```
+
+- **Hosts and origins.** `config/settings/staging.py` already allows
+  `stg.terracoreapp.co` in `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` and
+  `CORS_ALLOWED_ORIGINS`. `.env.stg` must set `FRONTEND_URL=https://stg.terracoreapp.co`:
+  password recovery and email confirmation build their links from it.
+- **Separate secrets.** `SECRET_KEY` and `DB_PASSWORD` of `.env.stg` must differ from
+  the production ones. Sharing the Google OAuth client, the Wompi keys or the SMTP
+  account with production is a choice to make on purpose, not a default.
+- **Google sign-in.** The OAuth client in `VITE_GOOGLE_OAUTH_CLIENT_ID` and
+  `GOOGLE_OAUTH_CLIENT_ID` must list `https://stg.terracoreapp.co` as an authorized
+  JavaScript origin in Google Cloud Console, or the Google button fails in staging.
+- **Wompi sandbox.** The public key must start with `pub_test_` and `WOMPI_BASE_URL`
+  must be the sandbox. The sandbox events URL points at
+  `https://stg.terracoreapp.co/api/v1/billing/webhook/`.
+- **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
+  disposable. Nothing there is worth keeping.
+
+Checked read-only on the VPS on 2026-09-30: the staging bundle calls
+`https://stg.terracoreapp.co`, carries a `pub_test_` key and `sandbox.wompi.co`;
+`.env.stg` has `FRONTEND_URL=https://stg.terracoreapp.co`, the staging settings module,
+`DEBUG=False` and the Wompi sandbox; and staging differs from production in
+`SECRET_KEY`, `DB_PASSWORD`, the Google OAuth client, the Wompi keys and webhook secret
+and the Brevo API key. Both stacks send through Brevo's SMTP relay with the same SMTP
+login (different passwords). The staging bundle still carries production's canonical,
+Open Graph and `robots.txt` URLs (`https://app.terracoreapp.co/`).
 
 ## One-time Setup
 
@@ -131,10 +192,10 @@ DB_HOST=db
 DB_PORT=5432
 
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-EMAIL_HOST=smtp.gmail.com
+EMAIL_HOST=smtp-relay.brevo.com
 EMAIL_PORT=587
-EMAIL_HOST_USER=<gmail address>
-EMAIL_HOST_PASSWORD=<app password>
+EMAIL_HOST_USER=<Brevo SMTP login>
+EMAIL_HOST_PASSWORD=<Brevo SMTP key>
 DEFAULT_FROM_EMAIL=TerraCore <noreply@terracoreapp.co>
 FRONTEND_URL=https://app.terracoreapp.co
 
@@ -720,6 +781,9 @@ The move recreates every production container and copies the data into the new
 volumes. It needs a maintenance window of a few minutes. The old volumes are not
 touched, so they are the rollback.
 
+The founder decided on 2026-10-01 that production starts with an empty database. That
+decision uses the variant "Starting empty" below, which skips the copy of step 3.
+
 Preconditions:
 
 - The change is on `main`, and no CD Production or front dispatch run is in progress.
@@ -812,11 +876,46 @@ Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
    volume is irreversible (`docker volume rm backend_postgres_data
    backend_media_data`, then `docker network rm backend_default` if it is empty).
 
+#### Starting empty (decided 2026-10-01)
+
+Production does not carry the old data over. Run the steps above with these
+differences:
+
+- Step 1 still runs. The dump and the counts are the record of what stays in the old
+  volumes (one tenant and one user on 2026-09-30) and a good input for the first restore
+  test (PRODUCTION_READINESS.md § 5).
+- Step 2 and step 4 run as written: the legacy containers are stopped and then removed,
+  never with `-v`.
+- Step 3 does not run. Instead, before step 5, check that no `terracore_prod_*` volume
+  holds data: `docker volume ls --filter name=terracore_prod_` should list nothing. A
+  volume that already exists with data would be adopted by the new stack as is. If one
+  is there and empty, it is fine (compose creates named volumes on any `up`).
+- Step 5 is the same first-deploy path staging took on 2026-10-01: pull, build nginx,
+  record the digest, `up -d` (which creates the two volumes and the network empty),
+  wait for `web`, `migrate` from `core.0001`, health.
+- Step 6 changes the comparison. The counts are `0 0`, not those of step 1.
+  `docker exec terracore-web python manage.py showmigrations finance facilities billing
+  accounts` must show every migration applied, and the volumes `terracore_prod_*` must
+  have the day's `CreatedAt`.
+- The first account is created by signing up on the app. The panels at `/console/` and
+  `/lw-console/` need a superuser, which an empty database does not have; create one
+  with `docker exec -it terracore-web python manage.py createsuperuser` (the command
+  the README uses locally; it has not been run in production). Both panels stay closed
+  to the internet and are reached through an SSH tunnel.
+- Step 7 changes: the founder decided on 2026-10-01 that the old volumes are removed
+  too, so there is no waiting period. After the checks of step 6 pass, and only with a
+  separate written confirmation, remove them by name, one by one:
+  `docker volume rm backend_postgres_data`, `docker volume rm backend_media_data`, and
+  `docker network rm backend_default` if it has no endpoints. Never `prune`. That is
+  irreversible and the founder can postpone it; until it runs they hold the only copy of
+  the old data besides the dump of step 1 and are the rollback.
+
 Rollback, while the old volumes are untouched: stop and remove the new containers
 (`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
 redeploy the previous `main` commit with its own compose file, which still uses
 `backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
-in `terracore-docs`).
+in `terracore-docs`). With an empty start, anything created in the new stack after the
+move (sign-ups, payments) is not in those volumes and is lost on a rollback.
 
 Staging has been isolated since it was created, but its TLS files used to live in
 `/home/deploy/certs-stg`. Before this change reaches `stg`, copy them:

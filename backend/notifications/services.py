@@ -166,8 +166,8 @@ def _notificar_stock_critico():
 
 
 def _limpiar_notificaciones_antiguas():
-    """Delete notifications older than 30 days."""
-    limite = timezone.now() - timedelta(days=30)
+    """Delete notifications older than 90 days (el historial de actividad)."""
+    limite = timezone.now() - timedelta(days=90)
     Notification.objects.filter(created_at__lt=limite).delete()
 
 

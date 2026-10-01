@@ -303,7 +303,7 @@ def test_pull_acotado_a_las_sedes_permitidas(tenant_admin):
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
     scoped = User.objects.create_user(
-        email="scoped@syncfarm.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="scoped@syncfarm.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 

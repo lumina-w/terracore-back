@@ -4,6 +4,8 @@
 
 ✅ Backend en producción: **https://terracoreapp.co** (Hostinger VPS, IP `77.37.49.224`)
 
+Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `2053:443` y una Origin Rule de Cloudflare envía ese hostname a ese puerto (`docs/DEPLOYMENT.md § Staging behind Cloudflare`).
+
 ## Stack
 
 | Capa | Tecnología |
@@ -11,7 +13,7 @@
 | Backend | Python 3.14, Django 6.0, Django REST Framework 3.18 |
 | Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto en prod) |
 | Auth | JWT stateless (access + refresh token) — `djangorestframework-simplejwt` |
-| Email | SMTP Gmail |
+| Email | SMTP, relay de Brevo (`smtp-relay.brevo.com:587`) |
 | OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |
@@ -44,10 +46,37 @@ por tipo de operación. Quien decide el acceso sigue siendo el plan y el rol.
 usuarios, sedes y el rol Colaborador. `User` no guarda plan, y `/auth/users/me/` no lo
 expone: el cliente lo lee en `GET /api/v1/billing/status/`.
 
+Los topes de usuarios y sedes viven en `core/plan_limits.py` (Semilla 5/1, Profesional 10/5,
+Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit_reached"`,
+`resource` y `next_plan`, y `GET /billing/status/` los publica en `limits` junto con
+`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
+
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
+
+## Código de referido
+
+`Tenant.referral_code` identifica al vendedor que trajo al cliente (catálogo
+`core.ReferralCode`), para pagarle comisión cuando el cliente paga. Se fija con
+`billing.services.apply_referral_code` (normaliza, exige un código activo, set-once)
+desde `POST /auth/register/`, `POST /auth/google/` (solo cuenta nueva) y
+`POST /billing/referral/` (admin). No se pide al pagar: cada `Payment` copia el código
+del tenant al crearse (`Payment.referral_code`). `GET /billing/status/` expone
+`referral_code` y `referral_editable`, nunca el nombre del vendedor. Detalle en
+`docs/API.md § Código de referido`.
+
+## Perfil de usuario
+
+`User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;
+el registro exige el tipo si viene el documento y valida el formato por tipo. `phone` se
+escribe `+<indicativo> <número>` (`+57 3001234567`). Nombre, empresa, cargo y dirección
+pasan por los validadores de `core/validators.py` (letras Unicode con tildes, ñ y la
+puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios solo se valida
+lo que cambia, para no romper a los usuarios con datos anteriores. `POST /auth/google/`
+devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
+`docs/API.md`.
 
 ## Estructura de Apps
 
@@ -62,11 +91,11 @@ backend/
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede); tope por plan
+  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
-  notifications/ # Notification; señales post_save/post_delete en todos los modelos operativos
+  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
-  sync/          # sincronización offline
+  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
 
@@ -75,7 +104,7 @@ backend/
 ```
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
-  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger)
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then SSH deploy by digest), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)

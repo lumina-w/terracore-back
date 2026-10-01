@@ -2,11 +2,13 @@ import logging
 
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
@@ -51,6 +53,11 @@ class TenantStatusView(APIView):
             {
                 "plan": tenant.plan,
                 "operation_type": tenant.operation_type,
+                # Topes y uso actual de usuarios y sedes, y el plan al que hay
+                # que subir para ampliarlos (`next_plan`, null en enterprise).
+                "limits": plan_limits.plan_limits(tenant),
+                # El módulo Herramientas solo existe en profesional y enterprise.
+                "tools_enabled": plan_limits.tools_enabled(tenant.plan),
                 "is_trial": is_trial,
                 "trial_ends_at": trial_ends,
                 "trial_expired": expired,
@@ -63,6 +70,9 @@ class TenantStatusView(APIView):
                 "card_brand": payment_method.card_brand if payment_method else None,
                 "cancellation_requested_at": tenant.cancellation_requested_at,
                 "cancellation_effective_at": tenant.cancellation_effective_at,
+                # Solo el código: el nombre del vendedor no se expone al cliente.
+                "referral_code": tenant.referral_code,
+                "referral_editable": services.referral_editable(tenant),
                 "recent_payments": PaymentSerializer(recent, many=True).data,
             }
         )
@@ -112,6 +122,55 @@ class ActivateLicenseView(APIView):
                 "detail": f"Plan {license_code.plan} activado correctamente.",
                 "plan": license_code.plan,
             }
+        )
+
+
+@extend_schema(tags=["Billing"])
+class ReferralCodeView(APIView):
+    """Fija el código de referido del tenant (set-once, solo admin).
+
+    Lo usa el onboarding de Google (cuenta recién creada, sin código) y la
+    pantalla de Suscripción para quien se registró sin código. El tenant sale
+    del JWT. Una vez hay un pago aprobado ya no se puede fijar: la comisión de
+    ese pago se calculó sin código.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    throttle_scope = "billing_referral"
+
+    def post(self, request):
+        raw_code = request.data.get("referral_code", "")
+        code = raw_code.strip() if isinstance(raw_code, str) else ""
+        if not code:
+            return Response(
+                {
+                    "detail": "Escribe un código de referido.",
+                    "errors": {"referral_code": ["Escribe un código de referido."]},
+                },
+                status=400,
+            )
+
+        tenant = request.tenant
+        if tenant.referral_code != code.upper() and not services.referral_editable(tenant):
+            if tenant.referral_code:
+                return Response({"detail": services.REFERRAL_ALREADY_SET_MSG}, status=400)
+            return Response(
+                {"detail": "Ya tienes pagos aprobados: no puedes agregar un código de referido."},
+                status=400,
+            )
+
+        try:
+            saved = services.apply_referral_code(tenant, code)
+        except ValidationError as exc:
+            # El handler global resume los errores de campo en un `detail`
+            # genérico; aquí el cliente necesita leer el motivo concreto.
+            message = services.REFERRAL_INVALID_MSG
+            if isinstance(exc.detail, dict) and "detail" in exc.detail:
+                message = str(exc.detail["detail"])
+            return Response({"detail": message, "errors": {"referral_code": [message]}}, status=400)
+        log_action(request.user, "UPDATE", "Tenant", tenant.pk)
+        return Response(
+            {"detail": "Código de referido guardado.", "referral_code": saved}, status=200
         )
 
 

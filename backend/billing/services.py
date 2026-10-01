@@ -4,9 +4,10 @@ from uuid import uuid4
 
 from django.db import transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
-from core.models import Tenant
+from core.models import ReferralCode, Tenant
 
 from . import wompi_service
 from .models import LicenseCode, Payment, PaymentMethod
@@ -112,6 +113,54 @@ def revoke_cancellation(tenant):
     tenant.save(update_fields=["cancellation_requested_at", "cancellation_effective_at"])
     logger.info("Cancelación revocada para tenant %s", tenant.id)
     return tenant
+
+
+REFERRAL_INVALID_MSG = "Código de referido inválido."
+REFERRAL_ALREADY_SET_MSG = "Tu cuenta ya tiene un código de referido."
+
+
+def apply_referral_code(tenant, raw_code):
+    """Fija el código de referido del tenant, una sola vez.
+
+    El código identifica al vendedor que trajo al cliente, para pagarle la
+    comisión cuando el cliente paga. Se normaliza (strip + mayúsculas) y debe
+    existir en el catálogo `ReferralCode` y estar activo; si no, se responde
+    siempre lo mismo, sin revelar si existe pero está inactivo.
+
+    Es set-once: no se sobrescribe uno ya guardado, porque cambiarlo después
+    movería la comisión de un vendedor a otro. Repetir el mismo código es
+    idempotente. La fila del tenant se bloquea (`select_for_update`) para que
+    dos solicitudes simultáneas con códigos distintos no pasen las dos.
+
+    Devuelve el código guardado, o None si `raw_code` viene vacío (el campo es
+    opcional y vacío significa "sin código").
+    """
+    code = raw_code.strip().upper() if isinstance(raw_code, str) else ""
+    if not code:
+        return None
+
+    with transaction.atomic():
+        locked = Tenant.objects.select_for_update().get(pk=tenant.pk)
+        if locked.referral_code:
+            if locked.referral_code == code:
+                tenant.referral_code = locked.referral_code
+                return locked.referral_code
+            raise ValidationError({"detail": REFERRAL_ALREADY_SET_MSG})
+
+        if not ReferralCode.objects.filter(code=code, is_active=True).exists():
+            raise ValidationError({"referral_code": REFERRAL_INVALID_MSG})
+
+        locked.referral_code = code
+        locked.save(update_fields=["referral_code"])
+        tenant.referral_code = code
+    return code
+
+
+def referral_editable(tenant) -> bool:
+    """El cliente aún puede fijar su código: no tiene uno y no ha pagado."""
+    if tenant.referral_code:
+        return False
+    return not Payment.objects.filter(tenant=tenant, status=Payment.Status.APPROVED).exists()
 
 
 def redeem_license(tenant, code: str):
@@ -547,6 +596,9 @@ def process_charge(tenant) -> Payment:
             wompi_reference=reference,
             period_start=today,
             period_end=today + timedelta(days=PAID_PERIOD_DAYS),
+            # Copia del código del tenant al cobrar: la comisión queda
+            # trazable aunque el tenant cambie después.
+            referral_code=tenant.referral_code or None,
         )
 
     try:

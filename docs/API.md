@@ -18,8 +18,8 @@ Authorization: Bearer <access_token>
 
 | Token | Lifetime | Notes |
 |-------|----------|-------|
-| Access | 15 minutes | Include in every request |
-| Refresh | 7 days | Rotate on use — old token invalidated |
+| Access | 24 hours | Include in every request |
+| Refresh | 180 days | Rotate on use — old token invalidated; each refresh returns a new 180-day token (sliding session) |
 
 ## Response Format
 
@@ -124,16 +124,23 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 }
 ```
 
-**Límite de usuarios del plan:**
+**Límite de usuarios o sedes del plan** (`POST /auth/users/`, `POST /facilities/`), `400`:
 ```json
 {
   "detail": "Alcanzaste el límite de 5 usuarios en tu plan SEMILLA. Mejora a Profesional para agregar más miembros a tu equipo.",
+  "code": "plan_limit_reached",
+  "resource": "users",
   "current_count": 5,
   "limit": 5,
   "plan": "SEMILLA",
+  "next_plan": "profesional",
   "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
+`code` (`plan_limit_reached`) y `resource` (`users` | `facilities`) son la clave estable para
+abrir el modal "mejora a `next_plan` para añadir más usuarios/sedes" sin leer el texto.
+`next_plan` es el plan al que hay que subir (`profesional` o `enterprise`). Los topes y el
+uso actual también viajan antes de intentar el alta, en `GET /billing/status/` → `limits`.
 
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
@@ -219,6 +226,11 @@ staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
 Crea el tenant, su primera `Company` y el usuario admin (inactivo hasta
 confirmar el email). Envía el código de confirmación por email.
 
+`referral_code` es opcional y se valida contra el catálogo `ReferralCode`
+(se normaliza con strip + mayúsculas). Uno que no existe o está inactivo es
+`400` con `errors.referral_code: ["Código de referido inválido."]` y no se crea
+nada (ni tenant ni usuario).
+
 **Body:**
 ```json
 {
@@ -230,6 +242,7 @@ confirmar el email). Envía el código de confirmación por email.
   "referral_code": null,
   "phone": "",
   "position": "",
+  "documento_tipo": "",
   "documento": "",
   "nit": "",
   "nombre_legal": "",
@@ -238,7 +251,19 @@ confirmar el email). Envía el código de confirmación por email.
 ```
 
 `email`, `password`, `full_name` y `farm_name` son requeridos; el resto es
-opcional. `password` pasa por la misma política que `change-password/` y
+opcional. `documento_tipo` es `CC` (cédula de ciudadanía) o `CE` (cédula de
+extranjería) o vacío; si viene `documento` sin `documento_tipo` responde `400` con
+`errors.documento_tipo`. Formato del documento por tipo: CC solo dígitos, 5 a 12;
+CE alfanumérico (sin símbolos ni espacios), 4 a 15; si no cumple, `errors.documento`.
+`phone` se envía como `+<indicativo> <número nacional>` (`+` + 1 a 3 dígitos de país,
+un espacio y 6 a 14 dígitos, p. ej. `+57 3001234567`); otro formato responde `400`
+con `errors.phone`. `full_name`, `farm_name`, `nombre_legal`, `position` y
+`company_direction` aceptan cualquier letra Unicode (tildes, ñ, ü; p. ej. "José Ángel
+Muñoz", "Peñuela & Hijos S.A.S.", "Gerente de Producción", "Cra 45 # 12-30,
+Medellín") más la puntuación normal de cada campo (nombre: espacio ' - .; empresa:
+dígitos y & . , ' - ( ) / # ° + : @; cargo: dígitos y . , ' - ( ) / &; dirección:
+dígitos y . , ' - ( ) / # ° : & +); `<`, `>`, llaves, comillas dobles, `;`, saltos de
+línea y similares se rechazan con `400` y el campo en `errors`. `password` pasa por la misma política que `change-password/` y
 `reset-password/` (`accounts/services.py:password_policy_errors`, espejo de
 `src/lib/password.ts` en el frontend): mínimo 10 caracteres, una mayúscula,
 una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
@@ -282,7 +307,7 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
 (`AllowAny`, sin autenticar el header, `throttle_scope = "auth_logout"`, 30/min):
 la credencial es el propio refresh. El cliente suele cerrar sesión con el
-access ya vencido, y exigir auth dejaba el refresh vivo sus 7 días.
+access ya vencido, y exigir auth dejaba el refresh vivo sus 180 días.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
 
@@ -336,10 +361,36 @@ estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
 no sirve) y `email_verified` debe ser verdadero. Si esa variable está vacía
 el endpoint rechaza todo, no pasa de largo.
 
-**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true }`.
+**Response (200):**
+```json
+{
+  "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true,
+  "profile": {
+    "name": "José Ángel Muñoz", "given_name": "José Ángel", "family_name": "Muñoz",
+    "phone": "+57 3001234567", "picture": "https://...", "locale": "es-419",
+    "email": "jose@gmail.com"
+  }
+}
+```
 Un email de Google que no existe todavía crea tenant (plan `semilla`, trial de
 14 días con `trial_ends_at` fijado desde el alta, igual que el registro) y
-usuario admin activo de una vez, sin paso de confirmación.
+usuario admin activo de una vez, sin paso de confirmación. El `full_name` del
+usuario nuevo es el nombre real de Google (sin el email como nombre salvo que
+Google no lo dé); el tenant nace con el nombre provisional "Mi finca", que el
+onboarding reemplaza con `farm_name` (`PATCH /users/me/`).
+
+`profile` es lo que Google expone del dueño del token y solo se devuelve tras
+validar `aud` y `email_verified`; cada campo es `null` si Google no lo da.
+`name`, `given_name`, `family_name`, `picture` y `locale` salen de `userinfo`;
+`phone` solo existe en la People API (`people/me?personFields=phoneNumbers,names`) y
+exige que el access token traiga el scope
+`https://www.googleapis.com/auth/user.phonenumbers.read`. Esa consulta es
+best-effort (timeout de 3 s): un 401/403, un timeout, un error o la ausencia de
+número dejan `phone: null` y el login sigue. El teléfono se normaliza a
+`+<país> <número>` (E.164 se separa por indicativo; uno nacional de 10 dígitos
+se asume `+57` salvo que el `locale` indique otra región, en cuyo caso `null`). No
+se registran el token ni los datos personales. Un usuario nuevo con teléfono lo
+guarda en `phone`. Throttle `auth_google` sin cambios.
 
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
@@ -355,23 +406,29 @@ Lista o crea usuarios del tenant. **Requiere auth**; `POST` exige rol Admin.
 
 `GET` acepta `?position=<texto>` (contiene, insensible a mayúsculas). La forma
 de cada fila depende de quién pregunta: un Admin ve
-`{id, code, full_name, email, role, phone, position, documento,
+`{id, code, full_name, email, role, phone, position, documento_tipo, documento,
 company_direction, is_active, date_joined, last_login}`; cualquier otro rol
 recibe la vista reducida `{id, code, full_name, role, position, is_active}`
 que usan los selectores de responsable (Producción) y veterinario (Salud
 Animal), sin correo, teléfono ni documento de sus compañeros.
 
 `POST` (Admin, body `full_name`, `email` requeridos; `role`, `phone`,
-`position`, `documento`, `date_joined` opcionales) crea la cuenta con
+`position`, `documento_tipo`, `documento`, `date_joined` opcionales; mismas validaciones
+de nombre, cargo, teléfono y documento que `register/`; `PATCH /users/{id}/` también
+acepta `documento_tipo`) crea la cuenta con
 contraseña inutilizable y le envía un enlace de invitación (mismo mecanismo
 que `forgot-password/`). Responde
 `{"user": <fila admin>, "email", "invitation_sent", "detail"}`; si el envío
-del correo falla, `invitation_sent: false` y el `detail` indica reenviar con
-`reset-password/` del usuario. En plan Semilla, `role` omitido o distinto de
+del correo falla, `invitation_sent: false` y el `detail` ("Usuario creado, pero no
+pudimos enviar el correo...") indica reenviar con `reset-password/` del usuario; la cuenta
+queda creada. El correo es el de invitación ("Te invitaron a TerraCore") con el enlace para
+crear la contraseña, que vence a los 7 días (`PasswordResetToken.expires_at`; el de
+`forgot-password/` sigue venciendo a la hora). El envío tiene timeout
+(`EMAIL_TIMEOUT`, 15 s por defecto). En plan Semilla, `role` omitido o distinto de
 Admin/Operario es `400` (el rol Colaborador no existe en ese plan); reenviar
 el rol que el usuario ya tiene sí se permite. `email` duplicado es `400`.
 Semilla tope 5 usuarios, Profesional tope 10, Enterprise sin tope (Caso 3 del
-contrato de errores, "Límite de usuarios del plan").
+contrato de errores, "Límite de usuarios o sedes del plan"; topes en `core/plan_limits.py`).
 
 #### GET, PATCH, DELETE `/users/{id}/`
 Detalle, edición (Admin) o baja definitiva (Admin, hard-delete) de un usuario
@@ -382,7 +439,9 @@ del tenant. `PATCH` acepta los mismos campos que `POST /users/` más
 #### POST `/users/{id}/reset-password/`
 Admin envía un enlace de restablecimiento a otro usuario del tenant.
 Apuntar a la propia cuenta es `403` ("Usa 'Cambiar contraseña' en tu
-perfil."). Respuesta: `{"detail": "Enlace enviado a {email}."}`.
+perfil."). Reenvía el correo de invitación/acceso (enlace de 7 días). Respuesta `200`:
+`{"detail": "Enlace enviado a {email}.", "invitation_sent": true}`. Si el correo no sale,
+`502` con `{"detail": "No pudimos enviar el correo a {email}...", "invitation_sent": false}`.
 
 #### GET `/users/me/`
 Return authenticated user profile. **Requires auth.**
@@ -391,7 +450,7 @@ Return authenticated user profile. **Requires auth.**
 {
   "id": "uuid", "code": "string", "full_name": "string", "email": "string",
   "role": "admin|operator|colaborador", "phone": "string", "position": "string",
-  "documento": "string", "company_direction": "string", "avatar": "url|null",
+  "documento_tipo": "CC|CE|\"\"", "documento": "string", "company_direction": "string", "avatar": "url|null",
   "is_active": true, "date_joined": "YYYY-MM-DD", "last_login": "ISO 8601|null",
   "tenant_name": "string", "farm_name": "string", "nit": "string",
   "trial_status": "string", "subscription_status": "string",
@@ -407,7 +466,12 @@ No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/
 Update profile fields. **Requires auth.**
 
 Cualquier rol puede editar `full_name`, `email`, `phone`, `position`,
-`documento`, `avatar`. Solo un Admin puede además enviar `farm_name` (renombra
+`documento_tipo`, `documento`, `avatar`. Mismas reglas que `register/` para
+nombre, cargo, empresa, dirección, teléfono (`+57 3001234567`) y documento por tipo
+(`documento_tipo` + `documento` se validan juntos, con el valor que ya tiene el
+usuario para el que no se envía). Un valor ya guardado que llega igual no se
+revalida: un usuario anterior con teléfono sin indicativo o documento sin tipo
+sigue pudiendo leer y editar otros campos; solo se valida lo que cambia. Solo un Admin puede además enviar `farm_name` (renombra
 el tenant), `nit`, `company_direction` y `nombre_legal` (van a la primera
 `Company` del tenant, creándola si no existe); en otro rol esos campos se
 ignoran en silencio, no es un error. `nombre_legal` no viaja en la respuesta
@@ -905,7 +969,7 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
-| `GET` | `/notifications/?global=true` | Yes | Solo para Admin: todas las del tenant, no solo las tuyas, `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
+| `GET` | `/notifications/?global=true` | Yes | Solo para Admin: la actividad de todo el tenant, un solo registro por evento (las copias de otros destinatarios con el mismo `event_id` no se repiten), `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
@@ -929,10 +993,54 @@ leídas no se tocan ni cambian su `leida_at`.
 `count` se conserva por compatibilidad (tamaño de la página, no el total); el
 badge de no leídas debe leer `unread_count`.
 
-**`POST /notifications/log-csv/`.** Body `{"action": "exportacion"|"importacion", "module", "row_count"}`.
-`module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
-`produccion`, `salud`. Genera una notificación para los admins del tenant;
-`action`, `module` o `row_count` inválidos son `400`.
+**`POST /notifications/log-csv/`.** Body `{"action": "exportacion"|"importacion", "module", "row_count"}`;
+para importaciones acepta además `created` y `updated` (enteros opcionales; si falta `row_count`
+se toma `created + updated`). `module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
+`produccion`, `salud`. Genera una notificación para los admins y operarios del tenant **y para
+quien la hizo** (ya leída); `action`, `module` o `row_count` inválidos son `400`. Si el propio
+backend ya registró esa importación (`activity_logged: true`, ver abajo) en los últimos 2
+minutos, responde `200 {"detail": "Actividad ya registrada."}` sin duplicarla.
+
+#### Actividad registrada
+
+Todo cambio queda registrado, también el que hace la propia usuaria (su copia nace leída:
+`read: true`). Antes el autor se excluía y quien trabajaba solo no veía nada. Las copias de un
+mismo evento comparten `event_id` (interno, no se serializa). `metadata.model` dice de qué
+modelo habla; las ediciones traen `metadata.cambios`.
+
+- **Borrado suave**: eliminar un registro emite `*_deleted` (antes salía como `*_updated`).
+- **Importaciones CSV** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
+  una sola entrada `csv_import_request` con `metadata = {"action": "importacion", "module",
+  "row_count", "created", "updated", "source": "server"}` y la respuesta `SUCCESS` trae
+  `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
+  insumos, herramientas y producción las hace el cliente (outbox de `/sync/` o REST fila a
+  fila): las registra `log-csv`, y el push de `/sync/` agrupa las filas.
+- **`/sync/` (push)**: una entrada por modelo y verbo; con varios registros es una agrupada
+  (`metadata.agrupado: true`, `cantidad`, `items`, mismo `type` que la individual, p. ej.
+  `animal_created` con "creó 4 animales: ..."). Un registro rechazado no deja entrada.
+- **Sin usuario** (comandos, admin interno, otro tenant) no se registra, salvo `plan_changed`
+  y `payment_*`, que llegan por webhook y avisan a los admins sin actor.
+- Retención: 90 días (antes 30).
+
+Tipos añadidos (además de los existentes, `Notification.Type`):
+
+| Tipo | Cuándo |
+|------|--------|
+| `crop_created` / `crop_updated` / `crop_deleted` | Cultivos |
+| `facility_created` / `facility_updated` / `facility_deleted` | Sedes |
+| `facility_access_granted` / `facility_access_revoked` | Permisos usuario-sede |
+| `user_created` / `user_updated` / `user_deleted` | Usuarios (rol, estado, datos; no el login) |
+| `supplier_created` / `supplier_updated` / `supplier_deleted` | Proveedores |
+| `purchase_created` / `purchase_updated` / `purchase_deleted` | Compras |
+| `loss_created` / `loss_updated` / `loss_deleted` | Pérdidas |
+| `company_updated` | Datos de la empresa (nombre legal, NIT, dirección) |
+| `plan_changed` | Cambio de `Tenant.plan` (licencia, pago) |
+| `operation_type_changed` | `PATCH /billing/status/` |
+| `payment_method_updated` | Alta o cambio de tarjeta |
+| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi) |
+
+`csv_import_request` es la entrada de importación (cliente o backend); el resto de tipos
+anteriores no cambia.
 
 Las rutas de detalle solo resuelven notificaciones cuyo `recipient` eres tú
 dentro de tu tenant. Cualquier otro id responde `404`, no `403`: no se revela
@@ -967,26 +1075,41 @@ coincide con las filas del listado filtrado.
 ### Sync — `/api/v1/sync/`
 
 Sincronización offline: el cliente sin conexión (`terracore-front`, Dexie)
-lee y escribe cinco modelos por aquí en vez de por sus rutas REST. El push
+lee y escribe diez modelos por aquí en vez de por sus rutas REST. El push
 aplica **las mismas reglas** que el ViewSet correspondiente (rol, plan, sede
 permitida, FK acotadas por tenant, validadores de campo del serializer REST):
 no es una puerta trasera con permisos más flojos.
 
-Modelos cubiertos, con su clave en el payload: `animals`, `supplies`, `tools`
-(Profesional+), `production_batches`, `vaccine_records`.
+Modelos cubiertos, con su clave en el payload y en el orden en que el push los
+aplica (lo que otros referencian va antes, así una sede, un cultivo o un proveedor
+creados en el mismo outbox ya existen cuando el registro que los usa se valida):
+
+| Clave | Modelo | Plan | Escribe | Borra | Sede (recorte) |
+|---|---|---|---|---|---|
+| `facilities` | Sede | todos | Admin | Admin | sin recorte (igual que `GET /facilities/`) |
+| `animals` | Animal | todos | Admin/Operario | Admin | `facility` |
+| `crops` | Cultivo | todos | Admin/Operario | Admin | `facility` |
+| `supplies` | Insumo | todos | Admin/Operario | Admin | `facility` |
+| `tools` | Herramienta | Profesional+ | Admin/Operario | Admin | `facility` |
+| `suppliers` | Proveedor | Profesional+ | Admin/Operario | Admin | no tiene sede |
+| `production_batches` | Lote | todos | Admin/Operario | Admin | `facility` |
+| `vaccine_records` | Vacuna | todos | Admin/Operario | Admin | `animal__facility` |
+| `purchases` | Compra (con `items`) | Profesional+ | Admin/Operario | Admin | `facility` |
+| `losses` | Pérdida | Enterprise | Admin/Operario | Admin | `facility` |
 
 #### GET `/sync/`
 
 Pull paginado: filas cambiadas desde `last_sync`, acotadas a tenant y a las
-sedes permitidas del usuario (`vaccine_records` por `animal__facility`, el
-resto por `facility`).
+sedes permitidas del usuario (ver la columna "Sede" de la tabla de arriba:
+`vaccine_records` por `animal__facility`, `suppliers` y `facilities` sin recorte, el
+resto por `facility`). El admin ve todas las sedes.
 
 **Query params:**
 
 | Param | Descripción |
 |---|---|
 | `last_sync` | ISO 8601, con offset o `Z`, o sin zona (se asume UTC). Sin él, trae todo. |
-| `models` | Claves separadas por coma (`animals,supplies`) para pedir solo esos modelos. Sin él, los cinco. |
+| `models` | Claves separadas por coma (`animals,supplies`) para pedir solo esos modelos. Sin él, los diez. |
 | `<clave>_cursor` | Cursor de paginación de una página anterior de ese modelo (ver abajo). |
 
 **Response (200):**
@@ -998,7 +1121,12 @@ resto por `facility`).
   "supplies": [ "..." ],
   "tools": [ "... (siempre [] en Semilla)" ],
   "production_batches": [ "..." ],
-  "vaccine_records": [ { "...": "__all__ + is_expired, is_due_soon" } ]
+  "vaccine_records": [ { "...": "__all__ + is_expired, is_due_soon" } ],
+  "facilities": [ "..." ],
+  "crops": [ "..." ],
+  "suppliers": [ "... (siempre [] en Semilla)" ],
+  "purchases": [ { "...": "__all__ + items: [{id, supply, description, quantity, unit_cost, subtotal}]" } ],
+  "losses": [ "... (siempre [] en Semilla y Profesional)" ]
 }
 ```
 
@@ -1015,21 +1143,21 @@ Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
 `vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
 cliente aplica localmente, no un registro vigente.
 
-**Plan.** `tools` es un módulo Profesional+, con el mismo corte que
-`/inventory/tools/` (`IsProfessionalOrEnterprise`) y que el push. En un tenant
-Semilla el pull no entrega herramientas: la clave `tools` **sigue en la
-respuesta con `[]`**, sin `tools_has_more` ni `tools_cursor` y sin error (el
-pull es de un dispositivo que sincroniza todos los modelos y no falla por uno).
-Lo mismo si pide `models=tools` o manda un `tools_cursor` de antes de bajar de
-plan; el resto de los modelos no cambia. Profesional y Enterprise las reciben
-como cualquier otro modelo.
+**Plan.** `tools`, `suppliers` y `purchases` son Profesional+ y `losses` es solo
+Enterprise, con el mismo corte que sus rutas REST (`IsProfessionalOrEnterprise`,
+`IsEnterprise`) y que el push. En un tenant que no los abre el pull no entrega
+esas filas: la clave **sigue en la respuesta con `[]`**, sin `<clave>_has_more` ni
+`<clave>_cursor` y sin error (el pull es de un dispositivo que sincroniza todos
+los modelos y no falla por uno). Lo mismo si pide `models=tools` o manda un
+`tools_cursor` de antes de bajar de plan; el resto de los modelos no cambia.
+`facilities`, `crops` y los cinco primeros se entregan en todos los planes.
 
 Al **subir** de plan (Semilla a Profesional/Enterprise, por activación de
 licencia, el admin o cualquier `save()` del tenant que cambie `plan`) el
-servidor mueve `updated_at` de las herramientas del tenant a ese momento, sin
-tocar `version`. El cliente guarda el `server_timestamp` de cada pull como su
+servidor mueve `updated_at` de las filas de los modelos que el plan nuevo abre
+(herramientas, proveedores, compras, pérdidas) a ese momento, sin tocar `version`. El cliente guarda el `server_timestamp` de cada pull como su
 `last_sync`, también el de los que trajeron `tools: []`; sin ese movimiento las
-herramientas que ya existían quedarían detrás de su `last_sync` y solo
+filas que ya existían quedarían detrás de su `last_sync` y solo
 llegarían a un dispositivo nuevo. Con él, el pull siguiente de cualquier
 dispositivo las entrega una vez. Un cambio de plan que no abre módulos nuevos
 (Profesional a Enterprise, o una bajada) no mueve nada. Un cambio hecho con
@@ -1074,7 +1202,9 @@ suman uno cada uno.
 
 Push del outbox: `{"<clave>": [<registro>, ...], ...}`. Cada registro es
 `{"id": "uuid", "version": n, "deleted_at": "...", ...los campos que cambian}`;
-`id` es obligatorio y debe ser un UUID válido. Un cuerpo que no es un objeto
+`id` es obligatorio y debe ser un UUID válido: **lo genera el cliente** al crear
+sin conexión y el servidor lo conserva, así el cliente edita o borra después sin
+conocer ningún id del servidor. Reenviar el mismo push no duplica filas. Un cuerpo que no es un objeto
 es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`).
 
 **Response (200):**
@@ -1090,11 +1220,24 @@ es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`
       "id": "<uuid>",
       "detail": "mensaje en español",
       "errors": { "campo": ["mensaje"] },
+      "code": "plan_limit_reached",
       "record": { "...": "copia vigente del servidor, o null (ver abajo)" }
+    }
+  ],
+  "reconciled": [
+    {
+      "model": "crops",
+      "id": "<uuid>",
+      "changes": { "code": { "sent": "CUL-001", "final": "CUL-002" } },
+      "record": { "...": "copia del servidor ya con el valor final" }
     }
   ]
 }
 ```
+
+`code` solo aparece en rechazos con código estable (hoy `plan_limit_reached`).
+`reconciled` es aditivo y casi siempre `[]`: lo que el servidor cambió en un alta
+aceptada (ver "Códigos de cultivo").
 
 Cada registro del outbox cae en una de tres listas:
 
@@ -1121,9 +1264,17 @@ Cada registro del outbox cae en una de tres listas:
 **Motivos de rechazo, además de los validadores de cada serializer REST:**
 
 - Rol sin permiso de escritura (Readonly) o de borrado (no-Admin).
-- `tools` en un tenant que no es Profesional/Enterprise.
+- `tools`, `suppliers` o `purchases` en un tenant que no es Profesional/Enterprise,
+  y `losses` en uno que no es Enterprise (`"Este módulo no está disponible en tu plan."`).
+- `facilities` por un rol que no es Admin (crear, editar o borrar), igual que
+  `FacilityViewSet`.
+- Crear una sede por encima del tope del plan (Semilla 1, Profesional 5): `detail` y
+  `errors` llevan el mismo cuerpo que el 400 de `POST /facilities/` (`code:
+  "plan_limit_reached"`, `resource`, `current_count`, `limit`, `plan`, `next_plan`,
+  `upgrade_url`) y la entrada trae además `code` al nivel raíz. Cuentan las sedes
+  creadas antes en el mismo push, y una sede borrada libera cupo.
 - Un `facility` (o, en `vaccine_records`, el del `animal`) fuera de las sedes
-  permitidas del usuario.
+  permitidas del usuario. El admin no está acotado nunca.
 - Un registro existente fuera de las sedes permitidas del usuario.
 - Un `id` que ya existe en **otro tenant**: no se crea ni se revela de quién
   es (`"No se pudo guardar este registro."`).
@@ -1199,6 +1350,60 @@ consumo de otro sin que nadie lo note.
 Un error inesperado (no una regla de negocio) no aparece en ninguna lista: el
 cliente conserva el registro en el outbox y lo reintenta en el siguiente push.
 
+#### Sedes, cultivos, proveedores, compras y pérdidas
+
+Cada uno reutiliza el serializer de su ruta REST (mismos campos, validadores y FK
+acotadas por tenant), así que un campo inválido vuelve en `errors.<campo>` con el
+mismo mensaje. La lista de campos escribibles es la del serializer REST
+(`FacilitySerializer`, `CropSerializer`, `SupplierSerializer`, `PurchaseSerializer`,
+`LossRecordSerializer`); `version`, `tenant`, `created_by` y `recorded_by` los
+fija el servidor. Ejemplos de push:
+
+```json
+{
+  "facilities": [{ "id": "<uuid>", "name": "Finca Norte", "type": "farm", "address": "", "is_active": true }],
+  "crops": [{ "id": "<uuid>", "code": "CUL-001", "type": "cacao", "variety": "CCN-51",
+              "area_hectares": "2.50", "planting_date": "2025-03-01", "status": "activo",
+              "facility": "<uuid de la sede>", "note": "" }],
+  "suppliers": [{ "id": "<uuid>", "name": "Agro S.A.", "nit": "900123", "email": "a@agro.co", "is_active": true }],
+  "purchases": [{ "id": "<uuid>", "supplier": "<uuid>", "facility": "<uuid o null>",
+                  "date": "2026-09-30", "invoice_number": "F-1", "status": "pendiente", "notes": "",
+                  "items": [{ "id": "<uuid>", "supply": "<uuid o null>", "description": "Sal",
+                              "quantity": "2", "unit_cost": "10.00" }] }],
+  "losses": [{ "id": "<uuid>", "cause": "clima", "description": "Granizada",
+               "estimated_value": "150000.00", "occurred_at": "2026-09-30",
+               "facility": null, "animal": null, "batch": null, "supply": null, "quantity": null }]
+}
+```
+
+Un borrado es el mismo registro con `"deleted_at": "<fecha>"` y su `version`; solo
+Admin borra. Borrar una sede, un cultivo o un proveedor es borrado suave, no toca
+los registros que los usan.
+
+**Compras (`purchases`).** `items` viaja anidado y es parte de la compra: no hay
+clave `purchase_items`. El cliente genera el `id` de cada línea y el servidor lo
+conserva (en REST se genera siempre). Al editar, `items` **reemplaza** todas las
+líneas (las que no vengan se eliminan); sin `items` no se tocan. Cada línea exige
+`quantity` y `unit_cost`; `subtotal` y `total_amount` los calcula el servidor. Un
+`id` de línea que ya pertenece a otra compra o a otro tenant se rechaza con
+`errors.items`. La compra no mueve el stock de los insumos: igual que
+`POST /finance/purchases/`, `supply` solo referencia el insumo (el stock se
+mueve con `adjust-stock`/movimientos). El pull devuelve `items` en cada compra,
+con `id`, `supply`, `description`, `quantity`, `unit_cost` y `subtotal`. Un proveedor
+creado sin conexión puede ir en el mismo push que su compra.
+
+**Códigos de cultivo (`reconciled`).** El `code` de un cultivo es único por tenant
+(también contra los borrados). Dos dispositivos que crean cultivos sin conexión
+eligen el mismo `CUL-001`: el servidor **no rechaza el alta**, asigna el siguiente
+código libre con el mismo prefijo y ancho (el siguiente al más alto que exista;
+`LOTE` sin número pasa a `LOTE-2`), acepta el registro y lo informa en `reconciled`
+con `changes.code.{sent, final}` y la copia del servidor. El cliente reemplaza su
+fila local por `record`. Solo ocurre al crear: una edición que deja el código
+repetido se rechaza con `errors.code`. Si el cliente reenvía el alta original
+(perdió la respuesta), el servidor la trata como una edición con el código viejo,
+la rechaza por repetido y devuelve la copia vigente en `rejected[].record`, que
+el cliente aplica igual.
+
 ---
 
 ### Finance — `/api/v1/finance/`
@@ -1219,6 +1424,11 @@ eliminada (salvo que la compra o pérdida ya la tuviera) y, para un usuario acot
 compra ni una pérdida contra una sede que no ve, ni mueve una suya a ella. El detalle de las
 reglas y de los errores está en [Sedes](#sedes-apiv1facilities), sección "Escritura con
 sede".
+
+**Cómo se calcula cada valor del resumen.** `GET /finance/summary/` incluye `calculo`
+(`{campo: {"label", "formula"}}`, solo los campos que el plan muestra) y `herramientas_aplica`
+(`false` en Semilla: el plan no incluye Herramientas, `valor_herramientas` es `0.0` y no suma al
+patrimonio). `GET /finance/statements/` añade `tools_applicable` y omite `tools_value` en Semilla.
 
 Niveles de plan usados abajo:
 - **Semilla+** = `IsSemillaOrAbove` (autoriza `semilla`, `profesional`, `enterprise`).
@@ -1306,8 +1516,15 @@ todas las operaciones (`IsAdminRole`).
 usuarios): Semilla `1`, Profesional `5`, Enterprise sin límite (`FACILITY_LIMITS`
 en `facilities/views.py`). No existe un plan `trial`: una prueba tiene el tope del
 plan que está probando. Al superarlo,
-`400` con `{"detail", "current_count", "limit", "plan", "upgrade_url"}`. Las sedes con
-soft-delete no cuentan contra el tope.
+`400` con `{"detail", "code": "plan_limit_reached", "resource": "facilities", "current_count",
+"limit", "plan", "next_plan", "upgrade_url"}`. Las sedes con soft-delete no cuentan contra el
+tope. Los topes viven en `core/plan_limits.py`.
+
+**El admin ve todas las sedes.** `permitted_facility_ids(user)` devuelve `None` (sin restricción)
+para el rol `admin`, tenga o no filas de `UserFacilityPermission`: ve y escribe en todas las
+sedes del tenant, la recién creada incluida, y lee el histórico de finanzas. Asignar acceso a un
+admin es `400` ("Los administradores ya tienen acceso a todas las sedes."). Las filas de
+`GET /facilities/permissions/` traen `user_role` y `has_all_access`.
 
 **Campos de `Facility`:** `name` (único por tenant entre las sedes vigentes), `type`
 (`farm`/`room`/`pen`/`other`, default `farm`), `address`, `is_active`, `version` (solo
@@ -1454,9 +1671,10 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`) |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
+| `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
 | `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
@@ -1464,6 +1682,44 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+
+#### Límites del plan y Herramientas
+
+`GET /billing/status/` incluye `tools_enabled` (`true` en Profesional y Enterprise: el módulo
+Herramientas, `/inventory/tools/`, exige `IsProfessionalOrEnterprise`) y `limits`:
+
+```json
+"limits": {
+  "users":      {"limit": 5, "used": 3, "remaining": 2, "reached": false, "next_plan": "profesional"},
+  "facilities": {"limit": 1, "used": 1, "remaining": 0, "reached": true,  "next_plan": "profesional"}
+}
+```
+`limit`/`remaining` son `null` en Enterprise (sin tope) y `next_plan` es `null` cuando no hay un
+plan superior. Semilla: 5 usuarios y 1 sede; Profesional: 10 usuarios y 5 sedes.
+
+#### Código de referido
+
+El código identifica al vendedor que trajo al cliente, para pagarle la comisión
+cuando el cliente paga. No se vuelve a pedir al pagar: vive en
+`Tenant.referral_code` y cada `Payment` guarda una copia (`Payment.referral_code`)
+al crearse, así la comisión queda trazable aunque el tenant cambie después.
+
+Se fija en tres momentos, con las mismas reglas (`billing.services.apply_referral_code`):
+`POST /auth/register/`, `POST /auth/google/` con `referral_code` opcional (solo se
+aplica si la cuenta es nueva; en una existente se ignora sin error; uno inválido
+es `400` y no crea la cuenta) y `POST /billing/referral/`.
+
+`POST /billing/referral/` con `{"referral_code": "DANI10"}` (solo Admin, tenant del
+JWT, throttle `billing_referral` 20/hora). Responde `200`
+`{"detail": "Código de referido guardado.", "referral_code": "DANI10"}`.
+Es set-once: si el tenant ya tiene uno distinto, `400` `{"detail": "Tu cuenta ya
+tiene un código de referido."}`; el mismo código es idempotente (`200`). Código
+vacío o inexistente/inactivo: `400` con `errors.referral_code`. Con un pago
+aprobado ya no se puede fijar (`400`). Rol distinto de Admin: `403`.
+
+`GET /billing/status/` expone `referral_code` (`string|null`) y `referral_editable`
+(`true` si no tiene código y aún no tiene pagos aprobados). Nunca expone el nombre
+del vendedor.
 
 #### Activar una licencia
 
@@ -1683,6 +1939,7 @@ negocio no: un usuario autenticado no se topa con esto en uso normal.
 | `POST /auth/forgot-password/`, `/auth/reset-password/` | 5/hora | DRF |
 | `POST /auth/confirm-email/`, `/auth/resend-confirmation/` | 20/hora | DRF |
 | `POST /auth/google/` | 20/hora | DRF |
+| `POST /billing/referral/` | 20/hora | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
 Al excederlos la respuesta es `429`. Detrás de nginx la IP se toma de la

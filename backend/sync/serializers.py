@@ -18,6 +18,17 @@ from rest_framework import serializers
 from animals.models import Animal
 from animals.serializers import AnimalSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
+from crops.models import Crop
+from crops.serializers import CropSerializer
+from facilities.models import Facility
+from facilities.serializers import FacilitySerializer
+from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+from finance.serializers import (
+    LossRecordSerializer,
+    PurchaseItemSerializer,
+    PurchaseSerializer,
+    SupplierSerializer,
+)
 from health.models import VaccineRecord
 from health.serializers import VaccineRecordSerializer
 from inventory.models import Supply, Tool
@@ -80,7 +91,54 @@ class VaccineRecordSyncSerializer(serializers.ModelSerializer):
         read_only_fields = ("tenant",)
 
 
-# ── Escritura (push) ─────────────────────────────────────────────────────────
+class CropSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Crop
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class FacilitySyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Facility
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class SupplierSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Supplier
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class LossRecordSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = LossRecord
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class PurchaseItemSyncSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PurchaseItem
+        fields = ["id", "supply", "description", "quantity", "unit_cost", "subtotal"]
+        read_only_fields = fields
+
+
+class PurchaseSyncSerializer(serializers.ModelSerializer):
+    """La compra viaja con sus líneas anidadas: `PurchaseItem` no se sincroniza
+    por separado, es parte de la compra."""
+
+    items = PurchaseItemSyncSerializer(many=True, read_only=True)
+
+    class Meta(_SyncMeta):
+        model = Purchase
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+# ── Escritura (push) ───────────────────────────────────────────────────────── ─────────────────────────────────────────────────────────
 
 
 class AnimalSyncWriteSerializer(AnimalSerializer):
@@ -109,3 +167,52 @@ class VaccineRecordSyncWriteSerializer(VaccineRecordSerializer):
     incluido que `supply_used`/`quantity_used` solo se escriben al crear."""
 
     animal = TenantScopedPrimaryKeyRelatedField(queryset=Animal.objects.all())
+
+
+class CropSyncWriteSerializer(CropSerializer):
+    pass
+
+
+class FacilitySyncWriteSerializer(FacilitySerializer):
+    pass
+
+
+class SupplierSyncWriteSerializer(SupplierSerializer):
+    pass
+
+
+class LossRecordSyncWriteSerializer(LossRecordSerializer):
+    pass
+
+
+class PurchaseItemSyncWriteSerializer(PurchaseItemSerializer):
+    """El cliente sin conexión genera el id de cada línea y lo conserva: el
+    servidor lo respeta en vez de inventar otro, para que el siguiente pull no
+    le cambie las líneas. Sin validadores de unicidad automáticos: reenviar la
+    compra (un reintento) trae los mismos ids; que no choquen con líneas de
+    otra compra lo comprueba `PurchaseSyncWriteSerializer.validate_items`."""
+
+    id = serializers.UUIDField(required=False)
+
+    class Meta(PurchaseItemSerializer.Meta):
+        read_only_fields = ["subtotal"]
+
+
+class PurchaseSyncWriteSerializer(PurchaseSerializer):
+    items = PurchaseItemSyncWriteSerializer(many=True)
+
+    def validate_items(self, value):
+        value = super().validate_items(value)
+        # El push valida con `partial=True`, que vuelve opcionales también los
+        # campos de cada línea; sin cantidad ni costo no hay subtotal que calcular.
+        if any("quantity" not in item or "unit_cost" not in item for item in value):
+            raise serializers.ValidationError("Cada ítem requiere cantidad y costo unitario.")
+        ids = [item["id"] for item in value if "id" in item]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("Hay ítems repetidos en la compra.")
+        taken = PurchaseItem.objects.filter(pk__in=ids)
+        if self.instance is not None:
+            taken = taken.exclude(purchase=self.instance)
+        if taken.exists():
+            raise serializers.ValidationError("Uno de los ítems no se pudo guardar.")
+        return value

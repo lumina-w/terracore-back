@@ -280,8 +280,7 @@ class TestDecreaseStock:
 
     def test_decrease_stock_notifies_other_admins_when_low(self, tenant_admin):
         tenant, user = tenant_admin
-        # Second recipient in the tenant: the post_save signal excludes the
-        # actor, so it needs someone else to notify.
+        # Second recipient in the tenant, who gets the unread copy.
         other_admin = User.objects.create_user(
             email="admin2@farmx.com",
             password="pass1234",
@@ -298,12 +297,11 @@ class TestDecreaseStock:
             recipient=other_admin,
             type=Notification.Type.STOCK_LOW,
         ).exists()
-        # the actor is never notified of their own action
-        assert not Notification.objects.filter(
-            tenant=tenant,
-            recipient=user,
-            type=Notification.Type.STOCK_LOW,
-        ).exists()
+        # the actor keeps their own copy in the activity feed, already read
+        own = Notification.objects.get(
+            tenant=tenant, recipient=user, type=Notification.Type.STOCK_LOW
+        )
+        assert own.read is True
 
     def test_decrease_stock_no_notification_when_still_ok(self, tenant_admin):
         tenant, user = tenant_admin

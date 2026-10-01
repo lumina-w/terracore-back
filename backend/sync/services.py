@@ -21,12 +21,18 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from animals.models import Animal
+from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
+from crops.models import Crop
+from crops.services import reconcile_code
+from facilities.models import Facility
 from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
+from finance.models import LossRecord, Purchase, Supplier
 from health.models import VaccineRecord
 from health.services import discount_vaccine_supply, return_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
+from notifications.activity import activity_batch, current_batch
 from production.models import ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
@@ -38,8 +44,18 @@ from production.services import (
 from .serializers import (
     AnimalSyncSerializer,
     AnimalSyncWriteSerializer,
+    CropSyncSerializer,
+    CropSyncWriteSerializer,
+    FacilitySyncSerializer,
+    FacilitySyncWriteSerializer,
+    LossRecordSyncSerializer,
+    LossRecordSyncWriteSerializer,
     ProductionBatchSyncSerializer,
     ProductionBatchSyncWriteSerializer,
+    PurchaseSyncSerializer,
+    PurchaseSyncWriteSerializer,
+    SupplierSyncSerializer,
+    SupplierSyncWriteSerializer,
     SupplySyncSerializer,
     SupplySyncWriteSerializer,
     ToolSyncSerializer,
@@ -57,9 +73,14 @@ PAGE_SIZE = 500
 # borra, solo lectura no escribe.
 _WRITE_ROLES = frozenset({"admin", "operator"})
 _DELETE_ROLES = frozenset({"admin"})
+# Sedes: `IsAdminRole | IsSafeMethodOnly` en `FacilityViewSet`, solo admin escribe.
+_ADMIN_ONLY = frozenset({"admin"})
 
-# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`.
+# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`
+# y `PurchaseViewSet`.
 _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE})
+# Mismo corte que `IsEnterprise` en `LossRecordViewSet`.
+_ENTERPRISE_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
 
 _FIELD_ERROR_SUMMARY = (
     "Hay errores en los campos enviados. Revisa la información e intenta de nuevo."
@@ -259,6 +280,30 @@ def _record_initial_stock(ctx, supply):
         )
 
 
+def _facility_limit_rejection(ctx):
+    """Lo mismo que `FacilityViewSet.create`: el tope de sedes del plan. El
+    rechazo lleva el cuerpo del 400 REST (`code: plan_limit_reached`,
+    `resource`, `limit`, `next_plan`, ...) como `errors`, y `code` también al
+    nivel de la entrada para que el cliente abra el modal de mejora."""
+    body = plan_limits.limit_reached_body(ctx.tenant, plan_limits.RESOURCE_FACILITIES)
+    if body is None:
+        return None
+    extra = {key: value for key, value in body.items() if key != "detail"}
+    return _Rejection(body["detail"], extra, code=body["code"])
+
+
+def _reconcile_crop_code(ctx, validated):
+    """Dos dispositivos que crean cultivos offline eligen el mismo código: el
+    servidor asigna el siguiente libre en vez de rechazar el alta. Devuelve
+    `{campo: (enviado, final)}`; `_create` guarda el final y se lo informa al
+    cliente en `reconciled`."""
+    sent = validated.get("code")
+    if not sent:
+        return {}
+    final = reconcile_code(ctx.tenant, sent)
+    return {} if final == sent else {"code": (sent, final)}
+
+
 @dataclass(frozen=True)
 class SyncModel:
     key: str
@@ -267,8 +312,23 @@ class SyncModel:
     write_serializer: type
     audit_name: str
     duplicate_error: dict
-    # Ruta hasta la sede, igual que en `scope_to_permitted_facilities`.
-    facility_field: str = "facility"
+    # Ruta hasta la sede, igual que en `scope_to_permitted_facilities`. `None`
+    # si el modelo no tiene sede (`Supplier`) o su REST no la recorta (`Facility`:
+    # `GET /facilities/` lista todas las del tenant a cualquier rol).
+    facility_field: str | None = "facility"
+    write_roles: frozenset = _WRITE_ROLES
+    delete_roles: frozenset = _DELETE_ROLES
+    write_denied_detail: str = "Tu rol no te permite crear ni editar registros."
+    # Campo que guarda al autor (`created_by`, `recorded_by`): lo fija el servidor
+    # al crear, siempre, igual que el `perform_create` REST.
+    creator_field: str | None = None
+    # `prefetch_related` del pull, para los modelos con hijos anidados.
+    prefetch: tuple = ()
+    # Recibe (ctx) antes de validar un alta y devuelve un `_Rejection` o None.
+    create_guard: Callable | None = None
+    # Recibe (ctx, validated_data) en un alta y devuelve `{campo: (enviado,
+    # final)}` de lo que el servidor reasigna en vez de rechazar.
+    reconcile_create: Callable | None = None
     allowed_plans: frozenset | None = None
     has_responsible: bool = False
     after_create: Callable | None = None
@@ -287,6 +347,20 @@ class SyncModel:
 
 
 SYNC_MODELS = (
+    # El orden es el del push: lo que otros registros referencian va antes (una
+    # sede, un cultivo, un proveedor creados en el mismo outbox que lo que los usa).
+    SyncModel(
+        key="facilities",
+        model=Facility,
+        read_serializer=FacilitySyncSerializer,
+        write_serializer=FacilitySyncWriteSerializer,
+        audit_name="Facility",
+        duplicate_error={"name": ["Ya existe una sede con este nombre. Usa otro nombre."]},
+        facility_field=None,
+        write_roles=_ADMIN_ONLY,
+        write_denied_detail="Solo un administrador puede crear ni editar sedes.",
+        create_guard=_facility_limit_rejection,
+    ),
     SyncModel(
         key="animals",
         model=Animal,
@@ -294,6 +368,15 @@ SYNC_MODELS = (
         write_serializer=AnimalSyncWriteSerializer,
         audit_name="Animal",
         duplicate_error={"code": ["Ya existe un animal con este código en esta finca."]},
+    ),
+    SyncModel(
+        key="crops",
+        model=Crop,
+        read_serializer=CropSyncSerializer,
+        write_serializer=CropSyncWriteSerializer,
+        audit_name="Crop",
+        duplicate_error={"code": ["Ya existe un cultivo con este código en esta finca."]},
+        reconcile_create=_reconcile_crop_code,
     ),
     SyncModel(
         key="supplies",
@@ -314,6 +397,16 @@ SYNC_MODELS = (
         write_serializer=ToolSyncWriteSerializer,
         audit_name="Tool",
         duplicate_error={"code": ["Ya existe una herramienta con este código."]},
+        allowed_plans=_PROFESSIONAL_PLANS,
+    ),
+    SyncModel(
+        key="suppliers",
+        model=Supplier,
+        read_serializer=SupplierSyncSerializer,
+        write_serializer=SupplierSyncWriteSerializer,
+        audit_name="Supplier",
+        duplicate_error={"name": ["Ya existe un proveedor con este nombre."]},
+        facility_field=None,
         allowed_plans=_PROFESSIONAL_PLANS,
     ),
     SyncModel(
@@ -338,6 +431,27 @@ SYNC_MODELS = (
         has_responsible=True,
         after_create=_discount_vaccine_stock,
         after_delete=_return_vaccine_stock,
+    ),
+    SyncModel(
+        key="purchases",
+        model=Purchase,
+        read_serializer=PurchaseSyncSerializer,
+        write_serializer=PurchaseSyncWriteSerializer,
+        audit_name="Purchase",
+        duplicate_error={"detail": ["No se pudo guardar esta compra."]},
+        allowed_plans=_PROFESSIONAL_PLANS,
+        creator_field="created_by",
+        prefetch=("items",),
+    ),
+    SyncModel(
+        key="losses",
+        model=LossRecord,
+        read_serializer=LossRecordSyncSerializer,
+        write_serializer=LossRecordSyncWriteSerializer,
+        audit_name="LossRecord",
+        duplicate_error={"detail": ["No se pudo guardar esta pérdida."]},
+        allowed_plans=_ENTERPRISE_PLANS,
+        creator_field="recorded_by",
     ),
 )
 
@@ -425,7 +539,10 @@ def build_pull(tenant, user, params):
             payload[spec.key] = []
             continue
         qs = spec.model.objects.filter(tenant=tenant)
-        qs = scope_to_permitted_facilities(qs, user, field=spec.facility_field)
+        if spec.facility_field:
+            qs = scope_to_permitted_facilities(qs, user, field=spec.facility_field)
+        if spec.prefetch:
+            qs = qs.prefetch_related(*spec.prefetch)
         if last_sync:
             qs = qs.filter(updated_at__gt=last_sync)
         raw_cursor = params.get(f"{spec.key}_cursor")
@@ -484,12 +601,14 @@ class _Outcome:
     accepted: list = field(default_factory=list)
     conflicts: list = field(default_factory=list)
     rejected: list = field(default_factory=list)
+    reconciled: list = field(default_factory=list)
 
 
 @dataclass
 class _Rejection:
     detail: str
     errors: dict | None = None
+    code: str | None = None
 
 
 def _plain_errors(errors):
@@ -544,15 +663,15 @@ def _same_id(a, b):
 
 
 def _write_rejection(ctx, spec):
-    if ctx.role not in _WRITE_ROLES:
-        return _Rejection("Tu rol no te permite crear ni editar registros.")
+    if ctx.role not in spec.write_roles:
+        return _Rejection(spec.write_denied_detail)
     if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
     return None
 
 
 def _delete_rejection(ctx, spec):
-    if ctx.role not in _DELETE_ROLES:
+    if ctx.role not in spec.delete_roles:
         return _Rejection("Solo un administrador puede eliminar registros.")
     if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
@@ -560,7 +679,7 @@ def _delete_rejection(ctx, spec):
 
 
 def _in_scope(ctx, spec, instance):
-    if ctx.permitted is None:
+    if ctx.permitted is None or spec.facility_field is None:
         return True
     qs = scope_to_permitted_facilities(
         spec.model.objects.filter(pk=instance.pk), ctx.user, field=spec.facility_field
@@ -571,7 +690,7 @@ def _in_scope(ctx, spec, instance):
 def _facility_rejection(ctx, spec, validated, instance):
     """Una sede asignada tiene que ser una de las permitidas. Sin sede se admite,
     igual que en REST: el registro queda en el consolidado."""
-    if ctx.permitted is None:
+    if ctx.permitted is None or spec.facility_field is None:
         return None
     if spec.facility_field == "animal__facility":
         animal = validated.get("animal", getattr(instance, "animal", None))
@@ -590,6 +709,8 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     """Guarda en un savepoint: un código duplicado, o un descuento de stock que
     no alcanza, rechaza este registro sin tumbar la transacción ni el resto del
     lote, y deshace lo que ya se hubiera escrito de él."""
+    batch = current_batch()
+    mark = batch.mark() if batch is not None else 0
     try:
         with transaction.atomic():
             obj = serializer.save(**kwargs)
@@ -598,12 +719,20 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
             elif not created and spec.after_update:
                 spec.after_update(ctx, obj, record or {})
     except IntegrityError:
+        _discard_activity(batch, mark)
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
     except ValidationError as exc:
+        _discard_activity(batch, mark)
         logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
         return None, _validation_rejection(exc.detail)
     return obj, None
+
+
+def _discard_activity(batch, mark):
+    """El savepoint deshizo el guardado: su actividad no debe quedar registrada."""
+    if batch is not None:
+        batch.discard_since(mark)
 
 
 def _apply_stale(ctx, spec, record, instance, record_id):
@@ -619,25 +748,46 @@ def _apply_stale(ctx, spec, record, instance, record_id):
 
 
 def _create(ctx, spec, record, record_id):
+    """Crea el registro. Devuelve `(rechazo, reconciliado)`: lo segundo es la
+    entrada de `reconciled` si el servidor cambió algún campo (`SyncModel.
+    reconcile_create`), o None."""
     rejection = _write_rejection(ctx, spec)
     if rejection:
-        return rejection
+        return rejection, None
+    if spec.create_guard:
+        rejection = spec.create_guard(ctx)
+        if rejection:
+            return rejection, None
     serializer = spec.write_serializer(data=record, context={"request": ctx.request})
     if not serializer.is_valid():
-        return _validation_rejection(serializer.errors)
+        return _validation_rejection(serializer.errors), None
     rejection = _facility_rejection(ctx, spec, serializer.validated_data, None)
     if rejection:
-        return rejection
+        return rejection, None
 
     kwargs = {"tenant": ctx.tenant, "id": record_id}
     if spec.has_responsible and ctx.role != "admin":
         # Como en REST: quien no es admin queda como responsable de lo que crea.
         kwargs["responsible"] = ctx.user
+    if spec.creator_field:
+        kwargs[spec.creator_field] = ctx.user
+    changes = spec.reconcile_create(ctx, serializer.validated_data) if spec.reconcile_create else {}
+    kwargs.update({name: final for name, (_, final) in changes.items()})
     obj, rejection = _save(ctx, spec, serializer, record_id, created=True, **kwargs)
     if rejection:
-        return rejection
+        return rejection, None
     log_action(ctx.user, "CREATE", spec.audit_name, obj.pk)
-    return None
+    if not changes:
+        return None, None
+    logger.info("Sync push: %s %s reconciled %s", spec.key, record_id, sorted(changes))
+    return None, {
+        "model": spec.key,
+        "id": str(record_id),
+        "changes": {
+            name: {"sent": sent, "final": final} for name, (sent, final) in changes.items()
+        },
+        "record": spec.read_serializer(obj).data,
+    }
 
 
 def _update(ctx, spec, record, instance, record_id):
@@ -687,6 +837,8 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         }
         if rejection.errors:
             entry["errors"] = rejection.errors
+        if rejection.code:
+            entry["code"] = rejection.code
         outcome.rejected.append(entry)
         logger.warning("Sync push rejected %s %s: %s", spec.key, record_id, rejection.detail)
 
@@ -706,11 +858,13 @@ def _apply_record(ctx, spec, record, record_id, outcome):
             # Creado y borrado sin conexión: no hay nada que crear.
             outcome.accepted.append(str(record_id))
             return
-        rejection = _create(ctx, spec, record, record_id)
+        rejection, reconciled = _create(ctx, spec, record, record_id)
         if rejection:
             reject(rejection)
         else:
             outcome.accepted.append(str(record_id))
+            if reconciled:
+                outcome.reconciled.append(reconciled)
         return
 
     if not _in_scope(ctx, spec, instance):
@@ -789,6 +943,21 @@ def apply_push(request, tenant, data):
     outcome = _Outcome()
     server_timestamp = timezone.now().isoformat()
 
+    # Un push puede traer cientos de registros (p. ej. una importación CSV hecha
+    # sin conexión): la actividad se resume por modelo en vez de una entrada por fila.
+    with activity_batch():
+        _apply_all(ctx, data, outcome)
+
+    return {
+        "server_timestamp": server_timestamp,
+        "conflicts": outcome.conflicts,
+        "accepted": outcome.accepted,
+        "rejected": outcome.rejected,
+        "reconciled": outcome.reconciled,
+    }
+
+
+def _apply_all(ctx, data, outcome):
     for spec in SYNC_MODELS:
         records = data.get(spec.key, [])
         if not isinstance(records, list):
@@ -810,15 +979,11 @@ def apply_push(request, tenant, data):
                     }
                 )
                 continue
+            batch = current_batch()
+            mark = batch.mark() if batch is not None else 0
             try:
                 with transaction.atomic():
                     _apply_record(ctx, spec, record, record_id, outcome)
             except Exception:
+                _discard_activity(batch, mark)
                 logger.exception("Sync push error for %s %s", spec.key, record_id)
-
-    return {
-        "server_timestamp": server_timestamp,
-        "conflicts": outcome.conflicts,
-        "accepted": outcome.accepted,
-        "rejected": outcome.rejected,
-    }

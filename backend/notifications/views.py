@@ -1,5 +1,7 @@
 import logging
+from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
@@ -8,20 +10,19 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 
+from .labels import MODULE_LABELS
 from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
 from .services import ensure_notification_plan_access
 
 logger = logging.getLogger(__name__)
 
-_MODULE_LABELS = {
-    "animales": "animales",
-    "cultivos": "cultivos",
-    "insumos": "insumos",
-    "herramientas": "herramientas",
-    "produccion": "producción",
-    "salud": "registros de salud",
-}
+_MODULE_LABELS = MODULE_LABELS
+
+# Una importación que el propio backend ya registró (`/animals/import/`,
+# `/crops/import/`) no se vuelve a registrar si el cliente, que antes lo hacía
+# solo, llama a `log-csv` justo después.
+_DEDUPE_WINDOW = timedelta(minutes=2)
 
 _VALID_ACTIONS = {"exportacion", "importacion"}
 
@@ -148,10 +149,12 @@ class NotificationListView(APIView):
         # los consumidores que lo piden para cualquier rol (actividad reciente del
         # dashboard) siguen funcionando sin exponer las de otros usuarios.
         if global_flag and getattr(request.user, "role", None) == User.Role.ADMIN:
+            # Una fila por evento: cada evento se guarda una vez por destinatario
+            # (`event_id` común), así que se toman las del propio admin y,
+            # además, las que no tienen `event_id` (anteriores a esa columna).
             qs = (
-                Notification.objects.filter(
-                    tenant=request.tenant,
-                )
+                Notification.objects.filter(tenant=request.tenant)
+                .filter(Q(recipient=request.user) | Q(event_id__isnull=True))
                 .select_related("actor")
                 .order_by("-created_at")
             )
@@ -273,6 +276,8 @@ class LogCsvActivityView(APIView):
         action = request.data.get("action", "")
         module = request.data.get("module", "")
         row_count = request.data.get("row_count")
+        created = request.data.get("created")
+        updated = request.data.get("updated")
 
         if action not in _VALID_ACTIONS:
             return Response(
@@ -286,10 +291,19 @@ class LogCsvActivityView(APIView):
                 },
                 status=400,
             )
-        try:
-            row_count = int(row_count)
-            if row_count < 0:
+
+        def _as_count(value):
+            number = int(value)
+            if number < 0:
                 raise ValueError
+            return number
+
+        try:
+            created = _as_count(created) if created is not None else None
+            updated = _as_count(updated) if updated is not None else None
+            if row_count is None and (created is not None or updated is not None):
+                row_count = (created or 0) + (updated or 0)
+            row_count = _as_count(row_count)
         except TypeError, ValueError:
             return Response(
                 {"detail": 'El campo "row_count" debe ser un número entero positivo.'},
@@ -300,6 +314,20 @@ class LogCsvActivityView(APIView):
         actor_name = user.full_name or user.email
         label = _MODULE_LABELS[module]
 
+        if (
+            action == "importacion"
+            and Notification.objects.filter(
+                tenant=request.tenant,
+                actor=user,
+                recipient=user,
+                type=Notification.Type.CSV_IMPORT_REQUEST,
+                metadata__module=module,
+                metadata__source="server",
+                created_at__gte=timezone.now() - _DEDUPE_WINDOW,
+            ).exists()
+        ):
+            return Response({"detail": "Actividad ya registrada."}, status=200)
+
         if action == "exportacion":
             ntype = Notification.Type.CSV_EXPORT_COMPLETADO
             titulo = f"Exportación CSV: {label}"
@@ -308,6 +336,14 @@ class LogCsvActivityView(APIView):
             ntype = Notification.Type.CSV_IMPORT_REQUEST
             titulo = f"Importación CSV: {label}"
             message = f"{actor_name} importó {row_count} registros en {label}"
+            if created is not None or updated is not None:
+                parts = []
+                if created:
+                    parts.append(f"{created} creados")
+                if updated:
+                    parts.append(f"{updated} actualizados")
+                if parts:
+                    message += f" ({', '.join(parts)})"
 
         try:
             notify_admins(
@@ -316,7 +352,13 @@ class LogCsvActivityView(APIView):
                 ntype=ntype,
                 message=message,
                 titulo=titulo,
-                metadata={"action": action, "module": module, "row_count": row_count},
+                metadata={
+                    "action": action,
+                    "module": module,
+                    "row_count": row_count,
+                    **({"created": created} if created is not None else {}),
+                    **({"updated": updated} if updated is not None else {}),
+                },
             )
         except Exception:
             logger.exception("Error al registrar actividad CSV para tenant %s", request.tenant_id)

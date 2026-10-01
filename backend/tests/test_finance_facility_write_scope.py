@@ -156,16 +156,13 @@ class TestScopedUserCreates:
         assert model.objects.count() == 0
 
     @module
-    def test_an_admin_scoped_by_rows_is_restricted_like_any_other_user(self, world, name):
-        """El recorte no mira el rol, igual que en las lecturas: lo activa tener
-        alguna fila de permiso."""
+    def test_an_admin_with_a_permission_row_is_not_restricted(self, world, name):
+        """El admin ve y escribe en todas las sedes: una fila de permiso suya no lo acota."""
         UserFacilityPermission.objects.create(
             tenant=world["tenant"], user=world["boss"], facility=world["a"]
         )
         assert _post(world, world["boss"], name, world["a"]).status_code == 201
-        resp = _post(world, world["boss"], name, world["b"], code="NUEVO-2")
-        assert resp.status_code == 400
-        assert resp.data["errors"]["facility"] == [FACILITY_NOT_PERMITTED_MSG]
+        assert _post(world, world["boss"], name, world["b"], code="NUEVO-2").status_code == 201
 
     @module
     def test_a_facility_from_another_tenant_is_still_rejected(self, world, name):

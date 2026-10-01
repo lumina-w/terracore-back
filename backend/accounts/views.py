@@ -1,6 +1,8 @@
 import logging
 import secrets
+from datetime import timedelta
 
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -9,6 +11,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from core import plan_limits
 from core.permissions import IsAdminRole
 
 from .models import PasswordResetToken, User
@@ -58,8 +61,8 @@ class LogoutView(APIView):
 
     La credencial es el propio refresh: quien lo tiene puede revocarlo. No se
     exige un access vigente porque el cliente suele cerrar sesión justo cuando
-    el access ya venció (dura 15 minutos), y con `IsAuthenticated` ese logout
-    respondía 401 sin tocar el refresh, que seguía sirviendo 7 días. Tampoco se
+    el access ya venció (dura 24 horas), y con `IsAuthenticated` ese logout
+    respondía 401 sin tocar el refresh, que seguía sirviendo 180 días. Tampoco se
     autentica el header: un access vencido en `Authorization` no debe tumbar el
     logout.
     """
@@ -275,44 +278,14 @@ class UserListCreateView(APIView):
         return paginator.get_paginated_response(serializer_class(page, many=True).data)
 
     def post(self, request):
-        tenant_plan = request.tenant.plan
-        if tenant_plan == "semilla":
-            count = User.objects.filter(tenant=request.tenant).count()
-            if count >= 5:
-                return Response(
-                    {
-                        "detail": (
-                            f"Alcanzaste el límite de 5 usuarios en tu plan {tenant_plan.upper()}. "
-                            "Mejora a Profesional para agregar más miembros a tu equipo."
-                        ),
-                        "current_count": count,
-                        "limit": 5,
-                        "plan": tenant_plan.upper(),
-                        "upgrade_url": "https://terracoreapp.co/#precios",
-                    },
-                    status=400,
-                )
-        elif tenant_plan == "profesional":
-            count = User.objects.filter(tenant=request.tenant).count()
-            if count >= 10:
-                return Response(
-                    {
-                        "detail": (
-                            f"Alcanzaste el límite de 10 usuarios en tu plan {tenant_plan.upper()}. "
-                            "Mejora a Enterprise para agregar más miembros a tu equipo."
-                        ),
-                        "current_count": count,
-                        "limit": 10,
-                        "plan": tenant_plan.upper(),
-                        "upgrade_url": "https://terracoreapp.co/#precios",
-                    },
-                    status=400,
-                )
+        limit_body = plan_limits.limit_reached_body(request.tenant, plan_limits.RESOURCE_USERS)
+        if limit_body is not None:
+            return Response(limit_body, status=400)
         serializer = UserCreateSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
 
-        from .services import send_password_reset_email
+        from .services import INVITATION_TTL_DAYS, send_invitation_email
 
         user = _User(tenant=request.tenant, **serializer.validated_data)
         # Contraseña inutilizable: el acceso se establece con el enlace que
@@ -325,10 +298,14 @@ class UserListCreateView(APIView):
         user.save()
 
         token_str = secrets.token_hex(32)
-        PasswordResetToken.objects.create(user=user, token=token_str)
+        PasswordResetToken.objects.create(
+            user=user,
+            token=token_str,
+            expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+        )
         invitation_sent = True
         try:
-            send_password_reset_email(user, token_str)
+            send_invitation_email(user, token_str, invited_by=request.user)
         except Exception:
             invitation_sent = False
             logger.exception("No se pudo enviar la invitación de acceso al usuario %s", user.pk)
@@ -398,13 +375,30 @@ class UserResetPasswordView(APIView):
 
         from accounts.models import User as _User
 
-        from .services import send_password_reset_email
+        from .services import INVITATION_TTL_DAYS, send_invitation_email
 
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
-        PasswordResetToken.objects.create(user=user, token=token_str)
-        send_password_reset_email(user, token_str)
-        return Response({"detail": f"Enlace enviado a {user.email}."})
+        PasswordResetToken.objects.create(
+            user=user,
+            token=token_str,
+            expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+        )
+        try:
+            send_invitation_email(user, token_str, invited_by=request.user)
+        except Exception:
+            logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+            return Response(
+                {
+                    "detail": (
+                        f"No pudimos enviar el correo a {user.email}. "
+                        "Revisa que el correo sea correcto e inténtalo de nuevo."
+                    ),
+                    "invitation_sent": False,
+                },
+                status=502,
+            )
+        return Response({"detail": f"Enlace enviado a {user.email}.", "invitation_sent": True})
 
 
 @extend_schema(tags=["Users"])

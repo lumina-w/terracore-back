@@ -32,7 +32,23 @@ class UserFacilityPermissionSerializer(serializers.ModelSerializer):
         error_messages={"does_not_exist": NOT_IN_TENANT_MSG},
     )
 
+    # El admin ve todas las sedes del tenant sin ninguna fila de permiso
+    # (`permitted_facility_ids`): el cliente lo usa para mostrarlo con acceso a
+    # todas en vez de pedir que se le otorgue una por una.
+    user_role = serializers.CharField(source="user.role", read_only=True)
+    has_all_access = serializers.SerializerMethodField()
+
+    def get_has_all_access(self, obj):
+        return obj.user.role == "admin"
+
+    def validate_user(self, value):
+        if value.role == "admin":
+            raise serializers.ValidationError(
+                "Los administradores ya tienen acceso a todas las sedes."
+            )
+        return value
+
     class Meta:
         model = UserFacilityPermission
-        fields = ["id", "user", "facility", "role", "created_at"]
+        fields = ["id", "user", "facility", "role", "user_role", "has_all_access", "created_at"]
         read_only_fields = ["id", "created_at"]
