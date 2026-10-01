@@ -132,6 +132,7 @@ REST_FRAMEWORK = {
         "auth_email_confirm": "20/hour",
         "auth_google": "20/hour",
         "auth_logout": "30/min",
+        "billing_referral": "20/hour",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx

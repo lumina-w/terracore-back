@@ -99,7 +99,12 @@ class RegisterSerializer(serializers.Serializer):
         from django.db import transaction
         from django.utils import timezone
 
-        from billing.services import TRIAL_DAYS, redeem_license, start_trial
+        from billing.services import (
+            TRIAL_DAYS,
+            apply_referral_code,
+            redeem_license,
+            start_trial,
+        )
 
         code_str = validated_data.pop("license_code", "").strip().upper()
         ref_code = validated_data.pop("referral_code", None)
@@ -111,9 +116,9 @@ class RegisterSerializer(serializers.Serializer):
             now = timezone.now()
             tenant = Tenant.objects.create(name=farm_name)
 
-            if ref_code:
-                tenant.referral_code = ref_code.strip().upper()
-                tenant.save(update_fields=["referral_code"])
+            # Valida contra el catálogo dentro de la transacción: un código
+            # inválido deshace el alta y no deja tenant huérfano.
+            apply_referral_code(tenant, ref_code)
 
             if code_str:
                 # Mismo canje que `billing/activate/`: con la fila del código
@@ -253,6 +258,10 @@ def _google_truthy(value):
 
 class GoogleOAuthSerializer(serializers.Serializer):
     access_token = serializers.CharField()
+    # Solo se aplica si la cuenta es nueva; en una existente se ignora.
+    referral_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, write_only=True, default=None
+    )
 
     def _google_get(self, url, **kwargs):
         try:
@@ -339,33 +348,37 @@ class GoogleOAuthSerializer(serializers.Serializer):
         except User.DoesNotExist:
             from datetime import timedelta
 
+            from django.db import transaction
             from django.utils import timezone
 
-            from billing.services import TRIAL_DAYS, start_trial
+            from billing.services import TRIAL_DAYS, apply_referral_code, start_trial
 
-            now = timezone.now()
-            tenant = Tenant.objects.create(name=full_name)
-            tenant.plan = "semilla"
-            tenant.save()
-            # Mismo alta que el registro sin licencia: la prueba corre desde ya.
-            start_trial(tenant, now)
-            user = User.objects.create_user(
-                email=email,
-                password=None,
-                full_name=full_name,
-                tenant=tenant,
-                role=User.Role.ADMIN,
-                is_active=True,
-                trial_start_date=now,
-                trial_end_date=now + timedelta(days=TRIAL_DAYS),
-                trial_status=User.TrialStatus.ACTIVE,
-                subscription_status=User.SubscriptionStatus.ACTIVE,
-            )
-            Company.objects.create(
-                tenant=tenant,
-                owner=user,
-                nombre_legal=full_name,
-            )
+            with transaction.atomic():
+                now = timezone.now()
+                tenant = Tenant.objects.create(name=full_name)
+                tenant.plan = "semilla"
+                tenant.save()
+                # Un código inválido deshace el alta completa (sin tenant huérfano).
+                apply_referral_code(tenant, validated_data.get("referral_code"))
+                # Mismo alta que el registro sin licencia: la prueba corre desde ya.
+                start_trial(tenant, now)
+                user = User.objects.create_user(
+                    email=email,
+                    password=None,
+                    full_name=full_name,
+                    tenant=tenant,
+                    role=User.Role.ADMIN,
+                    is_active=True,
+                    trial_start_date=now,
+                    trial_end_date=now + timedelta(days=TRIAL_DAYS),
+                    trial_status=User.TrialStatus.ACTIVE,
+                    subscription_status=User.SubscriptionStatus.ACTIVE,
+                )
+                Company.objects.create(
+                    tenant=tenant,
+                    owner=user,
+                    nombre_legal=full_name,
+                )
             is_new = True
 
         tokens = generate_tokens_for_user(user)

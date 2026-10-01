@@ -70,6 +70,15 @@ class Payment(models.Model):
     wompi_reference = models.CharField(max_length=100, unique=True)
     period_start = models.DateField()
     period_end = models.DateField()
+    # Copia del `referral_code` del tenant al crearse el cobro: la comisión del
+    # vendedor queda trazable aunque el tenant cambie de código después.
+    referral_code = models.CharField(  # noqa: DJ001
+        max_length=50,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Código de referido del tenant al momento del cobro",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

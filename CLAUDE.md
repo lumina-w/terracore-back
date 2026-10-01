@@ -56,6 +56,17 @@ que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
 
+## Código de referido
+
+`Tenant.referral_code` identifica al vendedor que trajo al cliente (catálogo
+`core.ReferralCode`), para pagarle comisión cuando el cliente paga. Se fija con
+`billing.services.apply_referral_code` (normaliza, exige un código activo, set-once)
+desde `POST /auth/register/`, `POST /auth/google/` (solo cuenta nueva) y
+`POST /billing/referral/` (admin). No se pide al pagar: cada `Payment` copia el código
+del tenant al crearse (`Payment.referral_code`). `GET /billing/status/` expone
+`referral_code` y `referral_editable`, nunca el nombre del vendedor. Detalle en
+`docs/API.md § Código de referido`.
+
 ## Estructura de Apps
 
 ```
@@ -73,7 +84,7 @@ backend/
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
   notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
-  sync/          # sincronización offline
+  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
 

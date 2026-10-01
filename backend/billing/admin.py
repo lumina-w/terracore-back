@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import LicenseCode
+from .models import LicenseCode, Payment
 
 
 @admin.register(LicenseCode)
@@ -31,3 +31,29 @@ class LicenseCodeAdmin(admin.ModelAdmin):
         self.message_user(request, "3 códigos Enterprise generados.")
 
     generate_enterprise.short_description = "Generar 3 códigos Enterprise"
+
+
+@admin.register(Payment)
+class PaymentAdmin(admin.ModelAdmin):
+    list_display = [
+        "wompi_reference",
+        "tenant",
+        "status",
+        "amount_cop",
+        "referral_code",
+        "created_at",
+    ]
+    list_filter = ["status", "referral_code"]
+    search_fields = ["wompi_reference", "referral_code", "tenant__name"]
+    readonly_fields = [f.name for f in Payment._meta.fields]
+    list_select_related = ["tenant"]
+
+    @admin.display(description="Monto (COP)")
+    def amount_cop(self, obj):
+        return f"${obj.amount_in_cents / 100:,.0f}"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

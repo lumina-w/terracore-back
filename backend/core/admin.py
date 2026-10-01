@@ -1,5 +1,5 @@
 from django.contrib import admin, messages
-from django.db.models import Count, Max
+from django.db.models import Count, Max, Sum
 
 from .models import ReferralCode, Tenant
 
@@ -97,16 +97,33 @@ class TenantAdmin(admin.ModelAdmin):
 
 @admin.register(ReferralCode)
 class ReferralCodeAdmin(admin.ModelAdmin):
-    list_display = ("code", "name", "usage_count", "is_active", "created_at")
+    list_display = (
+        "code",
+        "name",
+        "usage_count",
+        "approved_payments",
+        "is_active",
+        "created_at",
+    )
     list_filter = ("is_active",)
     search_fields = ("code", "name")
-    readonly_fields = ("created_at", "usage_count")
+    readonly_fields = ("created_at", "usage_count", "approved_payments")
     ordering = ("-created_at",)
     actions = ["activate_codes", "deactivate_codes"]
 
-    @admin.display(description="Usos")
+    @admin.display(description="Clientes")
     def usage_count(self, obj):
         return Tenant.objects.filter(referral_code=obj.code).count()
+
+    @admin.display(description="Pagos aprobados")
+    def approved_payments(self, obj):
+        from billing.models import Payment
+
+        totals = Payment.objects.filter(
+            referral_code=obj.code, status=Payment.Status.APPROVED
+        ).aggregate(count=Count("id"), cents=Sum("amount_in_cents"))
+        cop = (totals["cents"] or 0) // 100
+        return f"{totals['count']} pago(s), ${cop:,.0f} COP"
 
     @admin.action(description="Activar códigos seleccionados")
     def activate_codes(self, request, queryset):
