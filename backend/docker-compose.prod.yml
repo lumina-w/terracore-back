@@ -18,6 +18,12 @@ x-app-logging: &app-logging
     max-size: "10m"
     max-file: "5"
 
+# The application image shared by web, scheduler, celery and celery-beat. CD builds it,
+# scans it, pushes it to GHCR and deploys it by digest; this host never builds it.
+# BACK_IMAGE_TAG holds the digest (sha256:...) and deploy writes it to .env. There is
+# no default on purpose: without it compose stops here instead of starting a stale image.
+x-back-image: &back-image "ghcr.io/lumina-w/terracore-back@${BACK_IMAGE_TAG:?BACK_IMAGE_TAG is not set in .env}"
+
 services:
   db:
     image: postgres:16-alpine
@@ -38,9 +44,7 @@ services:
 
   web:
     container_name: terracore-web
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -61,9 +65,7 @@ services:
 
   scheduler:
     container_name: terracore-scheduler
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -112,9 +114,7 @@ services:
 
   celery:
     container_name: terracore-celery
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -140,9 +140,7 @@ services:
 
   celery-beat:
     container_name: terracore-celery-beat
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db

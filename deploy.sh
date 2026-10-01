@@ -4,6 +4,7 @@ set -e
 REPO="${TERRACORE_REPO_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 BACKEND="$REPO/backend"
 COMPOSE="$BACKEND/docker-compose.prod.yml"
+ENV_FILE="$BACKEND/.env"
 
 # Health check target. Goes through nginx on loopback so SSL and the reverse
 # proxy are exercised without depending on external DNS.
@@ -12,14 +13,29 @@ HEALTH_PATH="/api/v1/health/"
 HEALTH_RETRIES=30
 HEALTH_INTERVAL=5
 
+# Usage: bash deploy.sh [--first-deploy] [sha256:<digest>]
+#
+# The application image (web, scheduler, celery, celery-beat) is built by CD
+# Production, pushed to GHCR and deployed by digest: this script pulls it, it never
+# builds it. The digest comes from the argument (CD passes the one it just pushed, a
+# rollback passes an older one) or, without an argument, from BACK_IMAGE_TAG in .env,
+# which redeploys the image that is already recorded there. DEPLOY_SHA (40 hex, set by
+# CD) pins the checkout to the commit the image was built from instead of origin/main.
+#
 # --first-deploy forces the empty-VPS path below. Without it, the same path
 # is still used automatically when terracore-web doesn't exist yet, so a
 # forgotten flag on a genuinely empty box doesn't fall through to the
 # redeploy path and silently skip redis/celery/celery-beat/scheduler/front.
 FIRST_DEPLOY=0
+BACK_DIGEST=""
 for arg in "$@"; do
   case "$arg" in
     --first-deploy) FIRST_DEPLOY=1 ;;
+    sha256:*) BACK_DIGEST="$arg" ;;
+    *)
+      echo "❌ Unknown argument '$arg'. Usage: bash deploy.sh [--first-deploy] [sha256:<digest>]" >&2
+      exit 1
+      ;;
   esac
 done
 if [ "$FIRST_DEPLOY" = "0" ] && ! docker inspect terracore-web >/dev/null 2>&1; then
@@ -38,18 +54,69 @@ if [ -n "$STACK_PROJECT" ] && [ "$STACK_PROJECT" != "terracore-prod" ]; then
   exit 1
 fi
 
+# set_env_var FILE NAME VALUE: set NAME=VALUE in FILE without replacing the file, so it
+# keeps its inode, owner, mode and ACL (the front image deploy runs as another user and
+# relies on that ACL). The line is added when it is missing.
+set_env_var() {
+  local file="$1" name="$2" value="$3" tmp
+  tmp="$(mktemp)"
+  if grep -q "^${name}=" "$file"; then
+    sed "s|^${name}=.*|${name}=${value}|" "$file" > "$tmp"
+  else
+    cat "$file" > "$tmp"
+    [ -z "$(tail -c1 "$file")" ] || printf '\n' >> "$tmp"
+    printf '%s=%s\n' "$name" "$value" >> "$tmp"
+  fi
+  if [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    echo "❌ refusing to overwrite $file with an empty file" >&2
+    return 1
+  fi
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+  if ! grep -qxF "${name}=${value}" "$file"; then
+    echo "❌ ${name} was not updated in ${file}" >&2
+    return 1
+  fi
+}
+
+if [ ! -f "$ENV_FILE" ]; then
+  echo "❌ $ENV_FILE not found. Create it from backend/.env.example." >&2
+  exit 1
+fi
+
+# The digest recorded in .env is the image serving traffic now: it is the rollback target.
+PREV_DIGEST="$(grep -E '^BACK_IMAGE_TAG=' "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
+BACK_DIGEST="${BACK_DIGEST:-$PREV_DIGEST}"
+if ! [[ "$BACK_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || [[ "$BACK_DIGEST" =~ ^sha256:0{64}$ ]]; then
+  echo "❌ No usable image digest. Pass sha256:<64 hex> as an argument, or set" >&2
+  echo "   BACK_IMAGE_TAG in $ENV_FILE. Nothing was changed." >&2
+  exit 1
+fi
+if [ -n "${DEPLOY_SHA:-}" ] && ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "❌ DEPLOY_SHA must be a full 40 hex commit sha. Nothing was changed." >&2
+  exit 1
+fi
+
+# A variable in the environment wins over .env for compose interpolation, so every
+# compose call below uses this digest even though .env only records it once the
+# migration has succeeded (see "Restarting containers").
+export BACK_IMAGE_TAG="$BACK_DIGEST"
+
 cd "$REPO"
 
 echo "🚀 TerraCore Deploy from GitHub"
+echo "      image: ghcr.io/lumina-w/terracore-back@$BACK_DIGEST"
 
 echo "[1/5] Pulling backend..."
 git fetch origin main
-git reset --hard origin/main
+git reset --hard "${DEPLOY_SHA:-origin/main}"
 
 if [ "$FIRST_DEPLOY" = "1" ]; then
-  echo "[2/5] First deploy: pulling and building every image..."
-  docker compose -f "$COMPOSE" pull db redis front
-  docker compose -f "$COMPOSE" build web scheduler celery celery-beat nginx
+  echo "[2/5] First deploy: pulling every image and building nginx..."
+  docker compose -f "$COMPOSE" pull db redis front web scheduler celery celery-beat
+  docker compose -f "$COMPOSE" build nginx
+  set_env_var "$ENV_FILE" BACK_IMAGE_TAG "$BACK_DIGEST"
 
   echo "[3/5] First deploy has nothing to back up yet, skipping."
 
@@ -73,26 +140,26 @@ if [ "$FIRST_DEPLOY" = "1" ]; then
   docker compose -f "$COMPOSE" exec -T web python manage.py migrate --no-input
 
 else
-  # Tag the image currently serving traffic before the build overwrites it, so
-  # a rollback is `docker tag <web image>:previous <web image>:latest && up -d`
-  # instead of reverting the commit and re-running this whole script.
-  # web has no `image:` in the compose file, so compose names it <project>-web
-  # (terracore-prod-web today); reading it off the running container keeps the tag on
-  # the name compose actually runs. The source is the running image ID, not
-  # :latest, which may already point at a build that was never deployed.
-  echo "[2/5] Tagging current image for rollback..."
-  WEB_IMAGE="$(docker inspect --format '{{.Config.Image}}' terracore-web)"
-  PREV_IMAGE="$(docker inspect --format '{{.Image}}' terracore-web)"
-  docker tag "$PREV_IMAGE" "$WEB_IMAGE:previous"
-  echo "      $WEB_IMAGE:previous -> $PREV_IMAGE"
+  # The image serving traffic is recorded by digest in .env (PREV_DIGEST), so there is
+  # nothing to tag: a rollback is `bash deploy.sh <previous digest>`. The first deploy
+  # after the move to registry images has no digest recorded yet, because the image
+  # running now was built on this host.
+  echo "[2/5] Image to deploy..."
+  if [ -n "$PREV_DIGEST" ]; then
+    echo "      serving now:  $PREV_DIGEST"
+  else
+    echo "      serving now:  built on this host, no digest recorded (nothing to roll back to)"
+  fi
+  echo "      deploying:    $BACK_DIGEST"
 
-  # Build while the old stack is still serving traffic. A failure here aborts
-  # the deploy via set -e with production untouched. scheduler/celery/celery-beat
-  # build from the same Dockerfile.prod as web (see docker-compose.prod.yml) but
-  # get their own images, so they must be rebuilt too or they keep running stale
-  # code after a deploy.
-  echo "[3/5] Building images (old stack still serving)..."
-  docker compose -f "$COMPOSE" build web nginx scheduler celery celery-beat
+  # Pull while the old stack is still serving traffic. A failure here (no network,
+  # not logged in to GHCR as this user, a digest that does not exist) aborts the
+  # deploy via set -e with production untouched. web, scheduler, celery and
+  # celery-beat run the same image (see docker-compose.prod.yml). nginx is the only
+  # image still built on this host: it only copies a config file.
+  echo "[3/5] Pulling the image (old stack still serving)..."
+  docker compose -f "$COMPOSE" pull web scheduler celery celery-beat
+  docker compose -f "$COMPOSE" build nginx
 
   # Migrations are destructive and irreversible. Take a dump first, while the
   # current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to
@@ -109,8 +176,14 @@ else
   sleep 10
   docker compose -f "$COMPOSE" run --rm web python manage.py migrate --no-input
 
+  # Record the digest only now that the migration went through, and before the app
+  # is recreated: if anything above fails, .env still names the image that is
+  # serving traffic, so a front image deploy that runs `up -d` meanwhile cannot
+  # recreate the app on an image whose migration did not run.
+  set_env_var "$ENV_FILE" BACK_IMAGE_TAG "$BACK_DIGEST"
+
   # Targeted restart: web plus the Celery workers and the scheduler come down so
-  # they pick up the freshly built image and the current .env; nginx only when
+  # they pick up the pulled image and the current .env; nginx only when
   # its image actually changed. db, redis and front keep running untouched.
   # Recreating celery/celery-beat/scheduler interrupts any in-flight task, but
   # queued work stays in Redis and is redelivered on restart, and this is the
@@ -119,13 +192,16 @@ else
   PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-nginx 2>/dev/null || true)"
   NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
 
-  docker compose -f "$COMPOSE" up -d --no-deps --build web scheduler celery celery-beat
+  docker compose -f "$COMPOSE" up -d --no-deps web scheduler celery celery-beat
 
   if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
     echo "      nginx image changed, restarting nginx too"
     docker compose -f "$COMPOSE" up -d --no-deps --build nginx
   else
-    echo "      nginx image unchanged, skipping restart"
+    # A running nginx resolves web once, when it loads its config. web was just
+    # recreated (new address possible), so reload nginx to resolve it again.
+    echo "      nginx image unchanged, reloading it to resolve web again"
+    docker compose -f "$COMPOSE" exec -T nginx sh -c 'nginx -t && nginx -s reload'
   fi
 fi
 
@@ -146,9 +222,8 @@ echo "" >&2
 echo "❌ Deploy FAILED: no healthy response after $((HEALTH_RETRIES * HEALTH_INTERVAL))s." >&2
 echo "" >&2
 echo "   Logs:     docker compose -f $COMPOSE logs --tail=50 web" >&2
-if [ -n "${WEB_IMAGE:-}" ]; then
-  echo "   Rollback: docker tag $WEB_IMAGE:previous $WEB_IMAGE:latest" >&2
-  echo "             docker compose -f $COMPOSE up -d --no-deps web" >&2
+if [ -n "$PREV_DIGEST" ] && [ "$PREV_DIGEST" != "$BACK_DIGEST" ]; then
+  echo "   Rollback: cd $REPO && bash deploy.sh $PREV_DIGEST" >&2
 fi
 echo "" >&2
 exit 1
