@@ -49,7 +49,7 @@ expone: el cliente lo lee en `GET /api/v1/billing/status/`.
 Los topes de usuarios y sedes viven en `core/plan_limits.py` (Semilla 5/1, Profesional 10/5,
 Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit_reached"`,
 `resource` y `next_plan`, y `GET /billing/status/` los publica en `limits` junto con
-`tools_enabled`. El JWT dura 24 h (access) y 30 días (refresh con rotación).
+`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
 
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
@@ -66,6 +66,17 @@ desde `POST /auth/register/`, `POST /auth/google/` (solo cuenta nueva) y
 del tenant al crearse (`Payment.referral_code`). `GET /billing/status/` expone
 `referral_code` y `referral_editable`, nunca el nombre del vendedor. Detalle en
 `docs/API.md § Código de referido`.
+
+## Perfil de usuario
+
+`User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;
+el registro exige el tipo si viene el documento y valida el formato por tipo. `phone` se
+escribe `+<indicativo> <número>` (`+57 3001234567`). Nombre, empresa, cargo y dirección
+pasan por los validadores de `core/validators.py` (letras Unicode con tildes, ñ y la
+puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios solo se valida
+lo que cambia, para no romper a los usuarios con datos anteriores. `POST /auth/google/`
+devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
+`docs/API.md`.
 
 ## Estructura de Apps
 

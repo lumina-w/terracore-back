@@ -62,7 +62,7 @@ class LogoutView(APIView):
     La credencial es el propio refresh: quien lo tiene puede revocarlo. No se
     exige un access vigente porque el cliente suele cerrar sesión justo cuando
     el access ya venció (dura 24 horas), y con `IsAuthenticated` ese logout
-    respondía 401 sin tocar el refresh, que seguía sirviendo 30 días. Tampoco se
+    respondía 401 sin tocar el refresh, que seguía sirviendo 180 días. Tampoco se
     autentica el header: un access vencido en `Authorization` no debe tumbar el
     logout.
     """

@@ -1,8 +1,53 @@
 from rest_framework import serializers
 
-from core.validators import validate_not_future
+from core.validators import (
+    validate_address_text,
+    validate_company_text,
+    validate_documento_for_type,
+    validate_job_title,
+    validate_not_future,
+    validate_person_name,
+    validate_phone_with_dial_code,
+)
 
 from .models import User
+
+
+class ProfileFieldsMixin:
+    """Validación de nombre, cargo, teléfono y documento de un usuario.
+
+    Un valor que el usuario ya tiene guardado y llega igual no se vuelve a
+    validar: los usuarios anteriores a estas reglas (teléfono sin indicativo,
+    documento sin tipo) deben poder editar otros campos sin que el formulario,
+    que reenvía todo, los rechace.
+    """
+
+    def _is_unchanged(self, field, value):
+        return self.instance is not None and getattr(self.instance, field, None) == value
+
+    def validate_full_name(self, value):
+        return value if self._is_unchanged("full_name", value) else validate_person_name(value)
+
+    def validate_position(self, value):
+        return value if self._is_unchanged("position", value) else validate_job_title(value)
+
+    def validate_phone(self, value):
+        value = (value or "").strip()
+        if self._is_unchanged("phone", value):
+            return value
+        return validate_phone_with_dial_code(value)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "documento" in attrs or "documento_tipo" in attrs:
+            tipo = attrs.get("documento_tipo", getattr(self.instance, "documento_tipo", ""))
+            documento = attrs.get("documento", getattr(self.instance, "documento", ""))
+            same = self.instance is not None and (
+                documento == self.instance.documento and tipo == self.instance.documento_tipo
+            )
+            if tipo and not same:
+                attrs["documento"] = validate_documento_for_type(tipo, documento)
+        return attrs
 
 
 class UserListSerializer(serializers.ModelSerializer):
@@ -24,6 +69,7 @@ class UserListSerializer(serializers.ModelSerializer):
             "role",
             "phone",
             "position",
+            "documento_tipo",
             "documento",
             "company_direction",
             "is_active",
@@ -60,10 +106,19 @@ def _validate_role_for_plan(serializer, value):
     return value
 
 
-class UserCreateSerializer(serializers.ModelSerializer):
+class UserCreateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["full_name", "email", "role", "phone", "position", "documento", "date_joined"]
+        fields = [
+            "full_name",
+            "email",
+            "role",
+            "phone",
+            "position",
+            "documento_tipo",
+            "documento",
+            "date_joined",
+        ]
         extra_kwargs = {"date_joined": {"required": False}}
 
     def validate_email(self, value):
@@ -86,13 +141,22 @@ class UserCreateSerializer(serializers.ModelSerializer):
                 _validate_role_for_plan(self, User._meta.get_field("role").default)
             except serializers.ValidationError as exc:
                 raise serializers.ValidationError({"role": exc.detail}) from None
-        return attrs
+        return super().validate(attrs)
 
 
-class UserUpdateSerializer(serializers.ModelSerializer):
+class UserUpdateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["full_name", "email", "role", "phone", "position", "documento", "is_active"]
+        fields = [
+            "full_name",
+            "email",
+            "role",
+            "phone",
+            "position",
+            "documento_tipo",
+            "documento",
+            "is_active",
+        ]
 
     def validate_role(self, value):
         # Reenviar el rol que el usuario ya tiene no es un cambio de rol: un
@@ -102,7 +166,7 @@ class UserUpdateSerializer(serializers.ModelSerializer):
         return _validate_role_for_plan(self, value)
 
 
-class MeSerializer(serializers.ModelSerializer):
+class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
     tenant_name = serializers.SerializerMethodField()
     farm_name = serializers.SerializerMethodField()
     nit = serializers.SerializerMethodField()
@@ -147,6 +211,7 @@ class MeSerializer(serializers.ModelSerializer):
             "role",
             "phone",
             "position",
+            "documento_tipo",
             "documento",
             "company_direction",
             "avatar",
@@ -186,12 +251,24 @@ class CompanyProfileSerializer(serializers.Serializer):
     """
 
     farm_name = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, max_length=255
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        validators=[validate_company_text],
     )
     nit = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=30)
     company_direction = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, max_length=255
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        validators=[validate_address_text],
     )
     nombre_legal = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True, max_length=255
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+        validators=[validate_company_text],
     )

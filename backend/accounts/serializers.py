@@ -1,5 +1,6 @@
 import logging
 import secrets
+import unicodedata
 
 import requests as http_requests
 from django.conf import settings
@@ -8,6 +9,14 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from core.models import Company, Tenant
+from core.validators import (
+    validate_address_text,
+    validate_company_text,
+    validate_documento_for_type,
+    validate_job_title,
+    validate_person_name,
+    validate_phone_with_dial_code,
+)
 
 from .models import EmailConfirmationToken, PasswordResetToken, User
 from .services import generate_tokens_for_user, password_policy_errors, send_confirmation_email
@@ -42,26 +51,53 @@ class CompanySerializer(serializers.ModelSerializer):
         fields = ["id", "nit", "nombre_legal", "direction", "codigo_licencia", "created_at"]
         read_only_fields = ["id", "created_at"]
 
+    def validate_nombre_legal(self, value):
+        return validate_company_text(value)
+
+    def validate_direction(self, value):
+        return validate_address_text(value)
+
 
 class RegisterSerializer(serializers.Serializer):
     # User fields
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True)
-    full_name = serializers.CharField(max_length=255)
+    full_name = serializers.CharField(max_length=255, validators=[validate_person_name])
     license_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
     referral_code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, write_only=True, default=None
     )
-    phone = serializers.CharField(required=False, allow_blank=True, default="")
-    position = serializers.CharField(required=False, allow_blank=True, default="")
-    documento = serializers.CharField(required=False, allow_blank=True, default="")
+    phone = serializers.CharField(
+        required=False, allow_blank=True, default="", validators=[validate_phone_with_dial_code]
+    )
+    position = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=100,
+        validators=[validate_job_title],
+    )
+    documento_tipo = serializers.ChoiceField(
+        choices=User.DocumentType.choices, required=False, allow_blank=True, default=""
+    )
+    documento = serializers.CharField(required=False, allow_blank=True, default="", max_length=50)
     # Company fields
-    farm_name = serializers.CharField(max_length=255)
+    farm_name = serializers.CharField(max_length=255, validators=[validate_company_text])
     nit = serializers.CharField(required=False, allow_blank=True, default="", max_length=30)
     nombre_legal = serializers.CharField(
-        required=False, allow_blank=True, default="", max_length=255
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=255,
+        validators=[validate_company_text],
     )
-    company_direction = serializers.CharField(required=False, allow_blank=True, default="")
+    company_direction = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=255,
+        validators=[validate_address_text],
+    )
 
     def validate_password(self, value):
         errors = password_policy_errors(value)
@@ -74,17 +110,23 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError("Ya existe un usuario con ese email.")
         return value
 
-    def validate_documento(self, value):
-        # Este endpoint es público. Devolver el nombre del tenant dueño del
-        # documento entregaba datos de otro cliente a cualquiera que probara
-        # números de cédula, así que solo se responde que está en uso.
-        if not value:
-            return value
-        if User.objects.filter(documento=value).exists():
+    def validate(self, attrs):
+        documento = (attrs.get("documento") or "").strip()
+        tipo = attrs.get("documento_tipo") or ""
+        if documento and not tipo:
             raise serializers.ValidationError(
-                "Ya existe una cuenta con este documento. Contáctanos si necesitas ayuda."
+                {"documento_tipo": "Elige el tipo de documento (CC o CE)."}
             )
-        return value
+        if documento:
+            attrs["documento"] = validate_documento_for_type(tipo, documento)
+            if User.objects.filter(documento=attrs["documento"]).exists():
+                raise serializers.ValidationError(
+                    {
+                        "documento": "Ya existe una cuenta con este documento. "
+                        "Contáctanos si necesitas ayuda."
+                    }
+                )
+        return attrs
 
     def validate_nit(self, value):
         if not value:
@@ -147,6 +189,7 @@ class RegisterSerializer(serializers.Serializer):
                 is_active=False,
                 phone=validated_data.get("phone", ""),
                 position=validated_data.get("position", ""),
+                documento_tipo=validated_data.get("documento_tipo", ""),
                 documento=validated_data.get("documento", ""),
                 trial_start_date=now,
                 trial_end_date=now + timedelta(days=TRIAL_DAYS),
@@ -251,6 +294,67 @@ GOOGLE_TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
 GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 
+GOOGLE_PEOPLE_URL = "https://people.googleapis.com/v1/people/me"
+# Provisional hasta que el onboarding lo reemplaza con `farm_name`.
+GOOGLE_PROVISIONAL_TENANT_NAME = "Mi finca"
+
+# Indicativos de país de dos dígitos (los de uno son 1 y 7; el resto, tres).
+_TWO_DIGIT_DIAL_CODES = frozenset(
+    "20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 "
+    "60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98".split()
+)
+
+
+def split_e164(digits):
+    """`573001234567` -> `("57", "3001234567")`, o None si no encaja."""
+    if not digits or digits[0] == "0":
+        return None
+    if digits[0] in "17":
+        cc = digits[0]
+    elif digits[:2] in _TWO_DIGIT_DIAL_CODES:
+        cc = digits[:2]
+    else:
+        cc = digits[:3]
+    national = digits[len(cc) :]
+    if not 6 <= len(national) <= 14:
+        return None
+    return cc, national
+
+
+def normalize_google_phone(entry, locale):
+    """Teléfono de la People API como `+<país> <número>`, o None si no se puede."""
+    canonical = (entry.get("canonicalForm") or "").strip()
+    raw = (entry.get("value") or "").strip()
+    for candidate in (canonical, raw):
+        if candidate.startswith("+"):
+            parts = split_e164("".join(ch for ch in candidate if ch.isdigit()))
+            return f"+{parts[0]} {parts[1]}" if parts else None
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    region = locale.split("-")[-1].upper() if "-" in (locale or "") else ""
+    if len(region) != 2 or not region.isalpha():
+        region = "CO"
+    if region == "CO" and len(digits) == 10:
+        return f"+57 {digits}"
+    return None
+
+
+def _clean_google_name(value):
+    """Nombre de Google reducido a lo que admite `full_name`; None si no queda nada."""
+    if not isinstance(value, str):
+        return None
+    cleaned = "".join(
+        ch
+        for ch in value
+        if ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in " '’-."
+    )
+    cleaned = " ".join(cleaned.split())[:255]
+    return cleaned or None
+
+
+def _google_str(value, limit=255):
+    return value[:limit] if isinstance(value, str) and value else None
+
+
 def _google_truthy(value):
     """tokeninfo devuelve los booleanos como strings ("true"/"false")."""
     return value is True or (isinstance(value, str) and value.lower() == "true")
@@ -325,22 +429,63 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 "Tu email de Google no está verificado. Verifícalo e intenta de nuevo."
             )
 
-        profile = self._google_get(
+        userinfo = {}
+        response = self._google_get(
             GOOGLE_USERINFO_URL, headers={"Authorization": f"Bearer {value}"}
         )
-        name = None
-        if profile.status_code == 200:
+        if response.status_code == 200:
             try:
-                name = profile.json().get("name")
+                data = response.json()
+                userinfo = data if isinstance(data, dict) else {}
             except ValueError:
                 logger.exception("Google userinfo endpoint returned invalid JSON")
 
-        return {"email": email, "name": name or email.split("@")[0]}
+        profile = {
+            "name": _google_str(userinfo.get("name")),
+            "given_name": _google_str(userinfo.get("given_name")),
+            "family_name": _google_str(userinfo.get("family_name")),
+            "phone": self._google_phone(value, userinfo.get("locale")),
+            "picture": _google_str(userinfo.get("picture"), 1000),
+            "locale": _google_str(userinfo.get("locale"), 20),
+            "email": email,
+        }
+        full_name = _clean_google_name(profile["name"]) or email.split("@")[0]
+        return {"email": email, "name": full_name, "profile": profile}
+
+    def _google_phone(self, access_token, locale):
+        """Teléfono de la People API; best-effort: nunca hace fallar el login.
+
+        Exige el scope `user.phonenumbers.read` en el token. Sin él, o con
+        cualquier fallo de red o de formato, devuelve None. No se registra el
+        token ni el contenido de la respuesta (son datos personales).
+        """
+        try:
+            response = http_requests.get(
+                GOOGLE_PEOPLE_URL,
+                params={"personFields": "phoneNumbers,names"},
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=3,
+            )
+            if response.status_code != 200:
+                logger.warning(
+                    "Google People API no entregó teléfono (status=%s)", response.status_code
+                )
+                return None
+            numbers = response.json().get("phoneNumbers") or []
+            entries = [n for n in numbers if isinstance(n, dict)]
+            entries.sort(key=lambda n: not (n.get("metadata") or {}).get("primary", False))
+            for entry in entries:
+                phone = normalize_google_phone(entry, locale or "")
+                if phone:
+                    return phone
+        except Exception:
+            logger.exception("Google People API: no se pudo leer el teléfono")
+        return None
 
     def create(self, validated_data):
         payload = validated_data["access_token"]
         email = payload["email"]
-        full_name = payload.get("name", email.split("@")[0])
+        full_name = payload["name"]
 
         is_new = False
         try:
@@ -355,7 +500,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
 
             with transaction.atomic():
                 now = timezone.now()
-                tenant = Tenant.objects.create(name=full_name)
+                tenant = Tenant.objects.create(name=GOOGLE_PROVISIONAL_TENANT_NAME)
                 tenant.plan = "semilla"
                 tenant.save()
                 # Un código inválido deshace el alta completa (sin tenant huérfano).
@@ -369,6 +514,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                     tenant=tenant,
                     role=User.Role.ADMIN,
                     is_active=True,
+                    phone=payload["profile"]["phone"] or "",
                     trial_start_date=now,
                     trial_end_date=now + timedelta(days=TRIAL_DAYS),
                     trial_status=User.TrialStatus.ACTIVE,
@@ -377,10 +523,11 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 Company.objects.create(
                     tenant=tenant,
                     owner=user,
-                    nombre_legal=full_name,
+                    nombre_legal=GOOGLE_PROVISIONAL_TENANT_NAME,
                 )
             is_new = True
 
         tokens = generate_tokens_for_user(user)
         tokens["is_new_user"] = is_new
+        tokens["profile"] = payload["profile"]
         return tokens
