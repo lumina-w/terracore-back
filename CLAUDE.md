@@ -13,7 +13,7 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | Backend | Python 3.14, Django 6.0, Django REST Framework 3.18 |
 | Base de datos | PostgreSQL 16 (Docker, sin puerto expuesto en prod) |
 | Auth | JWT stateless (access + refresh token) — `djangorestframework-simplejwt` |
-| Email | SMTP Gmail |
+| Email | SMTP, relay de Brevo (`smtp-relay.brevo.com:587`) |
 | OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |

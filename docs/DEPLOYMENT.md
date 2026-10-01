@@ -120,6 +120,15 @@ trusting a test, check:
 - **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
   disposable. Nothing there is worth keeping.
 
+Checked read-only on the VPS on 2026-09-30: the staging bundle calls
+`https://stg.terracoreapp.co`, carries a `pub_test_` key and `sandbox.wompi.co`;
+`.env.stg` has `FRONTEND_URL=https://stg.terracoreapp.co`, the staging settings module,
+`DEBUG=False` and the Wompi sandbox; and staging differs from production in
+`SECRET_KEY`, `DB_PASSWORD`, the Google OAuth client, the Wompi keys and webhook secret
+and the Brevo API key. Both stacks send through Brevo's SMTP relay with the same SMTP
+login (different passwords). The staging bundle still carries production's canonical,
+Open Graph and `robots.txt` URLs (`https://app.terracoreapp.co/`).
+
 ## One-time Setup
 
 ### 1. SSH into the VPS
@@ -183,10 +192,10 @@ DB_HOST=db
 DB_PORT=5432
 
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-EMAIL_HOST=smtp.gmail.com
+EMAIL_HOST=smtp-relay.brevo.com
 EMAIL_PORT=587
-EMAIL_HOST_USER=<gmail address>
-EMAIL_HOST_PASSWORD=<app password>
+EMAIL_HOST_USER=<Brevo SMTP login>
+EMAIL_HOST_PASSWORD=<Brevo SMTP key>
 DEFAULT_FROM_EMAIL=TerraCore <noreply@terracoreapp.co>
 FRONTEND_URL=https://app.terracoreapp.co
 

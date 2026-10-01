@@ -7,7 +7,8 @@ maintenance window of 15 to 20 minutes. The commands live in
 this file says what has to be true first, who decides each item, and what is still
 open.
 
-Status as of 2026-10-01. Tick an item only when it was checked, and write the date.
+Status as of 2026-10-01, with the read-only inventory of production taken on 2026-09-30
+(11:07 p.m. Colombia). Tick an item only when it was checked, and write the date.
 
 ## 1. Where things stand
 
@@ -26,18 +27,52 @@ Status as of 2026-10-01. Tick an item only when it was checked, and write the da
   belongs to the project `backend`). That red `deploy` job is the expected result
   until the move runs.
 
+### Production inventory (read-only, 2026-09-30)
+
+- **Containers.** Eight, all `running`, in the compose project `backend`; no container of
+  another project. `web`, `celery`, `celery-beat` and `scheduler` are local `backend-*`
+  images started on 2026-09-19, eleven days older than the code now in `stg`. `nginx`
+  started on 2026-09-29. `front` runs
+  `ghcr.io/lumina-w/terracore-front@sha256:444bd10e...19ee`.
+- **Data.** `backend_postgres_data` 68.57 MB, `backend_media_data` 0 B, one tenant and
+  one user. 82 GB free of 96 GB.
+- **Migrations.** `finance` is at `0004` and `facilities` at `0003`: `finance 0005` and
+  `facilities 0004` run in production for the first time on the move.
+- **Celery.** `LLEN celery` is 60 and `LLEN default` is 0. Most likely stale beat tasks
+  (the old workers consume `default`, beat publishes to `celery`); they were not
+  inspected by name. The new workers consume both queues and would run all 60 on their
+  first start. The move recreates Redis without a volume, which drops them.
+- **Backups.** Cron `0 2 * * *` of `deploy` runs `/opt/terracore/production/ops/backup-all.sh`
+  (the server clock is UTC, so 9:00 p.m. Colombia). Last run 2026-10-01 02:00 UTC: a
+  24 KB dump, an empty media tar, offsite skipped. The checkout still holds the old
+  scripts, which write to `/opt/backups/{postgres,media}`; `/opt/backups/terracore` does
+  not exist yet. `rclone` is not installed. No evidence of a restore.
+- **Certificates.** `app.terracoreapp.co` expires on 2026-12-14. Its renewal file says
+  `authenticator = standalone` with no hooks, so the renewal will fail while nginx holds
+  port 80. `/opt/terracore/acme` exists (`deploy:deploy`, 755) and `certbot.timer` is
+  active. The same certbot also holds the `app.okroot.co` certificate of another project.
+- **nginx.** One `server_name`, `app.terracoreapp.co`, and one certificate. The apex
+  `terracoreapp.co` has no `server_name`: the default server answers it (health 200).
+- **`.env`.** Every key of `backend/.env.example` present, none extra; real Wompi
+  production keys (`pub_prod_`, production API); `BACK_IMAGE_TAG` absent (production
+  still builds on the host); `FRONT_IMAGE_TAG` is a GHCR digest and
+  `docker manifest inspect` resolves it as `deploy`.
+- **Checkout.** `/opt/terracore/production` is on `main` at `2cb2bbc` (2026-09-23).
+- **Email.** Production and staging both send through Brevo's SMTP relay
+  (`smtp-relay.brevo.com:587`), with the same SMTP login and different SMTP passwords.
+
 ## 2. Decisions only the founder can make
 
 - [ ] **What "from scratch" means for the production database.** Keep the current
-  data or start empty. It is not defined in any document, and emptying volumes is
-  irreversible. The inventory counts tenants and users so the decision is made
-  with numbers.
+  data (one tenant and one user on 2026-09-30) or start empty. It is not defined in any
+  document, and emptying volumes is irreversible.
 - [ ] **The maintenance window** (15 to 20 minutes) and its date.
 - [ ] **Offsite backups.** Pick a provider for the rclone copy, or accept disk-only
   backups for the launch. See § 5.
-- [ ] **Email provider.** Gmail SMTP today (password recovery, email confirmation,
-  trial notices); the landing uses Brevo. Choose one and configure SPF, DKIM and
-  DMARC for the domain.
+- [ ] **Email.** Both stacks send through Brevo's SMTP relay (password recovery, email
+  confirmation, trial notices). Configure SPF, DKIM and DMARC for the domain, and decide
+  whether staging and production keep sharing one Brevo account (they share the SMTP
+  login; the passwords differ).
 - [ ] **Wompi production credentials** and the production webhook URL.
 - [ ] **Monitoring and alerts.** None exist today (no Sentry, no uptime service).
 
@@ -61,8 +96,10 @@ Status as of 2026-10-01. Tick an item only when it was checked, and write the da
 
 ## 4. Database
 
-- [ ] Free disk for a second copy of both volumes (`docker system df -v`).
-- [ ] Row counts of tenants and users recorded before the move, to compare after.
+- [x] Free disk for a second copy of both volumes: 82 GB free, the volumes hold about
+  69 MB (2026-09-30).
+- [ ] Row counts of tenants and users recorded right before the move, to compare after
+  (1 and 1 on 2026-09-30).
 - [ ] A fresh dump taken right before the move (runbook step 1) and its size
   checked.
 - [ ] The old volumes stay untouched as the rollback and are removed only after the
@@ -71,16 +108,20 @@ Status as of 2026-10-01. Tick an item only when it was checked, and write the da
   2026-09-30. In production they run on the first deploy. They are laxer than the
   constraints they replace; going back can fail if an active and a deleted record
   share a name in the same tenant (the detection SQL is in back #222).
-- Redis has no volume: Celery tasks it still holds are dropped by the move, and
-  beat publishes the next ones on schedule.
+- [ ] The 60 messages waiting in the `celery` queue: the move drops them with Redis
+  (no volume). If the stack were ever restarted without the move, the new workers would
+  run all of them; with `charge_single_tenant` among them, a card would be charged once
+  per copy. Beat publishes the next ones on schedule.
 
 ## 5. Backups
 
-- [ ] The cron entry is installed (`./ops/install-cron.sh`, run from
-  `/opt/terracore/production`) and writes to `/opt/backups/terracore`.
-- [ ] One nightly run was observed: files in `postgres/daily` and `media/daily`
-  from the last 26 hours, and a clean `/var/log/terracore-backup.log`.
-- [ ] **A restore was tested.** No restore has ever been verified on this server.
+- [x] The cron entry is installed and ran last on 2026-10-01 02:00 UTC with a clean
+  `/var/log/terracore-backup.log` (verified 2026-09-30).
+- [ ] After the checkout moves to the new code, one nightly run lands in
+  `/opt/backups/terracore/{postgres,media}/daily` (the old scripts write to
+  `/opt/backups`, which stays as it is). Re-run `./ops/install-cron.sh --dry-run` to
+  check the entry still points at `/opt/terracore/production`.
+- [ ] **A restore was tested.** No evidence of a restore on this server (2026-09-30).
   Test into a throwaway container, never inside the production database container:
 
   ```bash
@@ -100,51 +141,53 @@ Status as of 2026-10-01. Tick an item only when it was checked, and write the da
   The count must match the tenants in production. Record the date of the test here.
 - [ ] The media backup (`ops/backup-media.sh`) produced a tar and it lists correctly
   (`tar tzf`).
-- [ ] Offsite copy: decided (§ 2) and, if on, `BACKUP_OFFSITE_ENABLED=true` with a
-  working rclone remote. It fails loudly when misconfigured, so test it once.
+- [ ] Offsite copy: decided (§ 2) and, if on, `rclone` installed (it is not),
+  `BACKUP_OFFSITE_ENABLED=true` and a working remote. It fails loudly when
+  misconfigured, so test it once.
 - `deploy.sh` also dumps the database before every migration; that dump is in
   addition to the nightly one.
 
 ## 6. Deploy path
 
-- [ ] `deploy` and `gh-runner` are logged in to GHCR (done 2026-09-30). Both can
-  pull the private packages.
+- [x] `deploy` and `gh-runner` are logged in to GHCR (2026-09-30). Both can pull the
+  private packages.
 - [x] `gh-runner` permissions match DEPLOYMENT.md § Runner permissions (verified
   2026-09-30). The first front dispatch to production without the old extra ACL
   entries is still untested.
-- [ ] `FRONT_IMAGE_TAG` in the production `.env` is a real GHCR digest of
-  `terracore-front`. The 2026-09-30 audit found an image ID of the local image, which
-  does not resolve in GHCR and would make the first pull fail. The digest comes from
-  the last green `CD Production` of `terracore-front`, applied by the front dispatch
-  or by hand (`Deploy on Front Image Update`, `workflow_dispatch`, environment
-  `main`). `docker manifest inspect ghcr.io/lumina-w/terracore-front@<digest>` must
-  answer as `deploy`.
-- [ ] `BACK_IMAGE_TAG` is not in the production `.env` yet; the first deploy writes
-  it. Every other key of `backend/.env.example` is present, with no empty value that
-  matters.
-- [ ] The production `.env` has its own `SECRET_KEY` and `DB_PASSWORD`, different
-  from staging.
+- [x] `FRONT_IMAGE_TAG` in the production `.env` is a GHCR digest of `terracore-front`
+  (`sha256:444bd10e...19ee`, the 2026-09-19 build) and `docker manifest inspect` resolves
+  it as `deploy` (2026-09-30). The front dispatch replaces it with the digest of the
+  new `main` build.
+- [x] `BACK_IMAGE_TAG` is not in the production `.env` yet; the first deploy writes it.
+  Every key of `backend/.env.example` is present and none is extra (2026-09-30).
+- [x] The production `.env` has its own `SECRET_KEY` and `DB_PASSWORD`, different from
+  staging (compared by hash, 2026-09-30). Staging also has its own Google OAuth client,
+  Wompi keys, Wompi webhook secret and Brevo API key.
 - [ ] No other CD Production or front dispatch run is in progress on the day.
 - [ ] Rollback rehearsed on staging: deploy a new digest, then
   `bash deploy-stg.sh sha256:<previous digest>`. It needs two images, so it can only
   be done after the second staging deploy.
 - Merge order on the day, to avoid a front dispatch finding a half-moved stack:
-  back first, then front, then the runbook steps. A front dispatch that arrives
+  back first, check on the VPS that the checkout moved (`git log -1` in
+  `/opt/terracore/production`), then front, then the runbook steps. A front dispatch that arrives
   before the move records the new front digest in `.env` and may fail at
   `up -d` because the new compose requires `BACK_IMAGE_TAG`; that failure leaves
   the running legacy stack untouched, but do not rely on it, move in one sitting.
 
 ## 7. TLS, nginx and Cloudflare
 
-- [ ] `/opt/terracore/acme` exists and belongs to `deploy` before the stack starts
-  (Docker would create it as root).
+- [x] `/opt/terracore/acme` exists and belongs to `deploy` (755), so Docker will not
+  create it as root (2026-09-30).
 - [ ] After the move, the `app.terracoreapp.co` certificate is switched to the
   webroot method and `certbot renew --dry-run` passes (DEPLOYMENT.md § SSL
-  renewal). The certificate expires on 2026-12-14 and certbot starts renewing 30
-  days before; a standalone renewal fails while any nginx holds port 80, and the
-  production nginx always does.
-- [ ] The production nginx becomes TerraCore-only. Confirm from the inventory that no
-  other project depends on it (names in `server_name`, shared config).
+  renewal). Its renewal file says `authenticator = standalone` with no hooks
+  (2026-09-30). The certificate expires on 2026-12-14 and certbot starts renewing 30
+  days before, around 2026-11-14; a standalone renewal fails while any nginx holds
+  port 80, and the production nginx always does. Use `--cert-name
+  app.terracoreapp.co` and never touch the `app.okroot.co` certificate in the same
+  certbot.
+- [x] The production nginx becomes TerraCore-only. Its only `server_name` is
+  `app.terracoreapp.co` and there is no container of another project (2026-09-30).
 - [ ] Cloudflare: `app.terracoreapp.co` and `terracoreapp.co` are proxied with SSL
   mode Full, and the only Origin Rule is the staging one (`Hostname equals
   stg.terracoreapp.co`).
@@ -166,6 +209,17 @@ the founder decides which ones close before the first customer.
 - The recreate-or-reload comparison of nginx in the deploy scripts (an image ID against
   `compose images -q`) may always report "changed". The next staging deploy log
   settles it: if it says `nginx image changed` with no nginx change, it is a bug.
+
+- `backend/.env.stg.example` lacks `ALLOWED_HOSTS`, which `config/settings/base.py`
+  reads without a default (`staging.py` then overrides it). The real `.env.stg` has it;
+  a new one made from the example would fail at start. `.env.example` still shows Gmail
+  values for the SMTP settings, while both stacks use Brevo.
+- The staging front serves production's canonical, Open Graph and `robots.txt`
+  (`https://app.terracoreapp.co/`), so a crawler can take staging for a duplicate.
+- The front links the landing at `terracoreapp.co` and calls the API at
+  `terracoreapp.co/api/v1`, while the VPS nginx has no `server_name` for the apex and
+  answers it from the default server. Confirm how the apex is routed in Cloudflare
+  before touching the `server_name` list.
 
 Details and file references: `open-findings-2026-09-30.md` in `terracore-docs`.
 
