@@ -1,3 +1,12 @@
+# Everything this stack creates carries a terracore-prod / terracore_prod name, so
+# it can share a Docker host with other projects without a single name in common.
+# Without `name:` compose derives the project from the directory (`backend`), and
+# the volumes and the network (backend_*) would be shared with any other stack
+# started from a directory called backend. Moving an existing stack from that
+# project to this one is a one-time operation: docs/DEPLOYMENT.md § Moving
+# production to the isolated stack (deploy.sh refuses to run until it is done).
+name: terracore-prod
+
 # Docker log rotation for the app services (web, scheduler, celery, celery-beat):
 # at most 5 files of 10 MB per container. Without it json-file grows until the
 # container is removed. Rotation does not keep logs across a deploy: deploy.sh
@@ -8,6 +17,12 @@ x-app-logging: &app-logging
   options:
     max-size: "10m"
     max-file: "5"
+
+# The application image shared by web, scheduler, celery and celery-beat. CD builds it,
+# scans it, pushes it to GHCR and deploys it by digest; this host never builds it.
+# BACK_IMAGE_TAG holds the digest (sha256:...) and deploy writes it to .env. There is
+# no default on purpose: without it compose stops here instead of starting a stale image.
+x-back-image: &back-image "ghcr.io/lumina-w/terracore-back@${BACK_IMAGE_TAG:?BACK_IMAGE_TAG is not set in .env}"
 
 services:
   db:
@@ -29,9 +44,7 @@ services:
 
   web:
     container_name: terracore-web
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -52,9 +65,7 @@ services:
 
   scheduler:
     container_name: terracore-scheduler
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -79,6 +90,10 @@ services:
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
+      # Webroot certbot writes the HTTP-01 challenges to when it renews the
+      # certificate (docs/DEPLOYMENT.md § SSL renewal). The directory must exist
+      # on the host: Docker would create it owned by root otherwise.
+      - /opt/terracore/acme:/var/www/certbot:ro
       - media_data:/app/media:ro
     depends_on:
       web:
@@ -99,9 +114,7 @@ services:
 
   celery:
     container_name: terracore-celery
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -127,9 +140,7 @@ services:
 
   celery-beat:
     container_name: terracore-celery-beat
-    build:
-      context: .
-      dockerfile: Dockerfile.prod
+    image: *back-image
     env_file: .env
     environment:
       DB_HOST: db
@@ -154,4 +165,12 @@ services:
 
 volumes:
   postgres_data:
+    name: terracore_prod_postgres_data
   media_data:
+    name: terracore_prod_media_data
+
+# Every service without an explicit `networks:` joins `default`; naming it keeps
+# the network out of the generic backend_default and matches terracore_stg_net.
+networks:
+  default:
+    name: terracore_prod_net

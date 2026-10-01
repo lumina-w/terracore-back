@@ -345,10 +345,10 @@ terracore-back/
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
 │   │                           # squash auto-merge armed; required checks still gate it
-│   ├── cd-staging.yml          # push to stg: pytest gate, then deploy job
-│   │                           # (SSH to Hostinger, deploy-stg.sh)
-│   ├── cd-production.yml       # push to main: pytest gate, then deploy job
-│   │                           # (SSH to Hostinger, deploy.sh)
+│   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
+│   │                           # push to GHCR), then deploy job (SSH to Hostinger,
+│   │                           # deploy-stg.sh <digest>)
+│   ├── cd-production.yml       # push to main: same three jobs, deploy.sh <digest>
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
 │                               # and runs docker compose up -d for that stack.
@@ -428,12 +428,14 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for full guide.
 
 **Quick deploy (from VPS):**
 
+The backend image is built by CD Production and pulled on the VPS by digest; it is
+not built there. `deploy.sh` pulls it, dumps the database, migrates, records the digest
+in `backend/.env` and checks the health endpoint:
+
 ```bash
-cd <repo-clone>/backend   # /home/deploy/terracore-back/backend on the current VPS
-git pull origin main
-docker compose -f docker-compose.prod.yml down
-docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml exec web python manage.py migrate
+cd <repo-clone>   # /opt/terracore/production on the current VPS
+bash deploy.sh                    # redeploy the digest recorded in backend/.env
+bash deploy.sh sha256:<digest>    # deploy the image of a CD Production run (also a rollback)
 ```
 
 ## Security
