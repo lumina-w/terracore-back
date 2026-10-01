@@ -82,7 +82,12 @@ services:
       context: .
       dockerfile: Dockerfile.nginx
     ports:
-      - "127.0.0.1:2053:443"
+      # Published on every interface: Cloudflare reaches stg.terracoreapp.co at origin
+      # port 2053 through an Origin Rule (2053 is one of the HTTPS ports Cloudflare
+      # proxies). Docker opens it with its own iptables rules, which ufw does not filter:
+      # restrict it to Cloudflare's ranges in the VPS provider firewall.
+      # deploy-stg.sh still checks health on 127.0.0.1:2053 with the stg Host header.
+      - "2053:443"
     volumes:
       - ./nginx/nginx.stg.conf:/etc/nginx/nginx.conf:ro
       - /opt/terracore/certs/staging:/etc/nginx-certs/stg:ro

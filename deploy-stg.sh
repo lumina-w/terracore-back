@@ -10,8 +10,10 @@ ENV_FILE="$BACKEND/.env.stg"
 # env_file: .env.stg feeds the containers, not the interpolation.
 DC=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE")
 
-# Health check target. nginx.stg.conf publishes on 127.0.0.1:2053, not the
-# standard 443 prod uses, so both container and port differ from deploy.sh.
+# Health check target. The stg nginx publishes 2053:443 on every interface (Cloudflare
+# reaches stg.terracoreapp.co there through an Origin Rule), not the standard 443 prod
+# uses, so both container and port differ from deploy.sh. The check goes through
+# loopback with the stg Host header, so it does not depend on Cloudflare or on DNS.
 HEALTH_HOST="stg.terracoreapp.co"
 HEALTH_PATH="/api/v1/health/"
 HEALTH_PORT=2053
