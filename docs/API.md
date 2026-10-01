@@ -19,7 +19,7 @@ Authorization: Bearer <access_token>
 | Token | Lifetime | Notes |
 |-------|----------|-------|
 | Access | 24 hours | Include in every request |
-| Refresh | 30 days | Rotate on use — old token invalidated |
+| Refresh | 180 days | Rotate on use — old token invalidated; each refresh returns a new 180-day token (sliding session) |
 
 ## Response Format
 
@@ -242,6 +242,7 @@ nada (ni tenant ni usuario).
   "referral_code": null,
   "phone": "",
   "position": "",
+  "documento_tipo": "",
   "documento": "",
   "nit": "",
   "nombre_legal": "",
@@ -250,7 +251,19 @@ nada (ni tenant ni usuario).
 ```
 
 `email`, `password`, `full_name` y `farm_name` son requeridos; el resto es
-opcional. `password` pasa por la misma política que `change-password/` y
+opcional. `documento_tipo` es `CC` (cédula de ciudadanía) o `CE` (cédula de
+extranjería) o vacío; si viene `documento` sin `documento_tipo` responde `400` con
+`errors.documento_tipo`. Formato del documento por tipo: CC solo dígitos, 5 a 12;
+CE alfanumérico (sin símbolos ni espacios), 4 a 15; si no cumple, `errors.documento`.
+`phone` se envía como `+<indicativo> <número nacional>` (`+` + 1 a 3 dígitos de país,
+un espacio y 6 a 14 dígitos, p. ej. `+57 3001234567`); otro formato responde `400`
+con `errors.phone`. `full_name`, `farm_name`, `nombre_legal`, `position` y
+`company_direction` aceptan cualquier letra Unicode (tildes, ñ, ü; p. ej. "José Ángel
+Muñoz", "Peñuela & Hijos S.A.S.", "Gerente de Producción", "Cra 45 # 12-30,
+Medellín") más la puntuación normal de cada campo (nombre: espacio ' - .; empresa:
+dígitos y & . , ' - ( ) / # ° + : @; cargo: dígitos y . , ' - ( ) / &; dirección:
+dígitos y . , ' - ( ) / # ° : & +); `<`, `>`, llaves, comillas dobles, `;`, saltos de
+línea y similares se rechazan con `400` y el campo en `errors`. `password` pasa por la misma política que `change-password/` y
 `reset-password/` (`accounts/services.py:password_policy_errors`, espejo de
 `src/lib/password.ts` en el frontend): mínimo 10 caracteres, una mayúscula,
 una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
@@ -294,7 +307,7 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
 (`AllowAny`, sin autenticar el header, `throttle_scope = "auth_logout"`, 30/min):
 la credencial es el propio refresh. El cliente suele cerrar sesión con el
-access ya vencido, y exigir auth dejaba el refresh vivo sus 30 días.
+access ya vencido, y exigir auth dejaba el refresh vivo sus 180 días.
 
 **Body:** `{ "refresh": "<refresh_token>" }`
 
@@ -348,10 +361,36 @@ estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
 no sirve) y `email_verified` debe ser verdadero. Si esa variable está vacía
 el endpoint rechaza todo, no pasa de largo.
 
-**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true }`.
+**Response (200):**
+```json
+{
+  "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true,
+  "profile": {
+    "name": "José Ángel Muñoz", "given_name": "José Ángel", "family_name": "Muñoz",
+    "phone": "+57 3001234567", "picture": "https://...", "locale": "es-419",
+    "email": "jose@gmail.com"
+  }
+}
+```
 Un email de Google que no existe todavía crea tenant (plan `semilla`, trial de
 14 días con `trial_ends_at` fijado desde el alta, igual que el registro) y
-usuario admin activo de una vez, sin paso de confirmación.
+usuario admin activo de una vez, sin paso de confirmación. El `full_name` del
+usuario nuevo es el nombre real de Google (sin el email como nombre salvo que
+Google no lo dé); el tenant nace con el nombre provisional "Mi finca", que el
+onboarding reemplaza con `farm_name` (`PATCH /users/me/`).
+
+`profile` es lo que Google expone del dueño del token y solo se devuelve tras
+validar `aud` y `email_verified`; cada campo es `null` si Google no lo da.
+`name`, `given_name`, `family_name`, `picture` y `locale` salen de `userinfo`;
+`phone` solo existe en la People API (`people/me?personFields=phoneNumbers,names`) y
+exige que el access token traiga el scope
+`https://www.googleapis.com/auth/user.phonenumbers.read`. Esa consulta es
+best-effort (timeout de 3 s): un 401/403, un timeout, un error o la ausencia de
+número dejan `phone: null` y el login sigue. El teléfono se normaliza a
+`+<país> <número>` (E.164 se separa por indicativo; uno nacional de 10 dígitos
+se asume `+57` salvo que el `locale` indique otra región, en cuyo caso `null`). No
+se registran el token ni los datos personales. Un usuario nuevo con teléfono lo
+guarda en `phone`. Throttle `auth_google` sin cambios.
 
 #### POST `/resend-confirmation/`
 Re-send email confirmation.
@@ -367,14 +406,16 @@ Lista o crea usuarios del tenant. **Requiere auth**; `POST` exige rol Admin.
 
 `GET` acepta `?position=<texto>` (contiene, insensible a mayúsculas). La forma
 de cada fila depende de quién pregunta: un Admin ve
-`{id, code, full_name, email, role, phone, position, documento,
+`{id, code, full_name, email, role, phone, position, documento_tipo, documento,
 company_direction, is_active, date_joined, last_login}`; cualquier otro rol
 recibe la vista reducida `{id, code, full_name, role, position, is_active}`
 que usan los selectores de responsable (Producción) y veterinario (Salud
 Animal), sin correo, teléfono ni documento de sus compañeros.
 
 `POST` (Admin, body `full_name`, `email` requeridos; `role`, `phone`,
-`position`, `documento`, `date_joined` opcionales) crea la cuenta con
+`position`, `documento_tipo`, `documento`, `date_joined` opcionales; mismas validaciones
+de nombre, cargo, teléfono y documento que `register/`; `PATCH /users/{id}/` también
+acepta `documento_tipo`) crea la cuenta con
 contraseña inutilizable y le envía un enlace de invitación (mismo mecanismo
 que `forgot-password/`). Responde
 `{"user": <fila admin>, "email", "invitation_sent", "detail"}`; si el envío
@@ -409,7 +450,7 @@ Return authenticated user profile. **Requires auth.**
 {
   "id": "uuid", "code": "string", "full_name": "string", "email": "string",
   "role": "admin|operator|colaborador", "phone": "string", "position": "string",
-  "documento": "string", "company_direction": "string", "avatar": "url|null",
+  "documento_tipo": "CC|CE|\"\"", "documento": "string", "company_direction": "string", "avatar": "url|null",
   "is_active": true, "date_joined": "YYYY-MM-DD", "last_login": "ISO 8601|null",
   "tenant_name": "string", "farm_name": "string", "nit": "string",
   "trial_status": "string", "subscription_status": "string",
@@ -425,7 +466,12 @@ No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/
 Update profile fields. **Requires auth.**
 
 Cualquier rol puede editar `full_name`, `email`, `phone`, `position`,
-`documento`, `avatar`. Solo un Admin puede además enviar `farm_name` (renombra
+`documento_tipo`, `documento`, `avatar`. Mismas reglas que `register/` para
+nombre, cargo, empresa, dirección, teléfono (`+57 3001234567`) y documento por tipo
+(`documento_tipo` + `documento` se validan juntos, con el valor que ya tiene el
+usuario para el que no se envía). Un valor ya guardado que llega igual no se
+revalida: un usuario anterior con teléfono sin indicativo o documento sin tipo
+sigue pudiendo leer y editar otros campos; solo se valida lo que cambia. Solo un Admin puede además enviar `farm_name` (renombra
 el tenant), `nit`, `company_direction` y `nombre_legal` (van a la primera
 `Company` del tenant, creándola si no existe); en otro rol esos campos se
 ignoran en silencio, no es un error. `nombre_legal` no viaja en la respuesta

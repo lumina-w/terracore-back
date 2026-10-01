@@ -161,11 +161,12 @@ SPECTACULAR_SETTINGS = {
 }
 
 SIMPLE_JWT = {
-    # La sesión debe sobrevivir al menos 24 h sin pedir login (también cuando el
-    # cliente trabaja sin internet y no puede refrescar): el access dura 24 h y el
-    # refresh 30 días, que se renuevan con la rotación.
+    # Sesión deslizante tipo Spotify: el access dura 24 h (también cuando el
+    # cliente trabaja sin internet y no puede refrescar) y cada refresh entrega
+    # uno nuevo de 180 días (rotación), así que solo pide login quien pasa seis
+    # meses sin abrir la app.
     "ACCESS_TOKEN_LIFETIME": timedelta(hours=24),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=180),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,

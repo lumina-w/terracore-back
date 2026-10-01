@@ -35,6 +35,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         OPERATOR = "operator", "Operator"
         READONLY = "readonly", "Solo lectura"
 
+    class DocumentType(models.TextChoices):
+        CC = "CC", "Cédula de ciudadanía"
+        CE = "CE", "Cédula de extranjería"
+
     class TrialStatus(models.TextChoices):
         ACTIVE = "active", "Activo"
         EXPIRED = "expired", "Expirado"
@@ -55,6 +59,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     phone = models.CharField(max_length=50, blank=True, default="")
     position = models.CharField(max_length=100, blank=True, default="")
+    documento_tipo = models.CharField(
+        max_length=2, choices=DocumentType.choices, blank=True, default=""
+    )
     documento = models.CharField(max_length=50, blank=True, default="")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
     date_joined = models.DateTimeField(default=timezone.now)
