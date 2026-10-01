@@ -15,6 +15,12 @@ concurrency:
 jobs:
   ci:
     uses: lumina-w/agents/.github/workflows/shared-ci-django.yml@v4
+    with:
+      # docker-compose.prod.yml / docker-compose.stg.yml run the image CD pushes to GHCR
+      # and have no build section. The check builds the same Dockerfiles through this
+      # CI-only file (relative to working-directory, backend/).
+      compose-file: docker-compose.ci.yml
+      compose-services: web nginx
 
   gitleaks:
     uses: lumina-w/agents/.github/workflows/shared-gitleaks.yml@v4

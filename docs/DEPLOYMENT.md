@@ -12,6 +12,7 @@ PostgreSQL, Nginx, and Let's Encrypt SSL.
 | Domain | `terracoreapp.co` / `app.terracoreapp.co` |
 | Docker Compose | `backend/docker-compose.prod.yml` |
 | Services | `db` (PostgreSQL 16), `web` (Gunicorn), `nginx` (reverse proxy + SSL), `scheduler` (`manage.py runscheduler`), `redis`, `celery` (worker), `celery-beat`, `front` (static SPA server) |
+| Backend image | `ghcr.io/lumina-w/terracore-back@${BACK_IMAGE_TAG}`: built, scanned and pushed by CD, pulled by `deploy.sh`, never built on the VPS. `web`, `scheduler`, `celery` and `celery-beat` run it |
 | Frontend | `ghcr.io/lumina-w/terracore-front:${FRONT_IMAGE_TAG}`, pulled by `deploy.sh`. Nginx proxies `/` to it over the compose network |
 
 ### Isolation from other projects
@@ -167,12 +168,17 @@ certbot certonly --standalone -d app.terracoreapp.co
 
 Nginx mounts `/etc/letsencrypt` read-only — no further config needed.
 
-### 5. Build and start
+### 5. Pull and start
+
+The application image is not built on the VPS. CD Production builds it and prints
+its digest in the summary of the job *Build, scan and push image to GHCR*. Log in
+to GHCR as `deploy` first (§ GHCR pull credentials), then run the first deploy
+with that digest; it pulls every image, records the digest in `backend/.env`,
+brings the stack up and runs the migrations:
 
 ```bash
-cd /opt/terracore/production/backend
-docker compose -f docker-compose.prod.yml build
-docker compose -f docker-compose.prod.yml up -d
+cd /opt/terracore/production
+bash deploy.sh --first-deploy sha256:<digest from the CD Production summary>
 ```
 
 ### 6. Database migrations
@@ -193,37 +199,77 @@ curl https://terracoreapp.co/api/v1/health/
 
 ### Deploy updates (automated via GitHub Actions)
 
-Push to `main` triggers the `deploy` job in `.github/workflows/cd-production.yml`,
-which SSH-executes `deploy.sh` from the repo path (`TERRACORE_REPO_PATH` GitHub
-Actions variable, required — no default). That job only runs if `pytest`
-passed. Push to `stg` triggers the equivalent `deploy` job in
-`.github/workflows/cd-staging.yml`, which SSH-executes `deploy-stg.sh` from
-`TERRACORE_STG_REPO_PATH`. `deploy-stg.sh` passes `backend/.env.stg` to every
-`docker compose` call as `--env-file`, since `docker-compose.stg.yml`
-interpolates `DB_*` and `FRONT_IMAGE_TAG_STG` from it. The script stops before
-touching Docker if that file is missing or `FRONT_IMAGE_TAG_STG` is empty.
+Push to `main` runs `.github/workflows/cd-production.yml` in three jobs:
+
+1. `test`: `pytest`.
+2. `image`: builds `backend/Dockerfile.prod`, scans the image with Trivy (fails on
+   a fixable CRITICAL) and pushes `ghcr.io/lumina-w/terracore-back` tagged
+   `main-<commit sha>`. The digest goes to the job outputs and to the run summary.
+3. `deploy`: SSH-executes `deploy.sh <digest>` from the repo path
+   (`TERRACORE_REPO_PATH` GitHub Actions variable, required, no default), with
+   the checkout reset to the commit the image was built from (`DEPLOY_SHA`).
+
+Push to `stg` runs the equivalent `.github/workflows/cd-staging.yml`
+(`stg-<commit sha>`), whose `deploy` job SSH-executes `deploy-stg.sh <digest>`
+from `TERRACORE_STG_REPO_PATH`. A red `image` job (for example a fixable CRITICAL
+in Trivy) stops the deploy before it reaches the VPS. `deploy-stg.sh` passes
+`backend/.env.stg` to every `docker compose` call as `--env-file`, since
+`docker-compose.stg.yml` interpolates `DB_*`, `FRONT_IMAGE_TAG_STG` and
+`BACK_IMAGE_TAG_STG` from it. The script stops before touching Docker if that file
+is missing or `FRONT_IMAGE_TAG_STG` is empty.
+
+The image is deployed by digest, like the front: `BACK_IMAGE_TAG` in `backend/.env`
+(production) and `BACK_IMAGE_TAG_STG` in `backend/.env.stg` (staging) hold the
+`sha256:` digest of the image that is serving traffic. The deploy scripts write it
+in place (same inode, owner, mode and ACL), and only after the migration went
+through, so an aborted deploy leaves the file naming the image that still runs.
+Compose has no default for it: without the variable it refuses to start.
 
 For manual deploy:
 
 ```bash
 cd /opt/terracore/production
-bash deploy.sh
+bash deploy.sh                    # redeploys the digest recorded in backend/.env
+bash deploy.sh sha256:<digest>    # deploys that image
 ```
 
-Running `deploy.sh` is preferred over raw compose commands: it builds before
-tearing the old stack down, tags the previous image for rollback, dumps the
-database before migrating, and verifies the health endpoint at the end.
+Running `deploy.sh` is preferred over raw compose commands: it pulls the image
+before tearing the old stack down (a missing login or digest aborts with the
+stack untouched), dumps the database before migrating, records the digest, and
+verifies the health endpoint at the end.
 
 On a normal redeploy (an existing `terracore-web` container is present),
-`deploy.sh` rebuilds `web`, `nginx`, `scheduler`, `celery` and `celery-beat`
-(the last three build from the same `Dockerfile.prod` as `web`, so they need
-their own rebuild) and then recreates `web`, `scheduler`, `celery` and
-`celery-beat` so they pick up the freshly built image and the current `.env`;
-`nginx` is recreated only when its image actually changed. `db`, `redis` and
-`front` keep running untouched. Recreating the Celery containers and the
+`deploy.sh` pulls the image that `web`, `scheduler`, `celery` and `celery-beat`
+share, builds `nginx` (the only image still built on the host: it only copies a
+config file) and then recreates `web`, `scheduler`, `celery` and
+`celery-beat` so they pick up the pulled image and the current `.env`;
+`nginx` is recreated only when its image actually changed; otherwise it is
+reloaded (`nginx -t && nginx -s reload`). nginx resolves `web` and `front` once,
+when it loads its config, so a running nginx would keep sending traffic to the
+old address of a recreated container and answer 502. `db`, `redis` and `front`
+keep running untouched. The front image deploy
+(`.github/workflows/deploy-on-dispatch.yml`) recreates `front` with
+`docker compose up -d` and reloads nginx for the same reason. Recreating the Celery containers and the
 scheduler on every deploy is deliberate: previously they were left running and
 could keep serving a stale image or `.env` until someone recreated them by
 hand.
+
+#### Rollback
+
+`deploy.sh` and `deploy-stg.sh` print the digest that is serving traffic
+(`serving now:`) before changing anything, and the run summary of each CD run
+lists the digest it pushed. To go back, deploy the previous digest:
+
+```bash
+cd /opt/terracore/production
+bash deploy.sh sha256:<previous digest>       # staging: bash deploy-stg.sh sha256:<...>
+```
+
+When a deploy fails its health check, the script prints that exact command.
+Migrations only go forward: check that the release being abandoned did not add
+one that the previous code cannot run against. The first deploy after the move
+to registry images has no digest recorded (the image running then was built on
+the host), so that one has no digest to go back to.
 
 > **Trade-off:** recreating `celery`/`celery-beat`/`scheduler` on every deploy
 > interrupts any in-flight Celery task. The two charge workers
@@ -315,17 +361,22 @@ sudo setfacl -x u:gh-runner /opt/terracore/production/backend   # or .../staging
 sudo setfacl -x u:gh-runner /home/deploy
 ```
 
-**GHCR pull credentials.** The front image is a private GHCR package and
-each Docker user has its own credentials: `deploy` (used by `deploy.sh` and
-`deploy-stg.sh` on first deploys) and `gh-runner` (used by this job). Without a
-login the job dies at `docker compose up -d` with `error from registry:
-unauthorized`. Log in once as the runner, typing the token at the prompt so it
-never lands in a shell history, a ticket or a chat:
+**GHCR pull credentials.** The front and backend images are private GHCR
+packages and each Docker user has its own credentials: `deploy` (used by
+`deploy.sh` and `deploy-stg.sh`, which pull the backend image on every deploy) and
+`gh-runner` (used by this job). Without a login the job dies at `docker compose
+up -d` (or the deploy script at its pull) with `error from registry:
+unauthorized`. Log in once per user, typing the token (read access to packages
+only) at the prompt so it never lands in a shell history, a ticket or a chat:
 
 ```bash
 sudo -u gh-runner -H docker login ghcr.io -u <github-user>
 sudo -u gh-runner -H docker manifest inspect \
   ghcr.io/lumina-w/terracore-front@sha256:<a digest that exists>   # JSON, not "unauthorized"
+
+docker login ghcr.io -u <github-user>          # as deploy
+docker manifest inspect \
+  ghcr.io/lumina-w/terracore-back@sha256:<a digest that exists>    # JSON, not "unauthorized"
 ```
 
 Use a token that can only read packages (`read:packages`). GHCR has historically
@@ -629,8 +680,8 @@ active_queues` must list `celery` and `default`, `LLEN celery` must fall to 0,
 and `docker compose -f backend/docker-compose.prod.yml logs celery | grep
 BILLING_DOUBLE_PAYMENT` should be empty (§ Troubleshooting).
 
-**Staging.** `deploy-stg.sh` rebuilds and recreates `web`, `scheduler`, `celery`
-and `celery-beat` on every redeploy, like `deploy.sh`, so the stg worker picks up
+**Staging.** `deploy-stg.sh` recreates `web`, `scheduler`, `celery`
+and `celery-beat` from the pulled image on every redeploy, like `deploy.sh`, so the stg worker picks up
 `-Q celery,default` and the beat expiry on the first stg deploy after this
 change. Before it, the script only recreated `web` and `nginx`, and a stg stack
 last deployed by the old script keeps the old worker (`-Q default`) and a beat
@@ -639,7 +690,7 @@ without `expire_seconds` until it is redeployed. A plain `up -d` from
 with the image it already has, and that old image writes its schedule back to
 the `PeriodicTask` rows without expiry on every start. To fix a stack by hand
 without a full redeploy:
-`docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps --build celery celery-beat scheduler`.
+`docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps celery celery-beat scheduler`.
 The drain above happens when the worker restarts.
 
 **Removing `default`.** Once both of these hold in prod and in stg:
@@ -741,8 +792,10 @@ Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
    ```
 
 5. Deploy by re-running the failed CD Production run of `main` (or with the next
-   push to `main`). `deploy.sh` finds no `terracore-web`, takes the first-deploy
-   path (pull, build, `up -d`, health, `migrate`) and everything starts under
+   push to `main`). Its `image` job already pushed the image, and re-running only
+   the failed `deploy` job reuses that digest. `deploy.sh` finds no `terracore-web`,
+   takes the first-deploy path (pull, build nginx, record the digest, `up -d`,
+   health, `migrate`) and everything starts under
    `terracore-prod`. If a hand-made nginx configuration existed in the legacy
    container (for example a shared front-door config), it is not carried over: the
    new `nginx` serves only `backend/nginx/nginx.prod.conf`.

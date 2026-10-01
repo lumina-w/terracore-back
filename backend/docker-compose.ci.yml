@@ -1,0 +1,19 @@
+# Used only by the "Docker build (backend)" check of ci.yml (shared-ci-django.yml's
+# docker-build job: `docker compose -f docker-compose.ci.yml build web nginx`).
+#
+# docker-compose.prod.yml and docker-compose.stg.yml run the application image that CD
+# pushes to GHCR, so they have nothing to build and need BACK_IMAGE_TAG to even load.
+# This file builds the same Dockerfiles, from the same context, to prove on every pull
+# request that the images CD will build still build. It is never deployed.
+name: terracore-ci
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+
+  nginx:
+    build:
+      context: .
+      dockerfile: Dockerfile.nginx
