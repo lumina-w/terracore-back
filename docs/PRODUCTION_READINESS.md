@@ -14,7 +14,16 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
 
 - **Staging** runs the whole new flow end to end: the image is built, scanned with
   Trivy and pushed to GHCR by CI, and `deploy-stg.sh` deploys it by digest into the
-  isolated stack. Reachable at `https://stg.terracoreapp.co`.
+  isolated stack. Reachable at `https://stg.terracoreapp.co`. On 2026-10-01 it was
+  rebuilt from zero: everything old was removed, then a manual CD Staging run took the
+  first-deploy path (pull, build nginx, `up -d`, wait for `web`, `migrate` on an empty
+  database, health on the first attempt). The read-only check on the VPS found the 8
+  containers running, the new volumes and network created that day, all migrations
+  applied, 0 tenants and 0 users, and production unchanged. That is the path
+  production takes on its first deploy.
+- **Production starts with an empty database** (founder's decision, 2026-10-01). See
+  § 2 and DEPLOYMENT.md § Moving production to the isolated stack, variant "Starting
+  empty".
 - **Production** runs, as of the 2026-09-30 audit, as the legacy compose project
   `backend` with containers built on the host and the volumes
   `backend_postgres_data` and `backend_media_data`. It has not been moved.
@@ -63,9 +72,14 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
 
 ## 2. Decisions only the founder can make
 
-- [ ] **What "from scratch" means for the production database.** Keep the current
-  data (one tenant and one user on 2026-09-30) or start empty. It is not defined in any
-  document, and emptying volumes is irreversible.
+- [x] **What "from scratch" means for the production database.** Decided on
+  2026-10-01: production starts with an empty database, and the one tenant and one user
+  of 2026-09-30 are not carried over. The move does not copy the data, so the old
+  volumes `backend_postgres_data` and `backend_media_data` stay untouched as the
+  rollback and as the only copy of that data.
+- [ ] **What happens to the old volumes.** Kept for several days after the move and
+  removed only with an explicit decision, because `docker volume rm` is irreversible
+  (§ 4). Not decided yet.
 - [ ] **The maintenance window** (15 to 20 minutes) and its date.
 - [ ] **Offsite backups.** Pick a provider for the rclone copy, or accept disk-only
   backups for the launch. See § 5.
@@ -98,20 +112,31 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
 
 - [x] Free disk for a second copy of both volumes: 82 GB free, the volumes hold about
   69 MB (2026-09-30).
-- [ ] Row counts of tenants and users recorded right before the move, to compare after
-  (1 and 1 on 2026-09-30).
+- [ ] Row counts of tenants and users recorded right before the move (1 and 1 on
+  2026-09-30). The new stack starts empty, so after the move the counts must be 0 and 0;
+  the recorded ones say what was left behind.
 - [ ] A fresh dump taken right before the move (runbook step 1) and its size
-  checked.
+  checked. It is the only portable copy of the data that is not carried over, and it
+  can feed the restore test in § 5.
 - [ ] The old volumes stay untouched as the rollback and are removed only after the
-  new stack has completed a nightly backup, with an explicit decision.
+  new stack has completed a nightly backup, with an explicit decision. They are the
+  only place the pre-move data lives besides that dump.
+- [ ] No `terracore_prod_*` volume exists with data before the move (the empty start
+  relies on the first deploy creating them; one that already holds data would be
+  adopted as is). `docker volume ls --filter name=terracore_prod_` is empty.
 - [x] The migrations `finance 0005` and `facilities 0004` ran in staging on
-  2026-09-30. In production they run on the first deploy. They are laxer than the
-  constraints they replace; going back can fail if an active and a deleted record
-  share a name in the same tenant (the detection SQL is in back #222).
+  2026-09-30, and on an empty database in the staging first deploy of 2026-10-01
+  (every migration from `core.0001` to `token_blacklist.0013` applied). In production
+  they run on the first deploy, also on an empty database. They are laxer than the
+  constraints they replace; reversing them once data exists can fail if an active and a
+  deleted record share a name in the same tenant (the detection SQL is in back #222).
+  Rolling back to the old volumes does not reverse them: those volumes were never
+  migrated by the new code.
 - [ ] The 60 messages waiting in the `celery` queue: the move drops them with Redis
   (no volume). If the stack were ever restarted without the move, the new workers would
   run all of them; with `charge_single_tenant` among them, a card would be charged once
-  per copy. Beat publishes the next ones on schedule.
+  per copy. Beat publishes the next ones on schedule. With an empty database there is
+  no tenant to charge once the move is done.
 
 ## 5. Backups
 
@@ -138,7 +163,10 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
   docker rm -f terracore-restore-test
   ```
 
-  The count must match the tenants in production. Record the date of the test here.
+  The count must match the tenants in the database the dump came from. Production
+  starts empty, so a nightly dump taken before anyone signs up proves little; the dump
+  of runbook step 1 holds the pre-move tenant and is a better input for the first test.
+  Record the date of the test here.
 - [ ] The media backup (`ops/backup-media.sh`) produced a tar and it lists correctly
   (`tar tzf`).
 - [ ] Offsite copy: decided (§ 2) and, if on, `rclone` installed (it is not),
@@ -226,16 +254,19 @@ Details and file references: `open-findings-2026-09-30.md` in `terracore-docs`.
 ## 9. The day (sequence, not for now)
 
 1. The founder confirms in writing and the window starts.
-2. Fresh backup (`./ops/backup-all.sh`) and the tenant and user counts.
+2. Fresh backup (`./ops/backup-all.sh`) and the tenant and user counts. The data is not
+   carried over (§ 2), so this dump and these counts are the record of what stays in
+   the old volumes.
 3. Merge `stg -> main` in `terracore-back` by hand. Wait for `CD Production`: `test`
    and `image` green, `deploy` stopped at the project guard.
 4. Merge `stg -> main` in `terracore-front` by hand. Its `CD Production` publishes
    `main-<sha>` and dispatches the digest.
-5. Run DEPLOYMENT.md § Moving production to the isolated stack, steps 1 to 6.
+5. Run DEPLOYMENT.md § Moving production to the isolated stack, variant "Starting
+   empty" (steps 1, 2, 4, 5 and 6; the copy of step 3 does not run).
 6. Switch certbot to webroot (§ SSL renewal).
-7. Verify: health through `https://terracoreapp.co/api/v1/health/`, sign-in on
-   `https://app.terracoreapp.co`, Celery queues, a manual backup, the counts from
-   step 2.
+7. Verify: health through `https://terracoreapp.co/api/v1/health/`, the counts are 0
+   and 0, every migration applied, a first sign-up on `https://app.terracoreapp.co`,
+   Celery queues, a manual backup.
 8. Keep the old volumes for several days; remove them later, with an explicit
    decision.
 

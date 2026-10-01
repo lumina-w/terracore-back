@@ -781,6 +781,9 @@ The move recreates every production container and copies the data into the new
 volumes. It needs a maintenance window of a few minutes. The old volumes are not
 touched, so they are the rollback.
 
+The founder decided on 2026-10-01 that production starts with an empty database. That
+decision uses the variant "Starting empty" below, which skips the copy of step 3.
+
 Preconditions:
 
 - The change is on `main`, and no CD Production or front dispatch run is in progress.
@@ -873,11 +876,42 @@ Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
    volume is irreversible (`docker volume rm backend_postgres_data
    backend_media_data`, then `docker network rm backend_default` if it is empty).
 
+#### Starting empty (decided 2026-10-01)
+
+Production does not carry the old data over. Run the steps above with these
+differences:
+
+- Step 1 still runs. The dump and the counts are the record of what stays in the old
+  volumes (one tenant and one user on 2026-09-30) and a good input for the first restore
+  test (PRODUCTION_READINESS.md § 5).
+- Step 2 and step 4 run as written: the legacy containers are stopped and then removed,
+  never with `-v`.
+- Step 3 does not run. Instead, before step 5, check that no `terracore_prod_*` volume
+  holds data: `docker volume ls --filter name=terracore_prod_` should list nothing. A
+  volume that already exists with data would be adopted by the new stack as is. If one
+  is there and empty, it is fine (compose creates named volumes on any `up`).
+- Step 5 is the same first-deploy path staging took on 2026-10-01: pull, build nginx,
+  record the digest, `up -d` (which creates the two volumes and the network empty),
+  wait for `web`, `migrate` from `core.0001`, health.
+- Step 6 changes the comparison. The counts are `0 0`, not those of step 1.
+  `docker exec terracore-web python manage.py showmigrations finance facilities billing
+  accounts` must show every migration applied, and the volumes `terracore_prod_*` must
+  have the day's `CreatedAt`.
+- The first account is created by signing up on the app. The panels at `/console/` and
+  `/lw-console/` need a superuser, which an empty database does not have; create one
+  with `docker exec -it terracore-web python manage.py createsuperuser` (the command
+  the README uses locally; it has not been run in production). Both panels stay closed
+  to the internet and are reached through an SSH tunnel.
+- Step 7 keeps its meaning with a different weight: `backend_postgres_data` and
+  `backend_media_data` now hold the only copy of the old data besides the dump. Removing
+  them is a separate, explicit decision.
+
 Rollback, while the old volumes are untouched: stop and remove the new containers
 (`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
 redeploy the previous `main` commit with its own compose file, which still uses
 `backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
-in `terracore-docs`).
+in `terracore-docs`). With an empty start, anything created in the new stack after the
+move (sign-ups, payments) is not in those volumes and is lost on a rollback.
 
 Staging has been isolated since it was created, but its TLS files used to live in
 `/home/deploy/certs-stg`. Before this change reaches `stg`, copy them:
