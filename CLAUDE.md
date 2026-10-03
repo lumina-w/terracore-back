@@ -107,6 +107,19 @@ tamaño, descomprimido, filas y columnas, y `openpyxl` en `read_only` + `data_on
 fórmulas). Un endpoint de import nuevo llama a `import_records`, no lee `request.data` a mano.
 Detalle en `docs/API.md § Importación desde Excel`.
 
+## WhatsApp (Cloud API de Meta)
+
+Las alertas de `notifications/` pueden salir también por WhatsApp. El cliente HTTP vive aislado
+en `notifications/whatsapp.py` (normaliza a E.164, enmascara teléfonos, envía plantillas, nunca
+registra token ni número completo), la lógica en `notifications/services.py`
+(`dispatch_whatsapp`, `update_preferences`) y el envío en la tarea Celery
+`notifications.tasks.send_whatsapp_notification` (reintentos con backoff solo en fallos
+transitorios). Todo se configura por entorno (`WHATSAPP_*`) y falla cerrado. Las preferencias
+son `NotificationPreference` (opt-in explícito, apagado por defecto, ligado al teléfono
+autorizado) y se exponen en `/notifications/preferences/`. Una notificación nueva con alerta
+debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
+`docs/DEPLOYMENT.md § WhatsApp notifications`.
+
 ## Estructura de Apps
 
 ```

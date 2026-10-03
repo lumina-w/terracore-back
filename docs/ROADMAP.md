@@ -12,5 +12,5 @@ The product-wide roadmap, with the full description of each item, lives in
   without a facility (Semilla has exactly one). Matching onboarding flow in `terracore-front`.
 - **Import from Excel besides CSV**, with the matching change in `terracore-front`.
 - **Add the Hortalizas crop type** (also in `terracore-front`).
-- **WhatsApp notifications.** Notifications are in-app only for now. Planned: a WhatsApp
+- **WhatsApp notifications.** Sending is built (Cloud API, opt-in preferences); pending: owner setup in Meta (see DEPLOYMENT.md). Was: in-app only. Planned: a WhatsApp
   integration that sends them (preferences live in `terracore-front`).

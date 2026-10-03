@@ -244,6 +244,21 @@ EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@terracoreapp.co")
 FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:5173")
 
+# WhatsApp Business Cloud API (Meta). Todo por entorno; sin `WHATSAPP_ENABLED`,
+# el token o el id del número no se envía nada (falla cerrado). Ver
+# docs/DEPLOYMENT.md § WhatsApp notifications.
+WHATSAPP_ENABLED = config("WHATSAPP_ENABLED", cast=bool, default=False)
+WHATSAPP_ACCESS_TOKEN = config("WHATSAPP_ACCESS_TOKEN", default="")
+WHATSAPP_PHONE_NUMBER_ID = config("WHATSAPP_PHONE_NUMBER_ID", default="")
+WHATSAPP_API_VERSION = config("WHATSAPP_API_VERSION", default="v21.0")
+WHATSAPP_TEMPLATE_LANGUAGE = config("WHATSAPP_TEMPLATE_LANGUAGE", default="es")
+# Plantilla por defecto y una por categoría (dos variables: {{1}} título, {{2}} detalle).
+WHATSAPP_TEMPLATE_DEFAULT = config("WHATSAPP_TEMPLATE_DEFAULT", default="terracore_alerta")
+WHATSAPP_TEMPLATES = {
+    category: config(f"WHATSAPP_TEMPLATE_{category.upper()}", default=WHATSAPP_TEMPLATE_DEFAULT)
+    for category in ("stock", "vaccines", "animal_health", "finance", "billing")
+}
+
 # Celery
 from celery.schedules import crontab  # noqa: E402
 

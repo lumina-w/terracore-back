@@ -1025,11 +1025,42 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | `GET` | `/notifications/?global=true` | Yes | Solo para Admin: la actividad de todo el tenant, un solo registro por evento (las copias de otros destinatarios con el mismo `event_id` no se repiten), `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
+| `GET` `PATCH` | `/notifications/preferences/` | Yes | Tus preferencias de aviso por WhatsApp (ver abajo) |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
 | `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida. Las de herramientas exigen plan Profesional o Enterprise |
 | `PATCH` | `/notifications/{id}/` | Yes | Marca esa notificación como leída |
 | `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
 | `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
+
+**`/notifications/preferences/`** (cualquier rol autenticado, siempre las propias). `GET` responde:
+
+```json
+{
+  "whatsapp_available": true,
+  "whatsapp_enabled": false,
+  "whatsapp_categories": ["stock", "vaccines", "animal_health", "finance", "billing"],
+  "whatsapp_consent_at": null,
+  "whatsapp_active": false,
+  "phone_masked": "+57 ******4567",
+  "phone_valid": true,
+  "categories": [{"key": "stock", "label": "Stock bajo o crítico de insumos"}]
+}
+```
+
+`PATCH` acepta `whatsapp_enabled` (bool) y `whatsapp_categories` (lista de claves de
+`categories`), parciales. Activar WhatsApp es un opt-in explícito (por defecto apagado):
+exige un rol que reciba notificaciones (admin u operario; si no, `400` en `whatsapp_enabled`)
+y un teléfono válido `+<indicativo> <número>` en el perfil (si no, `400` con `errors.phone`), y
+guarda `whatsapp_consent_at` y el número autorizado. Si luego cambias de teléfono, el envío se
+detiene (`whatsapp_active: false`) hasta que vuelvas a activarlo. El teléfono nunca sale
+completo, solo enmascarado. `whatsapp_available` dice si el servidor tiene WhatsApp configurado.
+
+Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), agrupadas en
+`stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
+`animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`) y `billing` (`trial_10_days`,
+`trial_5_days`, `trial_expired`, `payment_declined`), y nunca las copias que nacen leídas (las
+del propio autor). El envío usa plantillas aprobadas de Meta (`docs/DEPLOYMENT.md § WhatsApp
+notifications`).
 
 `POST /notifications/read/` acepta una lista `ids` y marca solo esas. Si la
 omites o va vacía, marca como leídas **todas** tus notificaciones pendientes:
