@@ -1,7 +1,13 @@
 from rest_framework import serializers
+from rest_framework.fields import empty
 
 from facilities.models import Facility
-from facilities.services import ensure_facility_not_deleted, ensure_facility_permitted
+from facilities.services import (
+    FACILITY_REQUIRED_CODE,
+    FACILITY_REQUIRED_MSG,
+    ensure_facility_not_deleted,
+    ensure_facility_permitted,
+)
 
 
 class TenantScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
@@ -33,10 +39,17 @@ class PermittedFacilityField(TenantScopedPrimaryKeyRelatedField):
     sede de su mismo tenant. Este campo suma esa regla a la de tenant: una sede
     fuera de las permitidas es un 400 por campo (`errors.facility`).
 
-    Qué sedes cuentan como permitidas, y qué pasa con un registro sin sede, lo
-    decide `facilities.services.ensure_facility_permitted`; aquí solo se aplica.
-    Sin sede (`null` o campo ausente) no se valida nada, y un usuario sin filas de
-    permiso no tiene restricción.
+    Qué sedes cuentan como permitidas lo decide
+    `facilities.services.ensure_facility_permitted`; aquí solo se aplica. Un usuario
+    sin filas de permiso no tiene restricción de sede.
+
+    **La sede es obligatoria al crear.** Sin sede (`null` o campo ausente) un alta
+    es un 400 por campo (`errors.facility`, código `facility_required`): ningún
+    módulo crea registros sin sede, ni por REST, ni por importe CSV, ni por el push
+    de `/sync/` (sus serializers heredan este campo). La regla es solo de escritura
+    nueva: un registro anterior sin sede sigue legible y editable sin mandarla,
+    así que no se rompen datos existentes. Quitarle la sede a un registro que ya la
+    tiene también se rechaza; uno que nunca la tuvo puede seguir sin ella.
 
     Una sede con borrado suave se rechaza al crear o al cambiar la sede del
     registro, igual que las lecturas con `?facility=` (ver
@@ -54,6 +67,16 @@ class PermittedFacilityField(TenantScopedPrimaryKeyRelatedField):
         kwargs.setdefault("required", False)
         kwargs.setdefault("allow_null", True)
         super().__init__(**kwargs)
+
+    def validate_empty_values(self, data):
+        if data is empty or data is None:
+            current = self._current_facility_id()
+            creating = getattr(self.parent, "instance", None) is None
+            if creating or (data is None and current is not None):
+                raise serializers.ValidationError(
+                    FACILITY_REQUIRED_MSG, code=FACILITY_REQUIRED_CODE
+                )
+        return super().validate_empty_values(data)
 
     def to_internal_value(self, data):
         facility = super().to_internal_value(data)

@@ -15,7 +15,7 @@ from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
 from core.spreadsheet import import_records
-from facilities.services import scope_to_permitted_facilities
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
 
 from .models import StockMovement, Supply, Tool
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -112,6 +112,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     )
     def bulk_import(self, request):
         records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []
@@ -425,6 +426,7 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     )
     def bulk_import(self, request):
         records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []

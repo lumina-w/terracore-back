@@ -5,6 +5,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.models import Tenant
+from facilities.models import Facility
 from inventory.models import Supply
 from production.serializers import ProductionBatchSerializer
 
@@ -62,12 +63,14 @@ class TestTenantScopedFieldResolvesOnlyOwnTenant:
         class _Req:
             tenant = admin_a.tenant
 
+        facility = Facility.objects.create(tenant=admin_a.tenant, name="Sede A")
         serializer = ProductionBatchSerializer(
             data={
                 "date": "2026-01-10",
                 "product_type": "leche",
                 "quantity": "10",
                 "unit": "L",
+                "facility": str(facility.pk),
                 "responsible": str(admin_a.pk),
             },
             context={"request": _Req()},

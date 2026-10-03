@@ -142,6 +142,18 @@ abrir el modal "mejora a `next_plan` para añadir más usuarios/sedes" sin leer 
 `next_plan` es el plan al que hay que subir (`profesional` o `enterprise`). Los topes y el
 uso actual también viajan antes de intentar el alta, en `GET /billing/status/` → `limits`.
 
+**Sede obligatoria** (crear en animales, cultivos, lotes, insumos, herramientas, compras y
+pérdidas; importes CSV; push de `/sync/`), `400`:
+```json
+{
+  "detail": "Selecciona una sede para guardar este registro. Si todavía no tienes una, crea tu primera sede en Sedes.",
+  "errors": { "facility": ["Selecciona una sede para guardar este registro. Si todavía no tienes una, crea tu primera sede en Sedes."] }
+}
+```
+El código del error de campo es `facility_required`. `detail` repite el mensaje (en vez del
+resumen genérico de campos) para que el cliente lo muestre tal cual y lleve a crear la sede.
+Detalle de la regla en [Sede obligatoria](#sede-obligatoria).
+
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
 ```json
@@ -683,7 +695,8 @@ por campo. Mismo contrato que `POST /animals/import/`.
 
 ### Inventory — `/api/v1/inventory/`
 
-Insumos y herramientas tienen un campo `facility` opcional y sus listados aceptan
+Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
+[Sede obligatoria](#sede-obligatoria)), y sus listados aceptan
 `?facility=<uuid>` (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 #### Supplies
@@ -846,7 +859,8 @@ comprueba antes que los valores.
 ### Production — `/api/v1/production/batches/`
 
 Standard CRUD on production batches. El listado acepta `?facility=<uuid>` y el lote
-tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuuid)).
+tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-obligatoria) y
+[Filtro `?facility=`](#filtro-facilityuuid)).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -1312,6 +1326,11 @@ Cada registro del outbox cae en una de tres listas:
   "plan_limit_reached"`, `resource`, `current_count`, `limit`, `plan`, `next_plan`,
   `upgrade_url`) y la entrada trae además `code` al nivel raíz. Cuentan las sedes
   creadas antes en el mismo push, y una sede borrada libera cupo.
+- Crear sin `facility` (ausente o `null`) en `animals`, `crops`, `supplies`, `tools`,
+  `production_batches`, `purchases` o `losses`: `detail` es el mensaje de
+  [Sede obligatoria](#sede-obligatoria), `errors.facility` el mismo texto y la entrada trae
+  `code: "facility_required"` al nivel raíz. Editar un registro que ya existía sin sede
+  (el outbox reenvía el registro entero) sí se admite.
 - Un `facility` (o, en `vaccine_records`, el del `animal`) fuera de las sedes
   permitidas del usuario. El admin no está acotado nunca.
 - Un registro existente fuera de las sedes permitidas del usuario.
@@ -1641,6 +1660,34 @@ sus serializers. En `Animal` convive con el campo de texto `location` (aún no
 reemplazado). `VaccineRecord` **no** tiene sede propia: hereda la de su animal, que es la
 única fuente de verdad. No se puede borrar una sede con registros asociados.
 
+#### Sede obligatoria
+
+Ningún módulo operativo crea registros sin sede: `facility` es obligatorio al **crear**
+animales, cultivos, lotes de producción, insumos, herramientas, compras y pérdidas, por
+REST, por importe CSV (`POST .../import/`) y por el push de `/sync/` (los
+`*SyncWriteSerializer` heredan el campo). Un alta sin `facility`, o con `facility: null`, es un
+`400` por campo (`errors.facility`, código `facility_required`, mensaje en el recuadro de
+errores de arriba). La implementa `PermittedFacilityField` (`core/fields.py`), así que la
+misma regla de sede permitida, tenant y sede borrada corre en el mismo punto.
+
+- **Datos existentes.** La regla es solo de escritura nueva; no hay migración ni se toca
+  ningún registro. Uno anterior sin sede se sigue leyendo y editando (`PATCH`, `PUT` u outbox)
+  sin mandar `facility`. Se le puede asignar una sede. Lo que se rechaza es quitarle la sede a
+  un registro que ya la tiene (`facility: null` es `400`); uno que nunca la tuvo puede seguir
+  sin ella.
+- **Importes CSV.** Un archivo no suele traer sede, así que el cuerpo admite `facility` en la
+  raíz (`{"facility": "<uuid>", "records": [...]}`) que se copia a las filas que no traen la
+  suya; una fila con `facility` propio la conserva. Cada fila pasa por el mismo campo (tenant,
+  permisos, sede borrada). Sin sede ni en la fila ni en la raíz, el importe se rechaza
+  entero: animales y cultivos como `VALIDATION_FAILED` (la fila lleva `Campo 'Sede': ...`), insumos,
+  herramientas y lotes con `created: 0` y el mensaje en `errors[].detail`.
+- **Sin sede en el tenant.** Un tenant sin ninguna sede no puede crear nada: el mensaje manda a
+  crear la primera (`POST /facilities/`, solo Admin). Semilla tiene exactamente una. El servidor no elige
+  la sede por el cliente: la manda el cliente (terracore-front usa la sede activa o, si el tenant
+  tiene una sola, esa).
+- **Fuera de la regla.** Las vacunas no tienen sede propia (la heredan del animal, y un animal
+  nuevo ya la trae), los proveedores son del tenant entero y las sedes no pertenecen a otra sede.
+
 #### Filtro `?facility=<uuid>`
 
 Aceptado por los listados y los agregados que leen esos modelos:
@@ -1667,7 +1714,8 @@ Reglas:
 - Una sede inexistente, con soft-delete, de otro tenant o un uuid mal formado devuelve
   `400 {"detail": "Sede no encontrada."}`, nunca una lista vacía que se leería como
   "esta sede no tiene datos".
-- Los registros **sin sede asignada** solo aparecen en el consolidado. Mientras queden
+- Los registros **sin sede asignada** (solo los anteriores a que la sede fuera obligatoria)
+  solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
 - `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
   devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila
