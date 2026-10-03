@@ -82,7 +82,7 @@ def _format_import_errors(serializer_errors, record):
                 "type",
                 OpenApiTypes.STR,
                 required=False,
-                enum=["platano", "cacao", "maiz", "cafe", "otro"],
+                enum=["platano", "cacao", "maiz", "cafe", "hortalizas", "otro"],
             ),
             OpenApiParameter(
                 "status",

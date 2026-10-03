@@ -619,7 +619,7 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 {
   "id": "uuid",
   "code": "string",
-  "type": "platano|cacao|maiz|cafe|otro",
+  "type": "platano|cacao|maiz|cafe|hortalizas|otro",
   "variety": "string",
   "area_hectares": "decimal",
   "planting_date": "YYYY-MM-DD",
