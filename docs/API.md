@@ -434,7 +434,11 @@ contrato de errores, "Límite de usuarios o sedes del plan"; topes en `core/plan
 Detalle, edición (Admin) o baja definitiva (Admin, hard-delete) de un usuario
 del tenant. `PATCH` acepta los mismos campos que `POST /users/` más
 `is_active`; un Admin no puede cambiarse su propio `role` ni `is_active`
-(`403`), y `DELETE` sobre la propia cuenta también es `403`.
+(`403`), y `DELETE` sobre la propia cuenta también es `403`. Tampoco puede cambiar el
+`role` ni el `is_active` de otro Admin (reenviar el valor actual no cuenta como cambio) ni
+eliminarlo: `403` con `"No puedes modificar ni eliminar a otro administrador."`. El resto
+de campos de otro Admin sí se editan. Como ningún Admin puede quitarle el rol, desactivar
+o eliminar a otro ni a sí mismo, el tenant nunca se queda sin admin por esta vía.
 
 #### POST `/users/{id}/reset-password/`
 Admin envía un enlace de restablecimiento a otro usuario del tenant.
