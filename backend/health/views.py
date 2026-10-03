@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from animals.models import Animal
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from core.spreadsheet import import_records
 from notifications.activity import activity_batch
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
@@ -251,9 +252,7 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer(), extra_columns=("animal_code",))
 
         tenant = request.tenant
         if tenant is None:

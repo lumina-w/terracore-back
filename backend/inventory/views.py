@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
+from core.spreadsheet import import_records
 from facilities.services import scope_to_permitted_facilities
 
 from .models import StockMovement, Supply, Tool
@@ -110,9 +111,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
 
         created = 0
         errors = []
@@ -425,9 +424,7 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
 
         created = 0
         errors = []

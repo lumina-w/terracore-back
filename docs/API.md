@@ -524,6 +524,41 @@ sesión de `/lw-console/`, que no usa JWT.
 
 ---
 
+### Importación desde Excel (`.xlsx`)
+
+Los `POST .../import/` de Animals, Crops, Inventory (`supplies` y `tools`),
+Production y Health aceptan los mismos datos de dos formas, con el mismo contrato
+de respuesta (`SUCCESS` `201`, o `VALIDATION_FAILED` `400` con `error_rows` y el
+detalle por campo) y las mismas validaciones por fila:
+
+- `application/json` con `{"records": [...]}` (lo que ya enviaba el cliente, que
+  lee el CSV en el navegador);
+- `multipart/form-data` con el libro de Excel en el campo `file`.
+
+Con `file` el servidor lee la **primera hoja**: la primera fila es el
+encabezado y cada nombre es un campo de la API (`code`, `type`, `birth_date`,
+...; en Health también `animal_code`), sin distinguir mayúsculas. Una columna que
+no es un campo escribible del recurso (`id`, `tenant`, o un nombre inventado) es
+`400` con la lista de columnas válidas. Las celdas vacías se omiten, como un
+opcional que el cliente no envía; las filas totalmente vacías se saltan; las
+fechas de Excel salen como `YYYY-MM-DD` y los números como texto (`445.5`,
+`1001`). `row` en los errores cuenta filas de datos (la primera bajo el
+encabezado es la 1).
+
+Límites y rechazos (todos `400 {"detail": ...}`, nunca se crea nada):
+
+| Caso | Regla |
+|------|-------|
+| Tipo | Se decide por el contenido, no por el nombre ni el `Content-Type`. Solo un `.xlsx` (ZIP OOXML con `xl/workbook.xml`) |
+| `.xls` (OLE2, Excel 97-2003) | Rechazado |
+| `.xlsm` (con `vbaProject.bin`) | Rechazado: no se admiten macros |
+| Tamaño | Máximo 5 MB subido y 50 MB ya descomprimido (bomba zip) |
+| Filas / columnas | Máximo 5000 filas de datos y 50 columnas |
+| Fórmulas | Nunca se evalúan: se lee el valor que Excel guardó (`openpyxl` con `read_only` y `data_only`) |
+
+La autorización, el tope de plan y el aislamiento por tenant son los del endpoint
+sin cambios: solo Admin importa, y el tenant sale del JWT.
+
 ### Animals — `/api/v1/animals/`
 
 All endpoints require auth. All results scoped to tenant. El listado acepta
@@ -536,7 +571,7 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `GET` | `/animals/{id}/` | Animal detail |
 | `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
 | `DELETE` | `/animals/{id}/` | Soft-delete animal |
-| `POST` | `/animals/import/` | Bulk CSV import (admin only), mismo contrato que `/crops/import/` |
+| `POST` | `/animals/import/` | Bulk import desde `records` (CSV leído por el cliente) o `file` `.xlsx` (admin only), mismo contrato que `/crops/import/` |
 | `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 
@@ -609,7 +644,7 @@ Registro de cultivos, con la misma forma que Animals: alcance por tenant, códig
 | `GET` | `/crops/{id}/` | Crop detail |
 | `PUT`, `PATCH` | `/crops/{id}/` | Update crop |
 | `DELETE` | `/crops/{id}/` | Soft-delete crop |
-| `POST` | `/crops/import/` | Bulk CSV import (admin only) |
+| `POST` | `/crops/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 
 Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 (`{"code": "Ya existe un cultivo con este código en esta finca."}`), no `500`.
@@ -661,7 +696,7 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `PUT`, `PATCH` | `/inventory/supplies/{id}/` | Update supply (`quantity` se ignora, ver abajo) |
 | `DELETE` | `/inventory/supplies/{id}/` | Soft delete supply |
 | `GET` | `/inventory/supplies/stats/?facility=<uuid>` | Quantities grouped by category, sin insumos borrados |
-| `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list (Admin) |
+| `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list or a `file` `.xlsx` (Admin) |
 | `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 | `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
 | `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` and optional `nota` |
@@ -719,7 +754,7 @@ Disponible desde el plan Profesional.
 | `GET` | `/inventory/tools/{id}/` | Tool detail |
 | `PUT`, `PATCH` | `/inventory/tools/{id}/` | Update tool |
 | `DELETE` | `/inventory/tools/{id}/` | Soft delete tool |
-| `POST` | `/inventory/tools/import/` | Bulk import from a `records` list (Admin, Professional or Enterprise) |
+| `POST` | `/inventory/tools/import/` | Bulk import from a `records` list or a `file` `.xlsx` (Admin, Professional or Enterprise) |
 
 **Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
@@ -820,7 +855,7 @@ tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuu
 | `GET` | `/production/batches/{id}/` | Batch detail |
 | `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
 | `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
-| `POST` | `/production/batches/import/` | Bulk CSV import (admin only) |
+| `POST` | `/production/batches/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 | `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
@@ -899,7 +934,7 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
 | `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve el insumo descontado (Admin) |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
-| `POST` | `/health/vaccines/import/` | Import de historiales sanitarios (admin) |
+| `POST` | `/health/vaccines/import/` | Import de historiales sanitarios desde `records` o `file` `.xlsx` (admin) |
 
 **Filtros del listado:** `facility`, `expired=true` (vencidas, excluye
 `result=exitoso`), `due_soon=true` (vencen en los próximos 30 días, misma

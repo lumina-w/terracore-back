@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from core.spreadsheet import import_records
 from facilities.services import scope_to_permitted_facilities
 from notifications.activity import activity_batch
 
@@ -164,9 +165,7 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
 
         tenant = request.tenant
         if tenant is None:

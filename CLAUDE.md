@@ -78,6 +78,18 @@ lo que cambia, para no romper a los usuarios con datos anteriores. `POST /auth/g
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
 `docs/API.md`.
 
+## Importaciones masivas (CSV y Excel)
+
+Los `POST .../import/` (animals, crops, inventory supplies/tools, production, health) reciben
+`{"records": [...]}` (el cliente lee el CSV en el navegador) o un `.xlsx` en el campo `file`
+(`multipart/form-data`). `core/spreadsheet.py::import_records(request, serializer)` es el único
+punto que convierte el libro en esa misma lista, y el endpoint la valida con sus reglas de
+siempre: nada de validación de negocio en el parser. El encabezado usa los campos de la API.
+El tipo se decide por contenido (solo ZIP OOXML; `.xls` y `.xlsm` se rechazan), con topes de
+tamaño, descomprimido, filas y columnas, y `openpyxl` en `read_only` + `data_only` (no evalúa
+fórmulas). Un endpoint de import nuevo llama a `import_records`, no lee `request.data` a mano.
+Detalle en `docs/API.md § Importación desde Excel`.
+
 ## Estructura de Apps
 
 ```
