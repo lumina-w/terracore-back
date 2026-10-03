@@ -31,7 +31,13 @@ from .serializers_users import (
     UserListSerializer,
     UserUpdateSerializer,
 )
-from .services import blacklist_refresh_token, password_policy_errors, update_tenant_company
+from .services import (
+    PEER_ADMIN_MSG,
+    blacklist_refresh_token,
+    changes_peer_admin_protected_fields,
+    password_policy_errors,
+    update_tenant_company,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -349,6 +355,8 @@ class UserDetailView(APIView):
                     {"detail": "No puedes modificar tu propio rol ni estado."}, status=403
                 )
         user = self._get_user(request, pk)
+        if changes_peer_admin_protected_fields(user, request.user, request.data):
+            return Response({"detail": PEER_ADMIN_MSG}, status=403)
         serializer = UserUpdateSerializer(
             user, data=request.data, partial=True, context={"request": request}
         )
@@ -360,6 +368,8 @@ class UserDetailView(APIView):
         if str(pk) == str(request.user.id):
             return Response({"detail": "No puedes eliminar tu propia cuenta."}, status=403)
         user = self._get_user(request, pk)
+        if user.role == User.Role.ADMIN:
+            return Response({"detail": PEER_ADMIN_MSG}, status=403)
         user.delete()
         return Response(status=204)
 

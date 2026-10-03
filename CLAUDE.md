@@ -67,6 +67,23 @@ del tenant al crearse (`Payment.referral_code`). `GET /billing/status/` expone
 `referral_code` y `referral_editable`, nunca el nombre del vendedor. Detalle en
 `docs/API.md § Código de referido`.
 
+## Sede obligatoria
+
+Ningún módulo operativo crea registros sin sede: `facility` es obligatorio al **crear**
+animales, cultivos, lotes, insumos, herramientas, compras y pérdidas, por REST, por importe
+CSV y por el push de `/sync/`. Lo aplica `PermittedFacilityField` (`core/fields.py`): `400`
+por campo (`errors.facility`, código `facility_required`, texto en
+`facilities.services.FACILITY_REQUIRED_MSG`, que el handler y `/sync/` suben también a
+`detail`). Es solo de escritura nueva: un registro anterior sin sede se lee y se edita sin
+mandarla, y no hay migración; lo que se rechaza es crear sin sede y quitarle la sede a un
+registro que ya la tiene. Los importes CSV aceptan `facility` en la raíz del cuerpo
+(`facilities.services.apply_import_facility`) para no repetirla en cada fila. Las vacunas
+(sede del animal) y los proveedores (sin sede) quedan fuera. Un modelo operativo nuevo con
+`facility` usa `PermittedFacilityField` y hereda la regla. En los tests, `backend/conftest.py`
+añade la sede del tenant a las altas, importes y registros nuevos de `/sync/` que no la traen
+(como hace el cliente real); un test de la propia regla lo apaga con
+`pytestmark = pytest.mark.no_default_facility`. Detalle en `docs/API.md § Sede obligatoria`.
+
 ## Perfil de usuario
 
 `User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;
@@ -77,6 +94,18 @@ puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios so
 lo que cambia, para no romper a los usuarios con datos anteriores. `POST /auth/google/`
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
 `docs/API.md`.
+
+## Importaciones masivas (CSV y Excel)
+
+Los `POST .../import/` (animals, crops, inventory supplies/tools, production, health) reciben
+`{"records": [...]}` (el cliente lee el CSV en el navegador) o un `.xlsx` en el campo `file`
+(`multipart/form-data`). `core/spreadsheet.py::import_records(request, serializer)` es el único
+punto que convierte el libro en esa misma lista, y el endpoint la valida con sus reglas de
+siempre: nada de validación de negocio en el parser. El encabezado usa los campos de la API.
+El tipo se decide por contenido (solo ZIP OOXML; `.xls` y `.xlsm` se rechazan), con topes de
+tamaño, descomprimido, filas y columnas, y `openpyxl` en `read_only` + `data_only` (no evalúa
+fórmulas). Un endpoint de import nuevo llama a `import_records`, no lee `request.data` a mano.
+Detalle en `docs/API.md § Importación desde Excel`.
 
 ## Estructura de Apps
 

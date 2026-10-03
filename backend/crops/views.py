@@ -11,6 +11,8 @@ from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility
 from notifications.activity import activity_batch
 
 from .models import Crop
@@ -19,6 +21,7 @@ from .serializers import CropSerializer
 from .services import get_filtered_crops
 
 _FIELD_LABELS = {
+    "facility": "Sede",
     "code": "Código",
     "type": "Tipo",
     "variety": "Variedad",
@@ -82,7 +85,7 @@ def _format_import_errors(serializer_errors, record):
                 "type",
                 OpenApiTypes.STR,
                 required=False,
-                enum=["platano", "cacao", "maiz", "cafe", "otro"],
+                enum=["platano", "cacao", "maiz", "cafe", "hortalizas", "otro"],
             ),
             OpenApiParameter(
                 "status",
@@ -150,9 +153,8 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         tenant = request.tenant
         if tenant is None:

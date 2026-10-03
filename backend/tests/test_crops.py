@@ -380,3 +380,24 @@ def test_import_is_admin_only(tenant_admin):
     response = _client(operator).post(IMPORT_URL, {"records": [_payload()]}, format="json")
 
     assert response.status_code == 403
+
+
+def test_create_and_filter_hortalizas_type(tenant_admin):
+    tenant, admin = tenant_admin
+    client = _client(admin)
+
+    created = client.post(CROPS_URL, _payload(code="HOR-001", type="hortalizas"), format="json")
+    _make_crop(tenant, "CUL-002", type="cacao")
+
+    assert created.status_code == 201
+    assert created.data["type"] == "hortalizas"
+    by_type = client.get(CROPS_URL, {"type": "hortalizas"})
+    assert [c["code"] for c in by_type.data] == ["HOR-001"]
+
+
+def test_unknown_crop_type_is_still_rejected(tenant_admin):
+    _, admin = tenant_admin
+
+    response = _client(admin).post(CROPS_URL, _payload(type="frutales"), format="json")
+
+    assert response.status_code == 400

@@ -106,6 +106,35 @@ def ensure_facility_permitted(
 
 FACILITY_DELETED_MSG = "Esa sede fue eliminada. Elige otra sede."
 
+FACILITY_REQUIRED_MSG = (
+    "Selecciona una sede para guardar este registro. "
+    "Si todavía no tienes una, crea tu primera sede en Sedes."
+)
+FACILITY_REQUIRED_CODE = "facility_required"
+
+
+def apply_import_facility(records, default_facility):
+    """Rellena `facility` en cada fila de un importe que no la trae.
+
+    Un archivo CSV no suele tener columna de sede, así que el cliente manda la sede
+    elegida una sola vez (`facility` en la raíz del cuerpo) y aquí se copia a las
+    filas que no la traen. Una fila con su propia sede la conserva. La sede sigue
+    pasando por `PermittedFacilityField`: tenant, permisos y borrado suave se
+    validan por fila, y sin sede ni en la fila ni en la raíz la fila se rechaza con
+    `facility_required`.
+
+    Devuelve copias: no muta `request.data`. Lo que no es un dict se deja tal cual
+    para que el serializer lo rechace como siempre.
+    """
+    if not default_facility:
+        return records
+    out = []
+    for record in records:
+        if isinstance(record, dict) and not record.get("facility"):
+            record = {**record, "facility": default_facility}
+        out.append(record)
+    return out
+
 
 def ensure_facility_not_deleted(facility, current_facility_id=None):
     """Rechaza una escritura hacia una sede con borrado suave (`deleted_at`).
