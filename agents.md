@@ -1,5 +1,7 @@
 # agents.md — Reglas de Comportamiento del Agente
 
+Última actualización: 2026-10-04
+
 ## Workflow de Tareas
 
 1. Leer el ticket o instrucción completa antes de escribir código
@@ -34,8 +36,8 @@ Lúmina W y enforzada en CI por `.commitlintrc.json` (`commit-lint.yml` y `pr-ti
 
 - Commit y título de PR: `<type>(<scope>): <resumen imperativo>`, en inglés, scope obligatorio
   de la lista cerrada (`api`, `ui`, `db`, `auth`, `ci`, `deploy`, `docs`, `config`, `tests`,
-  `security`, `deps`, `core`, `seo`, `a11y`), máximo 72 caracteres.
-- Rama: `<type>/<descripcion-kebab>` con type `feature`, `fix`, `chore`, `refactor`, `docs`,
+  `security`, `deps`, `core`, `seo`, `a11y`, `billing`), máximo 72 caracteres.
+- Rama: `<type>/<descripcion-kebab>` con type `feat`, `fix`, `chore`, `refactor`, `docs`,
   `test` o `security`.
 
 Ejemplos:
@@ -43,7 +45,7 @@ Ejemplos:
 feat(api): add license activation endpoint
 fix(security): enforce tenant_id on user queryset
 chore(db): add migration for user code and phone fields
-feature/billing-license-activation
+feat/billing-license-activation
 fix/accounts-user-tenant-leak
 ```
 
@@ -55,6 +57,8 @@ fix/accounts-user-tenant-leak
 - [ ] El endpoint devuelve 401 sin token
 - [ ] El endpoint no devuelve datos de otro tenant
 - [ ] El serializer no expone campos sensibles (`password_hash`, `tenant_id` interno)
+- [ ] Si el modelo tiene `facility`: la FK usa `PermittedFacilityField` (obligatoria al crear) y el listado pasa por `scope_to_permitted_facilities`
+- [ ] Si el endpoint importa filas: llama a `core.spreadsheet.import_records` (acepta `records` o un `.xlsx` en `file`), no lee `request.data` a mano
 - [ ] No hay `print()` en código commiteado
 - [ ] Todos los errores devueltos usan clave `detail` (no `error` ni `errors` a nivel raíz) — ver `docs/API.md § Response Format`
 - [ ] Mensajes de error en español con segunda persona singular (tú): "tienes", "debes", "revisa"
@@ -73,6 +77,7 @@ fix/accounts-user-tenant-leak
 - `IsOperatorOrAbove` — admin u operator
 - `IsSafeMethodOnly` — cualquier rol autenticado (GET/HEAD/OPTIONS)
 - `UserListCreateView.get_permissions()` — GET: solo `IsAuthenticated`; POST: `IsAuthenticated + IsAdminRole`
+- Un admin no cambia el `role` ni el `is_active` de otro admin ni lo elimina (`403`, `accounts.services.PEER_ADMIN_MSG`); tampoco el suyo propio
 
 ## Contexto de Billing
 
@@ -80,6 +85,13 @@ fix/accounts-user-tenant-leak
 - Sin código en registro → `plan='semilla'`, `trial_ends_at = now() + 14 días`
 - Con código válido → `Tenant.plan` actualizado, `trial_ends_at = null`
 - No crear endpoints que modifiquen `Tenant.plan` sin pasar por `LicenseCode`
+
+## Contexto de WhatsApp
+
+- Las alertas de `notifications/` salen también por WhatsApp (Cloud API de Meta) solo a quien lo activó en `/notifications/preferences/` (opt-in explícito, apagado por defecto)
+- Una notificación nueva con alerta pasa por `notify_admins` o llama a `dispatch_whatsapp`; el envío es la tarea Celery `notifications.tasks.send_whatsapp_notification` (queue `celery`)
+- Variables `WHATSAPP_*` (todas opcionales, falla cerrado sin `WHATSAPP_ENABLED=True`); nunca registrar token ni teléfono completo
+- Configuración de Meta pendiente de la dueña: `docs/DEPLOYMENT.md § WhatsApp notifications`
 
 ## Contexto de Wompi
 

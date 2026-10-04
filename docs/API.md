@@ -1,5 +1,7 @@
 # TerraCore API Reference
 
+Última actualización: 2026-10-04
+
 ## Base URL
 
 ```
@@ -683,8 +685,10 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 `facility`, `planting_date_min`, `planting_date_max`, `area_min`, `area_max`,
 `ordering`.
 
-**Import.** `POST /crops/import/` con `{"records": [...]}`, cada registro con la
-forma de arriba. Valida el archivo entero antes de escribir nada: si una fila
+**Import.** `POST /crops/import/` con `{"records": [...]}` (cada registro con la
+forma de arriba) o un `.xlsx` en el campo `file` (ver
+[Importación desde Excel](#importación-desde-excel-xlsx)); `facility` es obligatoria (en cada
+fila o en la raíz del cuerpo, ver [Sede obligatoria](#sede-obligatoria)). Valida el archivo entero antes de escribir nada: si una fila
 falla, no se crea ninguna y la respuesta es `400` con `error_rows` y el detalle
 por campo. Mismo contrato que `POST /animals/import/`.
 
@@ -1093,7 +1097,7 @@ mismo evento comparten `event_id` (interno, no se serializa). `metadata.model` d
 modelo habla; las ediciones traen `metadata.cambios`.
 
 - **Borrado suave**: eliminar un registro emite `*_deleted` (antes salía como `*_updated`).
-- **Importaciones CSV** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
+- **Importaciones CSV o Excel** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
   una sola entrada `csv_import_request` con `metadata = {"action": "importacion", "module",
   "row_count", "created", "updated", "source": "server"}` y la respuesta `SUCCESS` trae
   `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
@@ -1686,8 +1690,9 @@ Un usuario sin filas no cambia.
   le responde "No tienes acceso a esta sede.", sin decirle si está eliminada.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
-`LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
-sus serializers. En `Animal` convive con el campo de texto `location` (aún no
+`LossRecord` tienen un FK `facility` (`on_delete=PROTECT`), escribible desde sus
+serializers. Es nullable en la base por los registros anteriores, pero obligatorio al crear
+(ver [Sede obligatoria](#sede-obligatoria)). En `Animal` convive con el campo de texto `location` (aún no
 reemplazado). `VaccineRecord` **no** tiene sede propia: hereda la de su animal, que es la
 única fuente de verdad. No se puede borrar una sede con registros asociados.
 

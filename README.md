@@ -3,9 +3,12 @@
 > Production-grade Django REST API for agricultural management in Colombia.
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
-> animal / inventory / production / health management, facilities, finance,
-> subscription billing, notifications, analytics, and 684 automated tests.
+> animal / crop / inventory / production / health management, facilities, finance,
+> subscription billing, notifications (in-app and WhatsApp), offline sync,
+> analytics, and 2,031 automated tests.
 > Deploys to Hostinger VPS via Docker + Nginx.
+
+Last updated: 2026-10-04
 
 [![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
 [![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
@@ -30,7 +33,7 @@
 | Layer | Technology |
 |-------|-----------|
 | **Language** | Python 3.14 |
-| **Framework** | Django 6.0 + Django REST Framework 3.17 |
+| **Framework** | Django 6.0 + Django REST Framework 3.18 |
 | **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
 | **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
@@ -41,11 +44,13 @@
 | **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
 | **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
 | **Payments** | Wompi (card tokenization + signed event webhook) |
+| **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in; sent by a Celery task |
+| **Spreadsheets** | `openpyxl` (read-only, `data_only`) for `.xlsx` imports |
 | **WSGI Server** | Gunicorn |
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (788 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (1,999 passing, 32 skipped) |
 
 ## Features
 
@@ -63,15 +68,18 @@
   - `tenant_id` extracted from JWT only — never from body or URL
 
 - **Animals Management**: CRUD per tenant, types, codes, health status
+- **Crops Management**: CRUD per tenant, same shape as animals; types include Hortalizas
 - **Inventory Management**: Supplies & Tools, stock levels, category stats
 - **Production Management**: Batch/lot tracking, input/output ratios, cost tracking
 - **Health Management**: Vaccine schedules, expired/upcoming alerts
-- **Facilities**: Facility CRUD, per-user facility permissions, cap per plan
-- **Notifications**: Event-driven activity feed (post_save signals)
+- **Facilities**: Facility CRUD, per-user facility permissions, cap per plan. A facility is mandatory to create records (REST, CSV/Excel import and `/sync/`, `400 facility_required`); older records without one stay editable
+- **Notifications**: Event-driven activity feed (post_save signals) and, optionally, WhatsApp alerts (explicit opt-in per user, `GET/PATCH /notifications/preferences/`, Celery task with retries)
+- **Bulk import**: CSV (`records` list) or Excel `.xlsx` (multipart `file`) on animals, crops, supplies, tools, production and health imports
+- **User management**: an admin cannot change the role or state of, or delete, another admin (`403`)
 - **Dashboard**: Aggregated read-only metrics
 - **Finance**: Financial statements, lot costs, losses, suppliers, purchases; CRUD gated per plan
 - **Billing**: License code activation, Wompi subscriptions (card tokenization, signed webhook), trials and scheduled cancellation
-- **Exports**: CSV export with a request / approve / reject / consume flow, gated per plan
+- **Exports**: CSV export with a request / approve / reject / consume flow, Profesional and Enterprise only
 - **Offline sync**: Batch push/pull endpoint for the mobile client
 - **Internal console**: Read-only ops panel, network-restricted
 
@@ -183,6 +191,9 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` | OAuth | Comma-separated client IDs accepted at `/auth/google/`. Empty rejects every Google login |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | Yes | Redis URL. `redis://redis:6379/0` inside compose |
 | `WOMPI_PUBLIC_KEY` / `WOMPI_PRIVATE_KEY` / `WOMPI_EVENTS_SECRET` / `WOMPI_BASE_URL` | Prod | Payment gateway keys and webhook signature secret |
+| `WHATSAPP_ENABLED` | No | Master switch for WhatsApp alerts, `False` by default (nothing is sent without it) |
+| `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta System User token (secret) and the sender number's id |
+| `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
 
 ## API Reference
 
@@ -192,7 +203,7 @@ All endpoints prefixed with `/api/v1/`. Authenticated endpoints require:
 Authorization: Bearer <access_token>
 ```
 
-Tokens: 24 h access / 30 day refresh (rotation + blacklist enabled).
+Tokens: 24 h access / 180 day refresh (rotation + blacklist enabled; each refresh returns a new 180-day token).
 
 Error responses always contain `{"detail": "Mensaje en español."}` at minimum.
 Field-level errors add `"errors": {"campo": ["msg"]}`. Business context (stock, plan limits) adds extra keys at the same level.
@@ -222,6 +233,19 @@ Full error contract in [docs/API.md § Response Format](docs/API.md) and Swagger
 ### Animals — `/api/v1/animals/`
 
 Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
+
+### Crops: `/api/v1/crops/`
+
+Same shape as animals, plus `POST /import/`. `type` is one of `platano`, `cacao`, `maiz`,
+`cafe`, `hortalizas` or `otro`.
+
+### Bulk import: `POST .../import/`
+
+Animals, crops, supplies, tools, production batches and vaccines accept `{"records": [...]}`
+(JSON, the client reads the CSV) or an `.xlsx` workbook as `multipart/form-data` in the `file`
+field (5 MB, 5000 rows, 50 columns; `.xls` and `.xlsm` are refused). Imports of facility-scoped
+modules also take `facility` at the body root. Details in [docs/API.md](docs/API.md) §
+Importación desde Excel and § Sede obligatoria.
 
 ### Inventory — `/api/v1/inventory/`
 
@@ -276,6 +300,7 @@ Write access is gated per subscription plan.
 | `GET /notifications/` | Yes | Paginated activity feed |
 | `GET /notifications/recent/` | Yes | Last 10 activity events |
 | `POST /notifications/read/` | Yes | Mark notifications as read |
+| `GET/PATCH /notifications/preferences/` | Yes | Own WhatsApp opt-in and categories (see docs/API.md) |
 | `GET /dashboard/` | Yes | Aggregated metrics |
 | `POST /sync/` | Yes | Offline batch sync for the mobile client |
 | `GET /health/` | No | DB health check |
@@ -302,14 +327,15 @@ terracore-back/
 │   │   ├── api_router.py       # DRF router
 │   │   └── wsgi.py
 │   ├── console/                # Internal read-only ops panel
-│   ├── core/                   # Tenant model, middleware, permissions, audit
+│   ├── crops/                  # Crop management (same pattern as animals)
+│   ├── core/                   # Tenant model, middleware, permissions, audit, spreadsheet (.xlsx) reader
 │   ├── dashboard/              # Aggregated metrics (read-only)
 │   ├── exports/                # CSV export request/approve/consume flow
 │   ├── facilities/             # Facilities + per-user facility permissions
 │   ├── finance/                # Statements, lot costs, losses, suppliers, purchases
 │   ├── health/                 # Vaccine schedules + alerts
 │   ├── inventory/              # Supplies + tools
-│   ├── notifications/          # Activity feed (post_save signals)
+│   ├── notifications/          # Activity feed (post_save signals) + WhatsApp alerts and preferences
 │   ├── production/             # Batch/lot tracking
 │   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
@@ -325,7 +351,9 @@ terracore-back/
 ├── docs/
 │   ├── API.md
 │   ├── DEPLOYMENT.md
-│   └── openapi.yaml
+│   ├── PRODUCTION_READINESS.md
+│   └── ROADMAP.md
+├── agents.md                   # Rules of conduct for the coding agent
 ├── ops/
 │   ├── backup-all.sh           # cron entry point: db + media
 │   ├── backup-pg.sh            # pg_dump, 7 daily / 4 weekly
@@ -389,24 +417,27 @@ Django system check and the pending-migration check are blocking.
 
 ### Test breakdown
 
-716 tests collected across 37 files in `backend/tests/`: 684 run and 32 are
-skipped (the deprecated `salud-animal` subsystem). The largest files:
+2,031 tests collected across 90 files in `backend/tests/`: 1,999 pass and 32 are
+skipped (the deprecated `salud-animal` subsystem and a few supplies cases). The full suite
+needs Python 3.14. The largest files, by number of `test_` functions (parametrized cases
+make the total larger):
 
-| File | Tests | Coverage |
+| File | Test functions | Coverage |
 |------|-------|----------|
-| `test_production.py` | 59 | Batch CRUD, metrics |
-| `test_animals.py` | 46 | Animal CRUD, bulk import |
+| `test_finance.py` | 65 | Statements, lot costs, losses, purchases |
+| `test_sync_modules.py` | 62 | Offline sync of every module |
+| `test_billing.py` | 59 | Plans, license codes, subscriptions |
+| `test_animals.py` | 59 | Animal CRUD, bulk import |
+| `test_production.py` | 54 | Batch CRUD, metrics |
+| `test_health.py` | 54 | Vaccine CRUD, alerts |
 | `test_roles.py` | 45 | Role-based permissions |
-| `test_finance.py` | 45 | Statements, lot costs, losses, purchases |
-| `test_health.py` | 39 | Vaccine CRUD, alerts |
 | `test_inventory.py` | 37 | Supplies/tools CRUD, stats |
-| `test_supplies.py` | 34 | Stock movements, adjustments (5 skipped) |
-| `test_facility_scope.py` | 31 | Facility-scoped querysets |
-| `test_notifications.py` | 30 | Event signals, feed |
-| `test_dashboard.py` | 28 | Aggregated metrics |
-| `test_salud_animal.py` | 27 | Deprecated vaccination subsystem (all skipped) |
-| `test_trial_system.py` | 26 | Trial lifecycle and expiry |
-| `test_billing.py` | 25 | Plans, license codes, subscriptions |
+| `test_notifications.py` | 36 | Event signals, feed |
+| `test_facility_scope.py` | 34 | Facility-scoped querysets |
+
+Newer suites: `test_facility_mandatory.py` (mandatory facility), `test_xlsx_import.py` (Excel
+import), `test_admin_peer_guard.py` (admin cannot modify another admin) and
+`test_whatsapp_notifications.py` (WhatsApp preferences and sending).
 
 Regenerate the counts with:
 
@@ -465,5 +496,3 @@ See [LICENSE](./LICENSE) for details.
 
 - Email: contact@luminaw.co
 - Website: [luminaw.co](https://luminaw.co)
-
-Última revisión: 2026-09-23

@@ -1,5 +1,7 @@
 # Production readiness
 
+Last updated: 2026-10-04
+
 Checklist to get production ready to open without opening it. Nothing here moves or
 restarts production. Opening it needs the founder's written confirmation and a
 maintenance window of 15 to 20 minutes. The commands live in
@@ -7,7 +9,8 @@ maintenance window of 15 to 20 minutes. The commands live in
 this file says what has to be true first, who decides each item, and what is still
 open.
 
-Status as of 2026-10-01, with the read-only inventory of production taken on 2026-09-30
+Status as of 2026-10-01 (the application items of § 4, § 6 and § 8 were updated on
+2026-10-04 for what reached `dev` on 2026-10-03 and 2026-10-04), with the read-only inventory of production taken on 2026-09-30
 (11:07 p.m. Colombia). Tick an item only when it was checked, and write the date.
 
 ## 1. Where things stand
@@ -47,6 +50,9 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
   one user. 82 GB free of 96 GB.
 - **Migrations.** `finance` is at `0004` and `facilities` at `0003`: `finance 0005` and
   `facilities 0004` run in production for the first time on the move.
+- **Not in that inventory.** `dev` now also carries `crops` `0002_add_hortalizas_crop_type`
+  and `notifications` `0007_notification_preference_whatsapp`, which run in production for
+  the first time on the move, on an empty database (§ 4).
 - **Celery.** `LLEN celery` is 60 and `LLEN default` is 0. Most likely stale beat tasks
   (the old workers consume `default`, beat publishes to `celery`); they were not
   inspected by name. The new workers consume both queues and would run all 60 on their
@@ -137,6 +143,11 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
   deleted record share a name in the same tenant (the detection SQL is in back #222).
   Rolling back to the old volumes does not reverse them: those volumes were never
   migrated by the new code.
+- [ ] The migrations `crops 0002` and `notifications 0007` (Hortalizas crop type and the
+  WhatsApp preference fields) are applied in staging once `dev` is promoted to `stg`
+  (`deploy-stg.sh` runs `migrate`), before the same code reaches `main`. `crops 0002` only
+  changes the allowed values of `Crop.type`; `notifications 0007` adds a nullable
+  `whatsapp_sent_at` column and the `notification_preferences` table.
 - [ ] The 60 messages waiting in the `celery` queue: the move drops them with Redis
   (no volume). If the stack were ever restarted without the move, the new workers would
   run all of them; with `charge_single_tenant` among them, a card would be charged once
@@ -193,6 +204,10 @@ Status as of 2026-10-01, with the read-only inventory of production taken on 202
   new `main` build.
 - [x] `BACK_IMAGE_TAG` is not in the production `.env` yet; the first deploy writes it.
   Every key of `backend/.env.example` is present and none is extra (2026-09-30).
+- [ ] `backend/.env.example` and `.env.stg.example` gained the `WHATSAPP_*` keys on
+  2026-10-03, after the check above that found no key missing. They default to off
+  (`WHATSAPP_ENABLED=False`), so a `.env` without them still starts and sends nothing.
+  Add them when the owner finishes the Meta setup (DEPLOYMENT.md § WhatsApp notifications).
 - [x] The production `.env` has its own `SECRET_KEY` and `DB_PASSWORD`, different from
   staging (compared by hash, 2026-09-30). Staging also has its own Google OAuth client,
   Wompi keys, Wompi webhook secret and Brevo API key.
@@ -238,6 +253,10 @@ the founder decides which ones close before the first customer.
 - No catch-all `default_server` for unknown Host headers.
 - `charge_single_tenant` is not idempotent per day: an accumulated queue charges a
   card again for every extra copy of the task.
+- WhatsApp alerts are built but off until the owner completes the Meta setup, and the Meta
+  delivery-status webhook (delivered, read, failed) does not exist.
+- Editing or deleting an already-synced production batch does not revert or recompute the
+  stock the server consumed when it was created.
 - The vaccine `supply_used` finding (the field accepts deleted supplies).
 - The recreate-or-reload comparison of nginx in the deploy scripts (an image ID against
   `compose images -q`) may always report "changed". The next staging deploy log
@@ -253,6 +272,8 @@ the founder decides which ones close before the first customer.
   `terracoreapp.co/api/v1`, while the VPS nginx has no `server_name` for the apex and
   answers it from the default server. Confirm how the apex is routed in Cloudflare
   before touching the `server_name` list.
+
+The product items still pending are listed in [ROADMAP.md](ROADMAP.md).
 
 Details and file references: `open-findings-2026-09-30.md` in `terracore-docs`.
 
