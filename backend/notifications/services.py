@@ -1,5 +1,7 @@
+import logging
 from datetime import timedelta
 
+from django.conf import settings
 from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -9,7 +11,15 @@ from core.permissions import IsProfessionalOrEnterprise
 from health.models import DosisVacunacion
 from inventory.models import Supply
 
-from .models import Notification
+from . import whatsapp
+from .models import (
+    WHATSAPP_CATEGORY_LABELS,
+    WHATSAPP_CATEGORY_TYPES,
+    Notification,
+    NotificationPreference,
+)
+
+logger = logging.getLogger(__name__)
 
 _TOOL_NOTIFICATION_TYPES = frozenset(
     {
@@ -48,7 +58,7 @@ def ensure_notification_plan_access(request, notification):
 
 def _notify_tenant_admins(tenant, ntype, message, titulo="", metadata=None, referencia_id=None):
     admins = User.objects.filter(tenant=tenant, role__in=["admin", "operator"], is_active=True)
-    Notification.objects.bulk_create(
+    created = Notification.objects.bulk_create(
         [
             Notification(
                 tenant=tenant,
@@ -63,6 +73,7 @@ def _notify_tenant_admins(tenant, ntype, message, titulo="", metadata=None, refe
             for admin in admins
         ]
     )
+    dispatch_whatsapp(created)
 
 
 def _notificar_dosis_proximas():
@@ -176,3 +187,183 @@ def generar_notificaciones_diarias():
     _notificar_vacunas_vencidas()
     _notificar_stock_critico()
     _limpiar_notificaciones_antiguas()
+
+
+# ── WhatsApp ────────────────────────────────────────────────────────────────
+
+_TYPE_TO_CATEGORY = {t: cat for cat, types in WHATSAPP_CATEGORY_TYPES.items() for t in types}
+# Solo reciben avisos quienes ya reciben notificaciones in-app.
+_WHATSAPP_ROLES = (User.Role.ADMIN, User.Role.OPERATOR)
+
+
+def whatsapp_category(ntype):
+    """Categoría de WhatsApp de un tipo de notificación, o `None` si no sale."""
+    return _TYPE_TO_CATEGORY.get(ntype)
+
+
+def whatsapp_category_options():
+    return [{"key": key, "label": label} for key, label in WHATSAPP_CATEGORY_LABELS.items()]
+
+
+def phone_status(user):
+    """`(e164, enmascarado)` del teléfono del usuario; `(None, "")` si no es válido."""
+    e164 = whatsapp.normalize_phone(user.phone)
+    return e164, (whatsapp.mask_phone(user.phone) if e164 else "")
+
+
+def preference_for(user):
+    pref = NotificationPreference.objects.filter(user=user).first()
+    return pref
+
+
+def serialize_preferences(user):
+    pref = preference_for(user)
+    e164, masked = phone_status(user)
+    enabled = bool(pref and pref.whatsapp_enabled)
+    return {
+        "whatsapp_available": whatsapp.is_configured(),
+        "whatsapp_enabled": enabled,
+        "whatsapp_categories": (
+            list(pref.whatsapp_categories) if pref else list(WHATSAPP_CATEGORY_TYPES)
+        ),
+        "whatsapp_consent_at": pref.whatsapp_consent_at if pref else None,
+        # Activo de verdad: opt-in vigente y el teléfono de hoy es el autorizado.
+        "whatsapp_active": bool(
+            enabled
+            and e164
+            and pref.whatsapp_consent_phone == e164
+            and user.role in _WHATSAPP_ROLES
+        ),
+        "phone_masked": masked,
+        "phone_valid": e164 is not None,
+        "categories": whatsapp_category_options(),
+    }
+
+
+def update_preferences(user, data):
+    """Aplica `whatsapp_enabled` y `whatsapp_categories` (parcial).
+
+    Activar exige un teléfono válido y un rol que reciba notificaciones, y
+    registra el consentimiento (fecha y número). Lanza `ValidationError` con el
+    contrato de errores del proyecto.
+    """
+    from rest_framework.exceptions import ValidationError
+
+    enabled = data.get("whatsapp_enabled")
+    categories = data.get("whatsapp_categories")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise ValidationError(
+            {"whatsapp_enabled": "Indica si activas o no los avisos (true o false)."}
+        )
+    if categories is not None:
+        if not isinstance(categories, list) or any(
+            c not in WHATSAPP_CATEGORY_TYPES for c in categories
+        ):
+            raise ValidationError(
+                {"whatsapp_categories": "Elige solo categorías de aviso válidas."}
+            )
+        categories = list(dict.fromkeys(categories))
+
+    pref, _ = NotificationPreference.objects.get_or_create(
+        user=user, defaults={"tenant": user.tenant}
+    )
+    update_fields = []
+    if enabled is True:
+        if user.role not in _WHATSAPP_ROLES:
+            raise ValidationError({"whatsapp_enabled": "Tu rol no recibe notificaciones."})
+        e164, _masked = phone_status(user)
+        if e164 is None:
+            raise ValidationError(
+                {
+                    "phone": "Agrega en tu perfil un teléfono con indicativo, "
+                    "por ejemplo +57 3001234567, para activar WhatsApp."
+                }
+            )
+        if not (pref.whatsapp_enabled and pref.whatsapp_consent_phone == e164):
+            pref.whatsapp_consent_at = timezone.now()
+            pref.whatsapp_consent_phone = e164
+            update_fields += ["whatsapp_consent_at", "whatsapp_consent_phone"]
+        pref.whatsapp_enabled = True
+        update_fields.append("whatsapp_enabled")
+    elif enabled is False:
+        pref.whatsapp_enabled = False
+        update_fields.append("whatsapp_enabled")
+    if categories is not None:
+        pref.whatsapp_categories = categories
+        update_fields.append("whatsapp_categories")
+    if update_fields:
+        pref.save(update_fields=[*update_fields, "updated_at"])
+    return serialize_preferences(user)
+
+
+def whatsapp_target(notification):
+    """Teléfono E.164 al que debe salir `notification`, o `None` si no debe salir.
+
+    Reúne todas las condiciones (también las revisa la tarea al enviar, por si
+    algo cambió en la cola): categoría que sale, copia no leída (la del propio
+    autor nace leída), usuario activo con rol que recibe avisos, opt-in vigente,
+    categoría elegida y teléfono válido que sigue siendo el autorizado.
+    """
+    category = whatsapp_category(notification.type)
+    if category is None or notification.read or notification.whatsapp_sent_at is not None:
+        return None
+    user = notification.recipient
+    if not user.is_active or user.role not in _WHATSAPP_ROLES:
+        return None
+    pref = preference_for(user)
+    if (
+        pref is None
+        or not pref.whatsapp_enabled
+        or category not in (pref.whatsapp_categories or [])
+    ):
+        return None
+    e164 = whatsapp.normalize_phone(user.phone)
+    if e164 is None or pref.whatsapp_consent_phone != e164:
+        return None
+    return e164
+
+
+def dispatch_whatsapp(notifications):
+    """Encola el envío por WhatsApp de las notificaciones que correspondan.
+
+    Nunca rompe a quien la llama: sin WhatsApp configurado no hace nada (falla
+    cerrado) y cualquier error se registra y se traga.
+    """
+    if not whatsapp.is_configured():
+        return
+    try:
+        from django.db import transaction
+
+        from .tasks import send_whatsapp_notification
+
+        for notification in notifications:
+            if whatsapp_category(notification.type) is None:
+                continue
+            transaction.on_commit(
+                lambda pk=str(notification.pk): send_whatsapp_notification.delay(pk)
+            )
+    except Exception:
+        logger.exception("No se pudo encolar el envío por WhatsApp")
+
+
+def send_whatsapp_for(notification_id):
+    """Envía una notificación por WhatsApp. Devuelve `"sent"`, `"skipped"`.
+
+    Lanza `whatsapp.WhatsAppError` si el envío falla (la tarea decide si reintenta).
+    """
+    notification = (
+        Notification.objects.select_related("recipient").filter(pk=notification_id).first()
+    )
+    if notification is None or not whatsapp.is_configured():
+        return "skipped"
+    to = whatsapp_target(notification)
+    if to is None:
+        return "skipped"
+    category = whatsapp_category(notification.type)
+    template = settings.WHATSAPP_TEMPLATES.get(category) or settings.WHATSAPP_TEMPLATE_DEFAULT
+    title = notification.titulo or dict(Notification.Type.choices).get(notification.type, "Aviso")
+    whatsapp.send_template(to, template, [title, notification.message])
+    Notification.objects.filter(pk=notification.pk, whatsapp_sent_at__isnull=True).update(
+        whatsapp_sent_at=timezone.now()
+    )
+    return "sent"

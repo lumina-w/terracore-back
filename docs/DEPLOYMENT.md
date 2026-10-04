@@ -625,6 +625,45 @@ line per service in the two compose files and keeps history across deploys and
 reboots under a host-wide cap. Decide once the VPS audit reports the daemon's
 log driver and the journal settings.
 
+### WhatsApp notifications
+
+In-app alerts can also go out by WhatsApp (WhatsApp Business Cloud API of Meta). Sending is
+off until the owner completes the Meta side and sets the variables below in `.env` / `.env.stg`
+on the VPS; without them (or with `WHATSAPP_ENABLED=False`) nothing is sent and nothing breaks.
+Only users who turned WhatsApp on in their notification preferences (explicit opt-in, off by
+default) and have a valid `+<dial> <number>` phone receive messages. Sending runs in the
+`notifications.tasks.send_whatsapp_notification` Celery task (queue `celery`, retries with
+backoff 1, 2, 4, 8 and 16 min on network errors, 429 and 5xx; 4xx are not retried).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WHATSAPP_ENABLED` | `False` | Master switch |
+| `WHATSAPP_ACCESS_TOKEN` | empty | Permanent token of a System User (secret, never logged) |
+| `WHATSAPP_PHONE_NUMBER_ID` | empty | Id of the sender number (not the number itself) |
+| `WHATSAPP_API_VERSION` | `v21.0` | Graph API version |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | `es` | Template language code |
+| `WHATSAPP_TEMPLATE_DEFAULT` | `terracore_alerta` | Template name used by every category |
+| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING` | the default | Optional per-category template names |
+
+Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the detail.
+
+**Checklist for the owner (cannot be done from the repo):**
+
+1. Meta Business Suite: create or use a verified Business portfolio (business verification).
+2. Meta for Developers: create an app with the WhatsApp product and add a phone number for
+   TerraCore. Verify it and set its display name.
+3. Create a System User with the `whatsapp_business_messaging` and `whatsapp_business_management`
+   permissions and generate a permanent access token. Put it only in the VPS env file.
+4. Copy the Phone number ID (not the number) into `WHATSAPP_PHONE_NUMBER_ID`.
+5. Create and get approved a Utility template in Spanish (`es`) named `terracore_alerta`, body for
+   example `TerraCore: {{1}}. {{2}}` (two variables, no line breaks inside them). Add one template
+   per category only if you want different wording.
+6. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
+   (`docker compose up -d`), enable WhatsApp from a test account and trigger an alert.
+7. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
+8. Not built yet: Meta delivery-status webhooks (delivered, read, failed) and a payment method on
+   the WhatsApp Business account for conversations outside the free tier.
+
 ### Celery queues
 
 The project uses one queue, `celery`. `CELERY_TASK_DEFAULT_QUEUE = "celery"` in
