@@ -93,6 +93,9 @@ class Notification(models.Model):
     # Todas las copias de un mismo evento (una por destinatario) comparten este
     # id. Sirve para no mostrar el evento N veces en el feed global del admin.
     event_id = models.UUIDField(null=True, blank=True, db_index=True)
+    # Cuándo salió por WhatsApp (nulo: no salió). Evita el doble envío si la
+    # tarea se reintenta o se encola dos veces.
+    whatsapp_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "notifications"
@@ -100,6 +103,64 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"Notification({self.type}, {self.recipient.email})"
+
+
+def default_whatsapp_categories():
+    return list(WHATSAPP_CATEGORIES)
+
+
+# Categorías de aviso que pueden salir por WhatsApp, y los tipos de notificación
+# de cada una. La actividad rutinaria (creado, editado, eliminado) nunca sale:
+# solo las alertas que piden atención.
+WHATSAPP_CATEGORY_TYPES = {
+    "stock": (Notification.Type.STOCK_LOW, Notification.Type.STOCK_CRITICO),
+    "vaccines": (Notification.Type.VACUNA_HOY, Notification.Type.VACUNA_VENCIDA),
+    "animal_health": (Notification.Type.ANIMAL_ENFERMO,),
+    "finance": (Notification.Type.LOTE_SOBRECOSTO,),
+    "billing": (
+        Notification.Type.TRIAL_10_DAYS,
+        Notification.Type.TRIAL_5_DAYS,
+        Notification.Type.TRIAL_EXPIRED,
+        Notification.Type.PAYMENT_DECLINED,
+    ),
+}
+WHATSAPP_CATEGORIES = tuple(WHATSAPP_CATEGORY_TYPES)
+WHATSAPP_CATEGORY_LABELS = {
+    "stock": "Stock bajo o crítico de insumos",
+    "vaccines": "Vacunas de mañana o vencidas",
+    "animal_health": "Animales enfermos",
+    "finance": "Lotes con costo mayor al ingreso",
+    "billing": "Prueba gratis y pagos rechazados",
+}
+
+
+class NotificationPreference(models.Model):
+    """Preferencias de aviso de un usuario. Hoy: WhatsApp (opt-in explícito).
+
+    Sin fila, o con `whatsapp_enabled=False`, no sale nada por WhatsApp. El
+    consentimiento queda atado al número: `whatsapp_consent_phone` guarda el
+    teléfono (E.164) que el usuario autorizó, y si cambia de número tiene que
+    volver a activarlo.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name="notification_preferences"
+    )
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="notification_preference"
+    )
+    whatsapp_enabled = models.BooleanField(default=False)
+    whatsapp_categories = models.JSONField(default=default_whatsapp_categories, blank=True)
+    whatsapp_consent_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_consent_phone = models.CharField(max_length=20, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "notification_preferences"
+
+    def __str__(self):
+        return f"NotificationPreference({self.user_id}, whatsapp={self.whatsapp_enabled})"
 
 
 def notify_admins(
@@ -132,7 +193,7 @@ def notify_admins(
     event_id = uuid.uuid4()
     now = timezone.now()
     actor_pk = actor.pk if actor is not None else None
-    Notification.objects.bulk_create(
+    created = Notification.objects.bulk_create(
         [
             Notification(
                 tenant=tenant,
@@ -150,4 +211,7 @@ def notify_admins(
             for recipient in recipients.values()
         ]
     )
+    from .services import dispatch_whatsapp
+
+    dispatch_whatsapp(created)
     return event_id

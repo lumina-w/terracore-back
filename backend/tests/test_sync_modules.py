@@ -974,8 +974,11 @@ def test_purchase_recorte_por_sede():
     sup = _supplier(tenant)
     pa = _purchase_record(sup, facility=str(a.pk))
     pb = _purchase_record(sup, facility=str(b.pk))
-    pn = _purchase_record(sup)
-    _push(admin, {"purchases": [pa, pb, pn]})
+    _push(admin, {"purchases": [pa, pb]})
+    # Una compra anterior a la sede obligatoria: sin sede, solo en el consolidado.
+    Purchase.objects.create(
+        tenant=tenant, supplier=sup, date=date(2026, 1, 1), invoice_number="LEGADO-1"
+    )
     scoped = _scoped(tenant, a)
 
     assert [r["id"] for r in _pull(scoped, models="purchases")["purchases"]] == [pa["id"]]

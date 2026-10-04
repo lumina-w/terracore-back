@@ -13,7 +13,8 @@ from rest_framework.views import APIView
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from facilities.services import scope_to_permitted_facilities
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
 from notifications.activity import activity_batch
 
 from .models import Animal
@@ -26,6 +27,7 @@ from .services import get_filtered_animals
 DUPLICATE_CODE_ERROR = {"code": "Ya existe un animal con este código en esta finca."}
 
 _FIELD_LABELS = {
+    "facility": "Sede",
     "code": "Código",
     "name": "Nombre",
     "type": "Tipo",
@@ -164,9 +166,8 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         tenant = request.tenant
         if tenant is None:

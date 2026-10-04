@@ -195,3 +195,29 @@ def send_invitation_email(user, token: str, invited_by=None) -> None:
     except Exception:
         logger.exception("Unexpected error sending invitation email to user %s", user.pk)
         raise
+
+
+PEER_ADMIN_MSG = "No puedes modificar ni eliminar a otro administrador."
+
+
+def changes_peer_admin_protected_fields(target, actor, data) -> bool:
+    """True si `actor` intenta cambiar el rol o el estado de otro admin.
+
+    Un admin no toca a otro admin (rol, estado ni baja); a sí mismo lo cubre
+    la regla propia de la vista. Reenviar el valor que ya tiene no cuenta como
+    cambio: el formulario reenvía todos los campos.
+    """
+    from .models import User
+
+    if target.pk == actor.pk or target.role != User.Role.ADMIN:
+        return False
+    for field in ("role", "is_active"):
+        if field not in data:
+            continue
+        current = getattr(target, field)
+        raw = data[field]
+        if field == "is_active":
+            raw = str(raw).strip().lower() in ("true", "1", "yes", "on")
+        if raw != current:
+            return True
+    return False

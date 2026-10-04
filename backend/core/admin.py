@@ -1,13 +1,13 @@
 from django.contrib import admin, messages
 from django.db.models import Count, Max, Sum
 
+from billing.wompi_service import PLAN_AMOUNTS_CENTS
+
 from .models import ReferralCode, Tenant
 
-_MRR = {
-    "semilla": 10_000_000,
-    "profesional": 18_000_000,
-    "enterprise": 30_000_000,
-}
+# Monthly price per plan, taken from what Wompi charges so the console estimate
+# cannot drift from the price the customer pays.
+_MRR = {plan: cents // 100 for plan, cents in PLAN_AMOUNTS_CENTS.items()}
 
 
 @admin.register(Tenant)

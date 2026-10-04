@@ -27,7 +27,12 @@ from core.models import Tenant
 from crops.models import Crop
 from crops.services import reconcile_code
 from facilities.models import Facility
-from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
+from facilities.services import (
+    FACILITY_REQUIRED_CODE,
+    FACILITY_REQUIRED_MSG,
+    permitted_facility_ids,
+    scope_to_permitted_facilities,
+)
 from finance.models import LossRecord, Purchase, Supplier
 from health.models import VaccineRecord
 from health.services import discount_vaccine_supply, return_vaccine_supply
@@ -646,7 +651,12 @@ def _validation_rejection(errors):
         return _Rejection(detail, errors or None)
     top = errors.pop("non_field_errors", None)
     detail = " ".join(top) if isinstance(top, list) and top else _FIELD_ERROR_SUMMARY
-    return _Rejection(detail, errors or None)
+    code = None
+    if FACILITY_REQUIRED_MSG in (errors.get("facility") or []):
+        # Sede obligatoria: el cliente offline lo distingue por `code` para llevar
+        # al usuario a crear la sede, y `detail` dice qué hacer.
+        detail, code = FACILITY_REQUIRED_MSG, FACILITY_REQUIRED_CODE
+    return _Rejection(detail, errors or None, code=code)
 
 
 def _parse_version(raw):

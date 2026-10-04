@@ -1,5 +1,7 @@
 # TerraCore API Reference
 
+Última actualización: 2026-10-04
+
 ## Base URL
 
 ```
@@ -141,6 +143,18 @@ Algunos errores incluyen datos adicionales junto con `detail` para que el fronte
 abrir el modal "mejora a `next_plan` para añadir más usuarios/sedes" sin leer el texto.
 `next_plan` es el plan al que hay que subir (`profesional` o `enterprise`). Los topes y el
 uso actual también viajan antes de intentar el alta, en `GET /billing/status/` → `limits`.
+
+**Sede obligatoria** (crear en animales, cultivos, lotes, insumos, herramientas, compras y
+pérdidas; importes CSV; push de `/sync/`), `400`:
+```json
+{
+  "detail": "Selecciona una sede para guardar este registro. Si todavía no tienes una, crea tu primera sede en Sedes.",
+  "errors": { "facility": ["Selecciona una sede para guardar este registro. Si todavía no tienes una, crea tu primera sede en Sedes."] }
+}
+```
+El código del error de campo es `facility_required`. `detail` repite el mensaje (en vez del
+resumen genérico de campos) para que el cliente lo muestre tal cual y lleve a crear la sede.
+Detalle de la regla en [Sede obligatoria](#sede-obligatoria).
 
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
@@ -434,7 +448,11 @@ contrato de errores, "Límite de usuarios o sedes del plan"; topes en `core/plan
 Detalle, edición (Admin) o baja definitiva (Admin, hard-delete) de un usuario
 del tenant. `PATCH` acepta los mismos campos que `POST /users/` más
 `is_active`; un Admin no puede cambiarse su propio `role` ni `is_active`
-(`403`), y `DELETE` sobre la propia cuenta también es `403`.
+(`403`), y `DELETE` sobre la propia cuenta también es `403`. Tampoco puede cambiar el
+`role` ni el `is_active` de otro Admin (reenviar el valor actual no cuenta como cambio) ni
+eliminarlo: `403` con `"No puedes modificar ni eliminar a otro administrador."`. El resto
+de campos de otro Admin sí se editan. Como ningún Admin puede quitarle el rol, desactivar
+o eliminar a otro ni a sí mismo, el tenant nunca se queda sin admin por esta vía.
 
 #### POST `/users/{id}/reset-password/`
 Admin envía un enlace de restablecimiento a otro usuario del tenant.
@@ -520,6 +538,41 @@ sesión de `/lw-console/`, que no usa JWT.
 
 ---
 
+### Importación desde Excel (`.xlsx`)
+
+Los `POST .../import/` de Animals, Crops, Inventory (`supplies` y `tools`),
+Production y Health aceptan los mismos datos de dos formas, con el mismo contrato
+de respuesta (`SUCCESS` `201`, o `VALIDATION_FAILED` `400` con `error_rows` y el
+detalle por campo) y las mismas validaciones por fila:
+
+- `application/json` con `{"records": [...]}` (lo que ya enviaba el cliente, que
+  lee el CSV en el navegador);
+- `multipart/form-data` con el libro de Excel en el campo `file`.
+
+Con `file` el servidor lee la **primera hoja**: la primera fila es el
+encabezado y cada nombre es un campo de la API (`code`, `type`, `birth_date`,
+...; en Health también `animal_code`), sin distinguir mayúsculas. Una columna que
+no es un campo escribible del recurso (`id`, `tenant`, o un nombre inventado) es
+`400` con la lista de columnas válidas. Las celdas vacías se omiten, como un
+opcional que el cliente no envía; las filas totalmente vacías se saltan; las
+fechas de Excel salen como `YYYY-MM-DD` y los números como texto (`445.5`,
+`1001`). `row` en los errores cuenta filas de datos (la primera bajo el
+encabezado es la 1).
+
+Límites y rechazos (todos `400 {"detail": ...}`, nunca se crea nada):
+
+| Caso | Regla |
+|------|-------|
+| Tipo | Se decide por el contenido, no por el nombre ni el `Content-Type`. Solo un `.xlsx` (ZIP OOXML con `xl/workbook.xml`) |
+| `.xls` (OLE2, Excel 97-2003) | Rechazado |
+| `.xlsm` (con `vbaProject.bin`) | Rechazado: no se admiten macros |
+| Tamaño | Máximo 5 MB subido y 50 MB ya descomprimido (bomba zip) |
+| Filas / columnas | Máximo 5000 filas de datos y 50 columnas |
+| Fórmulas | Nunca se evalúan: se lee el valor que Excel guardó (`openpyxl` con `read_only` y `data_only`) |
+
+La autorización, el tope de plan y el aislamiento por tenant son los del endpoint
+sin cambios: solo Admin importa, y el tenant sale del JWT.
+
 ### Animals — `/api/v1/animals/`
 
 All endpoints require auth. All results scoped to tenant. El listado acepta
@@ -532,7 +585,7 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `GET` | `/animals/{id}/` | Animal detail |
 | `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
 | `DELETE` | `/animals/{id}/` | Soft-delete animal |
-| `POST` | `/animals/import/` | Bulk CSV import (admin only), mismo contrato que `/crops/import/` |
+| `POST` | `/animals/import/` | Bulk import desde `records` (CSV leído por el cliente) o `file` `.xlsx` (admin only), mismo contrato que `/crops/import/` |
 | `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 
@@ -605,7 +658,7 @@ Registro de cultivos, con la misma forma que Animals: alcance por tenant, códig
 | `GET` | `/crops/{id}/` | Crop detail |
 | `PUT`, `PATCH` | `/crops/{id}/` | Update crop |
 | `DELETE` | `/crops/{id}/` | Soft-delete crop |
-| `POST` | `/crops/import/` | Bulk CSV import (admin only) |
+| `POST` | `/crops/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 
 Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 (`{"code": "Ya existe un cultivo con este código en esta finca."}`), no `500`.
@@ -615,7 +668,7 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 {
   "id": "uuid",
   "code": "string",
-  "type": "platano|cacao|maiz|cafe|otro",
+  "type": "platano|cacao|maiz|cafe|hortalizas|otro",
   "variety": "string",
   "area_hectares": "decimal",
   "planting_date": "YYYY-MM-DD",
@@ -632,8 +685,10 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 `facility`, `planting_date_min`, `planting_date_max`, `area_min`, `area_max`,
 `ordering`.
 
-**Import.** `POST /crops/import/` con `{"records": [...]}`, cada registro con la
-forma de arriba. Valida el archivo entero antes de escribir nada: si una fila
+**Import.** `POST /crops/import/` con `{"records": [...]}` (cada registro con la
+forma de arriba) o un `.xlsx` en el campo `file` (ver
+[Importación desde Excel](#importación-desde-excel-xlsx)); `facility` es obligatoria (en cada
+fila o en la raíz del cuerpo, ver [Sede obligatoria](#sede-obligatoria)). Valida el archivo entero antes de escribir nada: si una fila
 falla, no se crea ninguna y la respuesta es `400` con `error_rows` y el detalle
 por campo. Mismo contrato que `POST /animals/import/`.
 
@@ -644,7 +699,8 @@ por campo. Mismo contrato que `POST /animals/import/`.
 
 ### Inventory — `/api/v1/inventory/`
 
-Insumos y herramientas tienen un campo `facility` opcional y sus listados aceptan
+Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
+[Sede obligatoria](#sede-obligatoria)), y sus listados aceptan
 `?facility=<uuid>` (ver [Filtro `?facility=`](#filtro-facilityuuid)).
 
 #### Supplies
@@ -657,7 +713,7 @@ Insumos y herramientas tienen un campo `facility` opcional y sus listados acepta
 | `PUT`, `PATCH` | `/inventory/supplies/{id}/` | Update supply (`quantity` se ignora, ver abajo) |
 | `DELETE` | `/inventory/supplies/{id}/` | Soft delete supply |
 | `GET` | `/inventory/supplies/stats/?facility=<uuid>` | Quantities grouped by category, sin insumos borrados |
-| `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list (Admin) |
+| `POST` | `/inventory/supplies/import/` | Bulk import from a `records` list or a `file` `.xlsx` (Admin) |
 | `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 | `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
 | `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` and optional `nota` |
@@ -715,7 +771,7 @@ Disponible desde el plan Profesional.
 | `GET` | `/inventory/tools/{id}/` | Tool detail |
 | `PUT`, `PATCH` | `/inventory/tools/{id}/` | Update tool |
 | `DELETE` | `/inventory/tools/{id}/` | Soft delete tool |
-| `POST` | `/inventory/tools/import/` | Bulk import from a `records` list (Admin, Professional or Enterprise) |
+| `POST` | `/inventory/tools/import/` | Bulk import from a `records` list or a `file` `.xlsx` (Admin, Professional or Enterprise) |
 
 **Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
@@ -807,7 +863,8 @@ comprueba antes que los valores.
 ### Production — `/api/v1/production/batches/`
 
 Standard CRUD on production batches. El listado acepta `?facility=<uuid>` y el lote
-tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuuid)).
+tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-obligatoria) y
+[Filtro `?facility=`](#filtro-facilityuuid)).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -816,7 +873,7 @@ tiene un campo `facility` opcional (ver [Filtro `?facility=`](#filtro-facilityuu
 | `GET` | `/production/batches/{id}/` | Batch detail |
 | `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
 | `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
-| `POST` | `/production/batches/import/` | Bulk CSV import (admin only) |
+| `POST` | `/production/batches/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 | `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
@@ -895,7 +952,7 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
 | `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve el insumo descontado (Admin) |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
-| `POST` | `/health/vaccines/import/` | Import de historiales sanitarios (admin) |
+| `POST` | `/health/vaccines/import/` | Import de historiales sanitarios desde `records` o `file` `.xlsx` (admin) |
 
 **Filtros del listado:** `facility`, `expired=true` (vencidas, excluye
 `result=exitoso`), `due_soon=true` (vencen en los próximos 30 días, misma
@@ -972,11 +1029,42 @@ del tenant: un usuario solo ve las suyas, salvo en el listado global.
 | `GET` | `/notifications/?global=true` | Yes | Solo para Admin: la actividad de todo el tenant, un solo registro por evento (las copias de otros destinatarios con el mismo `event_id` no se repiten), `count` es el total. En otro rol el flag se ignora y responde igual que sin él |
 | `GET` | `/notifications/recent/` | Yes | Last 10 activity events |
 | `POST` | `/notifications/read/` | Yes | Marca varias como leídas |
+| `GET` `PATCH` | `/notifications/preferences/` | Yes | Tus preferencias de aviso por WhatsApp (ver abajo) |
 | `POST` | `/notifications/log-csv/` | Yes | Registra una exportación o importación CSV como actividad |
 | `GET` | `/notifications/{id}/` | Yes | Detalle, con `metadata` enriquecida. Las de herramientas exigen plan Profesional o Enterprise |
 | `PATCH` | `/notifications/{id}/` | Yes | Marca esa notificación como leída |
 | `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
 | `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
+
+**`/notifications/preferences/`** (cualquier rol autenticado, siempre las propias). `GET` responde:
+
+```json
+{
+  "whatsapp_available": true,
+  "whatsapp_enabled": false,
+  "whatsapp_categories": ["stock", "vaccines", "animal_health", "finance", "billing"],
+  "whatsapp_consent_at": null,
+  "whatsapp_active": false,
+  "phone_masked": "+57 ******4567",
+  "phone_valid": true,
+  "categories": [{"key": "stock", "label": "Stock bajo o crítico de insumos"}]
+}
+```
+
+`PATCH` acepta `whatsapp_enabled` (bool) y `whatsapp_categories` (lista de claves de
+`categories`), parciales. Activar WhatsApp es un opt-in explícito (por defecto apagado):
+exige un rol que reciba notificaciones (admin u operario; si no, `400` en `whatsapp_enabled`)
+y un teléfono válido `+<indicativo> <número>` en el perfil (si no, `400` con `errors.phone`), y
+guarda `whatsapp_consent_at` y el número autorizado. Si luego cambias de teléfono, el envío se
+detiene (`whatsapp_active: false`) hasta que vuelvas a activarlo. El teléfono nunca sale
+completo, solo enmascarado. `whatsapp_available` dice si el servidor tiene WhatsApp configurado.
+
+Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), agrupadas en
+`stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
+`animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`) y `billing` (`trial_10_days`,
+`trial_5_days`, `trial_expired`, `payment_declined`), y nunca las copias que nacen leídas (las
+del propio autor). El envío usa plantillas aprobadas de Meta (`docs/DEPLOYMENT.md § WhatsApp
+notifications`).
 
 `POST /notifications/read/` acepta una lista `ids` y marca solo esas. Si la
 omites o va vacía, marca como leídas **todas** tus notificaciones pendientes:
@@ -1009,7 +1097,7 @@ mismo evento comparten `event_id` (interno, no se serializa). `metadata.model` d
 modelo habla; las ediciones traen `metadata.cambios`.
 
 - **Borrado suave**: eliminar un registro emite `*_deleted` (antes salía como `*_updated`).
-- **Importaciones CSV** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
+- **Importaciones CSV o Excel** (`POST /animals/import/`, `/crops/import/`, `/health/vaccines/import/`):
   una sola entrada `csv_import_request` con `metadata = {"action": "importacion", "module",
   "row_count", "created", "updated", "source": "server"}` y la respuesta `SUCCESS` trae
   `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
@@ -1273,6 +1361,11 @@ Cada registro del outbox cae en una de tres listas:
   "plan_limit_reached"`, `resource`, `current_count`, `limit`, `plan`, `next_plan`,
   `upgrade_url`) y la entrada trae además `code` al nivel raíz. Cuentan las sedes
   creadas antes en el mismo push, y una sede borrada libera cupo.
+- Crear sin `facility` (ausente o `null`) en `animals`, `crops`, `supplies`, `tools`,
+  `production_batches`, `purchases` o `losses`: `detail` es el mensaje de
+  [Sede obligatoria](#sede-obligatoria), `errors.facility` el mismo texto y la entrada trae
+  `code: "facility_required"` al nivel raíz. Editar un registro que ya existía sin sede
+  (el outbox reenvía el registro entero) sí se admite.
 - Un `facility` (o, en `vaccine_records`, el del `animal`) fuera de las sedes
   permitidas del usuario. El admin no está acotado nunca.
 - Un registro existente fuera de las sedes permitidas del usuario.
@@ -1597,10 +1690,39 @@ Un usuario sin filas no cambia.
   le responde "No tienes acceso a esta sede.", sin decirle si está eliminada.
 
 **Modelos con sede:** `Animal`, `Crop`, `ProductionBatch`, `Supply`, `Tool`, `Purchase` y
-`LossRecord` tienen un FK opcional `facility` (`on_delete=PROTECT`), escribible desde
-sus serializers. En `Animal` convive con el campo de texto `location` (aún no
+`LossRecord` tienen un FK `facility` (`on_delete=PROTECT`), escribible desde sus
+serializers. Es nullable en la base por los registros anteriores, pero obligatorio al crear
+(ver [Sede obligatoria](#sede-obligatoria)). En `Animal` convive con el campo de texto `location` (aún no
 reemplazado). `VaccineRecord` **no** tiene sede propia: hereda la de su animal, que es la
 única fuente de verdad. No se puede borrar una sede con registros asociados.
+
+#### Sede obligatoria
+
+Ningún módulo operativo crea registros sin sede: `facility` es obligatorio al **crear**
+animales, cultivos, lotes de producción, insumos, herramientas, compras y pérdidas, por
+REST, por importe CSV (`POST .../import/`) y por el push de `/sync/` (los
+`*SyncWriteSerializer` heredan el campo). Un alta sin `facility`, o con `facility: null`, es un
+`400` por campo (`errors.facility`, código `facility_required`, mensaje en el recuadro de
+errores de arriba). La implementa `PermittedFacilityField` (`core/fields.py`), así que la
+misma regla de sede permitida, tenant y sede borrada corre en el mismo punto.
+
+- **Datos existentes.** La regla es solo de escritura nueva; no hay migración ni se toca
+  ningún registro. Uno anterior sin sede se sigue leyendo y editando (`PATCH`, `PUT` u outbox)
+  sin mandar `facility`. Se le puede asignar una sede. Lo que se rechaza es quitarle la sede a
+  un registro que ya la tiene (`facility: null` es `400`); uno que nunca la tuvo puede seguir
+  sin ella.
+- **Importes CSV.** Un archivo no suele traer sede, así que el cuerpo admite `facility` en la
+  raíz (`{"facility": "<uuid>", "records": [...]}`) que se copia a las filas que no traen la
+  suya; una fila con `facility` propio la conserva. Cada fila pasa por el mismo campo (tenant,
+  permisos, sede borrada). Sin sede ni en la fila ni en la raíz, el importe se rechaza
+  entero: animales y cultivos como `VALIDATION_FAILED` (la fila lleva `Campo 'Sede': ...`), insumos,
+  herramientas y lotes con `created: 0` y el mensaje en `errors[].detail`.
+- **Sin sede en el tenant.** Un tenant sin ninguna sede no puede crear nada: el mensaje manda a
+  crear la primera (`POST /facilities/`, solo Admin). Semilla tiene exactamente una. El servidor no elige
+  la sede por el cliente: la manda el cliente (terracore-front usa la sede activa o, si el tenant
+  tiene una sola, esa).
+- **Fuera de la regla.** Las vacunas no tienen sede propia (la heredan del animal, y un animal
+  nuevo ya la trae), los proveedores son del tenant entero y las sedes no pertenecen a otra sede.
 
 #### Filtro `?facility=<uuid>`
 
@@ -1628,7 +1750,8 @@ Reglas:
 - Una sede inexistente, con soft-delete, de otro tenant o un uuid mal formado devuelve
   `400 {"detail": "Sede no encontrada."}`, nunca una lista vacía que se leería como
   "esta sede no tiene datos".
-- Los registros **sin sede asignada** solo aparecen en el consolidado. Mientras queden
+- Los registros **sin sede asignada** (solo los anteriores a que la sede fuera obligatoria)
+  solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
 - `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
   devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila

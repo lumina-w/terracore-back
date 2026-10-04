@@ -11,7 +11,8 @@ from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from facilities.services import scope_to_permitted_facilities
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
 from inventory.models import Supply
 from inventory.services import IMPORT_ROW_ERROR
 
@@ -208,9 +209,8 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []

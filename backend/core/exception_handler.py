@@ -138,6 +138,13 @@ def custom_exception_handler(exc, context):
 
     combined_top = _translate(" ".join(top_msgs)) if top_msgs else None
 
+    # Sede obligatoria: el mensaje por campo ya dice qué hacer, así que sube también
+    # a `detail` en vez del resumen genérico (el cliente muestra `detail`).
+    from facilities.services import FACILITY_REQUIRED_MSG
+
+    if not combined_top and FACILITY_REQUIRED_MSG in errors.get("facility", []):
+        combined_top = FACILITY_REQUIRED_MSG
+
     if errors:
         response.data = {
             "detail": combined_top or _FIELD_ERROR_SUMMARY,

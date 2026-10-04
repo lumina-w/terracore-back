@@ -13,7 +13,11 @@ from accounts.models import User
 from .labels import MODULE_LABELS
 from .models import Notification, notify_admins
 from .serializers import NotificationSerializer
-from .services import ensure_notification_plan_access
+from .services import (
+    ensure_notification_plan_access,
+    serialize_preferences,
+    update_preferences,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -365,3 +369,16 @@ class LogCsvActivityView(APIView):
             return Response({"detail": "Error interno al registrar la actividad."}, status=500)
 
         return Response({"detail": "Actividad registrada."}, status=201)
+
+
+@extend_schema(tags=["Notifications"])
+class NotificationPreferencesView(APIView):
+    """Preferencias de aviso del propio usuario (WhatsApp, opt-in)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(serialize_preferences(request.user))
+
+    def patch(self, request):
+        return Response(update_preferences(request.user, request.data))

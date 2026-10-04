@@ -14,6 +14,7 @@ class Crop(SyncFieldsMixin, models.Model):
         CACAO = "cacao", "Cacao"
         MAIZ = "maiz", "Maíz"
         CAFE = "cafe", "Café"
+        HORTALIZAS = "hortalizas", "Hortalizas"
         OTRO = "otro", "Otro"
 
     class Status(models.TextChoices):

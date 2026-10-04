@@ -11,8 +11,8 @@ Decisiones que cubren estos tests:
 
 - Una sede fuera de las permitidas es un 400 por campo (`errors.facility`, o
   `errors.animal` en vacunas, que heredan la sede del animal).
-- Crear o dejar un registro sin sede se admite también a un usuario acotado,
-  igual que en `/sync/`: el registro queda en el consolidado, sin tocar otra sede.
+- Crear sin sede es un 400 (`errors.facility`, `facility_required`) también para un
+  usuario acotado: la sede es obligatoria (ver `test_facility_mandatory.py`).
 - Editar un registro de una sede que el usuario no ve es un 404: el queryset ya
   lo oculta, así que el serializer ni llega a correr.
 """
@@ -32,10 +32,16 @@ from core.models import Tenant
 from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
 from facilities.serializers import UserFacilityPermissionSerializer
-from facilities.services import ANIMAL_FACILITY_NOT_PERMITTED_MSG, FACILITY_NOT_PERMITTED_MSG
+from facilities.services import (
+    ANIMAL_FACILITY_NOT_PERMITTED_MSG,
+    FACILITY_NOT_PERMITTED_MSG,
+    FACILITY_REQUIRED_MSG,
+)
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
+
+pytestmark = pytest.mark.no_default_facility
 
 ANIMALS_URL = "/api/v1/animals/"
 CROPS_URL = "/api/v1/crops/"
@@ -244,21 +250,21 @@ class TestScopedUserCreates:
         assert resp.data["errors"]["facility"] != [FACILITY_NOT_PERMITTED_MSG]
 
     @module
-    def test_creating_without_a_facility_is_admitted_like_in_sync(self, world, name):
-        """Decisión: sin sede el registro queda en el consolidado. No toca datos
-        de otra sede y `/sync/` ya lo admite, así que REST se alinea con él."""
+    def test_creating_without_a_facility_is_refused(self, world, name):
+        """La sede es obligatoria: ya no queda un registro en el consolidado que el
+        usuario acotado no vería."""
         model = MODULES[name][3]
         resp = _post(world["scoped"], name, None)
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
-        assert model.objects.get().facility_id is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
+        assert model.objects.count() == 0
 
     @module
-    def test_creating_with_a_null_facility_is_admitted(self, world, name):
+    def test_creating_with_a_null_facility_is_refused(self, world, name):
         url, body, *_ = MODULES[name]
         resp = _api(world["scoped"]).post(url, body("NUEVO-N", facility=None), format="json")
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
 
 
 @pytest.mark.django_db
@@ -461,7 +467,7 @@ class TestBulkImportRespectsFacilityScope:
         records = [
             _batch_body("x", facility=a),
             _batch_body("x", facility=b),
-            _batch_body("x"),
+            _batch_body("x", facility=a),
         ]
         resp = _api(world["boss"]).post(
             BATCHES_URL + "import/", {"records": records}, format="json"

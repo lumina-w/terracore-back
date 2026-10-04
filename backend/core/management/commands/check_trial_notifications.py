@@ -27,6 +27,7 @@ class Command(BaseCommand):
     def _notify_expiring(self, days: int) -> None:
         from accounts.models import User
         from notifications.models import Notification
+        from notifications.services import dispatch_whatsapp
 
         ntype = Notification.Type.TRIAL_10_DAYS if days == 10 else Notification.Type.TRIAL_5_DAYS
         now = timezone.now()
@@ -48,17 +49,19 @@ class Command(BaseCommand):
             already_notified = Notification.objects.filter(recipient=user, type=ntype).exists()
             if already_notified:
                 continue
-            Notification.objects.create(
+            notification = Notification.objects.create(
                 tenant=user.tenant,
                 recipient=user,
                 type=ntype,
                 message=f"Tu trial vence en {days} días. Considera adquirir un plan.",
                 metadata={"days_remaining": days, "recommend_plan": "SEMILLA"},
             )
+            dispatch_whatsapp([notification])
 
     def _expire_trials(self) -> None:
         from accounts.models import User
         from notifications.models import Notification
+        from notifications.services import dispatch_whatsapp
 
         expired_users = User.objects.filter(
             trial_status="active",
@@ -81,13 +84,14 @@ class Command(BaseCommand):
                 continue
 
             plan_rec = self._recommend_plan(user)
-            Notification.objects.create(
+            expired = Notification.objects.create(
                 tenant=user.tenant,
                 recipient=user,
                 type=Notification.Type.TRIAL_EXPIRED,
                 message="Tu trial ha expirado. Adquiere un plan para seguir gestionando tu finca.",
                 metadata={"recommend_plan": plan_rec},
             )
+            dispatch_whatsapp([expired])
             Notification.objects.create(
                 tenant=user.tenant,
                 recipient=user,
