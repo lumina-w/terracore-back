@@ -1,5 +1,7 @@
 # Deployment Guide — Hostinger VPS
 
+Last updated: 2026-10-04
+
 TerraCore backend deploys to a Hostinger KVM VPS via Docker Compose,
 PostgreSQL, Nginx, and Let's Encrypt SSL.
 
@@ -210,7 +212,14 @@ WOMPI_PUBLIC_KEY=<pub_prod_...>
 WOMPI_PRIVATE_KEY=<prv_prod_...>
 WOMPI_EVENTS_SECRET=<events secret from the Wompi webhook config>
 WOMPI_BASE_URL=https://production.wompi.co/v1
+
+# Optional: WhatsApp alerts. Off by default; see § WhatsApp notifications
+WHATSAPP_ENABLED=False
 ```
+
+`.env.example` documents every `WHATSAPP_*` variable (token, sender number id, API version,
+template language and names). Nothing else is needed for `.xlsx` imports: `openpyxl` ships in
+`backend/requirements/base.txt`, so it is already in the image.
 
 ### 4. SSL Certificate (Let's Encrypt)
 
@@ -248,6 +257,10 @@ bash deploy.sh --first-deploy sha256:<digest from the CD Production summary>
 docker compose -f docker-compose.prod.yml exec web python manage.py migrate --noinput
 docker compose -f docker-compose.prod.yml exec web python manage.py collectstatic --noinput
 ```
+
+Recent migrations that this applies: `crops` `0002_add_hortalizas_crop_type` (Hortalizas crop
+type) and `notifications` `0007_notification_preference_whatsapp` (WhatsApp opt-in preferences).
+`deploy.sh` and `deploy-stg.sh` already run `migrate` on every deploy.
 
 ### 7. Verify
 
@@ -633,7 +646,7 @@ on the VPS; without them (or with `WHATSAPP_ENABLED=False`) nothing is sent and 
 Only users who turned WhatsApp on in their notification preferences (explicit opt-in, off by
 default) and have a valid `+<dial> <number>` phone receive messages. Sending runs in the
 `notifications.tasks.send_whatsapp_notification` Celery task (queue `celery`, retries with
-backoff 1, 2, 4, 8 and 16 min on network errors, 429 and 5xx; 4xx are not retried).
+backoff 1, 2, 4, 8 and 15 min (60 s doubling, capped at 900 s) on network errors, 429 and 5xx; 4xx are not retried).
 
 | Variable | Default | Meaning |
 |---|---|---|
