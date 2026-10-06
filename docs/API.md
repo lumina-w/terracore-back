@@ -969,7 +969,10 @@ horas. `supply_used`/`quantity_used` solo se aceptan al crear: si el registro
 ya existe, un `PUT`/`PATCH` que los incluya los ignora (de solo lectura), sin
 mover el stock otra vez. `POST` con ambos descuenta el insumo indicado y deja
 un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
-`errors.quantity_used`, y el registro no se crea.
+`errors.quantity_used`, y el registro no se crea. El insumo tiene que estar vivo
+y en una sede permitida del usuario (como el de un lote): uno borrado, de otra
+sede o sin sede (para un usuario acotado) es `400` con `errors.supply_used`
+("El insumo no existe en tu inventario."), también en el push de `/sync/`.
 
 **`DELETE /health/vaccines/{id}/`** (Admin) responde `204` y, en la misma
 transacción que el borrado suave, devuelve al insumo lo que el `POST`

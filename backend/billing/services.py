@@ -550,6 +550,10 @@ def process_charge(tenant) -> Payment:
     si ambos se aprobaban. El PENDING que pasa `PENDING_CHARGE_TIMEOUT` sin
     resultado se da por fallido y no se cobra en esa misma corrida; el
     siguiente intento es el reintento normal del dispatcher para un moroso.
+
+    Es idempotente por día: un tenant con un cobro DECLINED o ERROR de hoy
+    (por `created_at`, en la fecha local) no se cobra otra vez hoy,
+    aunque lleguen varias copias de la tarea; el reintento es el de mañana.
     """
     try:
         pm = tenant.payment_method
@@ -588,6 +592,30 @@ def process_charge(tenant) -> Payment:
                 in_flight.wompi_reference,
             )
             return in_flight
+
+        # Un intento por tenant y por día. Un cobro rechazado o fallido deja
+        # `next_billing_date` vencida (así lo reintenta el dispatcher del día
+        # siguiente), de modo que cada copia extra de `charge_single_tenant` que
+        # se acumule en la cola (broker caído, worker reiniciado, `acks_late`)
+        # volvería a cobrar la tarjeta. Con la fila del tenant bloqueada, la
+        # segunda copia encuentra aquí el intento ya hecho hoy y lo devuelve.
+        tried_today = (
+            Payment.objects.filter(
+                tenant=tenant,
+                status__in=[Payment.Status.DECLINED, Payment.Status.ERROR],
+                created_at__date=today,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if tried_today is not None:
+            logger.info(
+                "Tenant %s: ya hubo un intento de cobro hoy (%s, %s), no se repite",
+                tenant.id,
+                tried_today.wompi_reference,
+                tried_today.status,
+            )
+            return tried_today
 
         payment = Payment.objects.create(
             tenant=tenant,

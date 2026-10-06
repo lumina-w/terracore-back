@@ -55,7 +55,14 @@ def discount_vaccine_supply(tenant, supply, quantity, user):
     el registro tampoco se crea. Devuelve lo que la respuesta del create expone
     como `supply_decreased`.
     """
-    locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=tenant)
+    # Solo un insumo vivo: un borrado suave no se descuenta ni deja movimiento.
+    locked = (
+        Supply.objects.select_for_update()
+        .filter(pk=supply.pk, tenant=tenant, deleted_at__isnull=True)
+        .first()
+    )
+    if locked is None:
+        raise ValidationError({"supply_used": "El insumo no existe en tu inventario."})
     cantidad_anterior = locked.quantity
     cantidad_nueva = cantidad_anterior - quantity
 
