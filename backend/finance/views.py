@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
@@ -191,6 +193,64 @@ class CropProfitabilityView(APIView):
                     "al cultivo. Costos: siembra + mantenimiento + insumos consumidos en esos "
                     "lotes. Utilidad: ingresos menos costos."
                 ),
+            }
+        )
+
+
+MAX_RANGE_DAYS = 366
+
+_EQUITY_NOTE = (
+    "El inventario, el hato y las herramientas (patrimonio) son el valor de hoy, no el del "
+    "último día del rango. Ingresos, gastos y utilidad sí son los del rango."
+)
+
+
+def _parse_range_date(params, name):
+    raw = params.get(name)
+    if not raw:
+        raise ValidationError({name: "Este campo es obligatorio (formato YYYY-MM-DD)."})
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValidationError({name: "Fecha inválida. Usa el formato YYYY-MM-DD."}) from None
+
+
+class StatementRangeView(APIView):
+    """P&L de un rango de fechas, calculado on-demand y nunca persistido. Mismo plan,
+    rol y alcance que `/finance/statements/`: es consolidado (`?facility=` es 400) y un
+    usuario acotado a sedes no lo recibe."""
+
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove]
+
+    @extend_schema(tags=["Finance"])
+    def get(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        if request.query_params.get("facility"):
+            raise ValidationError({"detail": _STATEMENTS_FACILITY_PARAM_REFUSED})
+        if permitted_facility_ids(request.user) is not None:
+            raise PermissionDenied(_STATEMENTS_SCOPED_USER_DENIED)
+
+        start = _parse_range_date(request.query_params, "start")
+        end = _parse_range_date(request.query_params, "end")
+        if end < start:
+            raise ValidationError({"end": "La fecha final no puede ser anterior a la inicial."})
+        if end > timezone.localdate():
+            raise ValidationError({"end": "La fecha final no puede ser futura."})
+        if (end - start).days + 1 > MAX_RANGE_DAYS:
+            raise ValidationError({"end": f"El rango no puede pasar de {MAX_RANGE_DAYS} días."})
+
+        level = tenant_plan_level(tenant)
+        stmt = generate_statement(tenant, start, end, level, persist=False)
+        stmt.period_type = FinancialStatement.PeriodType.PERSONALIZADO
+        data = FinancialStatementSerializer(stmt, context={"request": request}).data
+        return Response(
+            {
+                **data,
+                "equity_as_of": "today",
+                "equity_note": _EQUITY_NOTE,
+                "calculo": summary_methodology(level),
             }
         )
 

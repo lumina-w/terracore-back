@@ -1730,6 +1730,7 @@ Niveles de plan usados abajo:
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
 | `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
+| `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/` (ver abajo) |
 | `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
@@ -1793,6 +1794,25 @@ movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como ga
 `animal_sales` (Semilla+; `animal_sales` está incluido en `revenue_total`), y `supply_expenses` y
 `production_costs` pasan a verse también en Semilla. Una fila de un mes anterior generada antes de
 esta regla trae esas cifras en 0.
+
+**`GET /finance/statements/range/?start=YYYY-MM-DD&end=YYYY-MM-DD`** (Semilla+, solo lectura): el P&L de
+cualquier rango (semana, 3 o 6 meses, personalizado) con el mismo cálculo de `build_statement_data`;
+no escribe nada. Misma regla que `/finance/statements/`: es consolidado (`?facility=` responde `400`
+con `detail`) y un usuario acotado a sedes recibe `403`; los campos que se ven dependen del plan,
+igual que en las filas de ese listado. Respuesta `200`: la forma de una fila de `/statements/`
+(`id`, `period_start`, `period_end`, `period_type` = `"personalizado"`, `plan_level`, `revenue_total`,
+`revenue_by_product`, `health_expenses`, `expenses_total`, `net_profit`, `inventory_value`,
+`livestock_value`, `estimated_equity`, `animal_expenses`, `crop_expenses`, `animal_sales`,
+`supply_expenses`, `production_costs` y, según plan, `tools_value`/`tool_expenses`/`tools_applicable`,
+`fixed_costs`, `variable_costs`, `loss_total`, `cost_structure`; `is_closed` y `generated_at` vacíos)
+más `equity_as_of: "today"`, `equity_note` y `calculo` (cómo se obtiene cada cifra, como en
+`/summary/`). Ingresos, gastos y utilidad son los del rango; inventario, hato y herramientas
+(patrimonio) son los de **hoy**, no los del último día del rango, y `equity_note` lo dice. Validación
+(`400`, `detail` + `errors.<campo>`): `start`/`end` obligatorios ("Este campo es obligatorio (formato
+YYYY-MM-DD)."), formato inválido ("Fecha inválida. Usa el formato YYYY-MM-DD."), `end < start`
+("La fecha final no puede ser anterior a la inicial."), `end` mayor que hoy en Bogotá ("La fecha final no
+puede ser futura."), más de 366 días contando ambos extremos ("El rango no puede pasar de 366 días.",
+sale en `errors.end`). `/finance/crop-profitability/` no recibe rango: es de toda la vida del cultivo.
 
 **`GET /finance/crop-profitability/`** (Semilla+, solo lectura, acepta `?facility=`):
 

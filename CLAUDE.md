@@ -189,6 +189,10 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
 - **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
   consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
+- **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
+  `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
+  (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
+  siempre es de hoy (`equity_as_of`). No persiste jamás.
 - **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
   cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
