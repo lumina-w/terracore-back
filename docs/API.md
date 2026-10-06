@@ -488,13 +488,23 @@ Return authenticated user profile. **Requires auth.**
 }
 ```
 
+**`last_login` ("Último acceso")** es de solo lectura y significa la última vez que la persona usó la
+app: se actualiza en todo login (contraseña, Google, confirmación de correo), en cada `POST
+/auth/refresh/` correcto (las sesiones de 180 días solo se renuevan) y en la actividad autenticada, con
+tope de una escritura por usuario cada 15 minutos (se compara con el valor guardado, sin una lectura
+extra). Un usuario que nunca entró sigue en `null`; los valores existentes se conservan.
+
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
 #### PATCH `/users/me/`
 Update profile fields. **Requires auth.**
 
-Cualquier rol puede editar `full_name`, `email`, `phone`, `position`,
-`documento_tipo`, `documento`, `avatar`. Mismas reglas que `register/` para
+Cualquier rol puede editar `email`, `phone`, `position`, `documento_tipo`, `documento`, `avatar`.
+`full_name` (el "nombre de usuario"; no hay un username aparte, el login es el correo) solo lo cambia
+el **admin**: otro rol que lo mande con un valor distinto recibe `403` ("Solo un administrador puede
+cambiar el nombre de su cuenta."); reenviar el mismo valor no cuenta. El nombre se valida solo si cambia
+(`validate_person_name`, `400` con `errors.full_name`) y se lee en vivo en la lista de usuarios, las
+notificaciones y la auditoría (no hay copia que actualizar). Mismas reglas que `register/` para
 nombre, cargo, empresa, dirección, teléfono (`+57 3001234567`) y documento por tipo
 (`documento_tipo` + `documento` se validan juntos, con el valor que ya tiene el
 usuario para el que no se envía). Un valor ya guardado que llega igual no se

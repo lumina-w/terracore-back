@@ -197,6 +197,14 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
   cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
 
+## Último acceso (`last_login`)
+
+`accounts.services.touch_last_login` es el único lugar que lo escribe fuera de simplejwt: `force` en todo
+login (`generate_tokens_for_user`: Google, confirmación de correo), y con tope de 15 min
+(`LAST_LOGIN_THROTTLE`, contra el valor en memoria, `update()` sin tocar otros campos, nunca lanza) en
+`JWTAuthenticationWithUser` (actividad) y en `RefreshView`. Un camino nuevo que entregue tokens pasa por
+`generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`.
+
 ## Estructura de Apps
 
 ```
