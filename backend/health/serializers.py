@@ -7,7 +7,11 @@ from rest_framework import serializers
 
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.validators import validate_not_future
-from facilities.services import ANIMAL_FACILITY_NOT_PERMITTED_MSG, ensure_facility_permitted
+from facilities.services import (
+    ANIMAL_FACILITY_NOT_PERMITTED_MSG,
+    ensure_facility_permitted,
+    scope_to_permitted_facilities,
+)
 from inventory.models import Supply
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
@@ -198,6 +202,14 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         tenant = self.context["request"].tenant
         if supply.tenant_id != tenant.id:
             raise serializers.ValidationError("Insumo no pertenece al tenant autenticado.")
+        # Solo un insumo vivo y de una sede permitida: el mismo recorte que usa un
+        # lote (`production.services.get_consumable_supply`). Sin él, un usuario
+        # acotado descontaba stock de otra sede, sin sede o de un insumo borrado.
+        # Corre por REST y por /sync/ (su serializer hereda de este).
+        qs = Supply.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+        qs = scope_to_permitted_facilities(qs, getattr(self.context["request"], "user", None))
+        if not qs.filter(pk=supply.pk).exists():
+            raise serializers.ValidationError("El insumo no existe en tu inventario.")
         return supply
 
     def validate(self, data):
