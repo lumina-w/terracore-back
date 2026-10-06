@@ -667,10 +667,11 @@ los datos, el valor se sigue serializando como texto, ahora `"1.250"`):
 | `VaccineRecord.quantity_used` | 12,3 | `>= 0.001` |
 | `PurchaseItem.quantity` | 12,3 | `subtotal = quantity x unit_cost` a 2 decimales (medio hacia arriba) |
 | `LossRecord.quantity` | 12,3 | |
+| `VaccineRecord.dose` | 7,3 | hasta 3 decimales (migración `health 0013`) |
 | `adjustment_id` / `quantity` / `quantity_base` en `/sync/` | 3 decimales | |
 
 Quedan con 2 decimales a propósito: dinero (costos, precios, `subtotal`), `weight_kg`, `dose` (dosis
-por animal, 7,2) y `area_hectares`. No hay un campo de "cantidad de animales" (cada animal es una
+por animal, 7,3: admite hasta 3 decimales, p. ej. 0.125; más es `400` "Usa máximo 3 decimales.") y `area_hectares`. No hay un campo de "cantidad de animales" (cada animal es una
 fila). El consumo de insumos de lotes y vacunas, la comprobación de stock insuficiente, `valor_inventario`
 y el costo por lote usan `Decimal` de punta a punta; las respuestas de error numéricas
 (`available`, `requested`) siguen saliendo como número JSON.

@@ -113,7 +113,7 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
         related_name="vaccine_records",
     )
     code = models.CharField(max_length=20, blank=True, default="")
-    dose = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
+    dose = models.DecimalField(max_digits=7, decimal_places=3, null=True, blank=True)
     unit = models.CharField(max_length=20, blank=True)
     treatment_cost = models.DecimalField(
         max_digits=12,

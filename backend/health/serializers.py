@@ -141,6 +141,13 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
     required_on_create = {"dose": "La dosis", "unit": "La unidad", "result": "El resultado"}
 
     next_dose_applied = YesNoBooleanField(required=False)
+    dose = serializers.DecimalField(
+        max_digits=7,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
+        error_messages={"max_decimal_places": "Usa máximo 3 decimales."},
+    )
 
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)

@@ -244,3 +244,38 @@ def test_backfill_marks_only_passed_exitoso_rows(world):
     assert legacy_pending.next_dose_applied is False
     assert legacy_reaction.next_dose_applied is False
     assert future_ok.next_dose_applied is False
+
+
+@pytest.mark.django_db
+class TestDoseDecimals:
+    def test_dose_accepts_three_decimals(self, world):
+        resp = world["client"].post(URL, _body(world, dose="0.125"), format="json")
+        assert resp.status_code == 201, resp.data
+        assert VaccineRecord.objects.get(pk=resp.data["id"]).dose == __import__("decimal").Decimal(
+            "0.125"
+        )
+
+    def test_dose_refuses_four_decimals_by_rest_import_and_sync(self, world):
+        c = world["client"]
+        resp = c.post(URL, _body(world, dose="0.1255"), format="json")
+        assert resp.status_code == 400
+        assert resp.data["errors"]["dose"] == ["Usa máximo 3 decimales."]
+        row = {
+            "animal_code": "A",
+            "vaccine_name": "Aftosa",
+            "applied_at": (TODAY - timedelta(days=1)).isoformat(),
+            "expires_at": (TODAY + timedelta(days=30)).isoformat(),
+            "result": "exitoso",
+            "dose": "0.1255",
+            "unit": "ml",
+            "treatment_cost": "0",
+        }
+        assert c.post(f"{URL}import/", {"records": [row]}, format="json").status_code == 400
+        record = {
+            "id": "6d6a7e55-0c55-4e31-8d8b-0a0a0a0a0a0b",
+            "version": 1,
+            **_body(world, dose="0.1255"),
+        }
+        resp = c.post("/api/v1/sync/", {"vaccine_records": [record]}, format="json")
+        assert resp.data["accepted"] == []
+        assert "dose" in resp.data["rejected"][0]["errors"]
