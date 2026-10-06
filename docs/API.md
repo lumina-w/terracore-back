@@ -2065,6 +2065,12 @@ negocio no: un usuario autenticado no se topa con esto en uso normal.
 | `POST /billing/referral/` | 20/hora | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
-Al excederlos la respuesta es `429`. Detrás de nginx la IP se toma de la
+Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es
+`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`
+(`application/json`; antes nginx contestaba un `503` sin JSON que el cliente
+mostraba como error del servidor). Detrás de nginx la IP se toma de la
 última entrada de `X-Forwarded-For` (`NUM_PROXIES = 1`), que es la que añade
-el proxy y el cliente no puede falsificar.
+el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
+Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión
+viene de un rango publicado de Cloudflare (`set_real_ip_from`), así que el cupo
+de nginx y el de DRF son por visitante y no del nodo de Cloudflare.
