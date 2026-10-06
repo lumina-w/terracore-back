@@ -67,22 +67,69 @@ class TestInvitation:
         token.refresh_from_db()
         assert not token.is_valid()
 
-    def test_failed_send_is_reported_clearly(self, admin):
+    def test_failed_send_rolls_back_user_and_token(self, admin):
+        before = User.objects.count()
+        tokens = PasswordResetToken.objects.count()
         with mock.patch("accounts.services.send_mail", side_effect=OSError("smtp down")):
             resp = _client(admin).post(USERS_URL, BODY, format="json")
-        assert resp.status_code == 201
+        assert resp.status_code == 400
+        assert resp.data["code"] == "invitation_email_failed"
         assert resp.data["invitation_sent"] is False
-        assert "no pudimos enviar" in resp.data["detail"].lower()
-        assert User.objects.filter(email="nuevo@invita.com").exists()
+        assert "no creamos el usuario" in resp.data["detail"].lower()
+        assert User.objects.count() == before
+        assert not User.objects.filter(email="nuevo@invita.com").exists()
+        assert PasswordResetToken.objects.count() == tokens
 
-    def test_resend_reports_failure_instead_of_a_500(self, admin):
+    def test_failed_send_does_not_consume_the_plan_limit(self, settings):
+        tenant = Tenant.objects.create(name="Finca Tope", plan="semilla")
+        adm = User.objects.create_user(
+            email="a@tope.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        )
+        for i in range(3):  # con el admin son 4 de 5: queda un solo cupo
+            User.objects.create_user(
+                email=f"u{i}@tope.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
+            )
+        client = _client(adm)
+        used = User.objects.filter(tenant=tenant).count()
+        with mock.patch("accounts.services.send_mail", side_effect=OSError("smtp down")):
+            first = client.post(USERS_URL, BODY, format="json")
+        assert first.status_code == 400
+        assert first.data["code"] == "invitation_email_failed"
+        assert User.objects.filter(tenant=tenant).count() == used
+        # El último cupo sigue libre: el reintento con el correo sano no choca con
+        # el tope ni con "el correo ya existe".
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        retry = client.post(USERS_URL, BODY, format="json")
+        assert retry.status_code == 201, retry.data
+
+    def test_invitation_uses_the_short_smtp_timeout(self, admin, settings):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.INVITATION_EMAIL_TIMEOUT = 3
+        with mock.patch("accounts.services.get_connection") as conn:
+            _client(admin).post(USERS_URL, BODY, format="json")
+        conn.assert_called_once_with(timeout=3)
+
+    def test_resend_failure_is_a_clean_400_without_a_dangling_token(self, admin):
         user = User.objects.create_user(
             email="x@invita.com", password="pass1234", tenant=admin.tenant, role=User.Role.OPERATOR
         )
         with mock.patch("accounts.services.send_mail", side_effect=OSError("smtp down")):
             resp = _client(admin).post(f"{USERS_URL}{user.pk}/reset-password/", format="json")
-        assert resp.status_code == 502
+        assert resp.status_code == 400
+        assert resp.data["code"] == "invitation_email_failed"
         assert resp.data["invitation_sent"] is False
+        assert "no pudimos enviar el correo" in resp.data["detail"].lower()
+        assert not PasswordResetToken.objects.filter(user=user).exists()
+
+    def test_resend_uses_the_short_smtp_timeout(self, admin, settings):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.INVITATION_EMAIL_TIMEOUT = 4
+        user = User.objects.create_user(
+            email="z@invita.com", password="pass1234", tenant=admin.tenant, role=User.Role.OPERATOR
+        )
+        with mock.patch("accounts.services.get_connection") as conn:
+            _client(admin).post(f"{USERS_URL}{user.pk}/reset-password/", format="json")
+        conn.assert_called_once_with(timeout=4)
 
     def test_resend_ok(self, admin, settings):
         settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

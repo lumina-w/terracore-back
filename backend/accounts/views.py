@@ -2,6 +2,7 @@ import logging
 import secrets
 from datetime import timedelta
 
+from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
@@ -268,6 +269,13 @@ class GoogleOAuthView(APIView):
         return Response(tokens, status=status.HTTP_200_OK)
 
 
+INVITATION_EMAIL_FAILED_CODE = "invitation_email_failed"
+
+
+class _InvitationEmailError(Exception):
+    """El correo de invitación no salió: el alta se deshace."""
+
+
 @extend_schema(tags=["Users"])
 class UserListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
@@ -304,40 +312,55 @@ class UserListCreateView(APIView):
 
         from .services import INVITATION_TTL_DAYS, send_invitation_email
 
-        user = _User(tenant=request.tenant, **serializer.validated_data)
-        # Contraseña inutilizable: el acceso se establece con el enlace que
-        # recibe el propio usuario. Antes se devolvía una contraseña temporal
-        # en claro en el cuerpo de la respuesta, que acababa en el historial
-        # del navegador del admin y en cualquier captura o log intermedio.
-        user.set_unusable_password()
-        user.is_active = True
-        user.must_change_password = True
-        user.save()
-
-        token_str = secrets.token_hex(32)
-        PasswordResetToken.objects.create(
-            user=user,
-            token=token_str,
-            expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
-        )
-        invitation_sent = True
+        # Alta y envío son una sola unidad: si el correo no sale, el usuario y su
+        # token no deben quedar (un usuario sin acceso ocuparía un cupo del plan
+        # y bloquearía reintentar con el mismo correo).
         try:
-            send_invitation_email(user, token_str, invited_by=request.user)
-        except Exception:
-            invitation_sent = False
-            logger.exception("No se pudo enviar la invitación de acceso al usuario %s", user.pk)
+            with transaction.atomic():
+                user = _User(tenant=request.tenant, **serializer.validated_data)
+                # Contraseña inutilizable: el acceso se establece con el enlace
+                # que recibe el propio usuario. Antes se devolvía una contraseña
+                # temporal en claro en el cuerpo de la respuesta, que acababa en
+                # el historial del navegador del admin y en cualquier captura o
+                # log intermedio.
+                user.set_unusable_password()
+                user.is_active = True
+                user.must_change_password = True
+                user.save()
+
+                token_str = secrets.token_hex(32)
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token=token_str,
+                    expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+                )
+                try:
+                    send_invitation_email(user, token_str, invited_by=request.user)
+                except Exception as exc:
+                    # Sin correo ni token en el log: solo la traza del fallo.
+                    logger.exception("No se pudo enviar la invitación; se deshace el alta")
+                    raise _InvitationEmailError from exc
+        except _InvitationEmailError:
+            # 400 y no 5xx: el cliente reintenta (o encola) los 5xx/429/408 por
+            # creerlos fallos de red, y aquí nada quedó guardado.
+            return Response(
+                {
+                    "detail": (
+                        "No pudimos enviar el correo de invitación, así que no creamos "
+                        "el usuario. Revisa que el correo sea correcto e inténtalo de nuevo."
+                    ),
+                    "code": INVITATION_EMAIL_FAILED_CODE,
+                    "invitation_sent": False,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return Response(
             {
                 "user": UserListSerializer(user).data,
                 "email": user.email,
-                "invitation_sent": invitation_sent,
-                "detail": (
-                    f"Enviamos a {user.email} un enlace para crear su contraseña."
-                    if invitation_sent
-                    else "Usuario creado, pero no pudimos enviar el correo. "
-                    'Usa "Restablecer contraseña" para reenviar la invitación.'
-                ),
+                "invitation_sent": True,
+                "detail": f"Enviamos a {user.email} un enlace para crear su contraseña.",
             },
             status=201,
         )
@@ -400,24 +423,32 @@ class UserResetPasswordView(APIView):
 
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
-        PasswordResetToken.objects.create(
-            user=user,
-            token=token_str,
-            expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
-        )
         try:
-            send_invitation_email(user, token_str, invited_by=request.user)
-        except Exception:
-            logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+            # Token y envío van juntos: si el correo no sale no queda un enlace vivo
+            # que nadie recibió.
+            with transaction.atomic():
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token=token_str,
+                    expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+                )
+                try:
+                    send_invitation_email(user, token_str, invited_by=request.user)
+                except Exception as exc:
+                    logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+                    raise _InvitationEmailError from exc
+        except _InvitationEmailError:
+            # 400 y no 5xx: el cliente reintenta los 5xx/429/408 como fallo de red.
             return Response(
                 {
                     "detail": (
                         f"No pudimos enviar el correo a {user.email}. "
                         "Revisa que el correo sea correcto e inténtalo de nuevo."
                     ),
+                    "code": INVITATION_EMAIL_FAILED_CODE,
                     "invitation_sent": False,
                 },
-                status=502,
+                status=status.HTTP_400_BAD_REQUEST,
             )
         return Response({"detail": f"Enlace enviado a {user.email}.", "invitation_sent": True})
 

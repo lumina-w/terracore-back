@@ -180,7 +180,12 @@ class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
         return obj.tenant.name if obj.tenant else ""
 
     def get_farm_name(self, obj):
-        return obj.tenant.name if obj.tenant else ""
+        # Una cuenta creada con Google nace con un nombre provisional de la
+        # empresa que el usuario nunca escribió (`name_is_provisional`): el
+        # perfil lo muestra vacío hasta que lo diligencie. `tenant_name` sigue devolviendo el real.
+        if not obj.tenant or obj.tenant.name_is_provisional:
+            return ""
+        return obj.tenant.name
 
     def get_nit(self, obj):
         if not obj.tenant:

@@ -18,6 +18,7 @@ from core.validators import (
     validate_phone_with_dial_code,
 )
 
+from .constants import GOOGLE_PROVISIONAL_TENANT_NAME
 from .models import EmailConfirmationToken, PasswordResetToken, User
 from .services import generate_tokens_for_user, password_policy_errors, send_confirmation_email
 
@@ -297,8 +298,6 @@ GOOGLE_USERINFO_URL = "https://www.googleapis.com/oauth2/v3/userinfo"
 
 
 GOOGLE_PEOPLE_URL = "https://people.googleapis.com/v1/people/me"
-# Provisional hasta que el onboarding lo reemplaza con `farm_name`.
-GOOGLE_PROVISIONAL_TENANT_NAME = "Mi finca"
 
 # Indicativos de país de dos dígitos (los de uno son 1 y 7; el resto, tres).
 _TWO_DIGIT_DIAL_CODES = frozenset(
@@ -502,7 +501,9 @@ class GoogleOAuthSerializer(serializers.Serializer):
 
             with transaction.atomic():
                 now = timezone.now()
-                tenant = Tenant.objects.create(name=GOOGLE_PROVISIONAL_TENANT_NAME)
+                tenant = Tenant.objects.create(
+                    name=GOOGLE_PROVISIONAL_TENANT_NAME, name_is_provisional=True
+                )
                 tenant.plan = "semilla"
                 tenant.save()
                 # Un código inválido deshace el alta completa (sin tenant huérfano).
