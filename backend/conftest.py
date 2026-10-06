@@ -161,6 +161,129 @@ def _with_default_facility(client, path, data):
     return out
 
 
+# ── Costos por defecto en las altas de los tests ───────────────────────────────
+#
+# Cada módulo operativo exige su costo al crear (`RequiredOnCreateCostField`; el 0 es
+# "sin costo"), y el animal su fecha de adquisición. Como con la sede, la mayoría de
+# los tests no trata de eso: el `APIClient.post` añade `0` (o la fecha de hoy) a las
+# altas, a las filas de un importe y a los registros nuevos del push de `/sync/` que no
+# traen la clave. Solo rellena lo que falta. Los tests de la propia regla lo
+# desactivan con `pytestmark = pytest.mark.no_default_costs`.
+
+
+def _cost_defaults():
+    from django.utils import timezone
+
+    today = timezone.localdate().isoformat()
+    return {
+        "animals": {"acquired_at": today},
+        "crops": {"planting_cost": "0", "maintenance_cost": "0", "variety": "Criolla"},
+        "supplies": {
+            "unit_cost": "0",
+            "quantity": "0",
+            "min_quantity": "0",
+            "supplier": "Proveedor de pruebas",
+            "last_purchase": today,
+        },
+        "tools": {"purchase_cost": "0", "maintenance_cost": "0", "last_maintenance": today},
+        "production_batches": {"cost": "0", "sale_price": "0", "hours_worked": "0"},
+        "vaccine_records": {
+            "treatment_cost": "0",
+            "dose": "1",
+            "unit": "ml",
+            "result": "exitoso",
+        },
+        "suppliers": {
+            "nit": "900000000",
+            "contact_name": "Contacto",
+            "phone": "3000000000",
+            "email": "proveedor@example.com",
+            "address": "Calle 1",
+        },
+        "purchases": {"invoice_number": "F-0001"},
+        "losses": {"quantity": "1"},
+    }
+
+
+_COST_CREATE_PATHS = {
+    "/api/v1/animals/": "animals",
+    "/api/v1/crops/": "crops",
+    "/api/v1/inventory/supplies/": "supplies",
+    "/api/v1/inventory/tools/": "tools",
+    "/api/v1/production/batches/": "production_batches",
+    "/api/v1/health/vaccines/": "vaccine_records",
+    "/api/v1/finance/suppliers/": "suppliers",
+    "/api/v1/finance/purchases/": "purchases",
+    "/api/v1/finance/losses/": "losses",
+}
+_COST_IMPORT_PATHS = {path + "import/": key for path, key in _COST_CREATE_PATHS.items()}
+
+
+def _fill(record, defaults):
+    if not isinstance(record, dict):
+        return record
+    filled = {**{k: v for k, v in defaults.items() if k not in record}, **record}
+    # Una línea de compra sin insumo ni descripción: se le pone una descripción.
+    if isinstance(filled.get("items"), list):
+        filled["items"] = [
+            (
+                {"description": "Línea de pruebas", **item}
+                if isinstance(item, dict) and not item.get("supply")
+                else item
+            )
+            for item in filled["items"]
+        ]
+    return filled
+
+
+def _with_default_costs(path, data):
+    if not isinstance(data, dict):
+        return data
+    base = path.split("?")[0]
+    if base in _COST_CREATE_PATHS:
+        return _fill(data, _cost_defaults()[_COST_CREATE_PATHS[base]])
+    if base in _COST_IMPORT_PATHS and isinstance(data.get("records"), list):
+        defaults = _cost_defaults()[_COST_IMPORT_PATHS[base]]
+        return {**data, "records": [_fill(r, defaults) for r in data["records"]]}
+    if base == _SYNC_PATH:
+        from sync.services import SYNC_MODELS
+
+        defaults_by_key = _cost_defaults()
+        out = dict(data)
+        for spec in SYNC_MODELS:
+            if spec.key not in defaults_by_key or not isinstance(out.get(spec.key), list):
+                continue
+            out[spec.key] = [
+                (
+                    _fill(r, defaults_by_key[spec.key])
+                    if isinstance(r, dict) and not r.get("deleted_at") and _is_new_sync_id(spec, r)
+                    else r
+                )
+                for r in out[spec.key]
+            ]
+        return out
+    return data
+
+
+def _is_new_sync_id(spec, record):
+    try:
+        return not spec.model.objects.filter(pk=record.get("id")).exists()
+    except ValidationError, ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _default_costs_on_creates(request, monkeypatch):
+    if request.node.get_closest_marker("no_default_costs"):
+        return
+    original = APIClient.post
+
+    def post(self, path, data=None, *args, **kwargs):
+        return original(self, path, _with_default_costs(path, data), *args, **kwargs)
+
+    monkeypatch.setattr(APIClient, "post", post)
+
+
 @pytest.fixture(autouse=True)
 def _default_facility_on_creates(request, monkeypatch):
     if request.node.get_closest_marker("no_default_facility"):

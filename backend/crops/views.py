@@ -27,6 +27,8 @@ _FIELD_LABELS = {
     "variety": "Variedad",
     "area_hectares": "Superficie (ha)",
     "planting_date": "Fecha de siembra",
+    "planting_cost": "Costo de siembra",
+    "maintenance_cost": "Costo de mantenimiento",
     "status": "Estado",
 }
 
@@ -63,7 +65,7 @@ def _format_import_errors(serializer_errors, record):
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field == "area_hectares":
+                elif field in ("area_hectares", "planting_cost", "maintenance_cost"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Sum
@@ -116,6 +117,8 @@ def create_supply(serializer, tenant, user):
                 cantidad_anterior=0,
                 cantidad_nueva=instance.quantity,
                 reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+                # Lo pagado por el stock inicial: gasto de insumos en este momento.
+                unit_cost=instance.unit_cost,
             )
     return instance
 
@@ -232,16 +235,18 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
     """
     locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=tenant)
 
-    cantidad_anterior = float(locked.quantity)
-    cantidad_nueva = cantidad_anterior - float(quantity)
+    # Decimal de punta a punta: 0.5 o 1.25 no acumulan error de coma flotante.
+    quantity = Decimal(str(quantity))
+    cantidad_anterior = locked.quantity
+    cantidad_nueva = cantidad_anterior - quantity
 
     if cantidad_nueva < 0:
         raise InsufficientStockError(
             (
                 f"Stock insuficiente para descontar {float(quantity)} {locked.unit} de "
-                f"'{locked.name}'. Disponible: {cantidad_anterior} {locked.unit}."
+                f"'{locked.name}'. Disponible: {float(cantidad_anterior)} {locked.unit}."
             ),
-            available=cantidad_anterior,
+            available=float(cantidad_anterior),
             requested=float(quantity),
             unit=locked.unit,
         )

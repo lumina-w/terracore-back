@@ -583,6 +583,100 @@ Límites y rechazos (todos `400 {"detail": ...}`, nunca se crea nada):
 La autorización, el tope de plan y el aislamiento por tenant son los del endpoint
 sin cambios: solo Admin importa, y el tenant sale del JWT.
 
+### Costos obligatorios al crear
+
+Todo módulo operativo exige su costo al **crear** un registro (misma idea que la
+[Sede obligatoria](#sede-obligatoria)), por REST, por importe (`records` o `.xlsx`) y por el push
+de `/sync/`: el `0` es válido y significa "sin costo" (autoconsumo, animal nacido en la finca); vacío,
+`null` o ausente es un `400` por campo (`errors.<campo>`, código `required`, mensaje en español que
+pide escribir 0), y un valor negativo también (`"... no puede ser negativo."`).
+
+| Módulo | Campo(s) obligatorios al crear |
+|--------|--------------------------------|
+| Cultivos | `planting_cost`, `maintenance_cost` |
+| Animales | `purchase_price`, `acquired_at` |
+| Insumos | `unit_cost` |
+| Herramientas | `purchase_cost`, `maintenance_cost` (también aunque Semilla no incluya Herramientas) |
+| Salud animal | `treatment_cost` (columna "Costo" del CSV) |
+| Producción | `cost`, `sale_price` |
+
+Solo rige al crear: un registro anterior con el campo en `null` se sigue leyendo y editando sin
+mandarlo (las columnas siguen siendo nullable, no hay migración de datos). Quitarle el costo a un
+registro que ya lo tiene (`null` explícito en un update) también se rechaza. En un importe, una fila
+sin el costo falla con el resto del archivo (`400`, `errors[].fields.<campo>`); en `/sync/` el alta
+va a `rejected` con `errors.<campo>`. En producción, `cost` es el costo **adicional** del lote (mano de
+obra, transporte...), sin los insumos, y `sale_price` es el precio por unidad.
+
+### Campos obligatorios al crear
+
+Además de los costos, **todo campo de negocio que el usuario llena es obligatorio al crear**; solo
+las notas y los vínculos opcionales por diseño quedan libres. Mismo enfoque que la sede y los costos:
+validación en el serializer, solo escritura nueva, por REST, por importe y por `/sync/`; un campo
+vacío, `null`, `""` o ausente es `400` con `errors.<campo>` (código `required`, texto "Campo obligatorio: la
+variedad.") y el `0` es un valor válido. Un registro anterior con el campo vacío se lee y se edita
+sin mandarlo (sin migración de datos: las columnas siguen nullable); vaciar un campo que ya tiene valor
+sí se rechaza.
+
+Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran por el modelo):
+
+| Módulo | Obligatorios nuevos al crear |
+|--------|------------------------------|
+| Cultivos | `variety` |
+| Insumos | `quantity`, `min_quantity`, `supplier`, `last_purchase` |
+| Herramientas | `last_maintenance` |
+| Producción | `hours_worked` |
+| Salud animal | `dose`, `unit` |
+| Proveedores | `nit`, `contact_name`, `phone`, `email`, `address` |
+| Compras | `invoice_number`; cada ítem: `description`, salvo que traiga `supply` |
+| Pérdidas | `quantity` |
+
+**Se dejan opcionales a propósito** (y por qué):
+
+- Notas: `Animal.note`, `Crop.note`, `Supply.nota`, `Tool.notes`, `ProductionBatch.notes`,
+  `Purchase.notes`, `Supplier.notes`. `LossRecord.description` es el único texto libre de una pérdida
+  (su "nota").
+- `code` de insumos, herramientas y vacunas: identificador asignado, puede quedar vacío.
+- Campos con valor por defecto con sentido: `Animal.health_status` (sano), `Crop.status` (activo),
+  `Tool.condition` (bueno), `VaccineRecord.result` (pendiente), `Purchase.status` (pendiente),
+  `Supplier.is_active` (activo).
+- Vínculos opcionales por diseño: `ProductionBatch.crop` (solo lotes de cultivos), `responsible` de
+  lotes y vacunas (el servidor lo fija a quien crea si no es admin), `PurchaseItem.supply` (se puede
+  comprar algo que no es un insumo del inventario; entonces `description` es obligatoria),
+  `LossRecord.animal`/`batch`/`supply` (una pérdida apunta a uno o a ninguno).
+- Condicionales: `ProductionBatch.supplies_used` (un lote puede no consumir insumos),
+  `VaccineRecord.supply_used`/`quantity_used` (par que solo va si el tratamiento gasta un insumo) y
+  los campos de salida del animal (`exit_reason`, `sale_value`, `exited_at`).
+- `Animal.breed` ya era obligatorio (en "Otro" es texto libre, pero se pide).
+
+En un importe, una fila sin el campo falla con el archivo entero (`400`, `errors[]`) y un mensaje
+legible; en `/sync/` el alta va a `rejected` con `errors.<campo>`.
+
+### Cantidades con decimales
+
+Toda cantidad de insumos y productos acepta decimales (`0.5`, `1.25`) con **hasta 3 decimales**, en
+`DecimalField(max_digits=12, decimal_places=3)` (se salió de `10,2`/`12,2`; migración que conserva
+los datos, el valor se sigue serializando como texto, ahora `"1.250"`):
+
+| Campo | Precisión | Regla |
+|-------|-----------|-------|
+| `Supply.quantity`, `Supply.min_quantity` | 12,3 | `>= 0` |
+| `StockMovement.cantidad`, `cantidad_anterior`, `cantidad_nueva` | 12,3 | solo lectura |
+| `adjust-stock` `cantidad`, `decrease-stock` `quantity` | hasta 3 decimales | `> 0`; más decimales es `400` |
+| `ProductionBatch.quantity` | 12,3 | |
+| `ProductionBatch.supplies_used[].quantity` (JSON) | número con hasta 3 decimales | `> 0`; se lee como `Decimal` desde su texto, sin deriva de coma flotante |
+| `VaccineRecord.quantity_used` | 12,3 | `>= 0.001` |
+| `PurchaseItem.quantity` | 12,3 | `subtotal = quantity x unit_cost` a 2 decimales (medio hacia arriba) |
+| `LossRecord.quantity` | 12,3 | |
+| `adjustment_id` / `quantity` / `quantity_base` en `/sync/` | 3 decimales | |
+
+Quedan con 2 decimales a propósito: dinero (costos, precios, `subtotal`), `weight_kg`, `dose` (dosis
+por animal, 7,2) y `area_hectares`. No hay un campo de "cantidad de animales" (cada animal es una
+fila). El consumo de insumos de lotes y vacunas, la comprobación de stock insuficiente, `valor_inventario`
+y el costo por lote usan `Decimal` de punta a punta; las respuestas de error numéricas
+(`available`, `requested`) siguen saliendo como número JSON.
+
+---
+
 ### Animals — `/api/v1/animals/`
 
 All endpoints require auth. All results scoped to tenant. El listado acepta
@@ -613,11 +707,33 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
   "location": "string",
   "facility": "uuid|null",
   "purchase_price": "decimal",
+  "acquired_at": "YYYY-MM-DD",
+  "exit_reason": "venta|muerte|otro|null",
+  "sale_value": "decimal|null",
+  "exited_at": "YYYY-MM-DD|null",
   "note": "string",
   "created_at": "ISO 8601",
   "version": 1
 }
 ```
+
+**Costo y fecha obligatorios al crear.** `purchase_price` (COP; `0` = sin costo, por ejemplo un
+animal nacido en la finca) y `acquired_at` (fecha de adquisición: el mes en que el precio cuenta como
+gasto "Compra de animales"; no futura ni anterior a `birth_date`) son obligatorios en un alta, por
+REST, por importe y por `/sync/` (ver [Costos obligatorios al crear](#costos-obligatorios-al-crear)).
+Un animal anterior sin `acquired_at` se lee y se edita sin mandarla, y no cuenta como gasto.
+
+**Salida del hato.** Un animal vendido, muerto o dado de baja **no se borra**: se edita con
+`PATCH /animals/{id}/` (o un update de `/sync/`) mandando juntos `exit_reason` (`venta` / `muerte` /
+`otro`), `sale_value` y `exited_at`. Reglas: con una salida, `sale_value` (>= 0) y `exited_at` son
+obligatorios; solo una `venta` puede tener `sale_value` > 0 (`muerte` y `otro` llevan `0`);
+`exited_at` no es futura ni anterior a `acquired_at`; `muerte` deja además `health_status` en
+`fallecido`. Todos los errores salen por campo (`errors.sale_value`, `errors.exited_at`,
+`errors.exit_reason`). Mandar `exit_reason: null` revierte la salida y limpia los tres campos. Sin
+salida los tres son `null`. El valor de venta cuenta como **ingreso** del mes de `exited_at`; el
+animal deja de sumar al patrimonio (`valor_hato`). `DELETE` (y `deleted_at` en `/sync/`) sigue siendo
+el borrado de un registro cargado por error y lo saca de todas las cifras, también de la venta: una
+venta se registra como salida, no borrando. Los tres campos viajan también en el pull de `/sync/`.
 
 `created_at` es de solo lectura (aditivo: ningún cliente lo mandaba antes).
 `version` también (ver [`version` y conflictos](#version-y-conflictos)).
@@ -627,7 +743,8 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 **Filtros del listado:** `search` (código, nombre, raza, ubicación), `type`
 (multivalor), `health_status` (multivalor), `location`, `breed`, `weight_min`,
 `weight_max`, `price_min`, `price_max`, `birth_date_min`, `birth_date_max`,
-`facility`, `created_month=true` (creados este mes calendario), `new_month=true`
+`facility`, `exited=true|false` (solo los que ya salieron del hato / solo los que siguen),
+`created_month=true` (creados este mes calendario), `new_month=true`
 (alias del mismo filtro), `exclude_dead=true` (excluye `health_status=fallecido`),
 `ordering`.
 
@@ -682,12 +799,20 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
   "variety": "string",
   "area_hectares": "decimal",
   "planting_date": "YYYY-MM-DD",
+  "planting_cost": "decimal",
+  "maintenance_cost": "decimal",
   "status": "activo|cosechado|perdido|otro",
   "facility": "uuid|null",
   "note": "string",
   "version": 1
 }
 ```
+
+`planting_cost` (costo de siembra: semilla y preparación) y `maintenance_cost` (costo del ciclo o
+mantenimiento) son obligatorios al crear, `0` = sin costo (ver
+[Costos obligatorios al crear](#costos-obligatorios-al-crear)). Suman como gasto "Cultivos" en el
+mes de `planting_date`, completos, aunque el ciclo dure más. Un cultivo anterior los tiene en `null`.
+La rentabilidad por cultivo está en `GET /finance/crop-profitability/`.
 
 `version` es de solo lectura (ver [`version` y conflictos](#version-y-conflictos)).
 
@@ -733,6 +858,17 @@ Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
 `min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
 `is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
 lectura, ver [`version` y conflictos](#version-y-conflictos)).
+
+**`unit_cost` es obligatorio al crear** (`0` = sin costo; ver
+[Costos obligatorios al crear](#costos-obligatorios-al-crear)); un insumo anterior lo puede tener en
+`null`. Con él, lo que pagas cuando entra stock es un **gasto de insumos**: el stock inicial (cantidad
+x `unit_cost` al crear, movimiento "Inventario inicial") y cada entrada posterior (`adjust-stock`
+`tipo=entrada`, o un ajuste hecho sin conexión) se valoran al `unit_cost` de ese momento y cuentan en
+el mes en que se registraron. Consumir el insumo (lote, vacuna, `decrease-stock`, salida) **no** es un
+gasto nuevo. Cada `StockMovement` expone `unit_cost` (solo lectura): el costo por unidad pagado en ese
+movimiento, o `null` si no mueve dinero (consumos, salidas, ajustes de conteo, movimientos anteriores,
+que por eso no cuentan). Invertir (`reverse`) una entrada con costo crea una salida con el mismo
+`unit_cost`, que resta ese gasto; borrar el movimiento de entrada lo quita del todo.
 
 **Stock bajo** es `quantity < min_quantity`, estricto: un insumo justo en su
 mínimo no está bajo. Es el mismo criterio en `is_low_stock`, en los filtros
@@ -785,8 +921,11 @@ Disponible desde el plan Profesional.
 
 **Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
 `last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
-opcionales, usados por Finanzas para el patrimonio y el gasto de
-mantenimiento; ninguno puede ser negativo), `version` (solo lectura).
+obligatorios al crear, `0` = sin costo, por REST, importe y `/sync/`; usados por Finanzas
+para el patrimonio y el gasto de mantenimiento; ninguno puede ser negativo, ver
+[Costos obligatorios al crear](#costos-obligatorios-al-crear)), `version` (solo lectura). El
+importe (`records` o `.xlsx`) acepta y exige las columnas `purchase_cost` (Costo de compra) y
+`maintenance_cost` (Costo mantenimiento).
 
 **`POST /inventory/tools/import/`.** Los errores inesperados por fila se
 devuelven igual que en `/inventory/supplies/import/`: mensaje genérico, sin el
@@ -943,6 +1082,23 @@ El lote acepta un `crop` opcional (uuid de `/crops/`) para trazar de qué cultiv
 salió. Solo lo admiten los `product_type` del grupo `cultivos`; en un lote
 ganadero la API responde `400`. Los lotes existentes lo tienen en `null`.
 
+#### Costo y precio obligatorios al crear
+
+`cost` (COP, costo **adicional** del lote: mano de obra, transporte...; **sin** los insumos, que ya
+se gastaron al entrar al stock) y `sale_price` (COP por unidad) son obligatorios al crear un lote,
+por REST, por `POST /production/batches/import/` (`records` o `.xlsx`, columnas `cost` y
+`sale_price`) y por `/sync/`. `0` es válido: `cost: 0` = sin costo adicional, `sale_price: 0` =
+autoconsumo o sin venta. Ver [Costos obligatorios al crear](#costos-obligatorios-al-crear). Un lote
+anterior con `null` se sigue editando sin mandarlos. `hours_worked` es solo informativo: no se
+convierte en dinero (no hay tarifa por hora).
+
+**Costo por lote (`/finance/batch-costs/`).** `other_cost` = el `cost` del lote, `supplies_cost` =
+insumos consumidos (`supplies_used` x `unit_cost` del insumo), `total_cost` = la suma (más
+`labor_cost` y `health_cost`, hoy en 0), `revenue` = `quantity x sale_price`, `margin` = `revenue -
+total_cost`. El P&L (`gastos.produccion`) suma el `cost` de los lotes del mes: la misma base que
+`other_cost`; los insumos del lote se gastaron al entrar al stock, así que el P&L no los vuelve a
+contar.
+
 ---
 
 ### Health — `/api/v1/health/vaccines/`
@@ -964,14 +1120,40 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
 | `POST` | `/health/vaccines/import/` | Import de historiales sanitarios desde `records` o `file` `.xlsx` (admin) |
 
-**Filtros del listado:** `facility`, `expired=true` (vencidas, excluye
-`result=exitoso`), `due_soon=true` (vencen en los próximos 30 días, misma
-exclusión), `animal_id`.
+**Dos fechas, dos estados independientes.** Un registro describe (1) la dosis **ya aplicada**:
+`applied_at` (nunca futura; hoy vale, comparada con la fecha local de Bogotá) y su resultado `result`
+(`exitoso` / `reaccion`); y (2) la **próxima dosis**: `expires_at` (el nombre de la columna es histórico,
+es la "próxima dosis") y su estado `next_dose_applied` (bool, por defecto `false`: ya se dio).
+`result` solo describe la dosis aplicada y **ya no decide** nada sobre la próxima:
+
+- `is_expired` (**vencida**) = `not next_dose_applied` y `expires_at < hoy`.
+- `is_due_soon` (**por vencer**) = `not next_dose_applied` y `hoy <= expires_at <= hoy + 30 días`.
+  El subconjunto "próximos 5 días" lo calcula el cliente a partir de `expires_at` (hoy..hoy+5).
+- Una próxima dosis ya aplicada (`next_dose_applied: true`) se ignora, esté o no pasada su fecha.
+
+**Filtros del listado:** `facility`, `expired=true` (vencidas), `due_soon=true` (por vencer en los
+próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `animal_id`. El Panel
+(`vaccines_expired`, `vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen
+las mismas reglas.
 
 **Vaccine record fields:** `id`, `code`, `dose`, `unit`, `animal`,
-`vaccine_name`, `applied_at`, `expires_at`, `responsible`, `result`,
-`treatment_cost`, `supply_used`, `quantity_used`, `is_expired` (solo lectura),
-`is_due_soon` (solo lectura, vence dentro de 30 días), `version` (solo lectura).
+`vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `next_dose_applied` (escribible, opcional,
+`false` por defecto; en un CSV/Excel acepta `Sí`/`No`, sin importar mayúsculas ni tilde, y vacío es `No`),
+`responsible`, `result`, `treatment_cost` (obligatorio al crear, `0` = sin costo), `supply_used`,
+`quantity_used`, `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
+
+**Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
+(`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y
+solo admite `exitoso` o `reaccion` (`errors.result`: "El resultado de una dosis aplicada es exitoso o
+reacción adversa."): una dosis que aún no se aplicó no puede verse "exitosa", así que `pendiente` ya no
+se acepta en un registro nuevo. `pendiente` sigue siendo legible, y editable sin cambiarlo, en los
+registros anteriores. Las vacunas del `calculo` de la salud no usan `result`.
+
+**Migración `0012_vaccinerecord_next_dose_applied` (confirmada por el dueño del producto):**
+añade `next_dose_applied` y rellena `true` en los registros anteriores con `result = exitoso` y
+`expires_at < hoy`, para que la pantalla no se llene de "vencidas" que con la regla anterior nunca
+contaban (quedan como "aplicadas"); el resto queda en `false`. Es reversible: deshacerla elimina la
+columna.
 
 `applied_at` viaja en ISO 8601 con el offset real de la zona del proyecto
 (`2026-09-20T08:30:00-05:00`), no `Z`: mostrarlo como UTC corría la hora 5
@@ -1011,11 +1193,12 @@ push de `/sync/` todavía no devuelve el stock.
 esperada y una fila de ejemplo:
 
 ```
-animal_code,vaccine_name,applied_at,expires_at,dose,unit,result,treatment_cost
-ANI-001,Aftosa,2025-03-14,2026-03-14,2,ml,exitoso,25000
+animal_code,vaccine_name,applied_at,expires_at,dose,unit,result,treatment_cost,next_dose_applied
+ANI-001,Aftosa,2025-03-14,2026-03-14,2,ml,exitoso,25000,No
 ```
 
-`POST /health/vaccines/import/` recibe `{"records": [...]}` con esas columnas. El
+`POST /health/vaccines/import/` recibe `{"records": [...]}` con esas columnas;
+`treatment_cost` (Costo) es obligatorio en cada fila, `0` = sin costo. El
 animal viaja por `animal_code`, no por uuid, porque es el identificador que ve
 quien llena la plantilla; se resuelve contra los animales del tenant y un código
 inexistente es un error de fila. Se acepta `animal` (uuid) para quien reimporte
@@ -1167,8 +1350,8 @@ Read-only aggregated metrics for the authenticated tenant. Acepta
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
 `vaccines_expired` y `vaccines_due_soon` usan el mismo criterio que los filtros
-`expired=true` y `due_soon=true` de `GET /health/vaccines/`: una vacuna con
-`result=exitoso` no cuenta en ninguna de las dos, así que el número del panel
+`expired=true` y `due_soon=true` de `GET /health/vaccines/`: una próxima dosis ya
+aplicada (`next_dose_applied`) no cuenta en ninguna de las dos (`result` no decide), así que el número del panel
 coincide con las filas del listado filtrado.
 
 ---
@@ -1222,7 +1405,7 @@ resto por `facility`). El admin ve todas las sedes.
   "supplies": [ "..." ],
   "tools": [ "... (siempre [] en Semilla)" ],
   "production_batches": [ "..." ],
-  "vaccine_records": [ { "...": "__all__ + is_expired, is_due_soon" } ],
+  "vaccine_records": [ { "...": "__all__ (incluye next_dose_applied) + is_expired, is_due_soon" } ],
   "facilities": [ "..." ],
   "crops": [ "..." ],
   "suppliers": [ "... (siempre [] en Semilla)" ],
@@ -1546,6 +1729,7 @@ Niveles de plan usados abajo:
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
 | `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
+| `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
 | `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
@@ -1577,15 +1761,60 @@ libre y se puede reutilizar, igual que el de una sede eliminada.
 (`America/Bogota`), no con la de UTC: entre las 19:00 y la medianoche de Bogotá
 sigue siendo el mes anterior.
 
-**Payload de `/finance/summary/` por plan:**
-- **Trial / Semilla:** `ingresos_mes`, `ingresos_detalle` (por producto), `gastos_salud_mes`,
-  `utilidad_estimada`, `valor_inventario`, `valor_herramientas`, `valor_hato`,
-  `patrimonio_estimado`.
-- **Profesional:** lo anterior + bloque `gastos` (`salud`, `insumos`, `produccion`,
-  `herramientas`, `total`). `supply_expenses` (insumos) se agrega desde `Purchase` del período.
+**Payload de `/finance/summary/` por plan** (todas las cifras son del mes en curso, en COP):
+- **Todos los planes (Semilla incluido):** `ingresos_mes` (= `ingresos_produccion` +
+  `ingresos_animales`), `ingresos_produccion` (cantidad x precio de los lotes del mes),
+  `ingresos_animales` (valor de venta de los animales con `exited_at` en el mes),
+  `ingresos_detalle` (por producto; suma la clave `animales` si hubo ventas), `gastos_salud_mes`,
+  `utilidad_estimada` (= `ingresos_mes` - `gastos.total`), `valor_inventario`, `valor_herramientas`,
+  `valor_hato`, `patrimonio_estimado` y el bloque `gastos`:
+  `{"animales", "insumos", "salud", "cultivos", "produccion", "total"}`.
+  - `animales`: `purchase_price` de los animales con `acquired_at` en el mes ("Compra de animales").
+  - `insumos`: en Semilla, lo pagado al entrar stock en el mes (ver Inventory).
+  - `salud`: `treatment_cost` de las vacunas aplicadas en el mes.
+  - `cultivos`: `planting_cost` + `maintenance_cost` de los cultivos con `planting_date` en el
+    mes, completos en ese mes.
+  - `produccion`: `cost` de los lotes con `date` en el mes.
+- **Profesional:** el mismo bloque `gastos` + la clave `herramientas` (mantenimiento de
+  herramientas cuyo último mantenimiento fue en el mes). En Profesional y Enterprise `insumos` son
+  las compras (`Purchase`) del período, no las entradas de stock, para no contar dos veces lo
+  mismo; las categorías `animales`, `cultivos` y `produccion` son las mismas que en Semilla.
 - **Enterprise:** lo anterior + `costos_fijos`, `costos_variables`, `perdidas` (suma de
-  `LossRecord` del período). `costos_fijos`/`costos_variables` quedan en `0` (sin fuente de
-  datos aún, editables a futuro).
+  `LossRecord` del período; también entra en `gastos.total`). `costos_fijos`/`costos_variables`
+  quedan en `0` (sin fuente de datos aún, editables a futuro).
+
+`valor_hato` solo suma los animales que siguen en el hato: ni los vendidos o dados de baja
+(`exit_reason`), ni los `fallecido`. `calculo` explica en español sencillo cada cifra, y para
+`gastos.insumos` y `gastos.total` el texto depende del plan. Un animal sin `acquired_at` o un
+movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como gasto.
+
+**`GET /finance/statements/`.** Las filas persistidas añaden `animal_expenses`, `crop_expenses` y
+`animal_sales` (Semilla+; `animal_sales` está incluido en `revenue_total`), y `supply_expenses` y
+`production_costs` pasan a verse también en Semilla. Una fila de un mes anterior generada antes de
+esta regla trae esas cifras en 0.
+
+**`GET /finance/crop-profitability/`** (Semilla+, solo lectura, acepta `?facility=`):
+
+```json
+{
+  "facility": "uuid|null",
+  "count": 1,
+  "results": [{
+    "crop": "uuid", "code": "CUL-001", "type": "maiz", "variety": "string", "status": "activo",
+    "planting_date": "YYYY-MM-DD", "area_hectares": 2.0, "facility": "uuid|null", "batches": 1,
+    "ingresos": 2000000.0, "costo_siembra": 500000.0, "costo_mantenimiento": 200000.0,
+    "costo_insumos": 3000.0, "costos_total": 703000.0, "utilidad": 1297000.0,
+    "margen_pct": 64.85
+  }],
+  "calculo": "texto en español"
+}
+```
+
+`ingresos` = `quantity x sale_price` de los lotes vigentes que apuntan al cultivo (`crop`), de toda su
+vida; `costos_total` = siembra + mantenimiento + insumos consumidos en esos lotes
+(`supplies_used` x `unit_cost`, un costo asignado, no un gasto nuevo); `utilidad` = ingresos -
+costos; `margen_pct` es `null` sin ingresos. Un costo `null` cuenta como 0. El `cost` de los lotes
+no entra (es del lote). La rentabilidad por lote sigue en `/finance/batch-costs/` (Profesional+).
 
 **Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
 supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una

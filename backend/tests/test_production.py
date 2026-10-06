@@ -196,7 +196,7 @@ class TestCRUD:
         create = c.post(BATCHES_URL, _batch_payload(), format="json")
         resp = c.patch(f"{BATCHES_URL}{create.data['id']}/", {"quantity": "250.00"}, format="json")
         assert resp.status_code == 200
-        assert resp.data["quantity"] == "250.00"
+        assert resp.data["quantity"] == "250.000"
 
     def test_delete_returns_204(self, tenant_user):
         _, user = tenant_user

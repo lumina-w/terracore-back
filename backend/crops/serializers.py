@@ -1,15 +1,26 @@
 from rest_framework import serializers
 
-from core.fields import PermittedFacilityField
+from core.fields import (
+    PermittedFacilityField,
+    RequiredFieldsOnCreateMixin,
+    RequiredOnCreateCostField,
+)
 from core.validators import validate_not_future
 
 from .models import Crop
 
 
-class CropSerializer(serializers.ModelSerializer):
+class CropSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # `note` es la única opcional (`status` tiene valor por defecto).
+    required_on_create = {"variety": "La variedad"}
+
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     variety = serializers.CharField(required=False, allow_blank=True, max_length=100)
     facility = PermittedFacilityField()
+    # Obligatorios al crear (0 = sin costo), opcionales al editar un cultivo anterior
+    # que los tiene en null. Cuentan como gasto "Cultivos" en el mes de `planting_date`.
+    planting_cost = RequiredOnCreateCostField(label="El costo de siembra")
+    maintenance_cost = RequiredOnCreateCostField(label="El costo de mantenimiento")
 
     class Meta:
         model = Crop
@@ -20,6 +31,8 @@ class CropSerializer(serializers.ModelSerializer):
             "variety",
             "area_hectares",
             "planting_date",
+            "planting_cost",
+            "maintenance_cost",
             "status",
             "facility",
             "note",

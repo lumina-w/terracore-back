@@ -52,7 +52,15 @@ class FinancialStatement(models.Model):
     livestock_value = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     estimated_equity = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
+    # Gastos e ingresos de los módulos operativos que ya cuentan en Semilla.
+    # `animal_sales` está incluido en `revenue_total`; los otros dos, en `expenses_total`.
+    animal_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    crop_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    animal_sales = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
     # ── Desglose Profesional ──
+    # `supply_expenses` cuenta desde Semilla (entradas de stock); en Profesional y
+    # Enterprise son las compras del período.
     supply_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     production_costs = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     tool_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
@@ -157,7 +165,7 @@ class LossRecord(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="loss_records",
     )
-    quantity = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -267,7 +275,7 @@ class PurchaseItem(models.Model):
         related_name="purchase_items",
     )
     description = models.CharField(max_length=255, blank=True, default="")
-    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
     unit_cost = models.DecimalField(max_digits=14, decimal_places=2)
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 

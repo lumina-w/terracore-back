@@ -133,6 +133,7 @@ def _vaccine_record_meta(instance):
         "animal_codigo": instance.animal.code,
         "fecha_aplicacion": str(instance.applied_at),
         "fecha_vencimiento": str(instance.expires_at),
+        "proxima_dosis_aplicada": instance.next_dose_applied,
         "dosis": str(instance.dose) if instance.dose is not None else None,
         "unidad": instance.unit,
         "resultado": instance.result,

@@ -135,7 +135,7 @@ def _consume_batch_supplies(ctx, batch):
             raise ValidationError(
                 {"supplies_used": [f"El insumo con ID {supply_id} no existe en tu inventario."]}
             ) from None
-        supply_items.append((supply, float(item["quantity"])))
+        supply_items.append((supply, Decimal(str(item["quantity"]))))
 
     if supply_items:
         insufficient = group_insufficient_supplies(supply_items)
@@ -148,7 +148,7 @@ def _consume_batch_supplies(ctx, batch):
 
 def _stock_decimal(record, name):
     try:
-        value = Decimal(str(record[name])).quantize(Decimal("0.01"))
+        value = Decimal(str(record[name])).quantize(Decimal("0.001"))
     except InvalidOperation, ValueError:
         raise ValidationError({name: ["Debe ser un número válido."]}) from None
     if not value.is_finite():
@@ -231,6 +231,8 @@ def _apply_offline_stock(ctx, supply, record):
         cantidad_nueva=target,
         reason=StockMovement.StockReason.AJUSTE_MANUAL,
         nota="Ajuste registrado sin conexión",
+        # Igual que `adjust-stock`: una entrada es stock pagado, una salida no.
+        unit_cost=locked.unit_cost if delta > 0 else None,
     )
     log_action(ctx.user, "UPDATE", "Supply", locked.pk)
 
@@ -282,6 +284,7 @@ def _record_initial_stock(ctx, supply):
             cantidad_anterior=0,
             cantidad_nueva=supply.quantity,
             reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+            unit_cost=supply.unit_cost,
         )
 
 

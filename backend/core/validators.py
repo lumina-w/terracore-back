@@ -1,6 +1,7 @@
 import re
 import unicodedata
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 from django.utils import timezone
 from rest_framework import serializers
@@ -108,3 +109,27 @@ def validate_phone_with_dial_code(value):
             "Escribe el teléfono con indicativo y espacio, por ejemplo +57 3001234567."
         )
     return value
+
+
+def parse_quantity(value, field="quantity", *, allow_zero=False):
+    """Cantidad de un insumo o producto como `Decimal`, con hasta 3 decimales.
+
+    Acepta `0.5` o `1.25` sin pasar por `float` (un `float` se convierte desde su
+    texto, así `0.1` es `0.1` y no `0.1000000000000000055`). Sin esto, las
+    sumas y las comparaciones de stock acumulaban error de coma flotante.
+    Lanza `ValidationError({field: ...})` si no es un número finito, si pasa
+    de 3 decimales o si no es mayor que 0 (o 0 si `allow_zero`).
+    """
+    if isinstance(value, bool) or value is None:
+        raise serializers.ValidationError({field: "Debe ser un número válido."})
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation:
+        raise serializers.ValidationError({field: "Debe ser un número válido."}) from None
+    if not number.is_finite():
+        raise serializers.ValidationError({field: "Debe ser un número válido."})
+    if number.as_tuple().exponent < -3:
+        raise serializers.ValidationError({field: "Usa máximo 3 decimales."})
+    if number < 0 or (number == 0 and not allow_zero):
+        raise serializers.ValidationError({field: "Debe ser mayor a 0."})
+    return number

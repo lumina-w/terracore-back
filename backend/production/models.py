@@ -68,7 +68,7 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
             "de cultivos; los lotes ganaderos lo dejan vacío."
         ),
     )
-    quantity = models.DecimalField(max_digits=10, decimal_places=2)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
     unit = models.CharField(max_length=50)
     supplies_used = models.JSONField(default=list, blank=True)
     responsible = models.ForeignKey(

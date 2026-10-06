@@ -45,6 +45,23 @@ class Crop(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="crops",
     )
+    # Costos del cultivo (COP). Obligatorios al crear (serializer; el 0 es "sin
+    # costo"); nullable en la base porque los cultivos anteriores no los tienen.
+    # Cuentan como gasto "Cultivos" en el mes de `planting_date`.
+    planting_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Costo de siembra: semilla y preparación del terreno (COP)",
+    )
+    maintenance_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Costo del ciclo o mantenimiento del cultivo (COP)",
+    )
     note = models.TextField(blank=True, default="", help_text="Observaciones del cultivo")
     created_at = models.DateTimeField(auto_now_add=True)
 

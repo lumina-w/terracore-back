@@ -1,5 +1,4 @@
 import logging
-from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -15,6 +14,7 @@ from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
 from core.spreadsheet import import_records
+from core.validators import parse_quantity
 from facilities.services import apply_import_facility, scope_to_permitted_facilities
 
 from .models import StockMovement, Supply, Tool
@@ -160,13 +160,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if tipo not in ("entrada", "salida"):
             raise ValidationError({"tipo": "Debe ser entrada o salida."})
 
-        try:
-            cantidad = Decimal(str(request.data.get("cantidad", "")))
-        except InvalidOperation, ValueError:
-            raise ValidationError({"cantidad": "Debe ser un número válido."}) from None
-
-        if cantidad <= 0:
-            raise ValidationError({"cantidad": "Debe ser mayor a 0."})
+        cantidad = parse_quantity(request.data.get("cantidad"), "cantidad")
 
         nota = request.data.get("nota", "") or ""
 
@@ -206,6 +200,9 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 cantidad_nueva=cantidad_nueva,
                 reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=nota,
+                # Una entrada es stock que se pagó: gasto de insumos al costo
+                # unitario de hoy. Una salida no mueve dinero.
+                unit_cost=locked.unit_cost if tipo == "entrada" else None,
             )
 
             log_action(request.user, "UPDATE", "Supply", locked.pk)
@@ -315,14 +312,8 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if quantity is None:
             raise ValidationError({"quantity": "Este campo es requerido."})
 
-        try:
-            quantity = int(quantity) if isinstance(quantity, str) else quantity
-            quantity = float(quantity)
-        except TypeError, ValueError:
-            raise ValidationError({"quantity": "Debe ser un número válido."}) from None
-
-        if quantity <= 0:
-            raise ValidationError({"quantity": "Debe ser mayor a 0."})
+        # Decimal, no float: acepta 0.5 o 1.25 y suma sin error de coma flotante.
+        quantity = parse_quantity(quantity, "quantity")
 
         if reason not in DECREASE_REASON_MAP:
             raise ValidationError(
@@ -332,17 +323,17 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
             cantidad_anterior = locked.quantity
-            cantidad_nueva = cantidad_anterior - Decimal(str(quantity))
+            cantidad_nueva = cantidad_anterior - quantity
 
             if cantidad_nueva < 0:
                 return Response(
                     {
                         "detail": (
-                            f"Stock insuficiente para descontar {quantity} {locked.unit} de "
+                            f"Stock insuficiente para descontar {float(quantity)} {locked.unit} de "
                             f"'{locked.name}'. Disponible: {float(cantidad_anterior)} {locked.unit}."
                         ),
                         "available": float(cantidad_anterior),
-                        "requested": quantity,
+                        "requested": float(quantity),
                         "unit": locked.unit,
                     },
                     status=status.HTTP_400_BAD_REQUEST,
@@ -358,7 +349,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 supply=locked,
                 user=request.user,
                 tipo="salida",
-                cantidad=Decimal(str(quantity)),
+                cantidad=quantity,
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
                 reason=DECREASE_REASON_MAP[reason],
@@ -373,7 +364,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 "cantidad_anterior": float(cantidad_anterior),
                 "cantidad_nueva": float(locked.quantity),
                 "version": locked.version,
-                "quantity_decreased": quantity,
+                "quantity_decreased": float(quantity),
                 "movement": StockMovementSerializer(movement).data,
                 "message": "Stock descontado exitosamente",
             }
@@ -607,6 +598,11 @@ class StockMovementViewSet(
                 cantidad_nueva=cantidad_nueva,
                 reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=f"Inversión de movimiento {original.pk}",
+                # Invertir una entrada con costo devuelve ese gasto (la salida lleva
+                # el mismo costo y resta). Invertir una salida no es una compra.
+                unit_cost=(
+                    original.unit_cost if original.tipo == StockMovement.Tipo.ENTRADA else None
+                ),
             )
             log_action(request.user, "CREATE", "StockMovement", nuevo.pk)
 

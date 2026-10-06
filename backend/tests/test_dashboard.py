@@ -247,17 +247,27 @@ class TestVaccinesExpired:
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["vaccines_expired"] == 0
 
-    def test_excludes_a_successful_vaccine_even_if_its_date_passed(self, tenant_admin, auth_client):
-        """Misma regla que `?expired=true` del listado: una vacuna con resultado
-        `exitoso` no cuenta como vencida."""
+    def test_a_successful_dose_with_the_next_dose_passed_is_expired(
+        self, tenant_admin, auth_client
+    ):
+        """`result` ya no decide: una próxima dosis pasada y sin aplicar es vencida."""
         tenant, user = tenant_admin
         animal = _animal(tenant, "A1")
         past = timezone.localdate() - timedelta(days=5)
         _vaccine(tenant, animal, past, result=VaccineRecord.Result.EXITOSO)
         resp = auth_client(user).get(DASHBOARD_URL)
+        assert resp.data["vaccines_expired"] == 1
+
+    def test_an_applied_next_dose_is_ignored(self, tenant_admin, auth_client):
+        tenant, user = tenant_admin
+        animal = _animal(tenant, "A1")
+        past = timezone.localdate() - timedelta(days=5)
+        record = _vaccine(tenant, animal, past, result=VaccineRecord.Result.EXITOSO)
+        VaccineRecord.objects.filter(pk=record.pk).update(next_dose_applied=True)
+        resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["vaccines_expired"] == 0
 
-    def test_counts_expired_vaccines_that_are_not_successful(self, tenant_admin, auth_client):
+    def test_counts_expired_vaccines_whatever_the_result(self, tenant_admin, auth_client):
         tenant, user = tenant_admin
         animal = _animal(tenant, "A1")
         past = timezone.localdate() - timedelta(days=5)
@@ -265,7 +275,7 @@ class TestVaccinesExpired:
         _vaccine(tenant, animal, past, result=VaccineRecord.Result.REACCION)
         _vaccine(tenant, animal, past, result=VaccineRecord.Result.EXITOSO)
         resp = auth_client(user).get(DASHBOARD_URL)
-        assert resp.data["vaccines_expired"] == 2
+        assert resp.data["vaccines_expired"] == 3
 
     def test_ignores_soft_deleted_vaccines(self, tenant_admin, auth_client):
         tenant, user = tenant_admin
@@ -310,15 +320,15 @@ class TestVaccinesDueSoon:
         resp = auth_client(user).get(DASHBOARD_URL)
         assert resp.data["vaccines_due_soon"] == 0
 
-    def test_excludes_a_successful_vaccine(self, tenant_admin, auth_client):
-        """Misma regla que `?due_soon=true` del listado."""
+    def test_counts_due_soon_whatever_the_result(self, tenant_admin, auth_client):
+        """Misma regla que `?due_soon=true` del listado: `result` no decide."""
         tenant, user = tenant_admin
         animal = _animal(tenant, "A1")
         soon = timezone.localdate() + timedelta(days=10)
         _vaccine(tenant, animal, soon, result=VaccineRecord.Result.EXITOSO)
         _vaccine(tenant, animal, soon, result=VaccineRecord.Result.PENDIENTE)
         resp = auth_client(user).get(DASHBOARD_URL)
-        assert resp.data["vaccines_due_soon"] == 1
+        assert resp.data["vaccines_due_soon"] == 2
 
 
 # ── El panel y el listado de vacunas cuentan lo mismo ──────────────────────────
@@ -349,8 +359,8 @@ class TestVaccineMetricsMatchTheListFilters:
         expired = client.get("/api/v1/health/vaccines/", {"expired": "true"}).data
         due_soon = client.get("/api/v1/health/vaccines/", {"due_soon": "true"}).data
 
-        assert metrics["vaccines_expired"] == len(expired) == 2
-        assert metrics["vaccines_due_soon"] == len(due_soon) == 2
+        assert metrics["vaccines_expired"] == len(expired) == 3
+        assert metrics["vaccines_due_soon"] == len(due_soon) == 4
 
 
 # ── production_this_month / production_last_month ──────────────────────────────

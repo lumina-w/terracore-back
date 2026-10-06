@@ -33,6 +33,7 @@ from .serializers import (
     SupplierSerializer,
 )
 from .services import (
+    crop_profitability,
     current_month_bounds,
     generate_statement,
     month_label,
@@ -104,6 +105,9 @@ class FinanceSummaryView(APIView):
             "plan_level": level,
             "facility": str(facility.id) if facility else None,
             "ingresos_mes": _f(stmt.revenue_total),
+            # `ingresos_mes` = producción + venta de animales.
+            "ingresos_produccion": _f(stmt.revenue_total - stmt.animal_sales),
+            "ingresos_animales": _f(stmt.animal_sales),
             "ingresos_detalle": {k: float(v) for k, v in stmt.revenue_by_product.items()},
             "gastos_salud_mes": _f(stmt.health_expenses),
             "utilidad_estimada": _f(stmt.net_profit),
@@ -115,17 +119,22 @@ class FinanceSummaryView(APIView):
             "patrimonio_estimado": _f(stmt.estimated_equity),
         }
 
+        # Gastos del mes por categoría. Semilla: animales, insumos, salud, cultivos y
+        # producción; Profesional y Enterprise suman además herramientas.
+        gastos = {
+            "animales": _f(stmt.animal_expenses),
+            "insumos": _f(stmt.supply_expenses),
+            "salud": _f(stmt.health_expenses),
+            "cultivos": _f(stmt.crop_expenses),
+            "produccion": _f(stmt.production_costs),
+        }
         if level in (
             FinancialStatement.PlanLevel.PROFESIONAL,
             FinancialStatement.PlanLevel.ENTERPRISE,
         ):
-            payload["gastos"] = {
-                "salud": _f(stmt.health_expenses),
-                "insumos": _f(stmt.supply_expenses),
-                "produccion": _f(stmt.production_costs),
-                "herramientas": _f(stmt.tool_expenses),
-                "total": _f(stmt.expenses_total),
-            }
+            gastos["herramientas"] = _f(stmt.tool_expenses)
+        gastos["total"] = _f(stmt.expenses_total)
+        payload["gastos"] = gastos
 
         if level == FinancialStatement.PlanLevel.ENTERPRISE:
             payload["costos_fijos"] = _f(stmt.fixed_costs)
@@ -136,6 +145,54 @@ class FinanceSummaryView(APIView):
         payload["calculo"] = summary_methodology(level)
 
         return Response(payload)
+
+
+class CropProfitabilityView(APIView):
+    """Rentabilidad por cultivo, disponible desde Semilla y acotada por sede igual
+    que el resumen. Solo lectura. Fórmula en `finance.services.crop_profitability`."""
+
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove]
+
+    @extend_schema(tags=["Finance"])
+    def get(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        facility = resolve_facility(tenant, request.query_params)
+        rows = crop_profitability(tenant, facility=facility, user=request.user)
+        results = [
+            {
+                "crop": str(row["crop"].pk),
+                "code": row["crop"].code,
+                "type": row["crop"].type,
+                "variety": row["crop"].variety,
+                "status": row["crop"].status,
+                "planting_date": row["crop"].planting_date.isoformat(),
+                "area_hectares": _f(row["crop"].area_hectares),
+                "facility": str(row["crop"].facility_id) if row["crop"].facility_id else None,
+                "batches": row["batches"],
+                "ingresos": _f(row["revenue"]),
+                "costo_siembra": _f(row["planting_cost"]),
+                "costo_mantenimiento": _f(row["maintenance_cost"]),
+                "costo_insumos": _f(row["supplies_cost"]),
+                "costos_total": _f(row["total_cost"]),
+                "utilidad": _f(row["profit"]),
+                "margen_pct": None if row["margin_pct"] is None else _f(row["margin_pct"]),
+            }
+            for row in rows
+        ]
+        return Response(
+            {
+                "facility": str(facility.id) if facility else None,
+                "count": len(results),
+                "results": results,
+                "calculo": (
+                    "Ingresos: cantidad x precio de venta de los lotes de producción ligados "
+                    "al cultivo. Costos: siembra + mantenimiento + insumos consumidos en esos "
+                    "lotes. Utilidad: ingresos menos costos."
+                ),
+            }
+        )
 
 
 @extend_schema_view(
