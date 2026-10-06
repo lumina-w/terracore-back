@@ -84,6 +84,15 @@ añade la sede del tenant a las altas, importes y registros nuevos de `/sync/` q
 (como hace el cliente real); un test de la propia regla lo apaga con
 `pytestmark = pytest.mark.no_default_facility`. Detalle en `docs/API.md § Sede obligatoria`.
 
+## Correo de usuario
+
+El correo se guarda en minúsculas completas (`UserManager.normalize_email`; Django solo baja
+el dominio) y toda búsqueda por correo es insensible a mayúsculas (`User.objects.by_email`,
+`get_by_natural_key` para el login, que prefiere la coincidencia exacta): las cuentas
+anteriores, con mayúsculas en la parte local, siguen entrando sin migración. Una vista nueva
+que busque un usuario por correo usa `by_email`, no `filter(email=...)`. `forgot-password/`
+de una cuenta sin confirmar reenvía el código de confirmación. Detalle en `docs/API.md`.
+
 ## Perfil de usuario
 
 `User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;

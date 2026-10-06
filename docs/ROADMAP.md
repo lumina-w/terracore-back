@@ -48,3 +48,5 @@ The product-wide roadmap, with the full description of each item, lives in
   sends `records`. Align them before the direct upload is used by a client.
 - **Size and row limits are duplicated by hand** (5 MB, 50 MB unzipped, 5000 rows, 50 columns) in
   `core/spreadsheet.py` and in `terracore-front` `src/lib/importFile.ts`. Change both together.
+- **Stale docstring in `notifications/tasks.py`.** It still says the last WhatsApp retry waits 16 minutes;
+  the code backs off 1, 2, 4, 8 and 15 minutes (capped at 900 s). Fix the text with the next change to that file.

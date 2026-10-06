@@ -14,6 +14,35 @@ from core.models import Tenant
 
 
 class UserManager(BaseUserManager):
+    @classmethod
+    def normalize_email(cls, email):
+        """Todo el correo en minúsculas, no solo el dominio.
+
+        Django normaliza únicamente el dominio. Con la parte local tal como se
+        tecleó, registro, confirmación, reenvío, login, recuperación y Google
+        resolvían la misma persona de formas distintas (y `Ana@x.com` nunca
+        podía confirmar). Las cuentas anteriores conservan lo que tenían: se
+        encuentran con `by_email`, que no distingue mayúsculas.
+        """
+        return super().normalize_email((email or "").strip()).lower()
+
+    def by_email(self, email):
+        """Usuarios cuyo correo coincide sin distinguir mayúsculas (queryset)."""
+        return self.filter(email__iexact=(email or "").strip())
+
+    def get_by_natural_key(self, username):
+        """Lo que usa el login. Prefiere la coincidencia exacta y, si no hay,
+        la que solo difiere en mayúsculas (cuentas anteriores a la
+        normalización)."""
+        username = (username or "").strip()
+        try:
+            return self.get(email=username)
+        except self.model.DoesNotExist:
+            matches = list(self.by_email(username)[:2])
+            if len(matches) == 1:
+                return matches[0]
+            raise
+
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("Email is required")

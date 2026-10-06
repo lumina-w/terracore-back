@@ -309,6 +309,14 @@ con `GET /auth/users/me/`. Un email/password inválido, un usuario inactivo o
 sin tenant responden `400` con el mismo mensaje genérico
 (`"Credenciales inválidas."`), para no revelar cuál de los dos falló.
 
+**El correo no distingue mayúsculas.** Al crear una cuenta (`register/`, invitación
+de `POST /users/`) se guarda todo en minúsculas, y un correo que solo difiere en
+mayúsculas de uno existente es un duplicado. Login, `confirm-email/`,
+`resend-confirmation/`, `forgot-password/` y `google/` encuentran la cuenta sin
+distinguir mayúsculas, así que las cuentas anteriores, guardadas con la parte local
+tal como se tecleó (`Ana@x.com`), siguen funcionando sin migración; si dos filas
+difieren solo en mayúsculas, gana la coincidencia exacta.
+
 #### POST `/refresh/`
 Rota el refresh token (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`):
 el que llega queda invalidado y la respuesta trae uno nuevo.
@@ -332,7 +340,9 @@ un access en su lugar o uno ya en blacklist es
 `400 {"detail": "Token inválido o expirado."}`.
 
 #### POST `/forgot-password/`
-Envía el email de recuperación si la cuenta existe y está activa.
+Envía el email de recuperación si la cuenta existe y está activa. Si existe pero
+sigue sin confirmar no hay contraseña que recuperar: se le reenvía el código de
+confirmación (como `resend-confirmation/`) y no se crea un token de recuperación.
 
 **Body:** `{ "email": "user@example.com" }`
 
@@ -969,7 +979,10 @@ horas. `supply_used`/`quantity_used` solo se aceptan al crear: si el registro
 ya existe, un `PUT`/`PATCH` que los incluya los ignora (de solo lectura), sin
 mover el stock otra vez. `POST` con ambos descuenta el insumo indicado y deja
 un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
-`errors.quantity_used`, y el registro no se crea.
+`errors.quantity_used`, y el registro no se crea. El insumo tiene que estar vivo
+y en una sede permitida del usuario (como el de un lote): uno borrado, de otra
+sede o sin sede (para un usuario acotado) es `400` con `errors.supply_used`
+("El insumo no existe en tu inventario."), también en el push de `/sync/`.
 
 **`DELETE /health/vaccines/{id}/`** (Admin) responde `204` y, en la misma
 transacción que el borrado suave, devuelve al insumo lo que el `POST`
@@ -2065,6 +2078,12 @@ negocio no: un usuario autenticado no se topa con esto en uso normal.
 | `POST /billing/referral/` | 20/hora | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
-Al excederlos la respuesta es `429`. Detrás de nginx la IP se toma de la
+Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es
+`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`
+(`application/json`; antes nginx contestaba un `503` sin JSON que el cliente
+mostraba como error del servidor). Detrás de nginx la IP se toma de la
 última entrada de `X-Forwarded-For` (`NUM_PROXIES = 1`), que es la que añade
-el proxy y el cliente no puede falsificar.
+el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
+Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión
+viene de un rango publicado de Cloudflare (`set_real_ip_from`), así que el cupo
+de nginx y el de DRF son por visitante y no del nodo de Cloudflare.

@@ -106,7 +106,9 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
     def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
+        # Minúsculas, igual que confirmación, reenvío, login y recuperación.
+        value = User.objects.normalize_email(value)
+        if User.objects.by_email(value).exists():
             raise serializers.ValidationError("Ya existe un usuario con ese email.")
         return value
 
@@ -228,7 +230,7 @@ class ConfirmEmailSerializer(serializers.Serializer):
     def validate(self, attrs):
         token = (
             EmailConfirmationToken.objects.select_related("user")
-            .filter(user__email=attrs["email"].strip().lower())
+            .filter(user__email__iexact=attrs["email"].strip())
             .first()
         )
         if token is None or not token.is_valid():
@@ -489,7 +491,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
 
         is_new = False
         try:
-            user = User.objects.get(email=email)
+            user = User.objects.get_by_natural_key(email)
         except User.DoesNotExist:
             from datetime import timedelta
 
