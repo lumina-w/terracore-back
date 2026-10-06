@@ -28,6 +28,7 @@ def _pw(*parts):
 OLD_PW = _pw("Actual", "2026x")
 NEW_PW = _pw("Nueva", "Clave", "2026")
 INVITE_PW = _pw("Invitacion", "2026")
+WRONG_PW = _pw("Otra", "Clave", "2026")
 
 
 @pytest.mark.parametrize(
@@ -181,7 +182,7 @@ def test_account_with_password_still_needs_the_current_one(db):
 
     missing = client.post(CHANGE_URL, {"new_password": NEW_PW}, format="json")
     wrong = client.post(
-        CHANGE_URL, {"current_password": "Otra-Clave-2026", "new_password": NEW_PW}, format="json"
+        CHANGE_URL, {"current_password": WRONG_PW, "new_password": NEW_PW}, format="json"
     )
     weak = client.post(
         CHANGE_URL, {"current_password": OLD_PW, "new_password": "Corta1!"}, format="json"
