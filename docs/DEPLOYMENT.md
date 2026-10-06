@@ -353,7 +353,11 @@ the host), so that one has no digest to go back to.
 > charge. The residual gap is a hard `SIGKILL`/worker-lost mid-task, which the
 > default `task_reject_on_worker_lost=False` does not redeliver; for the billing
 > tasks that only delays a charge to the next nightly run, since the date
-> filters re-select it.
+> filters re-select it. A rejected or failed charge leaves `next_billing_date`
+> overdue, so extra copies of the task in the queue stay eligible: `process_charge`
+> therefore makes one attempt per tenant per local day (a DECLINED or ERROR payment
+> created today is returned instead of charging the card again) and the retry is
+> the next day's dispatcher run.
 
 ### Front image deploys (automated via repository_dispatch)
 
