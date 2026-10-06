@@ -88,6 +88,19 @@ health check goes through loopback with the staging Host, as `deploy-stg.sh` doe
 private ranges there, so nothing that arrives from the internet, Cloudflare included,
 reaches them.
 
+#### What the nginx configs rely on from Cloudflare
+
+Both `nginx.stg.conf` and `nginx.prod.conf` restore the visitor's address from
+`CF-Connecting-IP` for connections that come from Cloudflare's published ranges
+(`set_real_ip_from`, https://www.cloudflare.com/ips/); a connection from anywhere
+else keeps its own address, so the header cannot be spoofed. Without it every
+visitor behind the same Cloudflare node shared one `limit_req` bucket and one DRF
+throttle key. The list is copied into the two files: refresh it when Cloudflare
+changes it. A request over a `limit_req` zone is answered `429` with a JSON
+`detail` body (`@rate_limited`), not nginx's default `503`. The CSP `connect-src`
+lists `https://sandbox.wompi.co` and `https://production.wompi.co` because the
+front tokenizes the card with a browser `fetch` to Wompi.
+
 #### Testing flows in staging: what must point to staging
 
 Staging shares the VPS, the Cloudflare zone and some accounts with production, so a
