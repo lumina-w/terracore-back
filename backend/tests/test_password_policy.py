@@ -13,6 +13,7 @@ from core.models import Tenant
 RESET_URL = "/api/v1/auth/reset-password/"
 CHANGE_URL = "/api/v1/auth/users/me/change-password/"
 REGISTER_URL = "/api/v1/auth/register/"
+ME_URL = "/api/v1/auth/users/me/"
 
 
 def _pw(*parts):
@@ -135,3 +136,74 @@ def test_register_reports_the_policy_as_a_field_error(db):
 
     assert resp.status_code == 400
     assert resp.json()["errors"]["password"][0] == "Mínimo 10 caracteres."
+
+
+def _client_for(user):
+    token = CustomTokenObtainPairSerializer.get_token(user)
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {str(token.access_token)}")
+    return client
+
+
+@pytest.fixture
+def google_user(db):
+    tenant = Tenant.objects.create(name="Finca Google")
+    user = User.objects.create_user(email="google@finca.com", tenant=tenant)
+    user.set_unusable_password()
+    user.must_change_password = True
+    user.save()
+    return user
+
+
+def test_account_without_password_sets_one_without_current(google_user):
+    resp = _client_for(google_user).post(CHANGE_URL, {"new_password": NEW_PW}, format="json")
+
+    assert resp.status_code == 200
+    google_user.refresh_from_db()
+    assert google_user.has_usable_password()
+    assert google_user.check_password(NEW_PW)
+    assert google_user.must_change_password is False
+
+
+def test_account_without_password_still_gets_the_policy(google_user):
+    resp = _client_for(google_user).post(CHANGE_URL, {"new_password": "Corta1!"}, format="json")
+
+    assert resp.status_code == 400
+    assert resp.data["detail"] == "Mínimo 10 caracteres."
+    google_user.refresh_from_db()
+    assert not google_user.has_usable_password()
+
+
+def test_account_with_password_still_needs_the_current_one(db):
+    tenant = Tenant.objects.create(name="Finca Con Clave")
+    user = User.objects.create_user(email="conclave@finca.com", password=OLD_PW, tenant=tenant)
+    client = _client_for(user)
+
+    missing = client.post(CHANGE_URL, {"new_password": NEW_PW}, format="json")
+    wrong = client.post(
+        CHANGE_URL, {"current_password": "Otra-Clave-2026", "new_password": NEW_PW}, format="json"
+    )
+    weak = client.post(
+        CHANGE_URL, {"current_password": OLD_PW, "new_password": "Corta1!"}, format="json"
+    )
+
+    assert missing.status_code == 400
+    assert missing.data["detail"] == "Contraseña actual incorrecta."
+    assert wrong.status_code == 400
+    assert wrong.data["detail"] == "Contraseña actual incorrecta."
+    assert weak.status_code == 400
+    user.refresh_from_db()
+    assert user.check_password(OLD_PW)
+
+
+def test_me_reports_has_usable_password_and_ignores_writes(google_user):
+    client = _client_for(google_user)
+    assert client.get(ME_URL).data["has_usable_password"] is False
+
+    client.patch(ME_URL, {"has_usable_password": True}, format="json")
+    google_user.refresh_from_db()
+    assert not google_user.has_usable_password()
+
+    tenant = Tenant.objects.create(name="Finca Normal")
+    user = User.objects.create_user(email="normal@finca.com", password=OLD_PW, tenant=tenant)
+    assert _client_for(user).get(ME_URL).data["has_usable_password"] is True

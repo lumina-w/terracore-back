@@ -175,6 +175,12 @@ class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
     avatar = serializers.ImageField(required=False, allow_null=True)
     is_trial_expired = serializers.BooleanField(read_only=True)
     days_remaining = serializers.SerializerMethodField()
+    has_usable_password = serializers.SerializerMethodField()
+
+    def get_has_usable_password(self, obj):
+        # Solo lectura: una cuenta creada con Google no tiene contraseña propia
+        # hasta que la define en change-password/.
+        return obj.has_usable_password()
 
     def get_tenant_name(self, obj):
         return obj.tenant.name if obj.tenant else ""
@@ -229,6 +235,7 @@ class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
             "is_trial_expired",
             "days_remaining",
             "must_change_password",
+            "has_usable_password",
         ]
         read_only_fields = [
             "id",

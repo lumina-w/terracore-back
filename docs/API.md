@@ -484,9 +484,12 @@ Return authenticated user profile. **Requires auth.**
   "trial_status": "string", "subscription_status": "string",
   "trial_start_date": "ISO 8601|null", "trial_end_date": "ISO 8601|null",
   "is_trial_expired": false, "days_remaining": 0,
-  "must_change_password": false
+  "must_change_password": false, "has_usable_password": true
 }
 ```
+
+`has_usable_password` es solo lectura: `false` en una cuenta creada con Google que
+aún no define contraseña (ver `change-password/`).
 
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
@@ -508,7 +511,11 @@ escribir.
 
 #### POST `/users/me/change-password/`
 Body: `{"current_password": "...", "new_password": "..."}`. `current_password`
-incorrecta o `new_password` fuera de la política son `400`. El backend solo
+incorrecta o `new_password` fuera de la política son `400`. Una cuenta sin
+contraseña usable (`has_usable_password: false` en `GET /users/me/`, típica del
+registro con Google) define la primera con solo `new_password`: no se le pide
+`current_password`; la política sigue aplicando. Con contraseña usable,
+`current_password` es obligatoria. El backend solo
 define `POST`; un `PUT` a esta ruta responde `405`. Respuesta:
 `{"detail": "Contraseña actualizada correctamente."}`.
 
