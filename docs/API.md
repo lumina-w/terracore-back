@@ -309,6 +309,14 @@ con `GET /auth/users/me/`. Un email/password inválido, un usuario inactivo o
 sin tenant responden `400` con el mismo mensaje genérico
 (`"Credenciales inválidas."`), para no revelar cuál de los dos falló.
 
+**El correo no distingue mayúsculas.** Al crear una cuenta (`register/`, invitación
+de `POST /users/`) se guarda todo en minúsculas, y un correo que solo difiere en
+mayúsculas de uno existente es un duplicado. Login, `confirm-email/`,
+`resend-confirmation/`, `forgot-password/` y `google/` encuentran la cuenta sin
+distinguir mayúsculas, así que las cuentas anteriores, guardadas con la parte local
+tal como se tecleó (`Ana@x.com`), siguen funcionando sin migración; si dos filas
+difieren solo en mayúsculas, gana la coincidencia exacta.
+
 #### POST `/refresh/`
 Rota el refresh token (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`):
 el que llega queda invalidado y la respuesta trae uno nuevo.
@@ -332,7 +340,9 @@ un access en su lugar o uno ya en blacklist es
 `400 {"detail": "Token inválido o expirado."}`.
 
 #### POST `/forgot-password/`
-Envía el email de recuperación si la cuenta existe y está activa.
+Envía el email de recuperación si la cuenta existe y está activa. Si existe pero
+sigue sin confirmar no hay contraseña que recuperar: se le reenvía el código de
+confirmación (como `resend-confirmation/`) y no se crea un token de recuperación.
 
 **Body:** `{ "email": "user@example.com" }`
 

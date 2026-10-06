@@ -127,28 +127,39 @@ class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = "auth_password_reset"
 
-    def post(self, request):
-        import secrets
+    @staticmethod
+    def _resend_confirmation(user):
+        from .models import EmailConfirmationToken
+        from .services import send_confirmation_email
 
-        from .models import PasswordResetToken
+        token = EmailConfirmationToken.create_for_user(user)
+        try:
+            send_confirmation_email(user.email, token.code)
+        except Exception:
+            logger.exception("Failed to resend confirmation email to user %s", user.pk)
+
+    def post(self, request):
         from .services import send_password_reset_email
 
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        email = serializer.validated_data["email"]
-        from .models import User as _User
+        email = serializer.validated_data["email"].strip()
 
-        try:
-            user = _User.objects.get(email=email, is_active=True)
+        # Misma respuesta exista o no la cuenta, y esté o no confirmada. Una
+        # cuenta sin confirmar no tiene contraseña que recuperar: se le vuelve a
+        # enviar el código de confirmación, que es lo que le falta (antes no
+        # recibía nada y no tenía salida). Por correo no se distingue mayúsculas.
+        user = User.objects.by_email(email).order_by("-is_active").first()
+        if user is not None and user.is_active:
             token_str = secrets.token_hex(32)
             PasswordResetToken.objects.create(user=user, token=token_str)
             try:
                 send_password_reset_email(user, token_str)
             except Exception:
                 logger.exception("Failed to send password reset email to user %s", user.pk)
-        except _User.DoesNotExist:
-            pass
+        elif user is not None:
+            self._resend_confirmation(user)
 
         return Response(
             {"detail": "Si el email existe, te enviamos un enlace de recuperación."},
@@ -229,7 +240,7 @@ class ResendConfirmationView(APIView):
         # Respuesta idéntica exista o no la cuenta, y esté o no confirmada:
         # antes distinguía los tres casos, así que este endpoint público servía
         # para averiguar qué correos tienen cuenta en TerraCore.
-        user = User.objects.filter(email=email, is_active=False).first()
+        user = User.objects.by_email(email).filter(is_active=False).first()
         if user is not None:
             token = EmailConfirmationToken.create_for_user(user)
             try:
