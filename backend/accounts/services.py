@@ -4,7 +4,7 @@ import smtplib
 import unicodedata
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import get_connection, send_mail
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
@@ -188,6 +188,9 @@ def send_invitation_email(user, token: str, invited_by=None) -> None:
             recipient_list=[user.email],
             html_message=html_body,
             fail_silently=False,
+            # Timeout corto: la petición del admin espera este envío y debe
+            # terminar muy por debajo del `proxy_read_timeout` de nginx (60 s).
+            connection=get_connection(timeout=settings.INVITATION_EMAIL_TIMEOUT),
         )
     except smtplib.SMTPException:
         logger.exception("SMTP error sending invitation email to user %s", user.pk)

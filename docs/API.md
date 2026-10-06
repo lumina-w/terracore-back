@@ -442,13 +442,16 @@ de nombre, cargo, teléfono y documento que `register/`; `PATCH /users/{id}/` ta
 acepta `documento_tipo`) crea la cuenta con
 contraseña inutilizable y le envía un enlace de invitación (mismo mecanismo
 que `forgot-password/`). Responde
-`{"user": <fila admin>, "email", "invitation_sent", "detail"}`; si el envío
-del correo falla, `invitation_sent: false` y el `detail` ("Usuario creado, pero no
-pudimos enviar el correo...") indica reenviar con `reset-password/` del usuario; la cuenta
-queda creada. El correo es el de invitación ("Te invitaron a TerraCore") con el enlace para
+`201 {"user": <fila admin>, "email", "invitation_sent": true, "detail"}`. Alta y envío
+son atómicos: si el correo no sale, no queda usuario ni token (tampoco consume cupo del
+plan) y responde `400 {"detail": "No pudimos enviar el correo de invitación, así que no
+creamos el usuario...", "code": "invitation_email_failed", "invitation_sent": false}`.
+Es un 400 a propósito, no un 5xx: el cliente reintenta o encola los 5xx/429/408 como si
+fueran fallos de red, y aquí no se guardó nada; el admin debe revisar el correo y repetir. El correo es el de invitación ("Te invitaron a TerraCore") con el enlace para
 crear la contraseña, que vence a los 7 días (`PasswordResetToken.expires_at`; el de
-`forgot-password/` sigue venciendo a la hora). El envío tiene timeout
-(`EMAIL_TIMEOUT`, 15 s por defecto). En plan Semilla, `role` omitido o distinto de
+`forgot-password/` sigue venciendo a la hora). El envío usa un timeout
+corto por operación SMTP (`INVITATION_EMAIL_TIMEOUT`, 5 s por defecto; `EMAIL_TIMEOUT` sigue en
+15 s para el resto de correos), para terminar antes del `proxy_read_timeout` de nginx (60 s). En plan Semilla, `role` omitido o distinto de
 Admin/Operario es `400` (el rol Colaborador no existe en ese plan); reenviar
 el rol que el usuario ya tiene sí se permite. `email` duplicado es `400`.
 Semilla tope 5 usuarios, Profesional tope 10, Enterprise sin tope (Caso 3 del
@@ -489,6 +492,12 @@ Return authenticated user profile. **Requires auth.**
 ```
 
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
+
+`farm_name` es el nombre de la finca/empresa que el usuario escribió: el del registro
+manual (`Tenant.name`) o el que puso después. En una cuenta creada con Google, mientras el
+tenant conserve el nombre provisional "Mi finca", `farm_name` viene `""` (`tenant_name`
+sigue devolviendo el nombre real del tenant). Guardar el perfil con `farm_name` vacío no
+renombra el tenant.
 
 #### PATCH `/users/me/`
 Update profile fields. **Requires auth.**
