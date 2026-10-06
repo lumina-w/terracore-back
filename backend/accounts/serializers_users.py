@@ -122,7 +122,8 @@ class UserCreateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
         extra_kwargs = {"date_joined": {"required": False}}
 
     def validate_email(self, value):
-        if User.objects.filter(email=value).exists():
+        value = User.objects.normalize_email(value)
+        if User.objects.by_email(value).exists():
             raise serializers.ValidationError("Ya existe un usuario con este correo.")
         return value
 
