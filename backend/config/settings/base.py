@@ -240,8 +240,8 @@ EMAIL_PORT = config("EMAIL_PORT", cast=int, default=587)
 EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", cast=int, default=15)
 # El timeout de smtplib es por operación (cada dirección del DNS, EHLO, STARTTLS,
 # login, envío), no total. La invitación de usuarios se envía dentro de la
-# petición del admin, así que usa uno corto para terminar antes de que nginx
-# (proxy_read_timeout 60 s por defecto) responda 504/502 al cliente.
+# petición del admin, así que usa uno corto para no dejarla esperando a un
+# relay que no responde (endurecimiento; no es la causa de errores de acceso).
 INVITATION_EMAIL_TIMEOUT = config("INVITATION_EMAIL_TIMEOUT", cast=int, default=5)
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", cast=bool, default=True)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")

@@ -109,14 +109,27 @@ class TestInvitation:
             _client(admin).post(USERS_URL, BODY, format="json")
         conn.assert_called_once_with(timeout=3)
 
-    def test_resend_reports_failure_instead_of_a_500(self, admin):
+    def test_resend_failure_is_a_clean_400_without_a_dangling_token(self, admin):
         user = User.objects.create_user(
             email="x@invita.com", password="pass1234", tenant=admin.tenant, role=User.Role.OPERATOR
         )
         with mock.patch("accounts.services.send_mail", side_effect=OSError("smtp down")):
             resp = _client(admin).post(f"{USERS_URL}{user.pk}/reset-password/", format="json")
-        assert resp.status_code == 502
+        assert resp.status_code == 400
+        assert resp.data["code"] == "invitation_email_failed"
         assert resp.data["invitation_sent"] is False
+        assert "no pudimos enviar el correo" in resp.data["detail"].lower()
+        assert not PasswordResetToken.objects.filter(user=user).exists()
+
+    def test_resend_uses_the_short_smtp_timeout(self, admin, settings):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        settings.INVITATION_EMAIL_TIMEOUT = 4
+        user = User.objects.create_user(
+            email="z@invita.com", password="pass1234", tenant=admin.tenant, role=User.Role.OPERATOR
+        )
+        with mock.patch("accounts.services.get_connection") as conn:
+            _client(admin).post(f"{USERS_URL}{user.pk}/reset-password/", format="json")
+        conn.assert_called_once_with(timeout=4)
 
     def test_resend_ok(self, admin, settings):
         settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

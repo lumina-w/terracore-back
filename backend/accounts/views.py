@@ -423,24 +423,32 @@ class UserResetPasswordView(APIView):
 
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
-        PasswordResetToken.objects.create(
-            user=user,
-            token=token_str,
-            expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
-        )
         try:
-            send_invitation_email(user, token_str, invited_by=request.user)
-        except Exception:
-            logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+            # Token y envío van juntos: si el correo no sale no queda un enlace vivo
+            # que nadie recibió.
+            with transaction.atomic():
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token=token_str,
+                    expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+                )
+                try:
+                    send_invitation_email(user, token_str, invited_by=request.user)
+                except Exception as exc:
+                    logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+                    raise _InvitationEmailError from exc
+        except _InvitationEmailError:
+            # 400 y no 5xx: el cliente reintenta los 5xx/429/408 como fallo de red.
             return Response(
                 {
                     "detail": (
                         f"No pudimos enviar el correo a {user.email}. "
                         "Revisa que el correo sea correcto e inténtalo de nuevo."
                     ),
+                    "code": INVITATION_EMAIL_FAILED_CODE,
                     "invitation_sent": False,
                 },
-                status=502,
+                status=status.HTTP_400_BAD_REQUEST,
             )
         return Response({"detail": f"Enlace enviado a {user.email}.", "invitation_sent": True})
 

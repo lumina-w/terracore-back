@@ -29,6 +29,13 @@ class Tenant(models.Model):
         ),
     )
     active = models.BooleanField(default=True)
+    name_is_provisional = models.BooleanField(
+        default=False,
+        help_text=(
+            "True mientras `name` es el nombre provisional de una cuenta creada con "
+            "Google, que el usuario no escribió. Se apaga al guardar un nombre real."
+        ),
+    )
     trial_ends_at = models.DateTimeField(null=True, blank=True)
     next_billing_date = models.DateField(null=True, blank=True)
     billing_status = models.CharField(

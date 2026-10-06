@@ -501,7 +501,9 @@ class GoogleOAuthSerializer(serializers.Serializer):
 
             with transaction.atomic():
                 now = timezone.now()
-                tenant = Tenant.objects.create(name=GOOGLE_PROVISIONAL_TENANT_NAME)
+                tenant = Tenant.objects.create(
+                    name=GOOGLE_PROVISIONAL_TENANT_NAME, name_is_provisional=True
+                )
                 tenant.plan = "semilla"
                 tenant.save()
                 # Un código inválido deshace el alta completa (sin tenant huérfano).

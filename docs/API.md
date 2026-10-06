@@ -451,7 +451,7 @@ fueran fallos de red, y aquí no se guardó nada; el admin debe revisar el corre
 crear la contraseña, que vence a los 7 días (`PasswordResetToken.expires_at`; el de
 `forgot-password/` sigue venciendo a la hora). El envío usa un timeout
 corto por operación SMTP (`INVITATION_EMAIL_TIMEOUT`, 5 s por defecto; `EMAIL_TIMEOUT` sigue en
-15 s para el resto de correos), para terminar antes del `proxy_read_timeout` de nginx (60 s). En plan Semilla, `role` omitido o distinto de
+15 s para el resto de correos), para que la petición del admin no espere de más a un relay que no responde. En plan Semilla, `role` omitido o distinto de
 Admin/Operario es `400` (el rol Colaborador no existe en ese plan); reenviar
 el rol que el usuario ya tiene sí se permite. `email` duplicado es `400`.
 Semilla tope 5 usuarios, Profesional tope 10, Enterprise sin tope (Caso 3 del
@@ -472,7 +472,9 @@ Admin envía un enlace de restablecimiento a otro usuario del tenant.
 Apuntar a la propia cuenta es `403` ("Usa 'Cambiar contraseña' en tu
 perfil."). Reenvía el correo de invitación/acceso (enlace de 7 días). Respuesta `200`:
 `{"detail": "Enlace enviado a {email}.", "invitation_sent": true}`. Si el correo no sale,
-`502` con `{"detail": "No pudimos enviar el correo a {email}...", "invitation_sent": false}`.
+`400` con `{"detail": "No pudimos enviar el correo a {email}...", "code": "invitation_email_failed",
+"invitation_sent": false}` (no se deja el token creado; mismo contrato que la invitación y mismo
+timeout corto `INVITATION_EMAIL_TIMEOUT`). Es 400 y no 5xx porque el cliente reintenta los 5xx.
 
 #### GET `/users/me/`
 Return authenticated user profile. **Requires auth.**
@@ -494,10 +496,14 @@ Return authenticated user profile. **Requires auth.**
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
 `farm_name` es el nombre de la finca/empresa que el usuario escribió: el del registro
-manual (`Tenant.name`) o el que puso después. En una cuenta creada con Google, mientras el
-tenant conserve el nombre provisional "Mi finca", `farm_name` viene `""` (`tenant_name`
-sigue devolviendo el nombre real del tenant). Guardar el perfil con `farm_name` vacío no
-renombra el tenant.
+manual (`Tenant.name`, cualquier nombre válido, incluido "Mi finca") o el que puso después.
+En una cuenta creada con Google, mientras `Tenant.name_is_provisional` sea `true` (la
+marca se pone solo en ese alta y se apaga al guardar un `farm_name` real), `farm_name`
+viene `""`; `tenant_name` sigue devolviendo el nombre real del tenant. Guardar el perfil
+con `farm_name` vacío no renombra el tenant ni apaga la marca. La migración
+`core/0013_tenant_name_is_provisional` marca los tenants de Google ya existentes que
+siguen con "Mi finca" (misma razón social y admin con contraseña inutilizable); un
+usuario de Google que ya fijó una contraseña sin cambiar el nombre queda sin marcar.
 
 #### PATCH `/users/me/`
 Update profile fields. **Requires auth.**

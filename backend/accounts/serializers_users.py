@@ -10,7 +10,6 @@ from core.validators import (
     validate_phone_with_dial_code,
 )
 
-from .constants import GOOGLE_PROVISIONAL_TENANT_NAME
 from .models import User
 
 
@@ -182,9 +181,9 @@ class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
 
     def get_farm_name(self, obj):
         # Una cuenta creada con Google nace con un nombre provisional de la
-        # empresa que el usuario nunca escribió: el perfil lo muestra vacío
-        # hasta que lo diligencie. `tenant_name` sigue devolviendo el real.
-        if not obj.tenant or obj.tenant.name == GOOGLE_PROVISIONAL_TENANT_NAME:
+        # empresa que el usuario nunca escribió (`name_is_provisional`): el
+        # perfil lo muestra vacío hasta que lo diligencie. `tenant_name` sigue devolviendo el real.
+        if not obj.tenant or obj.tenant.name_is_provisional:
             return ""
         return obj.tenant.name
 

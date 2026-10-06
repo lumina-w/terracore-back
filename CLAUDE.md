@@ -100,8 +100,8 @@ el registro exige el tipo si viene el documento y valida el formato por tipo. `p
 escribe `+<indicativo> <número>` (`+57 3001234567`). Nombre, empresa, cargo y dirección
 pasan por los validadores de `core/validators.py` (letras Unicode con tildes, ñ y la
 puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios solo se valida
-lo que cambia, para no romper a los usuarios con datos anteriores. `farm_name` de `/me/` es vacío mientras el tenant tenga el nombre provisional de Google
-(`accounts/constants.py`). Invitar un usuario es atómico: si el correo no sale, `400` con
+lo que cambia, para no romper a los usuarios con datos anteriores. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
+alta con Google, apagada al guardar un nombre real; el nombre en sí puede ser cualquiera). Invitar un usuario es atómico: si el correo no sale (invitar o reenviar acceso), `400` con
 `invitation_email_failed` y no queda usuario ni token (timeout `INVITATION_EMAIL_TIMEOUT`, 5 s). `POST /auth/google/`
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
 `docs/API.md`.
