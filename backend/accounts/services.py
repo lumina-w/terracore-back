@@ -4,7 +4,7 @@ import smtplib
 import unicodedata
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import get_connection, send_mail
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
@@ -48,7 +48,8 @@ def update_tenant_company(
     tenant = user.tenant
     if farm_name:
         tenant.name = farm_name
-        tenant.save(update_fields=["name"])
+        tenant.name_is_provisional = False
+        tenant.save(update_fields=["name", "name_is_provisional"])
 
     if nombre_legal is not None:
         nombre_legal = nombre_legal.strip() or None
@@ -188,6 +189,8 @@ def send_invitation_email(user, token: str, invited_by=None) -> None:
             recipient_list=[user.email],
             html_message=html_body,
             fail_silently=False,
+            # Timeout corto: la petición del admin espera este envío.
+            connection=get_connection(timeout=settings.INVITATION_EMAIL_TIMEOUT),
         )
     except smtplib.SMTPException:
         logger.exception("SMTP error sending invitation email to user %s", user.pk)
