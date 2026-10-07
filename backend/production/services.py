@@ -69,20 +69,20 @@ def group_insufficient_supplies(supply_items):
     totals: dict[str, dict] = {}
     for supply, quantity in supply_items:
         key = str(supply.pk)
-        entry = totals.setdefault(key, {"supply": supply, "requested": 0.0})
-        entry["requested"] += float(quantity)
+        entry = totals.setdefault(key, {"supply": supply, "requested": Decimal("0")})
+        entry["requested"] += Decimal(str(quantity))
 
     insufficient = []
     for entry in totals.values():
         supply = entry["supply"]
         requested = entry["requested"]
-        if float(supply.quantity) < requested:
+        if supply.quantity < requested:
             insufficient.append(
                 {
                     "supply_id": str(supply.id),
                     "supply_name": supply.name,
                     "available": float(supply.quantity),
-                    "requested": requested,
+                    "requested": float(requested),
                 }
             )
     return insufficient

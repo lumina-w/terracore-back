@@ -323,7 +323,7 @@ class TestSupplyCRUD:
         resp = _client(user).put(f"{SUPPLIES_URL}{supply.pk}/", payload, format="json")
         assert resp.status_code == 200
         assert resp.data["name"] == "New"
-        assert resp.data["quantity"] == "10.00"
+        assert resp.data["quantity"] == "10.000"
         assert not StockMovement.objects.filter(supply=supply).exists()
 
 
@@ -455,7 +455,7 @@ class TestStockMovementInvertir:
         resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/reverse/")
         assert resp.status_code == 201
         assert resp.data["tipo"] == "salida"
-        assert resp.data["cantidad"] == "20.00"
+        assert resp.data["cantidad"] == "20.000"
 
         supply.refresh_from_db()
         assert supply.quantity == stock_antes - 20
@@ -470,7 +470,7 @@ class TestStockMovementInvertir:
         resp = _client(user).post(f"{MOVEMENTS_URL}{mov.pk}/reverse/")
         assert resp.status_code == 201
         assert resp.data["tipo"] == "entrada"
-        assert resp.data["cantidad"] == "15.00"
+        assert resp.data["cantidad"] == "15.000"
 
         supply.refresh_from_db()
         assert supply.quantity == stock_antes + 15

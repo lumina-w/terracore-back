@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -37,6 +38,7 @@ from .services import (
     blacklist_refresh_token,
     changes_peer_admin_protected_fields,
     password_policy_errors,
+    touch_last_login_from_refresh,
     update_tenant_company,
 )
 
@@ -53,6 +55,16 @@ class LoginView(TokenObtainPairView):
 @extend_schema(tags=["Auth"])
 class RefreshView(TokenRefreshView):
     permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        if response.status_code == 200:
+            # Con rotación el refresh que se entregó es el vigente; el que llegó ya
+            # quedó en la blacklist.
+            token = response.data.get("refresh") or request.data.get("refresh")
+            if token:
+                touch_last_login_from_refresh(token)
+        return response
 
 
 @extend_schema(
@@ -461,6 +473,14 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
     def patch(self, request):
+        # Solo el admin cambia el nombre de su cuenta; los demás roles lo ven pero no lo
+        # editan. Reenviar el mismo valor (el formulario manda todo) no cuenta.
+        if (
+            request.user.role != User.Role.ADMIN
+            and "full_name" in request.data
+            and request.data.get("full_name") != request.user.full_name
+        ):
+            raise PermissionDenied("Solo un administrador puede cambiar el nombre de su cuenta.")
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         company_fields = None

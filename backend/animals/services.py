@@ -16,6 +16,10 @@ ALLOWED_ORDERING = {
     "-birth_date",
     "purchase_price",
     "-purchase_price",
+    "acquired_at",
+    "-acquired_at",
+    "exited_at",
+    "-exited_at",
     "created_at",
     "-created_at",
     "health_status",
@@ -140,6 +144,15 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             qs = qs.filter(created_at__year=int(year), created_at__month=int(month))
         except ValueError, AttributeError:
             raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."}) from None
+
+    # ── exited (salida del hato) ──────────────────────────────────────────────
+    # `?exited=false` deja solo los animales que siguen en el hato; `true`, solo los
+    # que ya salieron (venta, muerte u otro). Sin el parámetro vienen todos.
+    exited = params.get("exited")
+    if exited == "true":
+        qs = qs.filter(exit_reason__isnull=False)
+    elif exited == "false":
+        qs = qs.filter(exit_reason__isnull=True)
 
     # ── exclude_dead (alias de health_status!=fallecido) ─────────────────────
     if params.get("exclude_dead") == "true":

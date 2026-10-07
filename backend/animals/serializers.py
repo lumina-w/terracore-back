@@ -1,14 +1,59 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
-from core.fields import PermittedFacilityField
+from core.fields import (
+    PermittedFacilityField,
+    RequiredOnCreateCostField,
+    RequiredOnCreateDateField,
+)
 from core.validators import validate_not_future
 
 from .models import Animal
 
+EXIT_FIELDS = ("exit_reason", "sale_value", "exited_at")
+EXIT_SALE_VALUE_REQUIRED = (
+    "El valor de venta es obligatorio cuando el animal sale del hato. "
+    "Escribe 0 si no fue una venta."
+)
+EXIT_DATE_REQUIRED = "La fecha de salida es obligatoria cuando el animal sale del hato."
+EXIT_REASON_REQUIRED = "Indica el motivo de salida del animal."
+EXIT_ONLY_SALE_HAS_VALUE = "Solo una venta tiene valor de venta: escribe 0."
+
 
 class AnimalSerializer(serializers.ModelSerializer):
+    """Animal del hato.
+
+    **Obligatorios al crear** (como la sede): `purchase_price` (costo de
+    adquisición, 0 = sin costo) y `acquired_at` (la fecha de adquisición, el mes
+    en que el precio cuenta como gasto "Compra de animales"). Los animales
+    anteriores sin `acquired_at` se leen y se editan sin mandarla.
+
+    **Salida del hato.** Un animal que se vende, muere o sale por otra razón no se
+    borra: se edita (`PATCH`) con `exit_reason` (`venta` / `muerte` / `otro`),
+    `sale_value` y `exited_at`, que viajan juntos. Con una salida, `sale_value` es
+    obligatorio (0 si no es una venta) y solo una venta puede tener un valor mayor
+    que 0; la venta cuenta como ingreso en el mes de `exited_at` y el animal deja
+    de sumar al patrimonio. `muerte` además deja `health_status` en `fallecido`.
+    Mandar `exit_reason: null` revierte la salida entera (limpia los tres campos).
+    El borrado (`DELETE` o `deleted_at` en `/sync/`) sigue siendo el de un registro
+    cargado por error y quita al animal de todas las cifras, también de la venta.
+    """
+
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     facility = PermittedFacilityField()
+    purchase_price = RequiredOnCreateCostField(label="El precio de compra")
+    acquired_at = RequiredOnCreateDateField(
+        message="La fecha de adquisición es obligatoria. Si nació en la finca, usa su fecha de nacimiento."
+    )
+    sale_value = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        required=False,
+        allow_null=True,
+        error_messages={"min_value": "El valor de venta no puede ser negativo."},
+    )
 
     class Meta:
         model = Animal
@@ -24,11 +69,74 @@ class AnimalSerializer(serializers.ModelSerializer):
             "location",
             "facility",
             "purchase_price",
+            "acquired_at",
+            "exit_reason",
+            "sale_value",
+            "exited_at",
             "note",
             "created_at",
             "version",
         ]
         read_only_fields = ["id", "created_at", "version"]
 
+    def to_internal_value(self, data):
+        # Un CSV con las columnas de salida vacías manda "" en un animal que sigue en
+        # el hato: es "sin salida", no un valor inválido.
+        if isinstance(data, dict) and not hasattr(data, "getlist"):
+            blanks = [name for name in EXIT_FIELDS if data.get(name) == ""]
+            if blanks:
+                data = {**data, **dict.fromkeys(blanks)}
+        return super().to_internal_value(data)
+
     def validate_birth_date(self, value):
         return validate_not_future(value, "La fecha de nacimiento")
+
+    def validate_acquired_at(self, value):
+        return validate_not_future(value, "La fecha de adquisición")
+
+    def validate_exited_at(self, value):
+        return validate_not_future(value, "La fecha de salida")
+
+    def _merged(self, attrs, name):
+        if name in attrs:
+            return attrs[name]
+        return getattr(self.instance, name, None) if self.instance is not None else None
+
+    def validate(self, attrs):
+        birth_date = self._merged(attrs, "birth_date")
+        acquired_at = self._merged(attrs, "acquired_at")
+        if birth_date and acquired_at and acquired_at < birth_date:
+            raise serializers.ValidationError(
+                {"acquired_at": "La fecha de adquisición no puede ser anterior al nacimiento."}
+            )
+
+        # Revertir la salida: `exit_reason: null` limpia los tres campos juntos, así
+        # un cliente que reenvía el registro entero no los deja a medias.
+        if "exit_reason" in attrs and attrs["exit_reason"] is None:
+            attrs["sale_value"] = None
+            attrs["exited_at"] = None
+            return attrs
+
+        reason = self._merged(attrs, "exit_reason")
+        sale_value = self._merged(attrs, "sale_value")
+        exited_at = self._merged(attrs, "exited_at")
+        if reason is None:
+            if sale_value is not None or exited_at is not None:
+                raise serializers.ValidationError({"exit_reason": EXIT_REASON_REQUIRED})
+            return attrs
+
+        errors = {}
+        if exited_at is None:
+            errors["exited_at"] = EXIT_DATE_REQUIRED
+        elif acquired_at and exited_at < acquired_at:
+            errors["exited_at"] = "La fecha de salida no puede ser anterior a la de adquisición."
+        if sale_value is None:
+            errors["sale_value"] = EXIT_SALE_VALUE_REQUIRED
+        elif reason != Animal.ExitReason.VENTA and sale_value != 0:
+            errors["sale_value"] = EXIT_ONLY_SALE_HAS_VALUE
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        if reason == Animal.ExitReason.MUERTE:
+            attrs["health_status"] = Animal.HealthStatus.FALLECIDO
+        return attrs

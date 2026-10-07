@@ -25,11 +25,15 @@ def get_filtered_vaccine_records(tenant, params, user=None) -> object:
         qs = qs.filter(animal__facility=facility)
 
     if params.get("expired") == "true":
-        qs = qs.filter(expires_at__lt=today).exclude(result=VaccineRecord.Result.EXITOSO)
+        # Vencida: la próxima dosis ya pasó y no se aplicó. `result` no cuenta.
+        qs = qs.filter(expires_at__lt=today, next_dose_applied=False)
 
     if params.get("due_soon") == "true":
-        qs = qs.filter(expires_at__gte=today, expires_at__lte=today + timedelta(days=30)).exclude(
-            result=VaccineRecord.Result.EXITOSO
+        # Por vencer: la próxima dosis cae de hoy a 30 días y no se ha aplicado.
+        qs = qs.filter(
+            expires_at__gte=today,
+            expires_at__lte=today + timedelta(days=30),
+            next_dose_applied=False,
         )
 
     if params.get("animal_id"):

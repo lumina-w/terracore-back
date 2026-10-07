@@ -25,6 +25,11 @@ class Animal(SyncFieldsMixin, models.Model):
         CUARENTENA = "cuarentena", "Cuarentena"
         FALLECIDO = "fallecido", "Fallecido"
 
+    class ExitReason(models.TextChoices):
+        VENTA = "venta", "Venta"
+        MUERTE = "muerte", "Muerte"
+        OTRO = "otro", "Otro"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="animals")
     code = models.CharField(max_length=50)
@@ -47,6 +52,31 @@ class Animal(SyncFieldsMixin, models.Model):
     purchase_price = models.DecimalField(
         max_digits=12, decimal_places=2, help_text="Precio de adquisición del animal (COP)"
     )
+    # Fecha en que el animal entró al hato (compra o nacimiento en la finca): el mes
+    # en que su `purchase_price` cuenta como gasto "Compra de animales". Obligatoria
+    # al crear (serializer); nullable en la base porque los animales anteriores no la
+    # tienen y no hay migración de datos que la invente.
+    acquired_at = models.DateField(
+        null=True, blank=True, help_text="Fecha de adquisición del animal"
+    )
+    # Salida del hato. El animal NO se borra: sigue como fila con su historia y deja
+    # de contar en el patrimonio. `sale_value` cuenta como ingreso en el mes de
+    # `exited_at`. Los tres viajan juntos (los tres o ninguno): lo valida el serializer.
+    exit_reason = models.CharField(  # noqa: DJ001
+        max_length=10,
+        choices=ExitReason.choices,
+        null=True,
+        blank=True,
+        help_text="Motivo de salida del hato: venta, muerte u otro",
+    )
+    sale_value = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Valor de la venta (COP); 0 si la salida no es una venta",
+    )
+    exited_at = models.DateField(null=True, blank=True, help_text="Fecha de salida del hato")
     # null=True alongside default="" is a real anti-pattern, but changing it means a
     # migration plus a decision on existing NULL rows — out of scope for a lint cleanup.
     note = models.TextField(  # noqa: DJ001

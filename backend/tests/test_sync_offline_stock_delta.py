@@ -92,7 +92,7 @@ def test_two_offline_devices_add_up_instead_of_overwriting(admin, operator, sal)
     # El segundo pierde sus campos contra el servidor (conflicto), pero su
     # ajuste de stock se suma y la copia que recibe ya lo trae.
     assert second["accepted"] == []
-    assert [c["quantity"] for c in second["conflicts"]] == ["12.00"]
+    assert [c["quantity"] for c in second["conflicts"]] == ["12.000"]
     sal.refresh_from_db()
     assert sal.quantity == Decimal("12")
     assert _movements(sal) == [
@@ -117,7 +117,7 @@ def test_offline_adjustment_on_top_of_an_online_one(admin, operator, sal):
     data = _push(operator, _adjust(sal, "10", "7"))
 
     assert data["accepted"] == []
-    assert [c["quantity"] for c in data["conflicts"]] == ["11.00"]
+    assert [c["quantity"] for c in data["conflicts"]] == ["11.000"]
     sal.refresh_from_db()
     assert sal.quantity == Decimal("11")
     assert _movements(sal)[-1] == (
@@ -151,7 +151,7 @@ def test_a_relative_adjustment_that_leaves_negative_stock_is_rejected(admin, ope
     rejected = data["rejected"][0]
     assert rejected["id"] == str(sal.pk)
     assert "quantity" in rejected["errors"]
-    assert rejected["record"]["quantity"] == "2.00"
+    assert rejected["record"]["quantity"] == "2.000"
     sal.refresh_from_db()
     assert sal.quantity == Decimal("2")
     assert StockMovement.objects.filter(supply=sal).count() == 1

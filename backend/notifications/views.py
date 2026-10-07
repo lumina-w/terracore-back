@@ -128,6 +128,7 @@ def _enrich_metadata(notification):
                 "animal_codigo": obj.animal.code,
                 "fecha_aplicacion": str(obj.applied_at),
                 "fecha_vencimiento": str(obj.expires_at),
+                "proxima_dosis_aplicada": obj.next_dose_applied,
                 "dosis": str(obj.dose) if obj.dose is not None else None,
                 "unidad": obj.unit,
                 "resultado": obj.result,

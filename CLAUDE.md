@@ -131,6 +131,82 @@ autorizado) y se exponen en `/notifications/preferences/`. Una notificación nue
 debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
 `docs/DEPLOYMENT.md § WhatsApp notifications`.
 
+## Costos obligatorios al crear
+
+Todo módulo operativo exige su costo al **crear** (REST, importe CSV/Excel y push de `/sync/`), con
+el mismo enfoque que la sede obligatoria: `core/fields.py::RequiredOnCreateCostField` (y
+`RequiredOnCreateDateField`) en el serializer; vacío, `null` o ausente es `400` por campo
+(`errors.<campo>`, código `required`) y `0` vale ("sin costo"). Solo escritura nueva: las columnas
+siguen nullable, no hay migración de datos y un registro anterior con `null` se edita sin mandarlo
+(quitarle un costo que ya tiene se rechaza). Campos: cultivos `planting_cost` y `maintenance_cost`;
+animales `purchase_price` y `acquired_at`; insumos `unit_cost`; herramientas `purchase_cost` y
+`maintenance_cost`; salud `treatment_cost`; producción `cost` y `sale_price`. Un campo de costo nuevo
+usa esa clase. En los tests, `backend/conftest.py` añade `0` (o la fecha de hoy) a las altas, importes
+y registros nuevos de `/sync/` que no lo traen; un test de la propia regla lo apaga con
+`pytestmark = pytest.mark.no_default_costs`. Detalle en `docs/API.md § Costos obligatorios al crear`.
+
+## Campos obligatorios al crear y cantidades decimales
+
+Además de los costos, todo campo de negocio que el usuario llena es obligatorio al crear (REST,
+importe y `/sync/`) menos las notas y los vínculos opcionales por diseño:
+`core/fields.py::RequiredFieldsOnCreateMixin` + `required_on_create = {campo: "El nombre"}` en el
+serializer (solo para campos que el modelo deja opcionales). Misma regla que sede y costos: solo
+escritura nueva, un registro anterior con el campo vacío se edita sin mandarlo, el `0` vale, no hay
+migración de datos. La lista de campos y la de excepciones opcionales (con su motivo) está en
+`docs/API.md § Campos obligatorios al crear`; un campo nuevo de un módulo entra en la lista o se
+documenta como excepción. Los tests usan los defaults de `conftest.py` (`no_default_costs` los apaga).
+
+Las cantidades de insumos y productos son `DecimalField(12, 3)` (0.5, 1.25): nunca `float` ni `int()`
+sobre una cantidad. `core/validators.py::parse_quantity` parsea las del body (`adjust-stock`,
+`decrease-stock`), y las de `supplies_used` (JSON) se leen con `Decimal(str(x))`. Detalle en
+`docs/API.md § Cantidades con decimales`.
+
+## Salud animal: dos fechas, dos estados
+
+`VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
+de Bogotá; `result` = `exitoso`/`reaccion`, `pendiente` solo legible en registros anteriores) y la **próxima
+dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applied`). `is_expired` =
+`not next_dose_applied and expires_at < hoy`; `is_due_soon` = `not next_dose_applied` y hoy..hoy+30.
+`result` ya no decide nada sobre la próxima dosis. La regla vive una sola vez (propiedades del modelo y
+`health.services.get_filtered_vaccine_records`, que usa también el Panel); una vista nueva que cuente
+vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
+aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
+
+## Finanzas de Semilla (ingresos, gastos por categoría, utilidad)
+
+`finance/services.py::build_statement_data` calcula, en todos los planes, ingresos (producción +
+venta de animales: `Animal.sale_value` en el mes de `exited_at`) y gastos por categoría: `animales`
+(`purchase_price` en el mes de `acquired_at`), `insumos`, `salud`, `cultivos` (`planting_cost` +
+`maintenance_cost` completos en el mes de `planting_date`) y `produccion` (`ProductionBatch.cost`
+por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas que no se rompen:
+
+- **Insumos = lo pagado cuando entra stock**, no el consumo. `StockMovement.unit_cost` es el costo por
+  unidad pagado en ese movimiento (entradas: inventario inicial, `adjust-stock` entrada, ajuste
+  offline; la inversión de una entrada con costo lleva el mismo valor en la salida y resta). Los
+  consumos (lote, vacuna) quedan en `null`: no son un gasto nuevo. En Profesional+ el gasto de insumos
+  son las `Purchase`, no las entradas de stock (para no contar dos veces). Un movimiento que mueva
+  dinero nuevo debe fijar `unit_cost`.
+- **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`
+  (`animals/serializers.py`); `DELETE` es solo para registros cargados por error y quita la venta de
+  las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
+- **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
+  consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
+- **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
+  `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
+  (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
+  siempre es de hoy (`equity_as_of`). No persiste jamás.
+- **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
+- Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
+  cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
+
+## Último acceso (`last_login`)
+
+`accounts.services.touch_last_login` es el único lugar que lo escribe fuera de simplejwt: `force` en todo
+login (`generate_tokens_for_user`: Google, confirmación de correo), y con tope de 15 min
+(`LAST_LOGIN_THROTTLE`, contra el valor en memoria, `update()` sin tocar otros campos, nunca lanza) en
+`JWTAuthenticationWithUser` (actividad) y en `RefreshView`. Un camino nuevo que entregue tokens pasa por
+`generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`.
+
 ## Estructura de Apps
 
 ```

@@ -123,7 +123,7 @@ class TestSupplyQuantityIsAudited:
             format="json",
         )
         assert resp.status_code == 201
-        assert resp.data["quantity"] == "40.00"
+        assert resp.data["quantity"] == "40.000"
         movement = StockMovement.objects.get(supply_id=resp.data["id"])
         assert movement.tipo == StockMovement.Tipo.ENTRADA
         assert movement.cantidad == Decimal("40.00")
@@ -140,7 +140,7 @@ class TestSupplyQuantityIsAudited:
         )
         # Older clients always send `quantity`: it is ignored, not a 400.
         assert resp.status_code == 200
-        assert resp.data["quantity"] == "100.00"
+        assert resp.data["quantity"] == "100.000"
         supply.refresh_from_db()
         assert supply.quantity == Decimal("100.00")
         assert supply.name == "Sal mineral"
@@ -227,7 +227,7 @@ class TestMovementList:
         assert row["supply_name"] == "Melaza"
         assert row["supply_code"] == "IN-9"
         assert row["supply_unit"] == "L"
-        assert row["supply_quantity"] == "25.00"
+        assert row["supply_quantity"] == "25.000"
         assert str(row["user_id"]) == str(farm["operator"].pk)
 
     def test_per_supply_history_carries_the_same_fields(self, farm):

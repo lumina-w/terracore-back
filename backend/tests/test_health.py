@@ -555,7 +555,7 @@ class TestTreatmentCost:
         _, user = tenant_user
         c = _client(user)
         create = c.post(VACCINES_URL, _vaccine_payload(animal.id), format="json")
-        assert create.data["treatment_cost"] is None
+        assert create.data["treatment_cost"] == "0.00"
         resp = c.patch(
             f"{VACCINES_URL}{create.data['id']}/", {"treatment_cost": "8000"}, format="json"
         )
@@ -581,7 +581,7 @@ class TestQuantityUsed:
         payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="2")
         resp = _client(user).post(VACCINES_URL, payload, format="json")
         assert resp.status_code == 201
-        assert resp.data["quantity_used"] == "2.00"
+        assert resp.data["quantity_used"] == "2.000"
         record = VaccineRecord.objects.get(pk=resp.data["id"])
         assert record.quantity_used == Decimal("2.00")
 
@@ -591,8 +591,8 @@ class TestQuantityUsed:
         c = _client(user)
         payload = _vaccine_payload(animal.id, supply_used=str(supply.id), quantity_used="3")
         record_id = c.post(VACCINES_URL, payload, format="json").data["id"]
-        assert c.get(f"{VACCINES_URL}{record_id}/").data["quantity_used"] == "3.00"
-        assert c.get(VACCINES_URL).data[0]["quantity_used"] == "3.00"
+        assert c.get(f"{VACCINES_URL}{record_id}/").data["quantity_used"] == "3.000"
+        assert c.get(VACCINES_URL).data[0]["quantity_used"] == "3.000"
 
     def test_edit_with_the_values_read_back_does_not_touch_stock(self, tenant_user, animal):
         """El front reenvía supply_used y quantity_used tal como los leyó."""

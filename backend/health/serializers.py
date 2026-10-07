@@ -5,7 +5,11 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from core.fields import (
+    RequiredFieldsOnCreateMixin,
+    RequiredOnCreateCostField,
+    TenantScopedPrimaryKeyRelatedField,
+)
 from core.validators import validate_not_future
 from facilities.services import (
     ANIMAL_FACILITY_NOT_PERMITTED_MSG,
@@ -97,7 +101,25 @@ class DosisVacunacionSerializer(serializers.ModelSerializer):
         return vacuna
 
 
-class VaccineRecordSerializer(serializers.ModelSerializer):
+class YesNoBooleanField(serializers.BooleanField):
+    """Booleano que también lee "Sí" / "No" (la forma de un CSV o un Excel hecho a
+    mano), sin distinguir mayúsculas ni tildes. Una celda vacía es `False`."""
+
+    _TRUE = {"si", "sí", "s", "yes", "y", "true", "1", "verdadero"}
+    _FALSE = {"no", "n", "false", "0", "falso", ""}
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            text = data.strip().lower()
+            if text in self._TRUE:
+                return True
+            if text in self._FALSE:
+                return False
+            self.fail("invalid", input=data)
+        return super().to_internal_value(data)
+
+
+class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     """Registro de vacunación.
 
     `applied_at` sale en ISO 8601 con el offset real de la zona del proyecto
@@ -113,6 +135,20 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
 
     CREATE_ONLY_FIELDS = ("supply_used", "quantity_used")
 
+    # Opcionales a propósito: `code`, `responsible`, `next_dose_applied` (No por
+    # defecto) y el par `supply_used`/`quantity_used` (solo si el tratamiento gasta
+    # un insumo). `result` describe la dosis ya aplicada y se pide al crear.
+    required_on_create = {"dose": "La dosis", "unit": "La unidad", "result": "El resultado"}
+
+    next_dose_applied = YesNoBooleanField(required=False)
+    dose = serializers.DecimalField(
+        max_digits=7,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
+        error_messages={"max_decimal_places": "Usa máximo 3 decimales."},
+    )
+
     is_expired = serializers.BooleanField(read_only=True)
     is_due_soon = serializers.BooleanField(read_only=True)
     responsible = TenantScopedPrimaryKeyRelatedField(
@@ -126,19 +162,14 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     quantity_used = serializers.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        required=False,
-        allow_null=True,
-        min_value=Decimal("0.01"),
-    )
-    treatment_cost = serializers.DecimalField(
         max_digits=12,
-        decimal_places=2,
+        decimal_places=3,
         required=False,
         allow_null=True,
-        min_value=Decimal("0"),
+        min_value=Decimal("0.001"),
     )
+    # Obligatorio al crear (0 = sin costo), también por importe y por /sync/.
+    treatment_cost = RequiredOnCreateCostField(label="El costo del tratamiento")
 
     class Meta:
         model = VaccineRecord
@@ -151,6 +182,7 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
             "vaccine_name",
             "applied_at",
             "expires_at",
+            "next_dose_applied",
             "responsible",
             "result",
             "treatment_cost",
@@ -171,7 +203,26 @@ class VaccineRecordSerializer(serializers.ModelSerializer):
         return fields
 
     def validate_applied_at(self, value):
-        return validate_not_future(value, "La fecha de aplicación")
+        # La dosis ya está aplicada: hoy vale, mañana no. Se compara por fecha local
+        # (America/Bogota), no por instante: una hora de hoy más tarde que la actual
+        # no es "futura".
+        if timezone.localtime(value).date() > timezone.localdate():
+            raise serializers.ValidationError(
+                "La fecha de aplicación no puede ser una fecha futura."
+            )
+        return value
+
+    def validate_result(self, value):
+        # `result` solo describe la dosis ya aplicada: exitoso o reacción adversa.
+        # `pendiente` queda legible en los registros anteriores, y un update que lo
+        # deja como está se admite, pero un registro nuevo no puede traerlo.
+        if value == VaccineRecord.Result.PENDIENTE and (
+            self.instance is None or self.instance.result != VaccineRecord.Result.PENDIENTE
+        ):
+            raise serializers.ValidationError(
+                "El resultado de una dosis aplicada es exitoso o reacción adversa."
+            )
+        return value
 
     def validate_animal(self, animal):
         request = self.context["request"]

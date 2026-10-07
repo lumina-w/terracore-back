@@ -155,7 +155,7 @@ class TestConsumptionReachesThePull:
         assert resp.status_code == 201, resp.content
         pulled = _pulled(admin, since, sal)
         assert pulled is not None
-        assert pulled["quantity"] == "6.00"
+        assert pulled["quantity"] == "6.000"
         # Consumo, no edición del insumo: la versión no se mueve.
         assert pulled["version"] == 1
 
@@ -167,7 +167,7 @@ class TestConsumptionReachesThePull:
 
         pulled = _pulled(admin, since, vacuna)
         assert pulled is not None
-        assert pulled["quantity"] == "7.00"
+        assert pulled["quantity"] == "7.000"
         assert pulled["version"] == 1
 
     def test_batch_pushed_through_sync(self, admin, operator, tenant):
@@ -188,7 +188,7 @@ class TestConsumptionReachesThePull:
         # Otro dispositivo, con un pull anterior al consumo, lo recibe.
         pulled = _pulled(admin, since, sal)
         assert pulled is not None
-        assert pulled["quantity"] == "6.00"
+        assert pulled["quantity"] == "6.000"
         assert pulled["version"] == 1
 
     def test_vaccine_pushed_through_sync(self, admin, operator, tenant, animal):
@@ -207,7 +207,7 @@ class TestConsumptionReachesThePull:
         assert data["accepted"] == [payload["id"]]
         pulled = _pulled(admin, since, vacuna)
         assert pulled is not None
-        assert pulled["quantity"] == "7.00"
+        assert pulled["quantity"] == "7.000"
         assert pulled["version"] == 1
 
 
@@ -228,7 +228,7 @@ class TestVaccineDeleteReturnsStock:
         # Reescribe el stock por REST, como `reverse`: sube la versión.
         assert vacuna.version == 2
         pulled = _pulled(admin, since, vacuna)
-        assert pulled["quantity"] == "10.00"
+        assert pulled["quantity"] == "10.000"
         assert pulled["version"] == 2
         record.refresh_from_db()
         assert record.deleted_at is not None

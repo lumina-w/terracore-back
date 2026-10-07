@@ -1,16 +1,29 @@
-from decimal import Decimal
-
 from rest_framework import serializers
 
-from core.fields import PermittedFacilityField
+from core.fields import (
+    PermittedFacilityField,
+    RequiredFieldsOnCreateMixin,
+    RequiredOnCreateCostField,
+)
 from core.validators import validate_not_future
 
 from .models import StockMovement, Supply, Tool
 
 
-class SupplySerializer(serializers.ModelSerializer):
+class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `code` (identificador asignado, se puede dejar vacío) y
+    # `nota`. Todo lo demás se pide al crear.
+    required_on_create = {
+        "quantity": "La cantidad",
+        "min_quantity": "La cantidad mínima",
+        "supplier": "El proveedor",
+        "last_purchase": "La fecha de última compra",
+    }
     is_low_stock = serializers.BooleanField(read_only=True)
     facility = PermittedFacilityField()
+    # Obligatorio al crear (0 = sin costo): con él se valora el stock inicial y cada
+    # entrada posterior, que cuentan como gasto de insumos.
+    unit_cost = RequiredOnCreateCostField(label="El costo unitario")
 
     class Meta:
         model = Supply
@@ -56,11 +69,6 @@ class SupplySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("La cantidad mínima no puede ser negativa.")
         return value
 
-    def validate_unit_cost(self, value):
-        if value is not None and value < Decimal("0"):
-            raise serializers.ValidationError("El costo unitario no puede ser negativo.")
-        return value
-
 
 class StockMovementSerializer(serializers.ModelSerializer):
     user_name = serializers.SerializerMethodField()
@@ -73,7 +81,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
     supply_code = serializers.CharField(source="supply.code", read_only=True)
     supply_unit = serializers.CharField(source="supply.unit", read_only=True)
     supply_quantity = serializers.DecimalField(
-        source="supply.quantity", max_digits=10, decimal_places=2, read_only=True
+        source="supply.quantity", max_digits=12, decimal_places=3, read_only=True
     )
 
     class Meta:
@@ -91,6 +99,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "cantidad_nueva",
             "reason",
             "nota",
+            "unit_cost",
             "user_id",
             "user_name",
             "user_full_name",
@@ -109,8 +118,13 @@ class StockMovementSerializer(serializers.ModelSerializer):
         return None
 
 
-class ToolSerializer(serializers.ModelSerializer):
+class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `code`, `notes` y `condition` (tiene valor por defecto).
+    required_on_create = {"last_maintenance": "La fecha de último mantenimiento"}
     facility = PermittedFacilityField()
+    # Obligatorios al crear (0 = sin costo), también por importe y por /sync/.
+    purchase_cost = RequiredOnCreateCostField(label="El costo de compra")
+    maintenance_cost = RequiredOnCreateCostField(label="El costo de mantenimiento")
 
     class Meta:
         model = Tool
@@ -127,13 +141,3 @@ class ToolSerializer(serializers.ModelSerializer):
             "version",
         ]
         read_only_fields = ["id", "version"]
-
-    def validate_purchase_cost(self, value):
-        if value is not None and value < Decimal("0"):
-            raise serializers.ValidationError("El costo de compra no puede ser negativo.")
-        return value
-
-    def validate_maintenance_cost(self, value):
-        if value is not None and value < Decimal("0"):
-            raise serializers.ValidationError("El costo de mantenimiento no puede ser negativo.")
-        return value
