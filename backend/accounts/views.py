@@ -538,10 +538,13 @@ class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        current = request.data.get("current_password", "")
         new_pw = request.data.get("new_password", "")
-        if not request.user.check_password(current):
-            return Response({"detail": "Contraseña actual incorrecta."}, status=400)
+        # Una cuenta sin contraseña usable (registro con Google) define la
+        # primera sin la actual: no tiene una que pedirle.
+        if request.user.has_usable_password():
+            current = request.data.get("current_password", "")
+            if not request.user.check_password(current):
+                return Response({"detail": "Contraseña actual incorrecta."}, status=400)
         errors = password_policy_errors(new_pw)
         if errors:
             return Response({"detail": " ".join(errors)}, status=400)
