@@ -42,10 +42,42 @@ def tenant_admin(db):
     return tenant, admin
 
 
+# Columnas obligatorias al crear que estos tests no quieren repetir en cada fila: se
+# añaden al final cuando el encabezado no las trae (se reconoce el módulo por una
+# columna propia).
+_DEFAULT_COLUMNS = {
+    "birth_date": {"acquired_at": date(2023, 1, 1)},
+    "planting_date": {"planting_cost": 0, "maintenance_cost": 0},
+    "vaccine_name": {"treatment_cost": 0, "dose": 1, "unit": "ml", "result": "exitoso"},
+    "category": {
+        "unit_cost": 0,
+        "quantity": 1,
+        "min_quantity": 0,
+        "supplier": "Agro",
+        "last_purchase": date(2026, 1, 1),
+    },
+}
+
+
+def _with_defaults(rows):
+    if not rows:
+        return rows
+    header = list(rows[0])
+    extra = {}
+    for marker, columns in _DEFAULT_COLUMNS.items():
+        if marker in header:
+            extra = {k: v for k, v in columns.items() if k not in header}
+    if not extra:
+        return rows
+    return [[*header, *extra]] + [
+        [*row, *extra.values()] if any(v is not None for v in row) else row for row in rows[1:]
+    ]
+
+
 def _xlsx(rows, name="datos.xlsx"):
     wb = Workbook()
     ws = wb.active
-    for row in rows:
+    for row in _with_defaults(rows):
         ws.append(row)
     buf = io.BytesIO()
     wb.save(buf)
@@ -120,7 +152,7 @@ def test_xlsx_crops_and_empty_rows_and_numeric_cells(tenant_admin):
             ["code", "type", "variety", "area_hectares", "planting_date", "status"],
             [1001, "platano", "Hartón", 2.5, date(2025, 1, 15), "activo"],
             [None, None, None, None, None, None],
-            ["CUL-2", "platano", None, 3, date(2025, 2, 1), None],
+            ["CUL-2", "platano", "Criolla", 3, date(2025, 2, 1), None],
         ]
     )
 

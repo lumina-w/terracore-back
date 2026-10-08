@@ -2,9 +2,12 @@ import logging
 import re
 import smtplib
 import unicodedata
+from datetime import timedelta
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.contrib.auth import get_user_model
+from django.core.mail import get_connection, send_mail
+from django.utils import timezone
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
@@ -48,7 +51,8 @@ def update_tenant_company(
     tenant = user.tenant
     if farm_name:
         tenant.name = farm_name
-        tenant.save(update_fields=["name"])
+        tenant.name_is_provisional = False
+        tenant.save(update_fields=["name", "name_is_provisional"])
 
     if nombre_legal is not None:
         nombre_legal = nombre_legal.strip() or None
@@ -133,7 +137,50 @@ def send_password_reset_email(user, token: str) -> None:
         raise
 
 
+# "Último acceso" es la última vez que la persona usó la app, no solo la última
+# contraseña escrita: una sesión de 180 días que solo se renueva nunca vuelve a
+# pasar por el login. Se escribe en un login y, con este tope, en la actividad
+# autenticada y en el refresh, para no sumar una escritura por petición.
+LAST_LOGIN_THROTTLE = timedelta(minutes=15)
+
+
+def touch_last_login(user, *, force=False, now=None) -> bool:
+    """Marca `user.last_login`; devuelve si escribió.
+
+    Con `force` (un login) siempre escribe. Sin él (actividad, refresh) solo si el
+    valor guardado tiene más de `LAST_LOGIN_THROTTLE`, comparado contra el que ya
+    trae el usuario en memoria: no cuesta una lectura extra. Usa `update()` para no
+    tocar nada más de la fila, y nunca lanza: un fallo aquí no puede tumbar un login
+    ni una petición.
+    """
+    now = now or timezone.now()
+    last = getattr(user, "last_login", None)
+    if not force and last is not None and now - last < LAST_LOGIN_THROTTLE:
+        return False
+    try:
+        type(user).objects.filter(pk=user.pk).update(last_login=now)
+        user.last_login = now
+    except Exception:
+        logger.exception("No se pudo actualizar last_login del usuario %s", user.pk)
+        return False
+    return True
+
+
+def touch_last_login_from_refresh(refresh_token: str) -> None:
+    """El refresh renueva la sesión de quien sigue usando la app: cuenta como acceso
+    (con tope). El token ya lo validó el endpoint; aquí solo se lee `user_id`."""
+    try:
+        token = RefreshToken(refresh_token)
+        user = get_user_model().objects.filter(pk=token["user_id"], is_active=True).first()
+    except Exception:
+        return
+    if user is not None:
+        touch_last_login(user)
+
+
 def generate_tokens_for_user(user) -> dict:
+    # Todo camino que entrega tokens (Google, confirmación de correo) es un login.
+    touch_last_login(user, force=True)
     try:
         refresh = RefreshToken.for_user(user)
         refresh["tenant_id"] = str(user.tenant_id)
@@ -188,6 +235,8 @@ def send_invitation_email(user, token: str, invited_by=None) -> None:
             recipient_list=[user.email],
             html_message=html_body,
             fail_silently=False,
+            # Timeout corto: la petición del admin espera este envío.
+            connection=get_connection(timeout=settings.INVITATION_EMAIL_TIMEOUT),
         )
     except smtplib.SMTPException:
         logger.exception("SMTP error sending invitation email to user %s", user.pk)

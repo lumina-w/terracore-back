@@ -109,8 +109,8 @@ class TestViewsLogWithoutEmail:
                 format="json",
             )
 
-        assert resp.status_code == 201
+        assert resp.status_code == 400
         assert resp.data["invitation_sent"] is False
         _assert_logged_without_email(caplog, "accounts.views")
-        invited = User.objects.get(email=EMAIL)
-        assert str(invited.pk) in caplog.text
+        # El alta se deshizo: ya no hay usuario, así que tampoco su id en el log.
+        assert not User.objects.filter(email=EMAIL).exists()

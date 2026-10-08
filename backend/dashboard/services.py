@@ -48,7 +48,10 @@ def _live(model, tenant):
 
 def _count_active_animals(tenant, facility=None, user=None) -> int:
     return _scope(
-        _live(Animal, tenant).exclude(health_status=Animal.HealthStatus.FALLECIDO),
+        # Un animal que ya salió del hato (vendido, muerto u otro) no es un animal activo.
+        _live(Animal, tenant)
+        .exclude(health_status=Animal.HealthStatus.FALLECIDO)
+        .filter(exit_reason__isnull=True),
         facility,
         user=user,
     ).count()
@@ -74,8 +77,8 @@ def _vaccines(tenant, flag, facility=None, user=None):
     """Vacunas del filtro `?<flag>=true` del listado de `/health/vaccines/`.
 
     Vencidas y por vencer se definen una sola vez, en
-    `health.services.get_filtered_vaccine_records`: una vacuna con resultado
-    `exitoso` no cuenta en ninguna de las dos, y el número del panel tiene que
+    `health.services.get_filtered_vaccine_records`: una próxima dosis ya aplicada
+    (`next_dose_applied`) no cuenta en ninguna de las dos, y el número del panel tiene que
     coincidir con las filas que el listado devuelve con ese mismo filtro. Ese
     helper ya acota por tenant, borrado suave y sedes permitidas del usuario.
     La vacuna no tiene sede propia: la hereda del animal al que se aplicó, su

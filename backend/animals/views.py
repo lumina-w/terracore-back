@@ -37,6 +37,10 @@ _FIELD_LABELS = {
     "health_status": "Estado de salud",
     "location": "Ubicación",
     "purchase_price": "Precio",
+    "acquired_at": "Fecha de adquisición",
+    "exit_reason": "Motivo de salida",
+    "sale_value": "Valor de venta",
+    "exited_at": "Fecha de salida",
 }
 
 _TYPE_DISPLAY = [label for _, label in Animal.Type.choices]
@@ -63,12 +67,12 @@ def _format_import_errors(serializer_errors, record):
                     accepted = str(error)
                 detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
             elif code == "invalid":
-                if field == "birth_date":
+                if field in ("birth_date", "acquired_at", "exited_at"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field in ("weight_kg", "purchase_price"):
+                elif field in ("weight_kg", "purchase_price", "sale_value"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
@@ -267,10 +271,11 @@ class AnimalHealthView(APIView):
                     "date_applied": vr.applied_at,
                     "veterinarian": vr.responsible.full_name if vr.responsible else None,
                     "next_booster_date": vr.expires_at,
+                    "next_dose_applied": vr.next_dose_applied,
                 }
             )
             days_until = (vr.expires_at - today).days
-            if 0 <= days_until <= 30:
+            if not vr.next_dose_applied and 0 <= days_until <= 30:
                 upcoming_boosters.append(
                     {
                         "vaccine": vr.vaccine_name,

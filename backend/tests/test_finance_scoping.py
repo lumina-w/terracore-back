@@ -218,6 +218,8 @@ class TestSoftDeletedRowsDoNotCount:
         assert data["ingresos_detalle"] == {}
         assert data["gastos_salud_mes"] == 0.0
         assert data["gastos"] == {
+            "animales": 0.0,
+            "cultivos": 0.0,
             "salud": 0.0,
             "insumos": 0.0,
             "produccion": 0.0,

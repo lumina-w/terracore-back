@@ -35,8 +35,8 @@ class Supply(SyncFieldsMixin, models.Model):
     code = models.CharField(max_length=50, blank=True, default="")
     name = models.CharField(max_length=255)
     category = models.CharField(max_length=20, choices=Category.choices)
-    quantity = models.DecimalField(max_digits=10, decimal_places=2, default=0)
-    min_quantity = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    min_quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     unit = models.CharField(max_length=50)
     supplier = models.CharField(max_length=255, blank=True)
     last_purchase = models.DateField(null=True, blank=True)
@@ -86,11 +86,24 @@ class StockMovement(models.Model):
     supply = models.ForeignKey(Supply, on_delete=models.CASCADE, related_name="movements")
     user = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, blank=True)
     tipo = models.CharField(max_length=10, choices=Tipo.choices)
-    cantidad = models.DecimalField(max_digits=12, decimal_places=2)
-    cantidad_anterior = models.DecimalField(max_digits=12, decimal_places=2)
-    cantidad_nueva = models.DecimalField(max_digits=12, decimal_places=2)
+    cantidad = models.DecimalField(max_digits=12, decimal_places=3)
+    cantidad_anterior = models.DecimalField(max_digits=12, decimal_places=3)
+    cantidad_nueva = models.DecimalField(max_digits=12, decimal_places=3)
     reason = models.CharField(max_length=30, choices=StockReason.choices, blank=True, default="")
     nota = models.TextField(blank=True, default="")
+    # Costo por unidad pagado en este movimiento (COP), solo en los que mueven
+    # dinero: una entrada de stock (inventario inicial, reposición) guarda el
+    # `unit_cost` del insumo en ese momento, y la inversión de una entrada con
+    # costo guarda el mismo valor en la salida. `null` en el resto (consumo por
+    # lote o vacuna, ajustes de conteo, movimientos anteriores): no son un gasto.
+    # Es la fuente del gasto en insumos de Semilla (`finance.services`).
+    unit_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Costo por unidad pagado en este movimiento; solo si es un gasto (COP)",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()

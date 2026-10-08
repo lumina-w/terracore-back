@@ -130,7 +130,7 @@ def test_import_stores_the_treatment_cost(tenant_admin, animal):
         {
             "records": [
                 _row(treatment_cost="25000"),
-                _row(vaccine_name="Sin costo", treatment_cost=""),
+                _row(vaccine_name="Sin costo", treatment_cost="0"),
             ]
         },
         format="json",
@@ -140,7 +140,7 @@ def test_import_stores_the_treatment_cost(tenant_admin, animal):
     assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Aftosa").treatment_cost == (
         Decimal("25000")
     )
-    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Sin costo").treatment_cost is None
+    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Sin costo").treatment_cost == 0
 
 
 def test_invalid_treatment_cost_is_reported_with_its_row(tenant_admin, animal):

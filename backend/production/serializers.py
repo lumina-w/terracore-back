@@ -1,9 +1,15 @@
 import uuid
+from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from core.fields import PermittedFacilityField, TenantScopedPrimaryKeyRelatedField
+from core.fields import (
+    PermittedFacilityField,
+    RequiredFieldsOnCreateMixin,
+    RequiredOnCreateCostField,
+    TenantScopedPrimaryKeyRelatedField,
+)
 from core.validators import validate_not_future
 from crops.models import Crop
 
@@ -12,7 +18,11 @@ from .models import CATEGORY_GROUPS, ProductionBatch
 User = get_user_model()
 
 
-class ProductionBatchSerializer(serializers.ModelSerializer):
+class ProductionBatchSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `notes`; `crop` (vínculo estructural, solo lotes de
+    # cultivos); `responsible` (el servidor lo fija a quien crea si no es admin);
+    # `supplies_used` (un lote puede no consumir insumos).
+    required_on_create = {"hours_worked": "Las horas trabajadas"}
     responsible = TenantScopedPrimaryKeyRelatedField(
         queryset=User.objects.all(),
         required=False,
@@ -24,6 +34,12 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
+
+    # Obligatorios al crear (REST, importe y /sync/); 0 = sin costo / autoconsumo.
+    # `cost` es el costo adicional del lote (mano de obra, transporte...), sin los
+    # insumos, que se gastaron al entrar al stock; `sale_price` es por unidad.
+    cost = RequiredOnCreateCostField(label="El costo del lote")
+    sale_price = RequiredOnCreateCostField(label="El precio de venta")
 
     class Meta:
         model = ProductionBatch
@@ -90,9 +106,19 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f'El elemento {i} debe tener "quantity" como número.'
                 )
-            if quantity <= 0:
+            # Decimal, no float: acepta 0.5 o 1.25, con hasta 3 decimales, y rechaza
+            # NaN/Infinity y los números con más precisión de la que guarda el stock.
+            try:
+                parsed = Decimal(str(quantity))
+            except InvalidOperation:
+                parsed = None
+            if parsed is None or not parsed.is_finite() or parsed <= 0:
                 raise serializers.ValidationError(
                     f'El elemento {i}: "quantity" debe ser mayor que cero.'
+                )
+            if parsed.as_tuple().exponent < -3:
+                raise serializers.ValidationError(
+                    f'El elemento {i}: "quantity" admite máximo 3 decimales.'
                 )
             unit = item.get("unit")
             if not isinstance(unit, str) or not unit.strip():

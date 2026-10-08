@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from drf_spectacular.types import OpenApiTypes
@@ -104,7 +105,7 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                     raise ValidationError(
                         {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
                     ) from None
-                supply_items.append((supply, float(item["quantity"])))
+                supply_items.append((supply, Decimal(str(item["quantity"]))))
 
         # Pre-validate all stocks before entering the transaction. Se agrupa
         # por insumo primero: un mismo insumo repetido en dos líneas se valida

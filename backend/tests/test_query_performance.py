@@ -65,6 +65,9 @@ class TestLossRecordListQueryCount:
     def test_query_count_does_not_grow_with_row_count(self):
         tenant, user = _enterprise_tenant_admin()
         client = _auth_client(user)
+        # La primera petición de un usuario sin acceso previo marca `last_login` (una
+        # escritura, con tope de 15 min): se calienta fuera de la medición.
+        client.get(LOSS_RECORDS_URL)
 
         _loss_records(tenant, user, 3)
         with CaptureQueriesContext(connection) as few:

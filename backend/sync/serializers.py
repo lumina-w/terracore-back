@@ -150,11 +150,8 @@ class SupplySyncWriteSerializer(SupplySerializer):
 
 
 class ToolSyncWriteSerializer(ToolSerializer):
-    """`ToolSerializer` no expone los costos, pero el cliente los manda y el
-    modelo los guarda: sin ellos un costo cargado offline se perdería."""
-
-    class Meta(ToolSerializer.Meta):
-        fields = _with_fields(ToolSerializer.Meta.fields, "purchase_cost", "maintenance_cost")
+    """Hereda de `ToolSerializer`, que ya expone `purchase_cost` y `maintenance_cost`
+    (obligatorios al crear): el costo cargado sin conexión se guarda y no se pierde."""
 
 
 class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):

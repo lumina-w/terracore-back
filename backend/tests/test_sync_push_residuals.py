@@ -171,7 +171,7 @@ class TestVaccineDeleteThroughPushReturnsStock:
             SYNC_URL, {"last_sync": since.isoformat(), "models": "supplies"}
         )
         pulled = next(row for row in resp.json()["supplies"] if row["id"] == str(vacuna.pk))
-        assert pulled["quantity"] == "10.00"
+        assert pulled["quantity"] == "10.000"
         assert pulled["version"] == 2
 
     def test_deleting_twice_returns_once(self, admin, operator, animal, vacuna):
@@ -308,9 +308,9 @@ class TestAbsoluteStockFromOlderClients:
         assert data["rejected"] == []
         [copy] = data["conflicts"]
         assert copy["id"] == str(vacuna.pk)
-        assert copy["quantity"] == "7.00"
+        assert copy["quantity"] == "7.000"
         # El resto del update no choca con nada y se guarda.
-        assert copy["min_quantity"] == "5.00"
+        assert copy["min_quantity"] == "5.000"
         assert copy["version"] == 2
         vacuna.refresh_from_db()
         assert vacuna.quantity == Decimal("7")

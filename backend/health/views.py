@@ -74,6 +74,7 @@ IMPORT_COLUMNS = [
     "unit",
     "result",
     "treatment_cost",
+    "next_dose_applied",
 ]
 
 IMPORT_EXAMPLE_ROW = [
@@ -85,6 +86,7 @@ IMPORT_EXAMPLE_ROW = [
     "ml",
     "exitoso",
     "25000",
+    "No",
 ]
 
 _FIELD_LABELS = {
@@ -96,6 +98,7 @@ _FIELD_LABELS = {
     "unit": "Unidad",
     "result": "Resultado",
     "treatment_cost": "Costo",
+    "next_dose_applied": "Próxima dosis aplicada",
 }
 
 _RESULT_DISPLAY = [label for _, label in VaccineRecord.Result.choices]
@@ -121,6 +124,8 @@ def _format_import_errors(serializer_errors, record):
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
+                elif field == "next_dose_applied":
+                    detail = f"Campo '{label}': '{value}' no es válido. Usa Sí o No"
                 elif field in ("dose", "treatment_cost"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"

@@ -1,8 +1,8 @@
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from rest_framework import serializers
 
-from core.fields import PermittedFacilityField
+from core.fields import PermittedFacilityField, RequiredFieldsOnCreateMixin
 
 from .models import (
     FinancialStatement,
@@ -15,7 +15,7 @@ from .models import (
 from .services import plan_to_level
 
 # Campos que solo se exponen a partir de cierto nivel de plan.
-_PROFESIONAL_FIELDS = {"supply_expenses", "production_costs", "tool_expenses"}
+_PROFESIONAL_FIELDS = {"tool_expenses"}
 _ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_structure"}
 
 _LEVEL_RANK = {
@@ -55,6 +55,9 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
             "tools_value",
             "livestock_value",
             "estimated_equity",
+            "animal_expenses",
+            "crop_expenses",
+            "animal_sales",
             "supply_expenses",
             "production_costs",
             "tool_expenses",
@@ -110,6 +113,11 @@ class LoteCostSerializer(serializers.ModelSerializer):
         ]
 
 
+def _subtotal(item):
+    """`quantity` (3 decimales) x `unit_cost` (2) a centavos, medio hacia arriba."""
+    return (item["quantity"] * item["unit_cost"]).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def _validate_tenant_fk(serializer, value):
     """Rechaza referencias a objetos de otro tenant.
 
@@ -125,7 +133,10 @@ def _validate_tenant_fk(serializer, value):
     return value
 
 
-class LossRecordSerializer(serializers.ModelSerializer):
+class LossRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `description` (el texto libre de la pérdida, su "nota")
+    # y los vínculos `animal`, `batch` y `supply` (una pérdida apunta a uno o a ninguno).
+    required_on_create = {"quantity": "La cantidad"}
     recorded_by_name = serializers.CharField(source="recorded_by.full_name", read_only=True)
     # Del tenant y dentro de las sedes del usuario (`PermittedFacilityField`): un
     # usuario acotado a la sede A no registra una pérdida en la B.
@@ -161,7 +172,16 @@ class LossRecordSerializer(serializers.ModelSerializer):
         return _validate_tenant_fk(self, value)
 
 
-class SupplierSerializer(serializers.ModelSerializer):
+class SupplierSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `notes` e `is_active` (activo por defecto).
+    required_on_create = {
+        "nit": "El NIT",
+        "contact_name": "El nombre de contacto",
+        "phone": "El teléfono",
+        "email": "El correo",
+        "address": "La dirección",
+    }
+
     class Meta:
         model = Supplier
         fields = [
@@ -180,7 +200,9 @@ class SupplierSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "version"]
 
 
-class PurchaseItemSerializer(serializers.ModelSerializer):
+class PurchaseItemSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # `supply` es opcional (se puede comprar algo que no es un insumo del inventario),
+    # pero entonces la línea necesita su `description`: ver `validate`.
     class Meta:
         model = PurchaseItem
         fields = [
@@ -196,8 +218,29 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
     def validate_supply(self, value):
         return _validate_tenant_fk(self, value)
 
+    def validate(self, attrs):
+        # Una línea dice qué se compró: un insumo del inventario o, si no lo es, su
+        # descripción. En el push de /sync/ (`partial`) no se exige el par entero.
+        if (
+            not self.root.partial
+            and not attrs.get("supply")
+            and not (attrs.get("description") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                {
+                    "description": serializers.ErrorDetail(
+                        "La descripción es obligatoria si la línea no es un insumo del inventario.",
+                        code="required",
+                    )
+                }
+            )
+        return attrs
 
-class PurchaseSerializer(serializers.ModelSerializer):
+
+class PurchaseSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
+    # Opcionales a propósito: `notes` y `status` (pendiente por defecto).
+    required_on_create = {"invoice_number": "El número de factura"}
+
     items = PurchaseItemSerializer(many=True)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     # Igual que en `LossRecordSerializer`: del tenant y dentro de las sedes del usuario.
@@ -238,7 +281,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
         items_data = validated_data.pop("items")
         purchase = Purchase.objects.create(**validated_data)
         for item in items_data:
-            subtotal = item["quantity"] * item["unit_cost"]
+            subtotal = _subtotal(item)
             PurchaseItem.objects.create(
                 tenant=purchase.tenant, purchase=purchase, subtotal=subtotal, **item
             )
@@ -253,7 +296,7 @@ class PurchaseSerializer(serializers.ModelSerializer):
         if items_data is not None:
             instance.items.all().delete()
             for item in items_data:
-                subtotal = item["quantity"] * item["unit_cost"]
+                subtotal = _subtotal(item)
                 PurchaseItem.objects.create(
                     tenant=instance.tenant,
                     purchase=instance,

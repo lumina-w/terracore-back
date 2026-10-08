@@ -371,7 +371,7 @@ def test_stale_supply_push_keeps_the_rest_edit_and_still_adds_its_stock(admin, o
     assert data["accepted"] == []
     conflict = data["conflicts"][0]
     assert conflict["name"] == "Sal mineralizada"
-    assert conflict["quantity"] == "7.00"
+    assert conflict["quantity"] == "7.000"
     sal.refresh_from_db()
     assert sal.name == "Sal mineralizada"
     assert sal.quantity == Decimal("7")
@@ -419,7 +419,7 @@ def _movement(tenant, supply, user):
     )
 
 
-@pytest.mark.parametrize("tipo,expected", [("entrada", "14.00"), ("salida", "6.00")])
+@pytest.mark.parametrize("tipo,expected", [("entrada", "14.000"), ("salida", "6.000")])
 def test_adjust_stock_moves_version_and_reaches_the_pull(admin, tenant, tipo, expected):
     sal = _supply(tenant)
     since = _backdate(sal)
@@ -453,7 +453,7 @@ def test_decrease_stock_moves_version_and_reaches_the_pull(admin, tenant):
     assert sal.version == 2
     pulled = _pulled(admin, since, sal)
     assert pulled["version"] == 2
-    assert pulled["quantity"] == "7.00"
+    assert pulled["quantity"] == "7.000"
 
 
 def test_deleting_a_movement_moves_the_supply_version(admin, tenant):
@@ -512,6 +512,6 @@ def test_an_old_absolute_push_no_longer_undoes_a_rest_stock_move(admin, operator
     data = _push(operator, supplies=[{"id": str(sal.pk), "quantity": "10", "version": 1}])
 
     assert data["accepted"] == []
-    assert [c["quantity"] for c in data["conflicts"]] == ["7.00"]
+    assert [c["quantity"] for c in data["conflicts"]] == ["7.000"]
     sal.refresh_from_db()
     assert sal.quantity == Decimal("7")
