@@ -465,6 +465,13 @@ class UserResetPasswordView(APIView):
         return Response({"detail": f"Enlace enviado a {user.email}.", "invitation_sent": True})
 
 
+ADMIN_ONLY_PROFILE_FIELDS = {
+    "full_name": "el nombre",
+    "phone": "el teléfono",
+    "position": "el cargo",
+}
+
+
 @extend_schema(tags=["Users"])
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
@@ -473,14 +480,16 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
     def patch(self, request):
-        # Solo el admin cambia el nombre de su cuenta; los demás roles lo ven pero no lo
-        # editan. Reenviar el mismo valor (el formulario manda todo) no cuenta.
-        if (
-            request.user.role != User.Role.ADMIN
-            and "full_name" in request.data
-            and request.data.get("full_name") != request.user.full_name
-        ):
-            raise PermissionDenied("Solo un administrador puede cambiar el nombre de su cuenta.")
+        # Nombre, teléfono y cargo los cambia solo el admin; los demás roles los ven pero no
+        # los editan. Reenviar el mismo valor (el formulario manda todo) no cuenta.
+        if request.user.role != User.Role.ADMIN:
+            for field, label in ADMIN_ONLY_PROFILE_FIELDS.items():
+                if field in request.data and request.data.get(field) != getattr(
+                    request.user, field
+                ):
+                    raise PermissionDenied(
+                        f"Solo un administrador puede cambiar {label} de su cuenta."
+                    )
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         company_fields = None

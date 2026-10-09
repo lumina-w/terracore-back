@@ -159,6 +159,69 @@ class TestOwnName:
         assert resp.status_code == 403
         assert "administrador" in resp.data["detail"]
         assert User.objects.get(pk=op.pk).full_name == "Beto"
-        assert (
-            c.patch(ME, {"full_name": "Beto", "position": "Jefe"}, format="json").status_code == 200
+        assert c.patch(ME, {"full_name": "Beto"}, format="json").status_code == 200
+
+
+@pytest.mark.django_db
+class TestAdminOnlyProfileFields:
+    def _operator(self, user):
+        return User.objects.create_user(
+            email="op2@ult.com",
+            password="pass1234",
+            tenant=user.tenant,
+            role=User.Role.OPERATOR,
+            full_name="Beto",
+            phone="+57 3001234567",
+            position="Operario",
         )
+
+    def test_operator_cannot_change_phone_or_position(self, user):
+        op = self._operator(user)
+        c = _client(op)
+        for body in ({"phone": "+57 3109998888"}, {"position": "Jefe"}):
+            resp = c.patch(ME, body, format="json")
+            assert resp.status_code == 403, body
+            assert "administrador" in resp.data["detail"]
+        op.refresh_from_db()
+        assert (op.phone, op.position) == ("+57 3001234567", "Operario")
+
+    def test_operator_resending_same_values_is_fine(self, user):
+        op = self._operator(user)
+        body = {"full_name": "Beto", "phone": "+57 3001234567", "position": "Operario"}
+        assert _client(op).patch(ME, body, format="json").status_code == 200
+
+    def test_admin_changes_phone_and_position(self, user):
+        resp = _client(user).patch(
+            ME, {"phone": "+57 3001234567", "position": "Gerente"}, format="json"
+        )
+        assert resp.status_code == 200, resp.data
+        user.refresh_from_db()
+        assert (user.phone, user.position) == ("+57 3001234567", "Gerente")
+
+
+@pytest.mark.django_db
+class TestOwnEmail:
+    def test_user_changes_own_email_normalized(self, user):
+        resp = _client(user).patch(ME, {"email": "Nuevo@Ult.com"}, format="json")
+        assert resp.status_code == 200, resp.data
+        user.refresh_from_db()
+        assert user.email == "nuevo@ult.com"
+
+    def test_any_role_can_change_own_email(self, user):
+        op = User.objects.create_user(
+            email="op3@ult.com", password="pass1234", tenant=user.tenant, role=User.Role.OPERATOR
+        )
+        resp = _client(op).patch(ME, {"email": "op3b@ult.com"}, format="json")
+        assert resp.status_code == 200, resp.data
+
+    def test_email_of_another_account_is_rejected_case_insensitive(self, user):
+        User.objects.create_user(email="otro@ult.com", password="pass1234", tenant=user.tenant)
+        resp = _client(user).patch(ME, {"email": "OTRO@ult.com"}, format="json")
+        assert resp.status_code == 400
+        assert "email" in resp.data["errors"]
+        user.refresh_from_db()
+        assert user.email == "a@ult.com"
+
+    def test_resending_own_email_is_fine(self, user):
+        resp = _client(user).patch(ME, {"email": "a@ult.com"}, format="json")
+        assert resp.status_code == 200, resp.data

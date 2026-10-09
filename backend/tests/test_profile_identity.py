@@ -195,7 +195,7 @@ class TestMeAndInvite:
             email="a@t.com",
             password="p",
             tenant=tenant,
-            role="operator",
+            role="admin",
             phone="300 123 4567",
             documento="123",
         )

@@ -205,7 +205,7 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
 login (`generate_tokens_for_user`: Google, confirmación de correo), y con tope de 15 min
 (`LAST_LOGIN_THROTTLE`, contra el valor en memoria, `update()` sin tocar otros campos, nunca lanza) en
 `JWTAuthenticationWithUser` (actividad) y en `RefreshView`. Un camino nuevo que entregue tokens pasa por
-`generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`.
+`generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`, `phone` y `position` (`ADMIN_ONLY_PROFILE_FIELDS`, `403`; reenviar el mismo valor no cuenta); el correo lo cambia cualquier rol (normalizado, único sin distinguir mayúsculas).
 
 ## Estructura de Apps
 

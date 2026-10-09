@@ -177,6 +177,15 @@ class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
     days_remaining = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
 
+    def validate_email(self, value):
+        # El correo se puede cambiar desde el perfil. Se normaliza igual que en el alta y
+        # no puede ser el de otra cuenta (insensible a mayúsculas); el propio no cuenta.
+        value = User.objects.normalize_email(value)
+        taken = User.objects.by_email(value).exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError("Ya existe un usuario con este correo.")
+        return value
+
     def get_has_usable_password(self, obj):
         # Solo lectura: una cuenta creada con Google no tiene contraseña propia
         # hasta que la define en change-password/.

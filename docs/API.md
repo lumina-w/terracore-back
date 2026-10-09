@@ -517,10 +517,12 @@ usuario de Google que ya fijó una contraseña sin cambiar el nombre queda sin m
 #### PATCH `/users/me/`
 Update profile fields. **Requires auth.**
 
-Cualquier rol puede editar `email`, `phone`, `position`, `documento_tipo`, `documento`, `avatar`.
-`full_name` (el "nombre de usuario"; no hay un username aparte, el login es el correo) solo lo cambia
-el **admin**: otro rol que lo mande con un valor distinto recibe `403` ("Solo un administrador puede
-cambiar el nombre de su cuenta."); reenviar el mismo valor no cuenta. El nombre se valida solo si cambia
+Cualquier rol puede editar `email`, `documento_tipo`, `documento`, `avatar`. `email` se normaliza
+(minúsculas) y no puede ser el de otra cuenta, sin distinguir mayúsculas (`400` con `errors.email`);
+reenviar el propio no cuenta. `full_name` (el "nombre de usuario"; no hay un username aparte, el login
+es el correo), `phone` y `position` (cargo) solo los cambia el **admin**: otro rol que mande alguno con
+un valor distinto recibe `403` ("Solo un administrador puede cambiar el nombre / el teléfono / el cargo
+de su cuenta."); reenviar el mismo valor (el formulario manda todo) no cuenta. El nombre se valida solo si cambia
 (`validate_person_name`, `400` con `errors.full_name`) y se lee en vivo en la lista de usuarios, las
 notificaciones y la auditoría (no hay copia que actualizar). Mismas reglas que `register/` para
 nombre, cargo, empresa, dirección, teléfono (`+57 3001234567`) y documento por tipo
