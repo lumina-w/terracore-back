@@ -1,6 +1,6 @@
 # Roadmap (terracore-back)
 
-Last updated: 2026-10-04
+Last updated: 2026-10-19
 
 Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
@@ -50,3 +50,7 @@ The product-wide roadmap, with the full description of each item, lives in
   `core/spreadsheet.py` and in `terracore-front` `src/lib/importFile.ts`. Change both together.
 - **Stale docstring in `notifications/tasks.py`.** It still says the last WhatsApp retry waits 16 minutes;
   the code backs off 1, 2, 4, 8 and 15 minutes (capped at 900 s). Fix the text with the next change to that file.
+
+## Later / scope decision pending
+
+- [ ] **Cattle reproductive control.** Track the age of heifers to know when they are ready for service with the bull, plus the associated reproductive control. Does not exist today: `Animal` has no sex, category, reproductive status, service, gestation, calving or sire/dam fields, there is no age field or filter, and no notification uses `birth_date` as a trigger (`dev` `c9d858f5`). No committed date.

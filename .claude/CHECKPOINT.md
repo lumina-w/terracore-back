@@ -4,4 +4,4 @@ Ya en dev, pendiente de promoción a stg y main (PR #257 y #258): un admin no pu
 
 Verificado: las notificaciones push del dispositivo (PWA) no existen.
 
-Pendiente (detalle en docs/ROADMAP.md): configuración de Meta para WhatsApp por la dueña, push del dispositivo (tarea aparte, unos 3 a 5 días), webhook de estado de entrega de Meta, el servidor no revierte stock al editar o borrar un lote ya sincronizado, los formatos de encabezado de Excel difieren entre front y back, y los topes de tamaño y filas están duplicados a mano. La promoción diaria dev -> stg la hace promote-dev-to-stg.yml; stg -> main la mergea la usuaria a mano.
+Pendiente (detalle en ROADMAP.md): configuración de Meta para WhatsApp por la dueña, push del dispositivo (tarea aparte, unos 3 a 5 días), webhook de estado de entrega de Meta, el servidor no revierte stock al editar o borrar un lote ya sincronizado, los formatos de encabezado de Excel difieren entre front y back, y los topes de tamaño y filas están duplicados a mano. La promoción diaria dev -> stg la hace promote-dev-to-stg.yml; stg -> main la mergea la usuaria a mano.
