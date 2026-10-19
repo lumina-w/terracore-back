@@ -54,3 +54,4 @@ The product-wide roadmap, with the full description of each item, lives in
 ## Later / scope decision pending
 
 - [ ] **Cattle reproductive control.** Track the age of heifers to know when they are ready for service with the bull, plus the associated reproductive control. Does not exist today: `Animal` has no sex, category, reproductive status, service, gestation, calving or sire/dam fields, there is no age field or filter, and no notification uses `birth_date` as a trigger (`dev` `c9d858f5`). No committed date.
+- [ ] **More crop types.** Extend the available crop types with the highest-production ones in Colombia (the concrete list is still to be defined). Today `Crop.type` only admits plátano, cacao, maíz, café, hortalizas and otro (`dev` `c9d858f5`), so crops such as yuca or maracuyá only fit in "otro". No committed date.
