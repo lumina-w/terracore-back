@@ -351,8 +351,8 @@ terracore-back/
 ├── docs/
 │   ├── API.md
 │   ├── DEPLOYMENT.md
-│   └── PRODUCTION_READINESS.md
-├── ROADMAP.md                  # Pending product items
+│   ├── PRODUCTION_READINESS.md
+│   └── roadmap-2026-10-19.md
 ├── agents.md                   # Rules of conduct for the coding agent
 ├── ops/
 │   ├── backup-all.sh           # cron entry point: db + media
