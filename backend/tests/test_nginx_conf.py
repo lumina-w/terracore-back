@@ -28,6 +28,15 @@ def test_every_csp_allows_the_wompi_hosts(conf):
         assert "https://production.wompi.co" in connect_src
 
 
+def test_every_csp_allows_the_weather_hosts(conf):
+    # El saludo del Panel pide el clima a Open-Meteo desde el navegador:
+    # el geocoder con la dirección de la sede y el pronóstico con sus coordenadas.
+    for policy in re.findall(r'Content-Security-Policy "([^"]+)"', conf):
+        connect_src = re.search(r"connect-src ([^;]+)", policy).group(1).split()
+        assert "https://api.open-meteo.com" in connect_src
+        assert "https://geocoding-api.open-meteo.com" in connect_src
+
+
 def test_rate_limit_answers_429_with_a_json_detail(conf):
     assert re.search(r"limit_req_status\s+429;", conf)
     assert re.search(r"error_page\s+429\s*=\s*@rate_limited;", conf)

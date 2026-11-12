@@ -99,7 +99,9 @@ throttle key. The list is copied into the two files: refresh it when Cloudflare
 changes it. A request over a `limit_req` zone is answered `429` with a JSON
 `detail` body (`@rate_limited`), not nginx's default `503`. The CSP `connect-src`
 lists `https://sandbox.wompi.co` and `https://production.wompi.co` because the
-front tokenizes the card with a browser `fetch` to Wompi.
+front tokenizes the card with a browser `fetch` to Wompi, and
+`https://api.open-meteo.com` and `https://geocoding-api.open-meteo.com` because the
+Panel's welcome asks Open-Meteo for the weather of the facility from the browser.
 
 #### Testing flows in staging: what must point to staging
 
