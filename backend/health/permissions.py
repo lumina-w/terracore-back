@@ -1,5 +1,4 @@
 from core.permissions import (
-    IsAdminOrOperator,
     IsAdminRole,
     IsOperatorOrAbove,
     IsSafeMethodOnly,
@@ -7,7 +6,6 @@ from core.permissions import (
 )
 
 __all__ = [
-    "IsAdminOrOperator",
     "IsAdminRole",
     "IsOperatorOrAbove",
     "IsSafeMethodOnly",

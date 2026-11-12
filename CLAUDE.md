@@ -276,6 +276,43 @@ dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applie
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
 aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
 
+`expires_at` no puede ser anterior al día de `applied_at` (fechas locales de Bogotá, el mismo día vale):
+`400` en `errors.expires_at`, por REST, importe y `/sync/` (`VaccineRecordSerializer._check_next_dose_date`).
+Solo se valida lo que cambia: un registro anterior que ya incumple la regla se edita mientras no cambie
+ninguna de las dos fechas (reenviar las mismas no cuenta).
+
+**Avisos de próxima dosis** (`notifications/services.py`, `manage.py runscheduler`): `_notificar_dosis_proximas`
+(22:00, `vacuna_hoy`, próxima dosis mañana, un aviso por registro y fecha) y `_notificar_vacunas_vencidas`
+(00:01, `vacuna_vencida`, próxima dosis pasada). Los dos leen `VaccineRecord` con
+`get_filtered_vaccine_records` y dejan fuera el registro borrado, el animal borrado y el que ya no está en
+el hato (`Animal.in_herd_q`, la regla del Panel y de Finanzas). La política del vencido vive solo en
+`_vencidas_ya_avisadas`: se repite cada día mientras la próxima dosis siga sin marcarse como aplicada, un
+aviso por registro y por día, sin tope de antigüedad (decisión de la dueña, 2026-11-12). No la cambies en
+otro sitio.
+
+## Stock de una vacunación: `supply_used` y la dosis
+
+El servidor es el dueño de lo que una vacunación mueve en el inventario, por REST y por `/sync/`, en la
+transacción del alta (`health.services.discount_vaccine_stock`) y en la del borrado
+(`return_vaccine_stock`). El cliente nunca ajusta un insumo por una vacunación.
+
+- **Descuento explícito**: `supply_used` por `quantity_used` (`discount_vaccine_supply`). Sin stock, `400`
+  y el registro no se crea.
+- **Dosis** (`discount_vaccine_dose`): `dose` sale del insumo de categoría `Vacuna` cuyo nombre es
+  exactamente `vaccine_name` (`match_dose_supply`: vivo, de una sede permitida del usuario; gana el de la
+  sede del animal, luego el de menor `code`, luego el de menor id). Nunca el mismo insumo dos veces: si
+  coincide con `supply_used`, solo vale el explícito. Sin stock NO bloquea: el registro se guarda, no se
+  descuenta nada y la respuesta lo dice (`dose_decreased.discounted = false`; en el push, `warnings`).
+- Lo descontado queda en el registro (`quantity_used`, y `dose_supply` + `dose_quantity_used`, de solo
+  lectura) y es lo que el borrado devuelve. Editar `vaccine_name` o `dose` no mueve el stock.
+- Movimientos "Vacuna registrada" con `unit_cost` en `null`. El consumo mueve `updated_at` del insumo; la
+  devolución, también su `version`. Repetir una escritura no mueve nada: el alta reenviada por `/sync/`
+  entra como update y un borrado repetido encuentra la fila ya borrada.
+- El importe de historiales no descuenta nada: el REST no llama al servicio y el hecho sin conexión manda
+  `skip_dose_discount` en cada fila del push.
+
+Detalle en `docs/API.md § Descuento de la dosis`.
+
 ## Finanzas de Semilla (ingresos, gastos por categoría, utilidad)
 
 `finance/services.py::build_statement_data` calcula, en todos los planes, ingresos (producción +
@@ -322,7 +359,7 @@ backend/
   crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
   production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
-  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
+  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: solo quedan los modelos, sus tablas y sus migraciones, intactos; ningún código los lee ni los escribe. Borrarlos necesita un conteo de filas en producción)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py

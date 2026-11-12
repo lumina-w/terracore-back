@@ -201,7 +201,11 @@ class TestVaccineDeleteThroughPushReturnsStock:
     def test_a_record_without_supply_is_deleted_without_movement(
         self, admin, operator, animal, vacuna
     ):
-        record_id = _pushed_vaccine(operator, animal)
+        # Otra vacuna que la del insumo: una que se llame igual descuenta la
+        # dosis de él al crearse (tests/test_vaccine_dose_stock.py).
+        record = {**_vaccine_record(animal), "vaccine_name": "Brucelosis"}
+        record_id = record["id"]
+        assert _push(operator, vaccine_records=[record])["accepted"] == [record_id]
 
         data = _push(admin, vaccine_records=[_deletion(record_id)])
 

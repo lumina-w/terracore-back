@@ -410,9 +410,7 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     # fallecidos.
     livestock_value = _sum(
         _scope(
-            _live(Animal, tenant)
-            .filter(exit_reason__isnull=True)
-            .exclude(health_status=Animal.HealthStatus.FALLECIDO),
+            _live(Animal, tenant).filter(Animal.in_herd_q()),
             facility,
             user,
         ),

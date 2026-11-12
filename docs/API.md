@@ -1209,7 +1209,7 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `POST` | `/health/vaccines/` | Create vaccine record |
 | `GET` | `/health/vaccines/{id}/` | Vaccine detail |
 | `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
-| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve el insumo descontado (Admin) |
+| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve lo descontado: el insumo y la dosis (Admin) |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
 | `POST` | `/health/vaccines/import/` | Import de historiales sanitarios desde `records` o `file` `.xlsx` (admin) |
 
@@ -1233,7 +1233,9 @@ las mismas reglas.
 `vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `next_dose_applied` (escribible, opcional,
 `false` por defecto; en un CSV/Excel acepta `Sí`/`No`, sin importar mayúsculas ni tilde, y vacío es `No`),
 `responsible`, `result`, `treatment_cost` (obligatorio al crear, `0` = sin costo), `supply_used`,
-`quantity_used`, `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
+`quantity_used`, `dose_supply` y `dose_quantity_used` (solo lectura: de qué insumo se descontó la dosis
+y cuánto, ver "Descuento de la dosis"), `is_expired` (solo lectura), `is_due_soon` (solo lectura),
+`version` (solo lectura).
 
 **Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
 (`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y
@@ -1241,6 +1243,16 @@ solo admite `exitoso` o `reaccion` (`errors.result`: "El resultado de una dosis 
 reacción adversa."): una dosis que aún no se aplicó no puede verse "exitosa", así que `pendiente` ya no
 se acepta en un registro nuevo. `pendiente` sigue siendo legible, y editable sin cambiarlo, en los
 registros anteriores. Las vacunas del `calculo` de la salud no usan `result`.
+
+**La próxima dosis no puede ser anterior a la aplicación (REST, importe y `/sync/`).** `expires_at`
+menor que el día de `applied_at` es `400` con `errors.expires_at`: "La fecha de la próxima dosis no
+puede ser anterior a la fecha de aplicación." El mismo día vale. Se comparan fechas locales de Bogotá
+(el día de `applied_at` es el de esa zona, no el de UTC). Solo se valida lo que cambia: en un
+`PUT`/`PATCH`, o en un update que llega por `/sync/`, si ninguna de las dos fechas viene, o las que
+vienen son las que el registro ya tiene (el formulario y el outbox reenvían el registro entero), no se
+comprueba nada, así que un registro anterior que ya incumple la regla sigue editable; en cuanto una de
+las dos cambia, el par tiene que quedar válido. En el importe el error sale en la fila, bajo
+`expires_at` ("Campo 'Fecha de vencimiento': ...").
 
 **Migración `0012_vaccinerecord_next_dose_applied` (confirmada por el dueño del producto):**
 añade `next_dose_applied` y rellena `true` en los registros anteriores con `result = exitoso` y
@@ -1258,27 +1270,98 @@ un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
 y en una sede permitida del usuario (como el de un lote): uno borrado, de otra
 sede o sin sede (para un usuario acotado) es `400` con `errors.supply_used`
 ("El insumo no existe en tu inventario."), también en el push de `/sync/`.
+La respuesta del `POST` lo dice en `supply_decreased` (`supply_id`,
+`supply_name`, `quantity_decreased`, `remaining`).
+
+#### Descuento de la dosis
+
+Además del descuento explícito (`supply_used` por `quantity_used`), crear un
+registro descuenta la **dosis aplicada** (`dose`) del insumo de categoría
+`Vacuna` que se llama como la vacuna. Lo hace el servidor, en la misma
+transacción del alta, por REST y por el push de `/sync/`
+(`health.services.discount_vaccine_stock`). Antes lo hacía el navegador con un
+`decrease-stock` aparte: no era atómico con el registro, se aplicaba aunque
+`/sync/` rechazara el registro y nunca se devolvía al borrarlo. **El cliente ya
+no ajusta ningún insumo por una vacunación.**
+
+- **Qué insumo.** Uno vivo del tenant, de categoría `vacuna`, cuyo `name` es
+  exactamente `vaccine_name` (sin normalizar mayúsculas ni espacios), entre los
+  que el usuario puede descontar: un usuario acotado a unas sedes solo de esas
+  sedes, nunca de un insumo sin sede (el mismo recorte de `supply_used`). Si
+  coinciden varios gana el de la sede del animal; entre los que queden
+  empatados, el de menor `code` y, a igual código, el de menor id. El stock no
+  decide: si el elegido no alcanza, la dosis no se descuenta de otro.
+- **Nunca dos veces el mismo insumo.** Si el que coincide es `supply_used`, solo
+  vale el descuento explícito.
+- **Sin stock no se bloquea la vacunación.** Si el insumo no alcanza para la
+  dosis, el registro se guarda (`201`), no se descuenta nada por ella (nunca un
+  descuento parcial) y la respuesta lo dice. `supply_used` sigue bloqueando con
+  `400`, y entonces tampoco se descuenta la dosis.
+- **Cantidad y unidad.** Se descuenta `dose` tal cual, en `Decimal` de 3
+  decimales, sin convertir entre la `unit` del registro y la del insumo.
+- **Movimiento.** Salida "Vacuna registrada" (la razón que dejaba el navegador),
+  `unit_cost` en `null` (un consumo no es un gasto nuevo en Finanzas) y nota
+  `Dosis del registro de vacuna <código> (<uuid>)`. Como el consumo de
+  `supply_used`, mueve `updated_at` del insumo y no su `version`.
+- **Lo descontado queda en el registro:** `dose_supply` y `dose_quantity_used`,
+  de solo lectura para el cliente (se ignoran si llegan) y `null` cuando no se
+  descontó nada. Los registros anteriores al cambio los tienen en `null`: su
+  dosis la descontó el navegador sin dejar constancia.
+- **Editar no mueve el stock.** Como `supply_used`/`quantity_used`, el descuento
+  de la dosis se fija al crear: cambiar después `vaccine_name` o `dose` no
+  descuenta ni devuelve nada, y `dose_supply`/`dose_quantity_used` siguen
+  diciendo lo que se descontó. Para corregir el stock se ajusta el insumo.
+- **El importe no descuenta la dosis** (`POST /health/vaccines/import/`), igual
+  que no descuenta `supply_used`: es historia.
+
+La respuesta del `POST` trae `dose_decreased` cuando algún insumo coincide con
+la vacuna:
+
+```json
+{ "supply_id": "<uuid>", "supply_name": "Aftosa", "discounted": true,
+  "quantity_decreased": 2.0, "remaining": 8.0, "unit": "ml" }
+```
+
+Con `discounted: false` trae el motivo en `reason`: `insufficient_stock` (con
+`available`, `requested` y `unit`; el cliente avisa al usuario) o `same_supply`
+(el insumo es el propio `supply_used`, ya descontado una vez; no hay nada que
+avisar). Sin `dose_decreased`, ningún insumo coincidía y no se movió nada.
+
+**Versiones distintas de cliente y servidor.** No hay bandera de compatibilidad.
+Un front anterior al cambio (en caché) contra este backend descuenta la dosis
+dos veces: el servidor al crear y el navegador con su `decrease-stock`; lo mismo
+con lo que ese front dejó en su outbox (el registro y un ajuste de stock
+relativo, que entra como "Ajuste manual"). El front nuevo contra un backend
+anterior funciona, pero nadie descuenta la dosis: sin `dose_decreased` el
+servidor no hizo nada y el cliente no lo hace en su lugar. Por eso los dos
+repos se promueven juntos, el backend primero.
 
 **`DELETE /health/vaccines/{id}/`** (Admin) responde `204` y, en la misma
-transacción que el borrado suave, devuelve al insumo lo que el `POST`
-descontó: una entrada de `quantity_used` sobre `supply_used`, con un
-`StockMovement` de razón "Vacuna registrada" (la misma de la salida, así el
-historial filtrado por esa razón da el consumo neto) y nota
-`Devolución por borrado del registro de vacuna <código> (<uuid>)` (solo el
-uuid si el registro no tiene código). Sube `version` y `updated_at` del
-insumo, como `reverse`. Casos sin devolución (el registro se borra igual):
+transacción que el borrado suave, devuelve a cada insumo lo que el `POST`
+descontó (`health.services.return_vaccine_stock`): `quantity_used` a
+`supply_used` y `dose_quantity_used` a `dose_supply`. Cada devolución es una
+entrada con un `StockMovement` de razón "Vacuna registrada" (la misma de la
+salida, así el historial filtrado por esa razón da el consumo neto), sin
+`unit_cost`, y nota `Devolución por borrado del registro de vacuna <código>
+(<uuid>)` para `supply_used` y `Devolución de la dosis por borrado del registro
+de vacuna <código> (<uuid>)` para la dosis (solo el uuid si el registro no tiene
+código). Sube `version` y `updated_at` del insumo, como `reverse`. Casos sin
+devolución (el registro se borra igual):
 
-- el registro no descontó nada: sin `supply_used` o sin `quantity_used`
-  (importados, sin insumo o creados antes de que existiera el campo);
+- el registro no descontó nada de ese insumo: sin `supply_used` o sin
+  `quantity_used`, o sin `dose_supply` (ningún insumo coincidía, era el mismo
+  `supply_used`, no había stock, o el registro es importado o anterior al campo);
 - el insumo ya está borrado: ese stock salió del inventario con él.
 
-Si el insumo cambió de `unit` después de la vacunación, se devuelve la misma
-cantidad sin convertir: el sistema no convierte unidades y cambiar la unidad
-tampoco convierte el stock. Un registro ya borrado responde `404`, también
-si dos `DELETE` llegan a la vez: el stock se devuelve una sola vez. Solo se
-devuelve lo que descontó el servidor: un descuento que el cliente hizo aparte
-con `decrease-stock` no queda ligado al registro. Un borrado que llega por el
-push de `/sync/` todavía no devuelve el stock.
+Se devuelve lo que el registro guarda, no lo que diga hoy su `dose` ni su
+`vaccine_name`. Si el insumo cambió de `unit` después de la vacunación, se
+devuelve la misma cantidad sin convertir: el sistema no convierte unidades y
+cambiar la unidad tampoco convierte el stock. Un registro ya borrado responde
+`404`, también si dos `DELETE` llegan a la vez: el stock se devuelve una sola
+vez. Solo se devuelve lo que descontó el servidor: la dosis que un front
+anterior descontó aparte con `decrease-stock` no quedó ligada al registro. El
+borrado que llega por el push de `/sync/` devuelve lo mismo (ver
+[POST `/sync/`](#post-sync)).
 
 #### Import de historiales sanitarios
 
@@ -1302,7 +1385,8 @@ y la respuesta es `400` con `error_rows` y el detalle por campo.
 
 El import **no descuenta insumos**: ese consumo ya ocurrió cuando se aplicó la
 vacuna y moverlo hoy falsearía el inventario actual. Un registro con
-`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice.
+`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice, y la
+dosis tampoco se descuenta (ver [Descuento de la dosis](#descuento-de-la-dosis)).
 
 ---
 
@@ -1321,14 +1405,36 @@ operario acotado. Quien hizo el cambio conserva su copia en cualquier caso.
 
 - **Con sede:** animales, cultivos, insumos, herramientas, lotes, compras y pérdidas (su
   `facility`); las vacunas (la sede del animal); una sede (ella misma); y las alertas
-  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy`,
-  `vacuna_vencida` y `dosis_completada`, en la app y por WhatsApp.
+  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy` y
+  `vacuna_vencida`, en la app y por WhatsApp.
 - **Del tenant (los reciben todos, como siempre):** usuarios, proveedores, accesos a sedes,
   datos de la empresa, plan, tipo de operación, método de pago, pagos y los resúmenes de
   importación o exportación CSV (`csv_import_request`, `csv_export_completado`), que solo traen
   el módulo y el número de filas.
 
 El recorte se aplica al crear la notificación: las que ya existían no cambian.
+
+**Avisos de próxima dosis.** Dos jobs de `manage.py runscheduler` leen `VaccineRecord` (la próxima
+dosis es `expires_at`; qué es vencida o por vencer lo decide la misma regla del listado y del Panel,
+`health.services.get_filtered_vaccine_records`):
+
+- `vacuna_hoy` (22:00): la próxima dosis cae mañana y no está aplicada. Un aviso por registro y por
+  fecha de próxima dosis: correr el job dos veces no duplica, y una dosis reprogramada recibe su
+  propio aviso la víspera de la fecha nueva.
+- `vacuna_vencida` (00:01): la próxima dosis ya pasó y no está aplicada. Se repite **todos los días**
+  mientras siga así, sin tope de antigüedad (decisión de la dueña del producto, 2026-11-12): un aviso
+  por registro y por día. La política vive en un solo lugar,
+  `notifications.services._vencidas_ya_avisadas`. Deja de avisar desde la corrida siguiente cuando la
+  próxima dosis se marca como aplicada (`next_dose_applied`), se reprograma a hoy o después, se borra
+  el registro o el animal sale del hato.
+
+Ninguno avisa de un registro borrado, de un animal borrado ni de un animal que ya no está en el hato
+(con salida registrada o `fallecido`, la regla de los animales activos del Panel: `Animal.in_herd_q`).
+Los destinatarios siguen la sede del animal, como arriba. `referencia_id` es el id del registro y
+`metadata` lleva las claves de la actividad de una vacunación: `model` (`vaccine_record`), `id`,
+`vacuna`, `codigo`, `animal`, `animal_codigo` y `fecha_vencimiento` (la fecha de la próxima dosis por
+la que se avisa). El tipo `dosis_completada` ya no lo emite nada (lo emitía el subsistema de
+vacunación retirado); sigue siendo un valor válido de `type` por las filas anteriores.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
@@ -1647,13 +1753,28 @@ registro:
       "changes": { "code": { "sent": "CUL-001", "final": "CUL-002" } },
       "record": { "...": "copia del servidor ya con el valor final" }
     }
+  ],
+  "warnings": [
+    {
+      "model": "vaccine_records",
+      "id": "<uuid>",
+      "code": "dose_not_discounted",
+      "detail": "La vacunación se registró, pero la dosis no se descontó de 'Aftosa': tienes 1 ml y la dosis usa 2 ml. Ajusta el stock en Insumos.",
+      "dose_decreased": { "...": "el mismo bloque del create REST" }
+    }
   ]
 }
 ```
 
 `code` solo aparece en rechazos con código estable (hoy `plan_limit_reached`).
 `reconciled` es aditivo y casi siempre `[]`: lo que el servidor cambió en un alta
-aceptada (ver "Códigos de cultivo").
+aceptada (ver "Códigos de cultivo"). `warnings` también es aditivo y casi siempre
+`[]`: avisos de registros que **sí** están en `accepted`. Hoy solo
+`dose_not_discounted`: la dosis de una vacunación creada por el push que no se
+descontó por falta de stock (el `dose_decreased` con `insufficient_stock` del
+create REST). `terracore-front` lo muestra en la bandeja de cambios rechazados.
+Si la respuesta del push se pierde, el reenvío entra como update y no repite el
+aviso.
 
 Cada registro del outbox cae en una de tres listas:
 
@@ -1709,11 +1830,23 @@ Cada registro del outbox cae en una de tres listas:
 autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 `quantity_used`) igual que el `create` REST, dentro de la misma transacción
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
-crea. Borrarlo por el push devuelve al insumo lo descontado, igual que
+crea. En esa misma transacción descuenta también la dosis del insumo `Vacuna`
+que se llama como la vacuna, con las reglas de
+[Descuento de la dosis](#descuento-de-la-dosis): nunca el mismo insumo dos
+veces, y si no hay stock para la dosis el registro se acepta igual, no se
+descuenta nada y el push lo dice en `warnings`. Un registro rechazado no mueve
+ningún stock, y un alta reenviada entra como update y no descuenta otra vez.
+`skip_dose_discount: true` (solo escritura, solo cuenta al crear por el push)
+deja la dosis sin descontar: lo manda el importe de historiales hecho sin
+conexión, cuyas filas entran como altas, para que haga lo mismo que el importe
+REST. Un cliente anterior que importe sin conexión no lo manda y sus filas sí
+descuentan la dosis. Borrarlo por el push devuelve a cada insumo lo descontado
+(`supply_used` y la dosis), igual que
 `DELETE /health/vaccines/{id}/` y en la misma transacción del borrado:
 movimiento de entrada "Vacuna registrada" con una nota que nombra el registro,
-y `version` del insumo sube. No devuelve nada si el registro no descontó (sin
-`supply_used` o sin `quantity_used`) ni si el insumo ya fue borrado. Un
+y `version` del insumo sube. No devuelve nada de lo que el registro no descontó
+(sin `supply_used` o sin `quantity_used`, sin `dose_supply`) ni a un insumo ya
+borrado. Un
 borrado repetido (o de un registro que ya se borró por REST) se acepta sin
 devolver otra vez; uno con `version` vieja es un conflicto y no borra ni
 devuelve. `production_batches` valida el stock de `supplies_used` agrupado por

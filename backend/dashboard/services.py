@@ -49,9 +49,7 @@ def _live(model, tenant):
 def _count_active_animals(tenant, facility=None, user=None) -> int:
     return _scope(
         # Un animal que ya salió del hato (vendido, muerto u otro) no es un animal activo.
-        _live(Animal, tenant)
-        .exclude(health_status=Animal.HealthStatus.FALLECIDO)
-        .filter(exit_reason__isnull=True),
+        _live(Animal, tenant).filter(Animal.in_herd_q()),
         facility,
         user=user,
     ).count()

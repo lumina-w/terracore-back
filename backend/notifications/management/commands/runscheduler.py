@@ -2,8 +2,8 @@
 Scheduler de notificaciones programadas.
 
 Jobs:
-  22:00 — vacuna_hoy        (dosis programadas para mañana)
-  00:01 — vacuna_vencida    (dosis sin aplicar cuya fecha ya pasó)
+  22:00   vacuna_hoy        (próxima dosis de mañana, sin aplicar; una vez por registro y fecha)
+  00:01   vacuna_vencida    (próxima dosis vencida y sin aplicar; cada día mientras siga así)
   08:00 — stock_critico     (insumos bajo stock mínimo)
   03:00 — limpieza          (notificaciones > 30 días)
 
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 def job_vacuna_hoy():
-    """22:00 — dosis programadas para mañana."""
+    """22:00: próxima dosis (`VaccineRecord.expires_at`) de mañana, sin aplicar."""
     try:
         _notificar_dosis_proximas()
         logger.info("[scheduler] vacuna_hoy ejecutado OK")
@@ -41,7 +41,7 @@ def job_vacuna_hoy():
 
 
 def job_vacuna_vencida():
-    """00:01 — dosis sin aplicar vencidas."""
+    """00:01: próxima dosis vencida y sin aplicar; se repite cada día."""
     try:
         _notificar_vacunas_vencidas()
         logger.info("[scheduler] vacuna_vencida ejecutado OK")
@@ -83,14 +83,14 @@ class Command(BaseCommand):
             job_vacuna_hoy,
             trigger=CronTrigger(hour=22, minute=0),
             id="vacuna_hoy",
-            name="Notificar dosis programadas para mañana",
+            name="Notificar próximas dosis de mañana",
             replace_existing=True,
         )
         scheduler.add_job(
             job_vacuna_vencida,
             trigger=CronTrigger(hour=0, minute=1),
             id="vacuna_vencida",
-            name="Notificar dosis sin aplicar vencidas",
+            name="Notificar próximas dosis vencidas sin aplicar",
             replace_existing=True,
         )
         scheduler.add_job(

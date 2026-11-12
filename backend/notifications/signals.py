@@ -12,7 +12,7 @@ from core.models import Company, Tenant
 from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
 from finance.models import LossRecord, Purchase, Supplier
-from health.models import DosisVacunacion, VaccineRecord
+from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
 
@@ -24,10 +24,6 @@ logger = logging.getLogger(__name__)
 
 # Keys that are identifiers, not data — exclude from diff
 _META_SKIP = {"model", "id"}
-
-
-def _actor():
-    return get_current_user()
 
 
 def _actor_for(tenant):
@@ -579,53 +575,6 @@ for _spec in SPECS:
     pre_save.connect(pre, sender=_spec.model, weak=False, dispatch_uid=f"{uid}_pre")
     post_save.connect(post, sender=_spec.model, weak=False, dispatch_uid=f"{uid}_post")
     post_delete.connect(dele, sender=_spec.model, weak=False, dispatch_uid=f"{uid}_del")
-
-
-# ── Dosis Vacunacion (modelo deprecado, se mantiene la alerta) ──
-
-
-@receiver(pre_save, sender=DosisVacunacion)
-def dosis_pre_save(sender, instance, **kwargs):
-    if not instance.pk:
-        instance._old_estado = None
-        return
-    try:
-        instance._old_estado = DosisVacunacion.objects.values_list("estado", flat=True).get(
-            pk=instance.pk
-        )
-    except DosisVacunacion.DoesNotExist:
-        instance._old_estado = None
-
-
-@receiver(post_save, sender=DosisVacunacion)
-def dosis_saved(sender, instance, created, **kwargs):
-    if created or instance.estado != DosisVacunacion.Estado.APLICADA:
-        return
-    if getattr(instance, "_old_estado", None) == DosisVacunacion.Estado.APLICADA:
-        return
-    actor = _actor()
-    notify_admins(
-        tenant=instance.tenant,
-        actor=actor,
-        ntype=Notification.Type.DOSIS_COMPLETADA,
-        titulo=f"Dosis aplicada: {instance.vacuna.nombre}",
-        message=(
-            f"Se aplicó {instance.vacuna.nombre} ({instance.tipo_dosis}) "
-            f"a {instance.animal.name} ({instance.animal.code})"
-        ),
-        metadata={
-            "model": "dosis_vacunacion",
-            "id": str(instance.id),
-            "vacuna": instance.vacuna.nombre,
-            "tipo_dosis": instance.tipo_dosis,
-            "fecha_programada": str(instance.fecha_programada),
-            "estado": instance.estado,
-            "animal": instance.animal.name,
-            "animal_codigo": instance.animal.code,
-        },
-        referencia_id=instance.id,
-        facility_id=instance.animal.facility_id,
-    )
 
 
 # ── Accesos por sede ──
