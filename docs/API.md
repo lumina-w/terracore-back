@@ -1055,17 +1055,19 @@ tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-ob
 | `GET` | `/production/batches/` | List batches |
 | `POST` | `/production/batches/` | Create batch |
 | `GET` | `/production/batches/{id}/` | Batch detail |
-| `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
-| `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
+| `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin); el stock sigue a `supplies_used` |
+| `DELETE` | `/production/batches/{id}/` | Soft-delete batch; devuelve a los insumos lo que tenía descontado |
 | `POST` | `/production/batches/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
-| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
+| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin); devuelve el stock de cada lote |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
 cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
 Solo Admin, igual que el `DELETE` individual: un Operario recibe `403` (antes
 pasaba, porque la acción es un `POST`). Deja una línea de auditoría por lote
 borrado, la misma que el `DELETE` individual, y solo cuando el borrado de todos
-ya quedó guardado.
+ya quedó guardado. Cada lote devuelve su stock en esa misma transacción (ver
+"Editar y borrar: el stock sigue al lote"): si uno falla, no se borra ninguno ni
+se devuelve nada.
 
 **`POST .../import/`.** Una fila que falla por un error inesperado sale en
 `errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
@@ -1096,6 +1098,62 @@ bloqueada. Si otro movimiento concurrente lo deja corto justo entre la
 validación y el descuento, el `400` usa la otra forma del Caso 3: `detail`
 más `available`, `requested` y `unit` al mismo nivel (un solo insumo, no una
 lista), la misma que usa el reverso de un movimiento de inventario.
+
+#### Editar y borrar: el stock sigue al lote
+
+El servidor es el dueño del efecto de un lote sobre el stock durante toda su
+vida. El cliente no ajusta insumos después de editar o borrar un lote: si lo
+hace, el movimiento queda contado dos veces.
+
+**`PUT`/`PATCH` con `supplies_used`.** Se compara, insumo por insumo, lo que el
+lote tenía guardado con lo que llega (las líneas con `supply_id`, sumadas por
+insumo como en el alta) y se mueve solo la diferencia, en la misma transacción
+que el guardado:
+
+| Cambio en el insumo | Stock | `StockMovement` |
+|---|---|---|
+| Sube, o entra al lote | se descuenta la diferencia | salida "Producción registrada", nota `Lote <batch_code>` (el mismo del alta) |
+| Baja, o sale del lote | se devuelve la diferencia | entrada "Producción registrada", nota `Devolución por edición del lote <batch_code>` |
+| Igual | nada | ninguno |
+
+- Un update sin `supplies_used` no toca el stock. Uno que la manda igual a la
+  guardada tampoco, así que repetir la misma escritura no mueve nada.
+- La diferencia se calcula contra la fila del lote bloqueada, no contra la copia
+  que leyó el cliente: de dos ediciones simultáneas, la segunda parte de lo que
+  dejó la primera. Editar un lote que otro acaba de borrar es `404`.
+- Descontar de más exige lo mismo que el alta: el insumo vivo y en una sede
+  permitida para el usuario. Si no, `400` con `errors.supplies_used`.
+- Sin stock para lo que se pide de más, `400` con el Caso 3 del alta: `detail`
+  más `insufficient_supplies`. Aquí `requested` es **lo que falta por
+  descontar** (lo nuevo menos lo que el lote ya tenía), que es lo que se compara
+  con `available`. Se valida con los insumos bloqueados, así que no hay segunda
+  forma del error.
+- Con cualquiera de esos `400` no cambia nada: ni el lote, ni su `version`, ni
+  el stock de ningún insumo, tampoco el de los que la misma edición devolvía.
+- Devolver nunca falla y no depende de la sede del insumo: deshace un consumo
+  del propio lote, que el usuario sí puede editar. A un insumo borrado no se le
+  devuelve nada ni queda movimiento (igual que al borrar una vacuna): quitar su
+  línea del lote se acepta y ya.
+- Una línea sin `supply_id` (texto libre, o de un lote anterior al vínculo con
+  el inventario) nunca movió stock y no cuenta en la comparación. Vincularla a
+  un insumo en una edición es, para el stock, agregar ese insumo: se descuenta
+  entera.
+
+**`DELETE` y `bulk-delete`.** Devuelven a cada insumo todo lo que el lote tiene
+descontado en ese momento (lo que dejó la última edición), con una entrada
+"Producción registrada" y la nota `Devolución por borrado del lote
+<batch_code>`, en la misma transacción que el borrado. Un segundo `DELETE` del
+mismo lote es `404` y no devuelve otra vez.
+
+Los movimientos de devolución no llevan `unit_cost`, como el consumo: no son
+gasto ni ingreso en Finanzas (el gasto en insumos es lo pagado al entrar el
+stock). El insumo sube `updated_at`, así que el pull de `/sync/` entrega el
+stock nuevo, y no sube `version`, igual que con el consumo del alta. El costo
+del lote (`/finance/batch-costs/`) se recalcula al guardar y sigue a los
+insumos editados.
+
+No existe restaurar un lote borrado, por REST ni por `/sync/`: un borrado es
+definitivo y su devolución también.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 
@@ -1528,7 +1586,9 @@ edición de la fila, entre por donde entre:
 No la suben: la creación (nace en `1`); el descuento de insumos al crear un lote
 o un registro de vacunación, por REST o por `/sync/`, porque es consecuencia de
 crear otro registro y no una edición del insumo (sí mueve `updated_at` del
-insumo, así que el pull entrega el stock descontado); y el ajuste de stock relativo
+insumo, así que el pull entrega el stock descontado); lo que editar o borrar un
+lote descuenta o devuelve a sus insumos, por la misma razón y con el mismo
+efecto sobre `updated_at`; y el ajuste de stock relativo
 que el push aplica sobre un registro con `version` vieja, que ya vuelve en
 `conflicts`.
 
@@ -1664,7 +1724,30 @@ con `supply_id`, igual que el `create` REST. Sin stock para el total, el
 registro se rechaza con la forma del Caso 3 del contrato de errores:
 `detail` con el mensaje y `errors.insufficient_supplies` con la lista
 agrupada (`supply_id`, `supply_name`, `available`, `requested`, este último
-ya sumado). Un `supply` que llega con `quantity`
+ya sumado).
+
+Editar y borrar un `production_batches` por el push sigue la misma regla que
+por REST (ver [Editar y borrar: el stock sigue al
+lote](#editar-y-borrar-el-stock-sigue-al-lote)), en el savepoint del registro:
+
+- Un update que trae `supplies_used` descuenta o devuelve la diferencia por
+  insumo contra lo que el servidor tiene guardado, no contra lo que el
+  dispositivo creía. Sin `supplies_used`, no mueve stock.
+- Sin stock para lo que se pide de más, el registro vuelve en `rejected` con
+  `detail` y `errors.insufficient_supplies` (`requested` = lo que falta por
+  descontar); con un insumo que no se puede descontar (borrado, de otra sede,
+  inexistente), con `errors.supplies_used`. En ambos casos `record` trae la
+  copia del servidor y no cambia nada, ni lo que el mismo update devolvía.
+- Un borrado devuelve todo lo que el lote tenía descontado. Uno repetido, o de
+  un lote que ya se borró por REST, se acepta sin devolver otra vez.
+- Un update o un borrado con `version` vieja es un conflicto: no guarda, no
+  descuenta y no devuelve.
+- Reenviar el mismo push no mueve el stock dos veces. Si llega con la `version`
+  de antes es un conflicto; si llega con la vigente, lo guardado ya es lo que
+  trae y la diferencia es cero. Lo mismo vale para un alta reenviada: el lote
+  ya existe, entra como update y solo se mueve lo que cambió desde entonces.
+
+Un `supply` que llega con `quantity`
 en un `update` se traduce en un movimiento "Ajuste manual", porque
 `SupplySerializer` ignora `quantity` en las actualizaciones; un `supply`
 nuevo con `quantity > 0` deja su movimiento "Inventario inicial", igual que

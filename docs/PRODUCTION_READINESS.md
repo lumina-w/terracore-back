@@ -283,8 +283,6 @@ the founder decides which ones close before the first customer.
   card again for every extra copy of the task.
 - WhatsApp alerts are built but off until the owner completes the Meta setup, and the Meta
   delivery-status webhook (delivered, read, failed) does not exist.
-- Editing or deleting an already-synced production batch does not revert or recompute the
-  stock the server consumed when it was created.
 - The vaccine `supply_used` finding (the field accepts deleted supplies).
 - The recreate-or-reload comparison of nginx in the deploy scripts (an image ID against
   `compose images -q`) may always report "changed". The next staging deploy log

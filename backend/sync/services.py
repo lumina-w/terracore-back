@@ -45,6 +45,8 @@ from production.services import (
     consume_supply_for_batch,
     get_consumable_supply,
     group_insufficient_supplies,
+    return_batch_supplies,
+    settle_batch_supplies,
 )
 
 from .serializers import (
@@ -151,6 +153,35 @@ def _consume_batch_supplies(ctx, batch):
 
     for supply, quantity in supply_items:
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
+
+
+def _settle_batch_supplies(ctx, batch, validated):
+    """Lo mismo que el PUT/PATCH REST de lotes (`update_batch`): lo que cambia
+    en `supplies_used` se descuenta o se devuelve, insumo por insumo, en el
+    mismo savepoint que el guardado. Sin stock para lo que se pide de más, o con
+    un insumo que no se puede descontar, `ValidationError`: el registro vuelve
+    en `rejected` y ni el lote ni el stock cambian.
+
+    `batch` es la fila que `_apply_record` bloqueó, todavía con lo guardado: la
+    diferencia se calcula contra eso y no contra lo que el cliente creía que
+    había. Un push reenviado no mueve nada: o llega con la `version` de antes y
+    es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
+    diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    if "supplies_used" in validated:
+        settle_batch_supplies(
+            ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
+        )
+
+
+def _return_batch_supplies(ctx, batch):
+    """Lo mismo que el DELETE REST de lotes (`delete_batch`): lo que el lote
+    tenía descontado vuelve a cada insumo, con su movimiento de entrada, en la
+    misma transacción que el borrado.
+
+    `_apply_record` la llama con el lote bloqueado y todavía vivo: un segundo
+    borrado del mismo lote lo encuentra ya borrado y se acepta sin devolver
+    otra vez, y uno con `version` vieja es un conflicto que no llega aquí."""
+    return_batch_supplies(ctx.tenant, batch, ctx.user)
 
 
 def _stock_decimal(record, name):
@@ -378,6 +409,10 @@ class SyncModel:
     allowed_plans: frozenset | None = None
     has_responsible: bool = False
     after_create: Callable | None = None
+    # Recibe (ctx, instance, validated_data) dentro del savepoint del update y
+    # antes de guardar, con la fila bloqueada y todavía con lo guardado: lo que
+    # el update mueve fuera de la fila según lo que cambia en ella.
+    before_update: Callable | None = None
     # Recibe (ctx, obj, record): lo que el update necesita además del serializer.
     after_update: Callable | None = None
     # Recibe (ctx, instance, record): lo que un update con versión vieja todavía
@@ -465,6 +500,8 @@ SYNC_MODELS = (
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
         after_create=_consume_batch_supplies,
+        before_update=_settle_batch_supplies,
+        after_delete=_return_batch_supplies,
     ),
     SyncModel(
         key="vaccine_records",
@@ -765,6 +802,8 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     mark = batch.mark() if batch is not None else 0
     try:
         with transaction.atomic():
+            if not created and spec.before_update:
+                spec.before_update(ctx, serializer.instance, serializer.validated_data)
             obj = serializer.save(**kwargs)
             if created and spec.after_create:
                 spec.after_create(ctx, obj)

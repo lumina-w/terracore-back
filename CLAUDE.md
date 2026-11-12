@@ -242,6 +242,29 @@ sobre una cantidad. `core/validators.py::parse_quantity` parsea las del body (`a
 `decrease-stock`), y las de `supplies_used` (JSON) se leen con `Decimal(str(x))`. Detalle en
 `docs/API.md § Cantidades con decimales`.
 
+## Stock de un lote: alta, edición y borrado
+
+El servidor es el dueño del efecto de un `ProductionBatch` sobre el stock durante toda su vida, por REST y
+por `/sync/`, siempre en la misma transacción que la escritura del lote. Lo descontado es lo guardado: las
+líneas de `supplies_used` con `supply_id`, sumadas por insumo (`production.services.batch_supply_totals`).
+
+- **Alta**: descuenta cada línea (`consume_supply_for_batch`; vista REST y `_consume_batch_supplies`).
+- **Edición** (`update_batch`, `sync` `before_update=_settle_batch_supplies`): `settle_batch_supplies`
+  aplica la diferencia por insumo entre lo guardado, leído de la fila del lote bloqueada, y lo que llega.
+  Lo que baja o sale se devuelve (`return_supply_from_batch`), lo que sube o entra se descuenta. Sin
+  `supplies_used` en el update no se toca nada.
+- **Borrado** (`delete_batch` en DELETE y `bulk-delete`, `sync` `after_delete=_return_batch_supplies`):
+  devuelve todo lo descontado.
+
+Reglas que no se rompen: la diferencia sale siempre de lo guardado, nunca de lo que el cliente dice que
+había, así que repetir una escritura (un push reenviado) no mueve nada; descontar de más exige el insumo
+vivo y en una sede permitida (`consumable_supplies`) y stock suficiente (Caso 3, `requested` = lo que falta
+por descontar), y si no, no cambia ni el lote ni ningún insumo; devolver nunca falla, y a un insumo borrado
+no se le devuelve nada; las devoluciones son entradas "Producción registrada" sin `unit_cost` y, como el
+consumo, mueven `updated_at` del insumo y no su `version`. Un camino nuevo que cambie `supplies_used` o
+borre un lote pasa por `settle_batch_supplies`; el cliente nunca ajusta el stock de un lote a mano. No
+existe restaurar un lote borrado. Detalle en `docs/API.md § Editar y borrar: el stock sigue al lote`.
+
 ## Salud animal: dos fechas, dos estados
 
 `VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
@@ -264,7 +287,8 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
 - **Insumos = lo pagado cuando entra stock**, no el consumo. `StockMovement.unit_cost` es el costo por
   unidad pagado en ese movimiento (entradas: inventario inicial, `adjust-stock` entrada, ajuste
   offline; la inversión de una entrada con costo lleva el mismo valor en la salida y resta). Los
-  consumos (lote, vacuna) quedan en `null`: no son un gasto nuevo. En Profesional+ el gasto de insumos
+  consumos (lote, vacuna) y sus devoluciones (editar o borrar el lote, borrar la vacuna) quedan en
+  `null`: no son un gasto nuevo ni lo deshacen. En Profesional+ el gasto de insumos
   son las `Purchase`, no las entradas de stock (para no contar dos veces). Un movimiento que mueva
   dinero nuevo debe fijar `unit_cost`.
 - **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`

@@ -22,9 +22,11 @@ from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 from .serializers import ProductionBatchSerializer
 from .services import (
     consume_supply_for_batch,
+    delete_batch,
     get_consumable_supply,
     get_filtered_batches,
     group_insufficient_supplies,
+    update_batch,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,9 +155,16 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Solo Admin puede cambiar el responsable.")
         return super().update(request, *args, **kwargs)
 
+    def perform_update(self, serializer):
+        # El stock sigue al lote: lo que cambia en `supplies_used` se descuenta o
+        # se devuelve en la misma transacción que el guardado (`update_batch`).
+        update_batch(serializer, self.request.tenant, self.request.user)
+
     def perform_destroy(self, instance):
+        # Devuelve a los insumos lo que el lote tenía descontado, en la misma
+        # transacción que el borrado (`delete_batch`).
+        delete_batch(self.request.tenant, instance, self.request.user)
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
-        instance.soft_delete()
 
     # Solo Admin, igual que el DELETE individual: `IsOperatorOrAbove` deja fuera
     # el método DELETE, pero esta acción es un POST y lo dejaba pasar.
@@ -187,9 +196,11 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
 
         instances = list(qs)
+        # Todo o nada, stock incluido: cada lote devuelve lo que tenía descontado
+        # en la misma transacción en la que se borran todos (`delete_batch`).
         with transaction.atomic():
             for instance in instances:
-                instance.soft_delete()
+                delete_batch(tenant, instance, request.user)
         # Una línea de auditoría por lote, la misma que deja el DELETE
         # individual, y solo cuando el borrado de todos ya quedó guardado.
         for instance in instances:
