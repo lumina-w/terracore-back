@@ -2382,3 +2382,12 @@ el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
 Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión
 viene de un rango publicado de Cloudflare (`set_real_ip_from`), así que el cupo
 de nginx y el de DRF son por visitante y no del nodo de Cloudflare.
+
+Los contadores de DRF se guardan en Redis (`CACHES`, la caché compartida) y son
+uno solo para todos los workers de gunicorn: el límite de la tabla es el real,
+no se multiplica por el número de workers ni se reinicia en cada deploy. Lo
+mismo vale para el tope de 3 reenvíos por correo y hora de
+`/auth/resend-confirmation/`. Si Redis no responde, los endpoints de la tabla
+que limita DRF contestan `500` con el `detail` genérico y no se atienden (falla
+cerrado, en vez de dejar pasar sin contar); el resto de la API no depende de
+Redis. Ver `docs/DEPLOYMENT.md § Shared cache (throttle counters)`.

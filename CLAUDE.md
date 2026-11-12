@@ -17,6 +17,7 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |
+| Caché | Redis 7, el mismo de Celery en otra base de datos (`RedisCache` de Django): contadores de throttling comunes a todos los workers |
 | Scheduler | Celery Beat (`django_celery_beat`, tareas de billing) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
 | CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
@@ -130,6 +131,43 @@ son `NotificationPreference` (opt-in explícito, apagado por defecto, ligado al 
 autorizado) y se exponen en `/notifications/preferences/`. Una notificación nueva con alerta
 debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
 `docs/DEPLOYMENT.md § WhatsApp notifications`.
+
+## Caché compartida y throttling
+
+`CACHES["default"]` (`config/settings/base.py`) es Redis con el backend de Django
+(`django.core.cache.backends.redis.RedisCache`, sin `django-redis`). Ahí viven los contadores de
+`ScopedRateThrottle` (los `throttle_scope` de `accounts/views.py` y `billing/views.py`) y el de
+reenvíos por correo de `ResendConfirmationView`: son uno solo para los workers de gunicorn y
+sobreviven a un deploy. Antes no había `CACHES`, Django usaba una caché por proceso y cada worker
+contaba por su lado.
+
+- **URL**: `CACHE_URL` es opcional. Sin ella, `config/cache.py::default_cache_url` toma
+  `CELERY_BROKER_URL` (mismo host y credenciales) y le pone la primera base de datos, desde la 1,
+  que no usan ni el broker ni `CELERY_RESULT_BACKEND`: la **1** con la configuración de los
+  servidores (Celery en la 0). Con un broker que no es `redis://` o `rediss://` hay que definir
+  `CACHE_URL`: `production.py` y `staging.py` no cargan sin ella (`require_shared_cache`);
+  `base.py` no lanza al importarse, porque también lo cargan los tests y CI.
+- **JSON, no pickle**: el backend de Django guarda con pickle, y leer un pickle ejecuta lo que
+  traiga. `OPTIONS["serializer"]` es `config.cache.JSONCacheSerializer`: quien pudiera escribir en
+  ese Redis (sin contraseña en la red interna de compose) no ejecuta código en `web`. Un valor que
+  no sea JSON falla al guardarlo.
+- **Nunca en la base del broker**: `cache.clear()` es un `FLUSHDB` de la base de la caché (no
+  respeta `KEY_PREFIX`) y en la 0 borraría las tareas encoladas. Ningún código fuera de los tests
+  lo llama.
+- **`KEY_PREFIX`** por entorno: `terracore-prod` (`production.py`) y `terracore-stg`
+  (`staging.py`). Cada stack tiene su propio Redis; el prefijo evita que compartan contadores si
+  algún día comparten uno.
+- **Sin Redis**: `test.py` (y `ci.py`) usan `LocMemCache` siempre, y `local.py` también salvo
+  que se defina `CACHE_URL`.
+- **Redis caído**: un endpoint con `throttle_scope` responde `500` con el contrato de errores
+  (`detail`, sin traza; el error queda en el log con `logger.exception`) y la vista no se ejecuta:
+  falla cerrado. Tarda como mucho los timeouts de `OPTIONS` (2 s de conexión, 2 s de lectura) y se
+  recupera solo cuando Redis vuelve. Los endpoints sin `throttle_scope` (los de negocio,
+  `/health/`, `refresh`) no tocan la caché.
+
+Un uso nuevo de `django.core.cache` queda en Redis y hace que su endpoint dependa de él: no lo
+metas en un endpoint de negocio sin decidir qué pasa cuando Redis no responde. Detalle en
+`docs/DEPLOYMENT.md § Shared cache (throttle counters)`.
 
 ## Costos obligatorios al crear
 

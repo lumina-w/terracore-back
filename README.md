@@ -42,6 +42,7 @@ Last updated: 2026-10-04
 | **API Docs** | OpenAPI 3 + Swagger UI + ReDoc via `drf-spectacular` |
 | **Static Files** | WhiteNoise |
 | **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
+| **Cache** | Redis 7 through Django's built-in Redis backend (the Celery Redis, another database): DRF throttle counters shared by all workers |
 | **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
 | **Payments** | Wompi (card tokenization + signed event webhook) |
 | **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in; sent by a Celery task |
@@ -190,6 +191,7 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth | Google Cloud Console credentials |
 | `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` | OAuth | Comma-separated client IDs accepted at `/auth/google/`. Empty rejects every Google login |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | Yes | Redis URL. `redis://redis:6379/0` inside compose |
+| `CACHE_URL` | No | Redis URL of the shared cache (throttle counters). Defaults to the broker's Redis on database 1; local development and tests use the process memory |
 | `WOMPI_PUBLIC_KEY` / `WOMPI_PRIVATE_KEY` / `WOMPI_EVENTS_SECRET` / `WOMPI_BASE_URL` | Prod | Payment gateway keys and webhook signature secret |
 | `WHATSAPP_ENABLED` | No | Master switch for WhatsApp alerts, `False` by default (nothing is sent without it) |
 | `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta System User token (secret) and the sender number's id |
@@ -473,7 +475,7 @@ bash deploy.sh sha256:<digest>    # deploy the image of a CD Production run (als
 
 - **Auth:** JWT access + refresh + blacklist
 - **Multi-tenancy:** `TenantMiddleware` + DRF filter — all queries tenant-scoped
-- **Rate limiting:** DRF throttling
+- **Rate limiting:** DRF throttling, counted in Redis so every gunicorn worker shares one count
 - **CORS:** Whitelist per environment
 - **Headers:** HSTS + `X-Content-Type-Options` + XSS filter (production)
 - **SSL/TLS:** Let's Encrypt (auto-renewed)
