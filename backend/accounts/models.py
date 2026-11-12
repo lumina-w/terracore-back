@@ -104,6 +104,11 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE
     )
     must_change_password = models.BooleanField(default=False)
+    # Se enciende con el primer `UserFacilityPermission` del usuario y no se apaga
+    # al quitarle accesos: sin él, retirar la última sede dejaba al usuario sin
+    # filas y, por tanto, sin restricción (veía todo el tenant). Encendido y sin
+    # filas, el usuario no ve ninguna sede (`facilities.services.permitted_facility_ids`).
+    facility_access_restricted = models.BooleanField(default=False)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

@@ -220,7 +220,7 @@ backend/
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas); tope por plan en core/plan_limits.py
+  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
   notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
@@ -465,7 +465,11 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
     variable de entorno correspondiente se rechaza, no se deja pasar
 11. Listado nuevo sobre un modelo con `facility`: pasa por
     `facilities.services.scope_to_permitted_facilities(qs, user)` además del
-    filtro de tenant. Sin él, un usuario acotado a una sede ve todas
+    filtro de tenant. Sin él, un usuario acotado a una sede ve todas.
+    `permitted_facility_ids(user)` da `None` (sin restricción), un conjunto con
+    sedes o un conjunto VACÍO (usuario acotado al que se le retiró la última sede):
+    compara siempre con `is None`, nunca con `if not ids`, o el vacío se leería
+    como "sin restricción"
 
 ## Comandos permitidos sin confirmación
 

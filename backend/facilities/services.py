@@ -35,6 +35,11 @@ def permitted_facility_ids(user):
     que es como funcionó siempre y sigue siendo el caso normal. Los permisos son
     una restricción que se activa al asignar el primero: quien tiene uno ve solo
     esas sedes.
+
+    La restricción no se deshace al retirar accesos: `User.facility_access_restricted`
+    queda encendido con el primer permiso, así que un usuario acotado al que se le
+    quita su última sede recibe un conjunto vacío (no ve ninguna sede) en vez de
+    `None` (verlo todo). Falla cerrado.
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return None
@@ -47,7 +52,11 @@ def permitted_facility_ids(user):
     ids = set(
         UserFacilityPermission.objects.filter(user=user).values_list("facility_id", flat=True)
     )
-    return ids or None
+    if ids:
+        return ids
+    if getattr(user, "facility_access_restricted", False):
+        return set()
+    return None
 
 
 def scope_to_permitted_facilities(qs, user, field="facility"):
@@ -78,8 +87,8 @@ def ensure_facility_permitted(
     """Rechaza la escritura si `facility_id` no es una sede permitida del usuario.
 
     Es el equivalente de escritura de `scope_to_permitted_facilities`: un usuario
-    acotado no puede crear ni mover un registro a una sede que no ve. Sin filas de
-    `UserFacilityPermission` no hay restricción y no se comprueba nada.
+    acotado no puede crear ni mover un registro a una sede que no ve. Sin
+    restricción (`permitted_facility_ids` da `None`) no se comprueba nada.
 
     `allow_unassigned` decide qué pasa con `facility_id=None`:
 
@@ -102,6 +111,28 @@ def ensure_facility_permitted(
         return
     if facility_id not in ids:
         raise ValidationError(message, code="facility_not_permitted")
+
+
+def drop_facility_permissions(facility):
+    """Quita los accesos por usuario (`UserFacilityPermission`) de una sede que se
+    elimina.
+
+    Una sede con borrado suave conserva sus filas (el `CASCADE` solo corre en un
+    borrado real) y la pantalla de accesos, que lista sedes vivas, no tenía cómo
+    quitarlas. Retirarlas no le abre nada a nadie: el usuario sigue acotado
+    (`User.facility_access_restricted`) y, si era su única sede, queda sin ninguna.
+    """
+    for permission in UserFacilityPermission.objects.filter(facility=facility):
+        permission.delete()
+
+
+def delete_facility(facility):
+    """Borrado suave de una sede junto con sus accesos por usuario, en una sola
+    transacción. Lo usa el `DELETE` de REST; el push de `/sync/` llama a
+    `drop_facility_permissions` desde su propia transacción."""
+    with transaction.atomic():
+        drop_facility_permissions(facility)
+        facility.soft_delete()
 
 
 FACILITY_DELETED_MSG = "Esa sede fue eliminada. Elige otra sede."

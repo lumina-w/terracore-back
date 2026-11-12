@@ -93,3 +93,14 @@ class UserFacilityPermission(models.Model):
 
     def __str__(self):
         return f"{self.user} @ {self.facility}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # El primer acceso por sede vuelve al usuario "acotado" para siempre: al
+        # retirarle la última sede no debe volver a ver todo el tenant
+        # (`facilities.services.permitted_facility_ids`). Se marca por `update()`
+        # para no pisar otros campos del usuario ni disparar sus señales.
+        User.objects.filter(pk=self.user_id, facility_access_restricted=False).update(
+            facility_access_restricted=True
+        )
+        self.user.facility_access_restricted = True
