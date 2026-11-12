@@ -40,6 +40,11 @@ from .services import (
 
 logger = logging.getLogger(__name__)
 
+MOVEMENT_ALREADY_REVERSED_MSG = "Este movimiento ya fue invertido. No puedes invertirlo de nuevo."
+REVERSED_MOVEMENT_DELETE_MSG = (
+    "No puedes eliminar un movimiento que ya fue invertido. Elimina primero su inversión."
+)
+
 DECREASE_REASON_MAP = {
     "vacuna_registrada": StockMovement.StockReason.VACUNA_REGISTRADA,
     "produccion_registrada": StockMovement.StockReason.PRODUCCION_REGISTRADA,
@@ -281,7 +286,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         instance = self.get_object()
         qs = (
             StockMovement.objects.filter(supply=instance, tenant=request.tenant)
-            .select_related("user", "supply")
+            .select_related("user", "supply", "reversed_by")
             .order_by("-created_at")
         )
         paginator = FlexiblePageNumberPagination()
@@ -557,6 +562,9 @@ class StockMovementViewSet(
 
     def perform_destroy(self, instance):
         self._check_edit_window(instance)
+        # Its reversal already undid its stock delta; deleting it would undo it twice.
+        if StockMovement.objects.filter(reverses=instance).exists():
+            raise ValidationError({"detail": REVERSED_MOVEMENT_DELETE_MSG})
         with transaction.atomic():
             supply = Supply.objects.select_for_update().get(pk=instance.supply_id)
             if instance.tipo == StockMovement.Tipo.ENTRADA:
@@ -590,6 +598,8 @@ class StockMovementViewSet(
         original = self.get_object()
         self._check_edit_window(original)
         tenant = request.tenant
+        if StockMovement.objects.filter(reverses=original).exists():
+            raise ValidationError({"detail": MOVEMENT_ALREADY_REVERSED_MSG})
         tipo_inverso = (
             StockMovement.Tipo.SALIDA
             if original.tipo == StockMovement.Tipo.ENTRADA
@@ -598,6 +608,10 @@ class StockMovementViewSet(
 
         with transaction.atomic():
             supply = Supply.objects.select_for_update().get(pk=original.supply_id, tenant=tenant)
+            # Re-checked under the supply lock: two concurrent reversals of the same
+            # movement serialize here, and the second one sees the first.
+            if StockMovement.objects.filter(reverses=original).exists():
+                raise ValidationError({"detail": MOVEMENT_ALREADY_REVERSED_MSG})
             cantidad_anterior = supply.quantity
 
             if tipo_inverso == StockMovement.Tipo.SALIDA:
@@ -634,6 +648,7 @@ class StockMovementViewSet(
                 cantidad_nueva=cantidad_nueva,
                 reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=f"Inversión de movimiento {original.pk}",
+                reverses=original,
                 # Invertir una entrada con costo devuelve ese gasto (la salida lleva
                 # el mismo costo y resta). Invertir una salida no es una compra.
                 unit_cost=(

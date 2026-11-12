@@ -141,6 +141,16 @@ class StockMovement(models.Model):
         blank=True,
         related_name="stock_movements",
     )
+    # Set on the movement created by `reverse`, pointing at the one it undoes. Being
+    # one-to-one, the database itself refuses a second reversal of the same movement.
+    reverses = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reversed_by",
+        help_text="Movimiento que este movimiento invierte",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()

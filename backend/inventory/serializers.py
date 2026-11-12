@@ -162,6 +162,8 @@ class StockMovementSerializer(serializers.ModelSerializer):
     supply_quantity = serializers.DecimalField(
         source="supply.quantity", max_digits=12, decimal_places=3, read_only=True
     )
+    reverses = serializers.PrimaryKeyRelatedField(read_only=True)
+    is_reversed = serializers.SerializerMethodField()
 
     class Meta:
         model = StockMovement
@@ -179,12 +181,20 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "reason",
             "nota",
             "unit_cost",
+            "reverses",
+            "is_reversed",
             "user_id",
             "user_name",
             "user_full_name",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_is_reversed(self, obj):
+        try:
+            return obj.reversed_by is not None
+        except StockMovement.DoesNotExist:
+            return False
 
     def get_user_name(self, obj):
         if obj.user:
