@@ -30,6 +30,7 @@ from facilities.models import Facility
 from facilities.services import (
     FACILITY_REQUIRED_CODE,
     FACILITY_REQUIRED_MSG,
+    drop_facility_permissions,
     permitted_facility_ids,
     scope_to_permitted_facilities,
 )
@@ -98,6 +99,12 @@ def _discount_vaccine_stock(ctx, record):
     sobre `quantity_used` y el registro tampoco se crea."""
     if record.supply_used_id and record.quantity_used:
         discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
+
+
+def _drop_facility_permissions(ctx, facility):
+    """Lo mismo que el DELETE REST de sedes (`delete_facility`): los accesos por
+    usuario de la sede se retiran en la misma transacción que el borrado."""
+    drop_facility_permissions(facility)
 
 
 def _return_vaccine_stock(ctx, record):
@@ -368,6 +375,7 @@ SYNC_MODELS = (
         write_roles=_ADMIN_ONLY,
         write_denied_detail="Solo un administrador puede crear ni editar sedes.",
         create_guard=_facility_limit_rejection,
+        after_delete=_drop_facility_permissions,
     ),
     SyncModel(
         key="animals",

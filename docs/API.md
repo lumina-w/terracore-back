@@ -1896,11 +1896,11 @@ todas las operaciones (`IsAdminRole`).
 | `POST` | `/facilities/` | Yes | Admin | Crea una sede. Valida el tope por plan (ver abajo) |
 | `GET` | `/facilities/{id}/` | Yes | Cualquiera | Detalle de una sede |
 | `PUT/PATCH` | `/facilities/{id}/` | Yes | Admin | Edita una sede |
-| `DELETE` | `/facilities/{id}/` | Yes | Admin | Soft-delete de la sede |
+| `DELETE` | `/facilities/{id}/` | Yes | Admin | Soft-delete de la sede; retira sus accesos por usuario (`UserFacilityPermission`) en la misma transacción |
 | `GET` | `/facilities/permissions/` | Yes | Admin | Lista las asignaciones usuario↔sede del tenant |
 | `POST` | `/facilities/permissions/` | Yes | Admin | Asigna acceso de un usuario a una sede (`user`, `facility`, `role` opcional) |
 | `GET` | `/facilities/permissions/{id}/` | Yes | Admin | Detalle de una asignación |
-| `DELETE` | `/facilities/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete) |
+| `DELETE` | `/facilities/permissions/{id}/` | Yes | Admin | Revoca el acceso (hard-delete). Si era la última sede del usuario, queda sin ninguna (ver abajo) |
 
 **Tope de sedes por plan** (validado al crear, mismo formato de error que el límite de
 usuarios): Semilla `1`, Profesional `5`, Enterprise sin límite (`FACILITY_LIMITS`
@@ -1923,8 +1923,18 @@ suave) queda libre: se puede crear otra sede, o renombrar una, con ese nombre.
 
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
-asignadas ve únicamente esas sedes, y un usuario sin ninguna fila sigue viendo el
-consolidado. El recorte se suma al de tenant, nunca lo sustituye. El campo `role`
+asignadas ve únicamente esas sedes, y un usuario al que nunca se le asignó una sigue
+viendo el consolidado. El recorte se suma al de tenant, nunca lo sustituye.
+
+**Retirar la última sede no abre el consolidado.** El primer acceso que recibe un usuario
+lo marca como acotado (`User.facility_access_restricted`, que no se apaga al retirar
+accesos). Si después se le quita su última sede, o esa sede se elimina,
+`permitted_facility_ids(user)` devuelve un conjunto vacío, no `None`: sus listados y el
+pull de `/sync/` salen vacíos y escribir con `facility` responde `400` ("No tienes acceso
+a esta sede."), hasta que un administrador le asigne otra sede. Antes quedaba sin filas y,
+por tanto, sin restricción (veía todo el tenant). El admin sigue sin restricción aunque
+tenga la marca. La migración `facilities 0005_mark_restricted_users` marca a quienes ya
+tenían algún acceso. No hay endpoint que apague la marca. El campo `role`
 existe en el schema pero **no se usa para autorización todavía**: el rol efectivo
 sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un acceso
 se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
@@ -1943,7 +1953,8 @@ las lecturas, lo activa tener alguna fila) solo puede mandar en `facility` una d
 permitidas. Aplica a `POST`, `PUT` y `PATCH` de `animals`, `crops`, `production/batches`,
 `inventory/supplies`, `inventory/tools`, `finance/purchases` y `finance/losses`, a cada fila
 de sus importes (`.../import/`) y al push de `/sync/`, que reutiliza los mismos serializers.
-Un usuario sin filas no cambia.
+Un usuario al que nunca se le asignó una sede no cambia; uno acotado que se quedó sin
+sedes no puede escribir en ninguna.
 
 - Una sede del tenant fuera de las permitidas responde `400` con el error en el campo:
   `{"detail": "Hay errores en los campos enviados. ...", "errors": {"facility": ["No tienes

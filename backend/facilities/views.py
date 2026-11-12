@@ -12,7 +12,7 @@ from core.permissions import IsAdminRole, IsSafeMethodOnly
 
 from .models import Facility, UserFacilityPermission
 from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
-from .services import save_facility
+from .services import delete_facility, save_facility
 
 # Tope de sedes por plan: vive en `core.plan_limits` (semilla 1, profesional 5,
 # enterprise sin límite). Se re-exporta aquí porque los tests y otros módulos lo
@@ -64,7 +64,7 @@ class FacilityViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Facility", instance.pk)
-        instance.soft_delete()
+        delete_facility(instance)
 
 
 @extend_schema_view(
