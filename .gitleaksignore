@@ -2,3 +2,11 @@
 # Only for commits already pushed, which cannot be rewritten; fix the source too.
 # Test password literal, since built by parts in the same file.
 90e479eb78be1e51da65a93a9043f84867ccdd5f:backend/tests/test_password_policy.py:generic-api-key:70
+# Fake Wompi fixtures and a docs example in a pushed commit; built by parts since.
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:docs/DEPLOYMENT.md:generic-api-key:135
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_polling.py:generic-api-key:42
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_payment_source.py:generic-api-key:33
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_payment_source.py:generic-api-key:34
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_payment_source.py:generic-api-key:38
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_payment_source.py:generic-api-key:39
+7de9ff7a71ec17c0288f58ef9945bf41a761ead6:backend/tests/test_billing_payment_source.py:generic-api-key:132

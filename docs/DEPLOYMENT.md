@@ -131,8 +131,9 @@ trusting a test, check:
   JavaScript origin in Google Cloud Console, or the Google button fails in staging.
 - **Wompi sandbox.** The public key must start with `pub_test_` and `WOMPI_BASE_URL`
   must be the sandbox. The sandbox events URL points at
-  `https://stg.terracoreapp.co/api/v1/billing/webhook/`. `.env.stg` also needs the sandbox
-  integrity secret, `WOMPI_INTEGRITY_SECRET=test_integrity_...` (see § Wompi payments).
+  `https://stg.terracoreapp.co/api/v1/billing/webhook/`. `.env.stg` also needs
+  `WOMPI_INTEGRITY_SECRET` with the sandbox value, the one that starts with `test_integrity_`
+  (see § Wompi payments).
 - **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
   disposable. Nothing there is worth keeping.
 
