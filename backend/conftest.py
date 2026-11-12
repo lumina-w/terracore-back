@@ -2,6 +2,7 @@ import base64
 import json
 
 import pytest
+import requests
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from rest_framework.test import APIClient
@@ -18,6 +19,32 @@ def _clear_cache():
     cache.clear()
     yield
     cache.clear()
+
+
+class _WompiNetworkClosed:
+    """Reemplaza a `requests` dentro de `billing.wompi_service` en los tests.
+
+    Toda petición falla como una red caída. Un test que prueba una llamada a
+    Wompi mockea el método que le toca (`billing.wompi_service.requests.post`,
+    `.get` o `.put`) y ese mock reemplaza al de aquí.
+    """
+
+    HTTPError = requests.HTTPError
+
+    @staticmethod
+    def _closed(*args, **kwargs):
+        raise requests.ConnectionError("Los tests no hablan con Wompi: mockea la llamada.")
+
+    get = post = put = _closed
+
+
+@pytest.fixture(autouse=True)
+def _no_real_wompi_calls(monkeypatch):
+    """Ningún test sale a Wompi, ni por un camino que olvidó mockear (quitar o
+    reemplazar una tarjeta anula su fuente de pago, por ejemplo)."""
+    from billing import wompi_service
+
+    monkeypatch.setattr(wompi_service, "requests", _WompiNetworkClosed())
 
 
 @pytest.fixture

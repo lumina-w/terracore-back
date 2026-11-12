@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 
 from accounts.models import User
 from core.models import ReferralCode, Tenant
@@ -33,6 +33,13 @@ PENDING_CHARGE_TIMEOUT = timedelta(days=3)
 
 # Estados finales de Wompi que significan "no se cobró".
 WOMPI_FAILED_STATUSES = ("DECLINED", "VOIDED", "ERROR")
+
+# Cuántos cobros PENDING consulta en Wompi una corrida de
+# `poll_pending_payments` (los más antiguos primero), y tras cuántas consultas
+# seguidas sin respuesta se rinde (Wompi caído: cada una espera su timeout, y la
+# corrida siguiente es en minutos).
+PENDING_POLL_BATCH = 100
+PENDING_POLL_MAX_CONSECUTIVE_FAILURES = 3
 
 
 # Marcador fijo del log de doble cobro (ver `flag_double_payment`): es lo que
@@ -257,7 +264,39 @@ def depends_on_payment_method(tenant) -> bool:
     """
     if has_active_license(tenant):
         return False
-    return not PaymentMethod.objects.filter(tenant=tenant).exists()
+    return chargeable_payment_method(tenant) is None
+
+
+def chargeable_payment_method(tenant):
+    """La tarjeta del tenant si se le puede cobrar, o None.
+
+    Se cobra con la fuente de pago de Wompi. Una tarjeta guardada antes de las
+    fuentes de pago solo tiene el token de tarjeta, que Wompi no deja reusar:
+    para cobrar cuenta como no tener tarjeta, y `GET billing/status/` le pide al
+    cliente que la ingrese de nuevo (`payment_method_needs_update`).
+    """
+    return PaymentMethod.objects.filter(
+        tenant=tenant, wompi_payment_source_id__isnull=False
+    ).first()
+
+
+def void_payment_source_best_effort(tenant, payment_source_id) -> None:
+    """Anula en Wompi una fuente de pago que ya no se va a usar.
+
+    Es limpieza: la tarjeta ya se reemplazó o se quitó de nuestro lado, que es
+    lo que el usuario pidió, así que un fallo aquí se registra y no se propaga.
+    El id queda en el log para anularla a mano desde el panel de Wompi.
+    """
+    if payment_source_id is None:
+        return
+    try:
+        wompi_service.void_payment_source(payment_source_id)
+    except Exception:
+        logger.exception(
+            "No se pudo anular en Wompi la fuente de pago %s del tenant %s",
+            payment_source_id,
+            tenant.id,
+        )
 
 
 def remove_payment_method(tenant, payment_method) -> None:
@@ -275,8 +314,15 @@ def remove_payment_method(tenant, payment_method) -> None:
       `past_due`, y a solo lectura, aunque la licencia lo cubre.
 
     Un tenant en prueba, moroso o cancelado no cambia de estado.
+
+    Después se anula su fuente de pago en Wompi, sin bloquear al usuario si
+    falla (`void_payment_source_best_effort`).
     """
+    payment_source_id = payment_method.wompi_payment_source_id
     with transaction.atomic():
+        # Mismo orden de bloqueo que `register_payment_method` (tenant y luego
+        # tarjeta), para que quitar y reemplazar a la vez no se interbloqueen.
+        Tenant.objects.select_for_update().get(pk=tenant.pk)
         payment_method.delete()
         if (
             tenant.billing_status == "active"
@@ -284,6 +330,7 @@ def remove_payment_method(tenant, payment_method) -> None:
             and depends_on_payment_method(tenant)
         ):
             mark_past_due(tenant)
+    void_payment_source_best_effort(tenant, payment_source_id)
 
 
 def apply_cancellation(tenant) -> None:
@@ -320,8 +367,124 @@ def start_trial(tenant, started_at) -> None:
     tenant.save(update_fields=["trial_ends_at"])
 
 
-def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: str) -> PaymentMethod:
-    """Registra o reemplaza la tarjeta del tenant.
+class PaymentMethodError(APIException):
+    """La tarjeta no quedó registrada. `detail` es el mensaje para el usuario.
+
+    Sale con el contrato de errores del proyecto (`detail` en la raíz) más un
+    `code` para que el cliente distinga el motivo sin leer el texto.
+    """
+
+    def __init__(self, detail: str, code: str, status_code: int = 400):
+        super().__init__({"detail": detail, "code": code})
+        self.status_code = status_code
+
+
+def register_payment_method(
+    tenant,
+    card_token: str,
+    last_four: str,
+    card_brand: str,
+    acceptance_token: str,
+    accept_personal_auth: str,
+) -> PaymentMethod:
+    """Crea la fuente de pago en Wompi y, solo si queda usable, guarda la tarjeta.
+
+    El navegador tokeniza la tarjeta y trae los dos tokens de aceptación que el
+    pagador aceptó en pantalla. Con eso se crea la fuente de pago, que es con lo
+    que se cobra cada mes (un token de tarjeta no se puede reusar).
+
+    Solo `AVAILABLE` se guarda. Cualquier otro estado, o un error de Wompi, no
+    guarda nada y responde `PaymentMethodError`: la tarjeta anterior, si había,
+    sigue siendo la del tenant.
+
+    `PENDING` es una fuente de pago que espera la autenticación 3-D Secure del
+    banco. Ese flujo (consultar la fuente, mostrar el reto del banco) no está
+    implementado: se trata como no usable y se le dice al usuario.
+
+    Al reemplazar una tarjeta, la fuente de pago anterior se anula en Wompi
+    después de guardar la nueva, sin bloquear si falla.
+    """
+    try:
+        source = wompi_service.create_payment_source(
+            tenant, card_token, acceptance_token, accept_personal_auth
+        )
+    except wompi_service.WompiIntegrationError as exc:
+        # Falta una llave o Wompi la rechazó: es nuestro, no de la tarjeta.
+        # `wompi_service` ya lo registró con su marcador.
+        raise PaymentMethodError(
+            "No podemos registrar tarjetas en este momento. "
+            "Inténtalo más tarde o escríbenos si el problema sigue.",
+            "payment_gateway_unavailable",
+            503,
+        ) from exc
+    except wompi_service.WompiError as exc:
+        if exc.status_code is not None and 400 <= exc.status_code < 500:
+            # Wompi no aceptó la tarjeta o los tokens (vencidos, ya usados).
+            raise PaymentMethodError(
+                "No pudimos registrar tu tarjeta. Revisa los datos e inténtalo de nuevo.",
+                "payment_source_rejected",
+            ) from exc
+        raise PaymentMethodError(
+            "No pudimos comunicarnos con la pasarela de pagos. "
+            "Inténtalo de nuevo en unos minutos.",
+            "payment_gateway_error",
+            502,
+        ) from exc
+
+    source_status = source.get("status")
+    source_id = source.get("id")
+    usable = (
+        source_status == wompi_service.PAYMENT_SOURCE_AVAILABLE
+        and isinstance(source_id, int)
+        and not isinstance(source_id, bool)
+    )
+    if not usable:
+        logger.warning(
+            "Tenant %s: Wompi dejó la fuente de pago %s en %s, no se guarda la tarjeta",
+            tenant.id,
+            source_id,
+            source_status,
+        )
+        if source_status == "PENDING":
+            raise PaymentMethodError(
+                "Tu banco pide una verificación adicional (3-D Secure) que todavía no "
+                "podemos hacer aquí. Usa otra tarjeta o escríbenos.",
+                "payment_source_pending",
+            )
+        if source_status == "DECLINED":
+            raise PaymentMethodError(
+                "Tu banco no aceptó la tarjeta. Revisa los datos o usa otra tarjeta.",
+                "payment_source_declined",
+            )
+        # ERROR, VOIDED, un estado que no conocemos o una respuesta sin id.
+        raise PaymentMethodError(
+            "No pudimos registrar tu tarjeta. Inténtalo de nuevo o usa otra tarjeta.",
+            "payment_source_error",
+        )
+
+    with transaction.atomic():
+        # Con la fila del tenant bloqueada, dos altas simultáneas no leen las
+        # dos "sin tarjeta anterior": la segunda ve la fuente de pago que guardó
+        # la primera y la anula, en vez de dejarla huérfana en Wompi.
+        Tenant.objects.select_for_update().get(pk=tenant.pk)
+        previous = PaymentMethod.objects.filter(tenant=tenant).first()
+        previous_source_id = previous.wompi_payment_source_id if previous else None
+        pm = save_payment_method(
+            tenant, card_token, last_four, card_brand, payment_source_id=source_id
+        )
+
+    if previous_source_id != source_id:
+        void_payment_source_best_effort(tenant, previous_source_id)
+    return pm
+
+
+def save_payment_method(
+    tenant, wompi_token: str, last_four: str, card_brand: str, *, payment_source_id: int
+) -> PaymentMethod:
+    """Guarda o reemplaza la tarjeta del tenant con su fuente de pago ya creada.
+
+    Es el paso de base de datos de `register_payment_method`, que es quien
+    habla con Wompi.
 
     No toca una prueba que ya corre: desde que el registro fija `trial_ends_at`
     (`start_trial`), agregar la tarjeta no la reinicia ni la alarga. Solo un
@@ -334,6 +497,7 @@ def save_payment_method(tenant, wompi_token: str, last_four: str, card_brand: st
         tenant=tenant,
         defaults={
             "wompi_token": wompi_token,
+            "wompi_payment_source_id": payment_source_id,
             "last_four": last_four,
             "card_brand": card_brand.upper(),
         },
@@ -539,7 +703,18 @@ def flag_payment_covered_by_license(payment):
 
 
 def process_charge(tenant) -> Payment:
-    """Cobra el plan con la tarjeta guardada.
+    """Cobra el plan con la fuente de pago de la tarjeta guardada.
+
+    Una tarjeta sin fuente de pago (guardada antes de que existieran) no se
+    puede cobrar y su token no se envía: se trata igual que no tener tarjeta.
+
+    Si el fallo es de nuestra integración (`wompi_service.WompiIntegrationError`:
+    falta la llave privada o el secreto de integridad, Wompi rechaza la llave, o
+    rechaza por validación el cobro que armó el servidor), el tenant no paga por
+    eso: no queda pago fallido ni moroso, el error se propaga con el log
+    `MISCONFIGURED_LOG_MARKER` y la corrida del día siguiente lo reintenta.
+    Antes una llave mal puesta dejaba `past_due`, en solo lectura, a todos los
+    tenants que tocaba cobrar esa noche.
 
     Un cobro que Wompi dejó PENDING bloquea el siguiente: mientras no llegue su
     resultado final, esta función devuelve ese mismo pago sin volver a cobrar.
@@ -555,16 +730,24 @@ def process_charge(tenant) -> Payment:
     (por `created_at`, en la fecha local) no se cobra otra vez hoy,
     aunque lleguen varias copias de la tarea; el reintento es el de mañana.
     """
-    try:
-        pm = tenant.payment_method
-    except PaymentMethod.DoesNotExist:
+    pm = PaymentMethod.objects.filter(tenant=tenant).first()
+    if pm is None or not pm.is_chargeable:
         # Sin tarjeta no hay nada que cobrar, pero dejar el estado intacto era
         # servicio gratis indefinido: el tenant seguía 'active', el dispatcher
         # dejaba de encontrarlo al día siguiente y no se reintentaba nunca.
         # Se marca moroso antes de propagar, que es lo mismo que hace una
-        # tarjeta rechazada.
+        # tarjeta rechazada. Una tarjeta sin fuente de pago cuenta igual.
         mark_charge_failed(tenant)
-        raise ValueError("El tenant no tiene método de pago registrado.") from None
+        if pm is None:
+            raise ValueError("El tenant no tiene método de pago registrado.")
+        raise ValueError(
+            "La tarjeta del tenant no tiene fuente de pago de Wompi y no se puede cobrar: "
+            "el cliente debe ingresarla de nuevo."
+        )
+
+    # Antes de abrir el pago: sin llave privada o sin secreto de integridad no
+    # hay cobro posible, y eso no es culpa del tenant.
+    wompi_service.ensure_can_charge()
 
     amount = wompi_service.get_plan_amount_cents(tenant.plan)
     reference = f"TC-{tenant.id}-{uuid4().hex[:8].upper()}"
@@ -630,7 +813,20 @@ def process_charge(tenant) -> Payment:
         )
 
     try:
-        transaction_data = wompi_service.charge_card(tenant, pm, amount, reference)
+        transaction_data = wompi_service.charge_payment_source(tenant, pm, amount, reference)
+    except wompi_service.WompiIntegrationError:
+        # Wompi no creó ninguna transacción (rechazó la llave o el cuerpo), así
+        # que no hay cobro que registrar: se borra el pago recién abierto y el
+        # tenant queda como estaba. `wompi_service` ya dejó el log crítico.
+        logger.critical(
+            "[%s] cobro %s del tenant %s no enviado por un fallo de integración: "
+            "no se marca moroso y se reintenta en la próxima corrida",
+            wompi_service.MISCONFIGURED_LOG_MARKER,
+            reference,
+            tenant.id,
+        )
+        payment.delete()
+        raise
     except Exception as exc:
         logger.exception("Wompi charge failed for tenant %s: %s", tenant.id, exc)
         payment.status = Payment.Status.ERROR
@@ -642,9 +838,15 @@ def process_charge(tenant) -> Payment:
     payment.wompi_transaction_id = transaction_data.get("id", "")
 
     if wompi_status == "APPROVED":
-        payment.status = Payment.Status.APPROVED
-        payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+        # El pago y el período pagado van juntos: un pago aprobado sin su
+        # período no se repara solo, porque repetir el APPROVED ya no vuelve a
+        # abrir el período (ver `apply_wompi_transaction`). El tenant se bloquea
+        # primero, el mismo orden de `apply_wompi_transaction`, para que el
+        # webhook de este mismo cobro no se cruce en un interbloqueo.
         with transaction.atomic():
+            Tenant.objects.select_for_update().get(pk=tenant.pk)
+            payment.status = Payment.Status.APPROVED
+            payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
             start_paid_period(tenant, today)
         flag_double_payment(payment)
     elif wompi_status in WOMPI_FAILED_STATUSES:
@@ -652,20 +854,24 @@ def process_charge(tenant) -> Payment:
         payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
         mark_charge_failed(tenant)
     else:
-        # Estado no terminal (PENDING, típico de PSE, raro en tarjeta): el cobro
-        # sigue en curso. No se marca declinado ni moroso; el pago queda PENDING
-        # y el webhook transaction.updated traerá el estado final. Antes este
-        # camino marcaba past_due, lo que dejaba moroso a quien tenía un cobro en
-        # proceso, y contradecía a WompiWebhookView, que sí ignora los no
-        # terminales. Mientras siga PENDING, las siguientes llamadas no cobran
-        # otra vez (ver arriba).
+        # Estado no terminal (PENDING): el cobro sigue en curso. Es lo normal,
+        # porque Wompi crea toda transacción en PENDING. No se marca declinado
+        # ni moroso; el pago queda PENDING y el estado final lo traen el webhook
+        # transaction.updated o la consulta periódica (`poll_pending_payments`).
+        # Antes este camino marcaba past_due, lo que dejaba moroso a quien tenía
+        # un cobro en proceso, y contradecía a WompiWebhookView, que sí ignora
+        # los no terminales. Mientras siga PENDING, las siguientes llamadas no
+        # cobran otra vez (ver arriba).
         payment.save(update_fields=["wompi_transaction_id", "updated_at"])
 
     return payment
 
 
 def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> None:
-    """Aplica al pago y a su tenant el estado que Wompi informa por webhook.
+    """Aplica al pago y a su tenant el estado que Wompi informa de una transacción.
+
+    Es la única puerta de un resultado de Wompi: la usan el webhook
+    (`WompiWebhookView`) y la consulta periódica (`sync_pending_payments`).
 
     - APPROVED: pago aprobado y período pagado vigente (`start_paid_period`),
       aunque el pago se hubiera dado por fallido por plazo o la cancelación ya
@@ -680,6 +886,15 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
       nuevo.
     - Cualquier otro estado (PENDING) no es final y no cambia nada.
 
+    Es idempotente: aplicar otra vez el estado que el pago ya tiene no cambia
+    nada, ni el pago ni el tenant. El webhook y la consulta periódica pueden
+    traer el mismo resultado, y Wompi puede repetir un evento. Antes el segundo
+    APPROVED volvía a abrir el período desde ese día (corría `next_billing_date`
+    y reactivaba a quien había quedado moroso después), y el segundo rechazo
+    volvía a dejar moroso a quien ya se había puesto al día. Para que los dos
+    caminos no se pisen, el tenant y el pago se bloquean (en ese orden, el
+    mismo de `process_charge`) y el estado se decide sobre la fila bloqueada.
+
     Si el tenant tiene una licencia activa (`has_active_license`), el pago se
     registra igual pero el tenant no cambia: un rechazo no lo degrada y un
     aprobado no le abre un ciclo de cobro. Es el resultado tardío de un cobro
@@ -690,35 +905,147 @@ def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> Non
     que se registra con el marcador del doble cobro
     (`flag_payment_covered_by_license`) para resolverlo a mano.
     """
-    tenant = payment.tenant
-
     if wompi_status == "APPROVED":
-        was_approved = payment.status == Payment.Status.APPROVED
-        payment.status = Payment.Status.APPROVED
-        payment.wompi_transaction_id = wompi_tx_id
-        payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
-        if has_active_license(tenant):
-            if not was_approved:
-                flag_payment_covered_by_license(payment)
-        else:
-            start_paid_period(tenant, timezone.localdate())
-        if not was_approved:
-            flag_double_payment(payment)
+        new_status = Payment.Status.APPROVED
+    elif wompi_status in WOMPI_FAILED_STATUSES:
+        new_status = Payment.Status.DECLINED
+    else:
         return
 
-    if wompi_status in WOMPI_FAILED_STATUSES:
-        payment.status = Payment.Status.DECLINED
-        payment.wompi_transaction_id = wompi_tx_id
-        payment.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+    with transaction.atomic():
+        tenant = Tenant.objects.select_for_update().get(pk=payment.tenant_id)
+        locked = Payment.objects.select_for_update().get(pk=payment.pk)
+
+        if locked.status == new_status:
+            logger.info(
+                "Cobro %s ya estaba %s: el mismo resultado de Wompi no cambia nada",
+                locked.wompi_reference,
+                locked.status,
+            )
+            payment.status = locked.status
+            payment.wompi_transaction_id = locked.wompi_transaction_id
+            return
+
+        locked.status = new_status
+        locked.wompi_transaction_id = wompi_tx_id
+        locked.save(update_fields=["status", "wompi_transaction_id", "updated_at"])
+        # La instancia de quien llama queda al día sin volver a leerla.
+        payment.status = locked.status
+        payment.wompi_transaction_id = locked.wompi_transaction_id
+
+        if new_status == Payment.Status.APPROVED:
+            if has_active_license(tenant):
+                flag_payment_covered_by_license(locked)
+            else:
+                start_paid_period(tenant, timezone.localdate())
+            flag_double_payment(locked)
+            return
+
         if has_active_license(tenant):
             logger.info(
                 "Tenant %s tiene licencia activa: el rechazo tardío del cobro %s no cambia su estado",
                 tenant.id,
-                payment.wompi_reference,
+                locked.wompi_reference,
             )
             return
         newer_charge = Payment.objects.filter(
-            tenant=tenant, created_at__gt=payment.created_at
+            tenant=tenant, created_at__gt=locked.created_at
         ).exists()
         if not newer_charge and tenant.billing_status != "cancelled":
             mark_charge_failed(tenant)
+
+
+def sync_pending_payments() -> dict:
+    """Consulta en Wompi los cobros que siguen PENDING y aplica su resultado.
+
+    Wompi crea toda transacción en PENDING y avisa el estado final con el
+    evento `transaction.updated`; su documentación pide además consultarla
+    cada cierto tiempo, porque el evento puede no llegar. Aquí puede no llegar
+    por una razón más: la ventana anti-replay del webhook rechaza los
+    reintentos de Wompi (ver `wompi_service.WEBHOOK_MAX_AGE_SECONDS`).
+
+    Solo se consultan los pagos PENDING que tienen id de transacción: uno sin
+    id no llegó a crearse en Wompi desde nuestro punto de vista y no hay con
+    qué preguntar. El resultado pasa por `apply_wompi_transaction`, la misma
+    puerta del webhook, así que da igual cuál de los dos llegue primero o si
+    llegan los dos.
+
+    Un PENDING que nadie resuelve lo sigue dando por fallido `process_charge`
+    pasado `PENDING_CHARGE_TIMEOUT`.
+
+    Devuelve cuántos consultó, cuántos quedaron resueltos, cuántos siguen
+    PENDING y cuántas consultas fallaron.
+    """
+    result = {"checked": 0, "resolved": 0, "still_pending": 0, "failed": 0}
+    pending = (
+        Payment.objects.filter(status=Payment.Status.PENDING, wompi_transaction_id__isnull=False)
+        .exclude(wompi_transaction_id="")
+        .select_related("tenant")
+        .order_by("created_at")[:PENDING_POLL_BATCH]
+    )
+
+    consecutive_failures = 0
+    for payment in pending:
+        result["checked"] += 1
+        try:
+            data = wompi_service.get_transaction(payment.wompi_transaction_id)
+        except wompi_service.WompiIntegrationError:
+            # Sin llave o con la llave rechazada no va a responder ninguna:
+            # `wompi_service` ya dejó el log crítico.
+            logger.exception("sync_pending_payments: Wompi sin configurar, se detiene la corrida")
+            result["failed"] += 1
+            break
+        except Exception as exc:
+            logger.exception(
+                "sync_pending_payments: no se pudo consultar la transacción %s del cobro %s",
+                payment.wompi_transaction_id,
+                payment.wompi_reference,
+            )
+            result["failed"] += 1
+            # Un 404 u otro 4xx es de esa transacción y Wompi sí respondió: se
+            # sigue con las demás. Sin respuesta o con 5xx, Wompi está caído.
+            status_code = getattr(exc, "status_code", None)
+            if status_code is not None and status_code < 500:
+                consecutive_failures = 0
+                continue
+            consecutive_failures += 1
+            if consecutive_failures >= PENDING_POLL_MAX_CONSECUTIVE_FAILURES:
+                logger.error(
+                    "sync_pending_payments: Wompi no respondió %d veces seguidas, "
+                    "se detiene la corrida",
+                    consecutive_failures,
+                )
+                break
+            continue
+        consecutive_failures = 0
+
+        reference = data.get("reference")
+        if reference and reference != payment.wompi_reference:
+            # La transacción consultada no es la de este cobro: no se aplica.
+            logger.error(
+                "sync_pending_payments: la transacción %s trae la referencia %s, no %s",
+                payment.wompi_transaction_id,
+                reference,
+                payment.wompi_reference,
+            )
+            result["failed"] += 1
+            continue
+
+        wompi_status = data.get("status", "")
+        try:
+            apply_wompi_transaction(payment, wompi_status, payment.wompi_transaction_id)
+        except Exception:
+            logger.exception(
+                "sync_pending_payments: no se pudo aplicar %s al cobro %s",
+                wompi_status,
+                payment.wompi_reference,
+            )
+            result["failed"] += 1
+            continue
+
+        if payment.status == Payment.Status.PENDING:
+            result["still_pending"] += 1
+        else:
+            result["resolved"] += 1
+
+    return result

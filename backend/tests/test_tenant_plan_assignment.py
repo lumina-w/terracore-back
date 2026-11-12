@@ -258,7 +258,11 @@ class TestApprovedChargeLeavesThePlanOnTheTenant:
         tenant.trial_ends_at = timezone.now() + timedelta(days=3)
         tenant.save(update_fields=["trial_ends_at"])
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok_test",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
         return tenant
 
@@ -267,7 +271,7 @@ class TestApprovedChargeLeavesThePlanOnTheTenant:
 
         return patch.object(
             services.wompi_service,
-            "charge_card",
+            "charge_payment_source",
             return_value={"id": "wompi-tx-plan", "status": status},
         )
 

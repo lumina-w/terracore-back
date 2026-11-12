@@ -18,7 +18,7 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |
 | Caché | Redis 7, el mismo de Celery en otra base de datos (`RedisCache` de Django): contadores de throttling comunes a todos los workers |
-| Scheduler | Celery Beat (`django_celery_beat`, tareas de billing) + `django-apscheduler` (`manage.py runscheduler`) |
+| Scheduler | Celery Beat (`django_celery_beat`, tareas de billing: las diarias y `poll_pending_payments` cada 10 min) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
 | CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
 
@@ -56,6 +56,40 @@ No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está pr
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
+
+## Cobros con Wompi
+
+Hecho con la documentación de Wompi (docs.wompi.co, leída el 2026-11-12) y probado solo con HTTP
+mockeado: nada de esto ha corrido aún contra el sandbox (lista de pendientes en
+`docs/PRODUCTION_READINESS.md § 2`). Todo el HTTP vive en `billing/wompi_service.py`; qué se cobra
+y qué le pasa al tenant, en `billing/services.py`.
+
+- **Tarjeta = fuente de pago.** Un token de tarjeta no se puede reusar, así que
+  `POST /billing/payment-method/` (`services.register_payment_method`) crea la fuente de pago
+  (`POST /payment_sources`, con los dos tokens de aceptación que el pagador aceptó en pantalla) y
+  solo guarda si queda `AVAILABLE` (`PaymentMethod.wompi_payment_source_id`). `PENDING` es 3-D
+  Secure, que no está implementado para fuentes de pago: no se guarda. Reemplazar o quitar la
+  tarjeta anula la fuente anterior sin bloquear si falla.
+- **Cobro.** `process_charge` usa `wompi_service.charge_payment_source`: `payment_source_id`,
+  `signature` (firma de integridad: SHA256 de referencia + monto + moneda +
+  `WOMPI_INTEGRITY_SECRET`) y `recurrent: true`. No manda tokens de aceptación (por confirmar en
+  sandbox). Una tarjeta sin fuente de pago (anterior al cambio) se trata como no tener tarjeta
+  (`services.chargeable_payment_method`) y `GET /billing/status/` la reporta con
+  `has_payment_method=false` y `payment_method_needs_update=true`.
+- **Falla cerrado sin castigar al tenant.** `wompi_service.WompiIntegrationError` (falta
+  `WOMPI_PRIVATE_KEY` o `WOMPI_INTEGRITY_SECRET`, Wompi responde 401, o 422
+  `INPUT_VALIDATION_ERROR` a un cobro) no deja pago fallido ni moroso: log `CRITICAL` con
+  `BILLING_WOMPI_MISCONFIGURED` y reintento en la corrida siguiente. Un camino nuevo que cobre
+  respeta esa excepción.
+- **Resultado.** Wompi crea toda transacción en `PENDING`. El estado final llega por el webhook
+  (`verify_webhook_signature`: `timestamp` en la raíz del evento, ventana anti-replay de 300 s que
+  rechaza los reintentos de Wompi) o por `billing.tasks.poll_pending_payments` (cada 10 min,
+  `GET /transactions/{id}`). Los dos pasan por `services.apply_wompi_transaction`, que es
+  idempotente: cualquier camino nuevo que traiga un resultado de Wompi pasa por ahí.
+- Nunca registres en el log llaves, secretos, tokens de tarjeta ni tokens de aceptación. Los tests
+  no hablan con Wompi: `conftest.py` cierra la red de `billing.wompi_service`.
+
+Detalle en `docs/API.md § Billing` y `docs/DEPLOYMENT.md § Wompi payments`.
 
 ## Código de referido
 
@@ -268,7 +302,7 @@ backend/
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
-  billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
+  billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
   notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet

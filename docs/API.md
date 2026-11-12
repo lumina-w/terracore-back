@@ -1360,7 +1360,8 @@ modelo habla; las ediciones traen `metadata.cambios`.
   nombra los registros: un push con registros de dos sedes deja un resumen por sede, y cada uno
   llega solo a quien puede ver esa sede. Un registro rechazado no deja entrada.
 - **Sin usuario** (comandos, admin interno, otro tenant) no se registra, salvo `plan_changed`
-  y `payment_*`, que llegan por webhook y avisan a los admins sin actor.
+  y `payment_*`, que llegan por el webhook de Wompi o por la consulta periódica de cobros
+  pendientes y avisan a los admins sin actor.
 - Retención: 90 días (antes 30).
 
 Tipos añadidos (además de los existentes, `Notification.Type`):
@@ -1378,7 +1379,7 @@ Tipos añadidos (además de los existentes, `Notification.Type`):
 | `plan_changed` | Cambio de `Tenant.plan` (licencia, pago) |
 | `operation_type_changed` | `PATCH /billing/status/` |
 | `payment_method_updated` | Alta o cambio de tarjeta |
-| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi) |
+| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi o consulta periódica) |
 
 `csv_import_request` es la entrada de importación (cliente o backend); el resto de tipos
 anteriores no cambia.
@@ -2148,17 +2149,17 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`), `referral_code` y `referral_editable` |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`, `last_four`, `card_brand`), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
-| `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
-| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
+| `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta: crea la fuente de pago en Wompi y solo guarda si queda `AVAILABLE` (ver "Registrar la tarjeta") |
+| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta y anular su fuente de pago en Wompi. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
 | `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
-| `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+| `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT; ver "Webhook de Wompi") |
 
 #### Límites del plan y Herramientas
 
@@ -2256,6 +2257,68 @@ registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
 pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
 
+`has_payment_method` es `true` solo si la tarjeta **se puede cobrar**, es decir,
+si tiene fuente de pago de Wompi. **Cambio de contrato:** antes era `true` con
+cualquier tarjeta guardada. Una tarjeta guardada antes de las fuentes de pago
+solo tiene el token de tarjeta, que Wompi no deja volver a usar: para el cobro
+cuenta como no tener tarjeta, y así la muestra este endpoint:
+
+| Caso | `has_payment_method` | `payment_method_needs_update` | `last_four`, `card_brand` |
+|---|---|---|---|
+| Sin tarjeta | `false` | `false` | `null` |
+| Tarjeta con fuente de pago | `true` | `false` | los de la tarjeta |
+| Tarjeta anterior, sin fuente de pago | `false` | `true` | los de la tarjeta |
+
+Con `payment_method_needs_update=true` el cliente le pide al administrador que
+ingrese la tarjeta de nuevo (`POST /billing/payment-method/`, que la reemplaza).
+Hasta entonces el cobro la trata como "sin tarjeta": el cobro mensual deja al
+tenant `past_due` y una prueba vencida sigue en solo lectura.
+
+#### Registrar la tarjeta
+
+El navegador tokeniza la tarjeta contra Wompi con la llave pública y pide los
+tokens de aceptación (`GET {WOMPI_BASE_URL}/merchants/info` con el header
+`x-merchant-public-key`). El pagador debe aceptar en pantalla los dos documentos
+de Wompi (términos y condiciones, y autorización para el tratamiento de datos
+personales) antes de enviar. `POST /billing/payment-method/`:
+
+```json
+{
+  "wompi_token": "tok_test_...",
+  "last_four": "4242",
+  "card_brand": "VISA",
+  "acceptance_token": "<presigned_acceptance.acceptance_token>",
+  "accept_personal_auth": "<presigned_personal_data_auth.acceptance_token>"
+}
+```
+
+Los cinco campos son obligatorios (`400` con `errors` por campo si falta alguno;
+`last_four` son 4 dígitos). El backend crea la **fuente de pago** en Wompi
+(`POST /payment_sources`, con la llave privada y el correo del admin más antiguo
+del tenant) y responde `201 {"last_four", "card_brand", "created_at"}` solo si
+Wompi la deja en `AVAILABLE`. Nunca devuelve el token ni el id de la fuente de
+pago. Con ella se cobra cada mes: el token de tarjeta no se vuelve a enviar.
+
+Si no queda `AVAILABLE`, o Wompi responde con error, **no se guarda nada** (la
+tarjeta anterior, si había, sigue siendo la del tenant) y la respuesta lleva
+`detail` y un `code`:
+
+| HTTP | `code` | Cuándo |
+|---|---|---|
+| `400` | `payment_source_pending` | La fuente de pago quedó `PENDING`: el banco pide 3-D Secure, que aún no está implementado para fuentes de pago |
+| `400` | `payment_source_declined` | La fuente de pago quedó `DECLINED` |
+| `400` | `payment_source_error` | Quedó en `ERROR`, `VOIDED` o en un estado desconocido |
+| `400` | `payment_source_rejected` | Wompi respondió 4xx (token de tarjeta usado o vencido, token de aceptación vencido) |
+| `502` | `payment_gateway_error` | Wompi no respondió o respondió 5xx |
+| `503` | `payment_gateway_unavailable` | Falta `WOMPI_PRIVATE_KEY` o Wompi la rechaza (`401`): no es un problema de la tarjeta |
+
+El `POST` tiene un cupo de 10 por hora y usuario (`429` al excederlo): cada alta
+crea una fuente de pago con la llave privada del comercio.
+
+Al reemplazar o quitar una tarjeta, su fuente de pago anterior se anula en Wompi
+(`PUT /payment_sources/{id}/void`). Si esa llamada falla, el reemplazo o el
+borrado siguen adelante y el fallo queda en el log con el id de la fuente.
+
 #### Fin de la prueba
 
 La prueba dura 14 días desde el alta (`POST /auth/register/` sin
@@ -2328,9 +2391,56 @@ Hoy no puede exportarla: los pasos del flujo de exportación
 bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
 Semilla no incluye exportación en ningún estado.
 
+#### Webhook de Wompi
+
+`POST /billing/webhook/` recibe el evento con la forma que documenta Wompi: el
+`timestamp` va en la **raíz** y `signature` solo trae `properties` y `checksum`.
+
+```json
+{
+  "event": "transaction.updated",
+  "data": {"transaction": {"id": "1234-1610641025-49201", "reference": "TC-...", "status": "APPROVED", "amount_in_cents": 250000000}},
+  "environment": "prod",
+  "signature": {
+    "properties": ["transaction.id", "transaction.status", "transaction.amount_in_cents"],
+    "checksum": "<sha256 hex>"
+  },
+  "timestamp": 1530291411,
+  "sent_at": "2018-07-20T16:45:05.000Z"
+}
+```
+
+El checksum es SHA256 de los valores de `properties` (rutas relativas a `data`,
+leídas del propio evento, en su orden), más el `timestamp`, más
+`WOMPI_EVENTS_SECRET`, sin separadores; se compara sin distinguir mayúsculas y,
+si viene el header `X-Event-Checksum`, debe coincidir. Antes el `timestamp` se
+leía solo de `signature.timestamp`, que la documentación no trae, y un evento
+real se rechazaba; esa posición se acepta aún como respaldo cuando la raíz no lo
+trae. Sin `WOMPI_EVENTS_SECRET` se rechaza todo.
+
+- Firma inválida o evento fuera de la ventana anti-replay: `400`.
+- Evento válido: `200`, también si no es `transaction.updated` o no se encuentra
+  el pago (Wompi reintenta todo lo que no sea `200`).
+
+**Ventana anti-replay y reintentos de Wompi.** Un evento solo se acepta si su
+`timestamp` está a menos de 300 segundos de la hora del servidor. Ese
+`timestamp` es el del evento, no el del envío, y Wompi reintenta un evento sin
+respuesta `200` a los 30 minutos, a las 3 horas y a las 24 horas: los tres
+reintentos caen fuera de la ventana y se rechazan. Un evento que no entró en su
+primer envío no entra nunca por el webhook; lo recoge la consulta periódica.
+
+**Consulta periódica.** `billing.tasks.poll_pending_payments` corre cada 10
+minutos: pregunta a Wompi (`GET /transactions/{id}`, llave privada) por cada pago
+`pending` que tiene id de transacción y aplica el estado igual que el webhook.
+Aplicar dos veces el mismo estado final no cambia nada, así que webhook y
+consulta pueden coincidir en cualquier orden. Un pago `pending` sin id de
+transacción (el cobro no obtuvo respuesta de Wompi) no se puede consultar.
+
 #### Cobros pendientes y pagos tardíos
 
-El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.updated`):
+Wompi crea toda transacción en `PENDING`, así que un cobro queda `pending` hasta
+que llega su resultado, por `POST /billing/webhook/` (`transaction.updated`) o
+por la consulta periódica:
 
 - `APPROVED`: `billing_status="active"`, `trial_ends_at=null` y
   `next_billing_date` a 30 días.
@@ -2338,6 +2448,18 @@ El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.update
   `past_due`. `ERROR` antes se ignoraba. Un rechazo no degrada al tenant si ya
   tiene un cobro más reciente o si su cuenta está cancelada.
 - `PENDING` no cambia nada.
+- Repetir el estado que el pago ya tiene tampoco cambia nada: ni el pago ni el
+  tenant. Antes un segundo `APPROVED` volvía a contar los 30 días desde ese día.
+
+El cobro se hace con la fuente de pago de la tarjeta (`payment_source_id`), con
+la firma de integridad (`signature`: SHA256 de referencia, monto en centavos,
+moneda y `WOMPI_INTEGRITY_SECRET`) y `recurrent: true`. Si el fallo es de la
+integración y no del cliente (falta `WOMPI_PRIVATE_KEY` o
+`WOMPI_INTEGRITY_SECRET`, Wompi responde `401`, o responde
+`422 INPUT_VALIDATION_ERROR` al cobro), no se registra pago ni se toca al tenant:
+queda un log `CRITICAL` con el marcador `BILLING_WOMPI_MISCONFIGURED` y la
+corrida del día siguiente lo reintenta. Cualquier otro error de Wompi (5xx, sin
+respuesta, otros 4xx) sigue dejando el pago en `error` y al tenant `past_due`.
 
 Con una licencia activa (ver "Activar una licencia") el pago se actualiza
 igual, pero el tenant no cambia: un rechazo no lo deja `past_due` y un
@@ -2406,7 +2528,8 @@ cancelación con `DELETE /billing/cancel/` si quiere seguir.
 ## Rate limiting
 
 Los endpoints públicos (los que no piden JWT) están limitados por IP. Los de
-negocio no: un usuario autenticado no se topa con esto en uso normal.
+negocio no: un usuario autenticado no se topa con esto en uso normal. La
+excepción es el alta de tarjeta, que llama a Wompi con la llave del comercio.
 
 | Endpoint | Límite | Dónde se aplica |
 |---|---|---|
@@ -2417,6 +2540,7 @@ negocio no: un usuario autenticado no se topa con esto en uso normal.
 | `POST /auth/confirm-email/`, `/auth/resend-confirmation/` | 20/hora | DRF |
 | `POST /auth/google/` | 20/hora | DRF |
 | `POST /billing/referral/` | 20/hora | DRF |
+| `POST /billing/payment-method/` | 10/hora por usuario | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
 Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es

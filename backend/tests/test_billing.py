@@ -44,21 +44,33 @@ def _auth_client(user):
     return client
 
 
+CARD_PAYLOAD = {
+    "wompi_token": "tok_test_abc123",
+    "last_four": "4242",
+    "card_brand": "VISA",
+    "acceptance_token": "acceptance-token",
+    "accept_personal_auth": "personal-auth-token",
+}
+
+
+def _wompi_source_available(source_id=3891):
+    """Wompi crea la fuente de pago y la deja usable. El detalle de esa llamada
+    (cuerpo, estados, errores) lo cubre test_billing_payment_source.py."""
+    return patch.object(
+        services.wompi_service,
+        "create_payment_source",
+        return_value={"id": source_id, "status": "AVAILABLE"},
+    )
+
+
 @pytest.mark.django_db
 class TestPaymentMethodSave:
     def test_post_creates_payment_method_returns_201(self):
         tenant, user = _make_tenant_admin()
         client = _auth_client(user)
 
-        resp = client.post(
-            PAYMENT_METHOD_URL,
-            {
-                "wompi_token": "tok_test_abc123",
-                "last_four": "4242",
-                "card_brand": "VISA",
-            },
-            format="json",
-        )
+        with _wompi_source_available():
+            resp = client.post(PAYMENT_METHOD_URL, CARD_PAYLOAD, format="json")
 
         assert resp.status_code == 201
         assert resp.data["last_four"] == "4242"
@@ -69,29 +81,24 @@ class TestPaymentMethodSave:
         tenant, user = _make_tenant_admin()
         client = _auth_client(user)
 
-        resp = client.post(
-            PAYMENT_METHOD_URL,
-            {
-                "wompi_token": "tok_secret_never_expose",
-                "last_four": "1234",
-                "card_brand": "MASTERCARD",
-            },
-            format="json",
-        )
+        with _wompi_source_available():
+            resp = client.post(
+                PAYMENT_METHOD_URL,
+                {
+                    **CARD_PAYLOAD,
+                    "wompi_token": "tok_secret_never_expose",
+                    "last_four": "1234",
+                    "card_brand": "MASTERCARD",
+                },
+                format="json",
+            )
 
         assert resp.status_code == 201
         assert "wompi_token" not in resp.data
+        assert "wompi_payment_source_id" not in resp.data
 
     def test_post_requires_auth(self):
-        resp = APIClient().post(
-            PAYMENT_METHOD_URL,
-            {
-                "wompi_token": "tok",
-                "last_four": "1234",
-                "card_brand": "VISA",
-            },
-            format="json",
-        )
+        resp = APIClient().post(PAYMENT_METHOD_URL, CARD_PAYLOAD, format="json")
         assert resp.status_code == 401
 
 
@@ -111,6 +118,7 @@ class TestPaymentMethodGet:
         PaymentMethod.objects.create(
             tenant=tenant,
             wompi_token="tok_existing",
+            wompi_payment_source_id=3891,
             last_four="9999",
             card_brand="AMEX",
         )
@@ -141,13 +149,14 @@ def _tx_event(reference, status, tx_id="wompi-tx-1"):
 
 
 def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES, timestamp=None):
-    """Postea al webhook firmándolo como lo hace Wompi de verdad.
+    """Postea al webhook firmándolo como lo documenta Wompi.
 
-    Wompi mete la firma DENTRO del body, en un objeto `signature` con
-    properties (rutas relativas a `data`), checksum y timestamp, y repite el
-    checksum en el header X-Event-Checksum. Se construye ese evento completo y
-    se firma en vez de mockear verify_webhook_signature, para ejercitar el
-    camino real.
+    El evento trae el `timestamp` en la raíz y un objeto `signature` con
+    `properties` (rutas relativas a `data`) y `checksum`, y repite el checksum
+    en el header X-Event-Checksum (docs.wompi.co/docs/colombia/eventos/). Se
+    construye ese evento completo y se firma en vez de mockear
+    verify_webhook_signature, para ejercitar el camino real. La firma en sí
+    (ejemplo de la documentación incluido) la cubre test_wompi_signature.py.
 
     El checksum se calcula sobre los mismos bytes que se envían: la vista usa
     request.body (crudo) para la firma y request.data (parseado) para el
@@ -170,11 +179,7 @@ def _signed_post(body, secret=WOMPI_TEST_SECRET, properties=WOMPI_PROPERTIES, ti
 
     signed = {
         **body,
-        "signature": {
-            "properties": properties,
-            "checksum": checksum,
-            "timestamp": timestamp,
-        },
+        "signature": {"properties": properties, "checksum": checksum},
         "timestamp": timestamp,
     }
     raw = json.dumps(signed)
@@ -355,11 +360,8 @@ class TestWompiWebhookSignature:
 
         # Firmado como DECLINED, pero se altera a APPROVED antes de enviar.
         body["data"]["transaction"]["status"] = "APPROVED"
-        body["signature"] = {
-            "properties": WOMPI_PROPERTIES,
-            "checksum": checksum,
-            "timestamp": timestamp,
-        }
+        body["signature"] = {"properties": WOMPI_PROPERTIES, "checksum": checksum}
+        body["timestamp"] = timestamp
         resp = APIClient().post(
             WEBHOOK_URL,
             data=json.dumps(body),
@@ -372,7 +374,11 @@ class TestWompiWebhookSignature:
         assert payment.status == Payment.Status.PENDING
 
     def test_stale_timestamp_is_rejected(self, settings):
-        """Un evento válido reenviado horas después no debe renovar el plan."""
+        """Un evento válido reenviado horas después no debe renovar el plan.
+
+        También es lo que le pasa a un reintento de Wompi (30 minutos, 3 horas
+        y 24 horas después, con el timestamp del evento original): por eso
+        existe la consulta periódica (test_billing_polling.py)."""
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
@@ -385,7 +391,7 @@ class TestWompiWebhookSignature:
         assert payment.status == Payment.Status.PENDING
 
     def test_uppercase_checksum_is_accepted(self, settings):
-        """Wompi ha mandado el hex en mayúsculas en algunos eventos."""
+        """El ejemplo de la documentación de Wompi trae el hex en mayúsculas."""
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
         payment = _pending_payment(tenant)
@@ -400,11 +406,8 @@ class TestWompiWebhookSignature:
             .upper()
         )
 
-        body["signature"] = {
-            "properties": WOMPI_PROPERTIES,
-            "checksum": checksum,
-            "timestamp": timestamp,
-        }
+        body["signature"] = {"properties": WOMPI_PROPERTIES, "checksum": checksum}
+        body["timestamp"] = timestamp
         resp = APIClient().post(
             WEBHOOK_URL,
             data=json.dumps(body),
@@ -468,7 +471,11 @@ class TestBillingStatus:
     def test_status_includes_card_brand_and_last_four(self):
         tenant, user = _make_tenant_admin()
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok_test_status", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok_test_status",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
 
         resp = _auth_client(user).get(STATUS_URL)
@@ -490,7 +497,11 @@ class TestBillingStatus:
             role=User.Role.OPERATOR,
         )
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok_test_op", last_four="1111", card_brand="MASTERCARD"
+            tenant=tenant,
+            wompi_token="tok_test_op",
+            wompi_payment_source_id=3891,
+            last_four="1111",
+            card_brand="MASTERCARD",
         )
 
         resp = _auth_client(operator).get(STATUS_URL)
@@ -503,7 +514,11 @@ class TestBillingStatus:
         _, user = _make_tenant_admin()
         other = Tenant.objects.create(name="OtherBilling")
         PaymentMethod.objects.create(
-            tenant=other, wompi_token="tok_other", last_four="9999", card_brand="AMEX"
+            tenant=other,
+            wompi_token="tok_other",
+            wompi_payment_source_id=3891,
+            last_four="9999",
+            card_brand="AMEX",
         )
 
         resp = _auth_client(user).get(STATUS_URL)
@@ -519,14 +534,20 @@ class TestBillingStatus:
 
 def _card(tenant):
     return PaymentMethod.objects.create(
-        tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
+        tenant=tenant,
+        wompi_token="tok_test",
+        wompi_payment_source_id=3891,
+        last_four="4242",
+        card_brand="VISA",
     )
 
 
 def _wompi_charge_returns(status, tx_id="wompi-tx-1"):
     """Mockea solo la llamada de red: `process_charge` corre de verdad."""
     return patch.object(
-        services.wompi_service, "charge_card", return_value={"id": tx_id, "status": status}
+        services.wompi_service,
+        "charge_payment_source",
+        return_value={"id": tx_id, "status": status},
     )
 
 

@@ -44,7 +44,7 @@ Last updated: 2026-10-04
 | **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
 | **Cache** | Redis 7 through Django's built-in Redis backend (the Celery Redis, another database): DRF throttle counters shared by all workers |
 | **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
-| **Payments** | Wompi (card tokenization + signed event webhook) |
+| **Payments** | Wompi (payment sources for the monthly charge, signed event webhook, polling of pending transactions) |
 | **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in; sent by a Celery task |
 | **Spreadsheets** | `openpyxl` (read-only, `data_only`) for `.xlsx` imports |
 | **WSGI Server** | Gunicorn |
@@ -79,7 +79,7 @@ Last updated: 2026-10-04
 - **User management**: an admin cannot change the role or state of, or delete, another admin (`403`)
 - **Dashboard**: Aggregated read-only metrics
 - **Finance**: Financial statements, lot costs, losses, suppliers, purchases; CRUD gated per plan
-- **Billing**: License code activation, Wompi subscriptions (card tokenization, signed webhook), trials and scheduled cancellation
+- **Billing**: License code activation, Wompi subscriptions (payment sources, integrity-signed charges, signed webhook plus polling), trials and scheduled cancellation
 - **Exports**: CSV export with a request / approve / reject / consume flow, Profesional and Enterprise only
 - **Offline sync**: Batch push/pull endpoint for the mobile client
 - **Internal console**: Read-only ops panel, network-restricted
@@ -193,6 +193,7 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | Yes | Redis URL. `redis://redis:6379/0` inside compose |
 | `CACHE_URL` | No | Redis URL of the shared cache (throttle counters). Defaults to the broker's Redis on database 1; local development and tests use the process memory |
 | `WOMPI_PUBLIC_KEY` / `WOMPI_PRIVATE_KEY` / `WOMPI_EVENTS_SECRET` / `WOMPI_BASE_URL` | Prod | Payment gateway keys and webhook signature secret |
+| `WOMPI_INTEGRITY_SECRET` | Prod | Wompi integrity secret (`test_integrity_` / `prod_integrity_`), signs every charge. Without it no charge is sent. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § Wompi payments |
 | `WHATSAPP_ENABLED` | No | Master switch for WhatsApp alerts, `False` by default (nothing is sent without it) |
 | `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta System User token (secret) and the sender number's id |
 | `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
@@ -285,7 +286,7 @@ Write access is gated per subscription plan.
 |--------|------|:----:|-------------|
 | `GET` | `/status/` | Yes | Tenant billing status, plan and trial |
 | `POST` | `/activate/` | Yes | Activate license code |
-| `GET/POST/DELETE` | `/payment-method/` | Yes | Tokenized card on file |
+| `GET/POST/DELETE` | `/payment-method/` | Yes | Card on file (Wompi payment source) |
 | `GET` | `/payments/` | Yes | Payment history |
 | `POST` | `/cancel/` | Yes | Schedule cancellation (effective in 30 days) |
 | `POST` | `/webhook/` | No | Wompi event webhook (signature-verified) |

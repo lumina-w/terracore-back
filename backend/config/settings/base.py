@@ -137,6 +137,7 @@ REST_FRAMEWORK = {
         "auth_google": "20/hour",
         "auth_logout": "30/min",
         "billing_referral": "20/hour",
+        "billing_payment_method": "10/hour",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -322,6 +323,16 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=4, minute=0),
         "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
+    # Consulta en Wompi los cobros que siguen PENDING. Wompi crea toda
+    # transacción en PENDING y avisa el resultado por webhook; esta tarea es el
+    # otro camino que su documentación pide, para el webhook que no llega (o
+    # que llega tarde y la ventana anti-replay rechaza). Cada copia caduca
+    # antes de la corrida siguiente: a lo sumo una viva.
+    "poll-pending-payments": {
+        "task": "billing.tasks.poll_pending_payments",
+        "schedule": crontab(minute="*/10"),
+        "options": {"expire_seconds": 10 * 60},
+    },
 }
 
 # Caché compartida, en el Redis de Celery. Guarda los contadores de throttling de
@@ -363,6 +374,10 @@ CACHES = {
 WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
 WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
 WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")
+# Secreto de integridad: firma cada transacción que se crea por API (`signature`).
+# Es un tercer secreto, distinto de la llave privada y del secreto de eventos.
+# Sin él no se envía ningún cobro a Wompi (ver `billing/wompi_service.py`).
+WOMPI_INTEGRITY_SECRET = config("WOMPI_INTEGRITY_SECRET", default="")
 WOMPI_BASE_URL = config("WOMPI_BASE_URL", default="https://sandbox.wompi.co/v1")
 GOOGLE_OAUTH_CLIENT_ID = config("GOOGLE_OAUTH_CLIENT_ID", default="")
 

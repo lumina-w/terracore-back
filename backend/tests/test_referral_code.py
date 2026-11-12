@@ -242,11 +242,15 @@ def _payment(tenant, status, ref="TC-1", code=None):
 class TestPaymentSnapshot:
     def _charge(self, tenant):
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
         with patch.object(
             services.wompi_service,
-            "charge_card",
+            "charge_payment_source",
             return_value={"id": "tx-1", "status": "APPROVED"},
         ):
             return services.process_charge(tenant)

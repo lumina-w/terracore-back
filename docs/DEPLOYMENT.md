@@ -131,7 +131,8 @@ trusting a test, check:
   JavaScript origin in Google Cloud Console, or the Google button fails in staging.
 - **Wompi sandbox.** The public key must start with `pub_test_` and `WOMPI_BASE_URL`
   must be the sandbox. The sandbox events URL points at
-  `https://stg.terracoreapp.co/api/v1/billing/webhook/`.
+  `https://stg.terracoreapp.co/api/v1/billing/webhook/`. `.env.stg` also needs the sandbox
+  integrity secret, `WOMPI_INTEGRITY_SECRET=test_integrity_...` (see § Wompi payments).
 - **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
   disposable. Nothing there is worth keeping.
 
@@ -227,6 +228,8 @@ CELERY_RESULT_BACKEND=redis://redis:6379/0
 WOMPI_PUBLIC_KEY=<pub_prod_...>
 WOMPI_PRIVATE_KEY=<prv_prod_...>
 WOMPI_EVENTS_SECRET=<events secret from the Wompi webhook config>
+# Third secret, not the private key nor the events secret. See § Wompi payments
+WOMPI_INTEGRITY_SECRET=<prod_integrity_...>
 WOMPI_BASE_URL=https://production.wompi.co/v1
 
 # Optional: WhatsApp alerts. Off by default; see § WhatsApp notifications
@@ -657,6 +660,62 @@ Suggested: `journald`, if the VPS journal turns out to be persistent. It is one
 line per service in the two compose files and keeps history across deploys and
 reboots under a host-wide cap. Decide once the VPS audit reports the daemon's
 log driver and the journal settings.
+
+### Wompi payments
+
+Card billing follows the Wompi documentation read on 2026-11-12 (docs.wompi.co, Colombia). It was
+built from that documentation and tested with mocked HTTP only: nothing here has run against the
+Wompi sandbox yet (see the checklist in `docs/PRODUCTION_READINESS.md` § 2).
+
+| Variable | Where the owner finds it | Used for |
+|---|---|---|
+| `WOMPI_PUBLIC_KEY` (`pub_test_` / `pub_prod_`) | Merchant dashboard, comercios.wompi.co | Not read by the backend: the front tokenizes the card with its own `VITE_WOMPI_PUBLIC_KEY` |
+| `WOMPI_PRIVATE_KEY` (`prv_test_` / `prv_prod_`) | Same place | Every backend call: create and void a payment source, charge, query a transaction |
+| `WOMPI_EVENTS_SECRET` (`test_events_` / `prod_events_`) | Merchant dashboard, "Secretos para integración técnica" | Checksum of the `transaction.updated` webhook |
+| `WOMPI_INTEGRITY_SECRET` (`test_integrity_` / `prod_integrity_`) | Merchant dashboard, "Desarrolladores > Secretos para integración técnica" | `signature` of every charge (`POST /transactions`) |
+| `WOMPI_BASE_URL` | `https://sandbox.wompi.co/v1` or `https://production.wompi.co/v1` | API host; it must match the environment of the keys |
+
+The menu names are the ones the Wompi documentation gives (its events page places the same
+"Secretos para integración técnica" section under "Mi cuenta"); the prefix of each value tells
+them apart.
+
+Each environment has its own four values: a sandbox key against the production URL (or the
+other way around) is answered `401`.
+
+**`WOMPI_INTEGRITY_SECRET` is new and has no default.** After adding it to `.env` / `.env.stg`,
+recreate `web`, the Celery worker and beat (`docker compose up -d`). Billing fails closed
+without it, and without the private key:
+
+- No charge is sent to Wompi. The tenant is not marked `past_due` and no failed payment is
+  recorded: the nightly tasks answer `wompi_integration_error`, log at `CRITICAL` with the marker
+  `BILLING_WOMPI_MISCONFIGURED` and the next daily run tries again. The same happens when Wompi
+  answers `401` (wrong key) or `422 INPUT_VALIDATION_ERROR` to a charge (for example a signature
+  made with the wrong integrity secret). Search the worker logs for that marker after the first
+  night.
+- `POST /billing/payment-method/` answers `503` (no private key) and no card is saved.
+
+**Events URL.** In the Wompi dashboard, the events URL of each environment points at
+`https://<host>/api/v1/billing/webhook/`. An event is accepted only within 300 seconds of its own
+`timestamp` (anti-replay window), so Wompi's retries of an event that was not answered `200`
+(30 minutes, 3 hours and 24 hours later, with the same timestamp) are all rejected with `400`.
+What the webhook does not deliver is picked up by polling.
+
+**Polling.** Beat runs `billing.tasks.poll_pending_payments` every 10 minutes (queue `celery`).
+It asks Wompi (`GET /transactions/{id}`) for each payment still `pending` that has a transaction
+id and applies the answer the same way the webhook does; both are idempotent with each other. It
+makes no request when nothing is pending. Each message expires after 10 minutes
+(`expire_seconds`), so while no worker consumes the `celery` queue the list grows by six
+messages an hour that the worker discards unread when it comes back (§ Celery queues).
+
+**Cards saved before payment sources.** A card saved before this change only has a card token,
+which Wompi does not allow to be charged again. It is never sent: such a tenant is treated as
+having no card (a monthly charge marks it `past_due`, read-only, and an expired trial stays
+read-only) and the Suscripción screen asks the admin to enter the card again. Count them before
+the deploy and warn those customers:
+
+```sql
+SELECT count(*) FROM payment_methods WHERE wompi_payment_source_id IS NULL;
+```
 
 ### WhatsApp notifications
 

@@ -96,7 +96,35 @@ Status as of 2026-10-01 (the application items of § 4, § 6 and § 8 were updat
   confirmation, trial notices). Configure SPF, DKIM and DMARC for the domain, and decide
   whether staging and production keep sharing one Brevo account (they share the SMTP
   login; the passwords differ).
-- [ ] **Wompi production credentials** and the production webhook URL.
+- [ ] **Wompi production credentials** and the production webhook URL. Since 2026-11-12 the
+  backend also needs `WOMPI_INTEGRITY_SECRET` (`prod_integrity_...`, a third secret next to
+  the private key and the events secret; DEPLOYMENT.md § Wompi payments). Without it no
+  charge is sent and nobody is marked `past_due`, but nobody is charged either.
+- [ ] **Wompi card billing confirmed in the sandbox.** The payment source flow (2026-11-12)
+  was built from the Wompi documentation and tested with mocked HTTP only: no request has
+  reached Wompi. Before charging real cards, run it once in staging with sandbox keys and
+  confirm, in this order:
+  1. `GET /merchants/info` with the `x-merchant-public-key` header answers from the browser
+     (CORS preflight for that header) and the card form shows both documents.
+  2. A sandbox card saves: `POST /payment_sources` answers `AVAILABLE` with an integer `id`.
+     Note what a card that needs 3-D Secure answers (`PENDING` is refused today).
+  3. A charge with `payment_source_id`, `signature` and `recurrent: true` is accepted
+     **without** `acceptance_token` / `accept_personal_auth`. The documentation is not
+     consistent about it; if Wompi requires them, the charge is answered `422` and the worker
+     logs `BILLING_WOMPI_MISCONFIGURED` (nobody is marked `past_due`).
+  4. What Wompi answers to a wrong signature and to a charge on a voided payment source
+     (only `401` and `422 INPUT_VALIDATION_ERROR` are treated as our own fault).
+  5. A real `transaction.updated` event passes the checksum: `timestamp` at the root, the
+     `properties` it carries, and whether the hex comes in upper or lower case. The checksum
+     printed in the documentation's example is not the SHA256 of its own example string, so
+     only a real event settles it.
+  6. `poll_pending_payments` resolves a payment whose webhook was dropped on purpose, and
+     the shape of `GET /transactions/{id}` (`status`, `reference`).
+  7. Replacing and removing a card voids the old source (`PUT /payment_sources/{id}/void`).
+- [ ] **Cards saved before payment sources.** Any `payment_methods` row with
+  `wompi_payment_source_id IS NULL` cannot be charged any more: on its next billing date
+  that tenant becomes `past_due` (read-only) until the admin enters the card again. Count
+  them and warn those customers before the deploy (query in DEPLOYMENT.md § Wompi payments).
 - [ ] **Monitoring and alerts.** None exist today (no Sentry, no uptime service).
 
 ## 3. GitHub settings (founder: Claude has no admin on the repositories)
