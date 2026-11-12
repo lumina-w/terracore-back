@@ -43,12 +43,13 @@ updates:
       # once a django-celery-beat release supports Django 6.1.
       - dependency-name: Django
         versions: [">=6.1"]
-      # redis-py is not used directly: it is the transport for the Celery
-      # broker, and kombu[redis] declares support for `>=4.5.2,<6.5` only.
-      # Anything past that ceiling is untestable here (no test touches the
-      # broker) and unsupported upstream. Revisit when kombu widens the range.
+      # redis-py is the transport for the Celery broker, and kombu[redis]
+      # declares `>=6.4.0,<9.0.0` (kombu 5.7.0). Past that ceiling the worker
+      # exits at startup with VersionMismatch.
+      # tests/test_celery_broker_versions.py fails on any pair kombu rejects.
+      # Revisit when kombu widens the range.
       - dependency-name: redis
-        update-types: [version-update:semver-major]
+        versions: [">=9"]
 
   - package-ecosystem: github-actions
     directory: /
