@@ -1548,6 +1548,20 @@ sin conexión y el servidor lo conserva, así el cliente edita o borra después 
 conocer ningún id del servidor. Reenviar el mismo push no duplica filas. Un cuerpo que no es un objeto
 es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`).
 
+**Push reenviado.** Si la respuesta de un push se pierde, el cliente conserva su
+outbox y manda lo mismo otra vez. El servidor lo resuelve por `id`, registro por
+registro:
+
+- un alta cuyo `id` ya existe entra como update: se acepta, `version` sube a 2 y
+  no se repite lo que el alta hizo una sola vez (el descuento de insumos de un
+  lote o de una vacuna, el movimiento "Inventario inicial" de un insumo, las
+  líneas de una compra, que conservan su `id`);
+- la `quantity` del alta reenviada de un insumo no se vuelve a aplicar (ver
+  "Clientes anteriores" abajo);
+- un update ya aplicado vuelve en `conflicts` con la copia vigente, y un ajuste
+  de stock relativo ya aplicado se reconoce por su `adjustment_id`;
+- un borrado ya aplicado se acepta sin devolver stock otra vez.
+
 **Response (200):**
 
 ```json
@@ -1682,7 +1696,13 @@ registro trae `updated_at` (el de la copia que el cliente bajó; los clientes
 anteriores mandan la fila entera) y el del servidor es más reciente, la
 `quantity` absoluta **no se aplica**, el resto del update sí, y el registro
 vuelve en `conflicts` con la copia vigente, sin movimiento de stock. Sin
-`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre.
+`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre,
+con una excepción: el alta reenviada de un insumo. Llega sin `quantity_base` ni
+`updated_at` y con la cantidad con que el insumo nació; si esa `quantity` es la
+de su movimiento "Inventario inicial", no es un ajuste: el stock no se toca, el
+resto del registro se guarda y el `id` vuelve en `accepted`. Aplicarla como
+absoluta devolvía el stock a la cantidad inicial con un "Ajuste manual" y
+deshacía lo que un lote o una vacuna del primer intento ya habían descontado.
 
 Alternativas descartadas: comparar `version` en vez de `updated_at` no sirve,
 porque el consumo no la sube (subirla volvería conflicto toda edición offline

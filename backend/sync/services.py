@@ -190,7 +190,8 @@ def _apply_offline_stock(ctx, supply, record):
     Sin `quantity_base` (clientes anteriores) `quantity` es absoluta y el
     ajuste es `quantity - stock actual`. Una absoluta calculada sobre una copia
     que el servidor movió después (`_outdated_absolute_stock`) no llega aquí:
-    `_apply_record` la quita del registro antes de guardar.
+    `_apply_record` la quita del registro antes de guardar. La del alta
+    reenviada de un insumo (`_repeats_opening_stock`) tampoco mueve nada.
     """
     if record.get("quantity") is None:
         return
@@ -219,6 +220,9 @@ def _apply_offline_stock(ctx, supply, record):
                 {"quantity": [f"Stock insuficiente. Disponible: {float(previous)}."]}
             )
     else:
+        if _repeats_opening_stock(ctx, locked, record, new_quantity):
+            logger.info("Sync push: supply %s creation re-sent, stock untouched", locked.pk)
+            return
         target = new_quantity
 
     delta = target - previous
@@ -242,6 +246,33 @@ def _apply_offline_stock(ctx, supply, record):
         unit_cost=locked.unit_cost if delta > 0 else None,
     )
     log_action(ctx.user, "UPDATE", "Supply", locked.pk)
+
+
+def _repeats_opening_stock(ctx, supply, record, quantity):
+    """Si una `quantity` absoluta es la del alta del insumo, reenviada, y no un
+    ajuste.
+
+    Cuando la respuesta de un push se pierde, el cliente lo reenvía entero. El
+    alta de un insumo creado sin conexión llega entonces por segunda vez: el id
+    ya existe, entra como update y trae la cantidad con que nació, sin
+    `quantity_base` (el alta no lo lleva) ni `updated_at`. Aplicada como
+    absoluta devolvía el stock a ese valor: deshacía, con un "Ajuste manual" con
+    costo, lo que un lote o una vacuna del primer intento ya habían descontado.
+
+    La cantidad con que nació el insumo es la de su movimiento "Inventario
+    inicial", que solo se escribe al crearlo. Si la que llega es esa misma, el
+    registro no trae ningún ajuste y el stock no se toca. Con un `updated_at`
+    utilizable decide `_outdated_absolute_stock`, como antes: es la copia de un
+    cliente anterior, que sí vio los movimientos.
+    """
+    if parse_sync_timestamp(record.get("updated_at")) is not None:
+        return False
+    return StockMovement.objects.filter(
+        tenant=ctx.tenant,
+        supply=supply,
+        reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+        cantidad=quantity,
+    ).exists()
 
 
 def _apply_stale_stock(ctx, supply, record):
