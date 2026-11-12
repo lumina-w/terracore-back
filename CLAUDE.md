@@ -132,6 +132,15 @@ autorizado) y se exponen en `/notifications/preferences/`. Una notificación nue
 debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
 `docs/DEPLOYMENT.md § WhatsApp notifications`.
 
+**Destinatarios por sede.** `notify_admins`, `activity.emit` y `_notify_tenant_admins` exigen
+`facility_id` (sin valor por defecto): la sede del registro del que habla el evento (`None` si no
+tiene) o `TENANT_WIDE` si el evento no es de un registro con sede (usuarios, proveedores, accesos a
+sedes, empresa, plan, pagos, resumen de importación o exportación CSV). Con sede, el evento y su
+aviso por WhatsApp solo llegan a quien puede verla (`services.event_recipients`: el admin siempre;
+el resto según `permitted_facility_ids`, y un registro sin sede no le llega a un usuario acotado),
+la misma regla de los listados. En `signals.py` cada `Spec` declara `facility=` (`_own_facility`, la
+ruta propia de la vacuna o de la sede, o `_tenant_wide`); un modelo nuevo tiene que elegir.
+
 ## Caché compartida y throttling
 
 `CACHES["default"]` (`config/settings/base.py`) es Redis con el backend de Django
@@ -260,7 +269,7 @@ backend/
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
-  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
+  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)

@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 
 from .labels import MODULE_LABELS
-from .models import Notification, notify_admins
+from .models import TENANT_WIDE, Notification, notify_admins
 from .serializers import NotificationSerializer
 from .services import (
     ensure_notification_plan_access,
@@ -364,6 +364,7 @@ class LogCsvActivityView(APIView):
                     **({"created": created} if created is not None else {}),
                     **({"updated": updated} if updated is not None else {}),
                 },
+                facility_id=TENANT_WIDE,
             )
         except Exception:
             logger.exception("Error al registrar actividad CSV para tenant %s", request.tenant_id)

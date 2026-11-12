@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
@@ -18,7 +18,7 @@ from production.models import ProductionBatch
 
 from .activity import actor_name, emit
 from .middleware import get_current_user
-from .models import Notification, notify_admins
+from .models import TENANT_WIDE, Notification, notify_admins
 
 logger = logging.getLogger(__name__)
 
@@ -258,9 +258,22 @@ class Spec:
     # Hook de post_save: devuelve True si ya notificó y no hay que emitir el
     # evento genérico (p. ej. alerta de stock bajo en vez de "actualizó").
     on_save: Callable | None = None
+    # Sede del registro, de la que sale quién recibe el evento (`notify_admins`).
+    # Obligatorio, para que un modelo nuevo tenga que decidirlo: `_own_facility`
+    # si tiene la columna `facility`, otra ruta si la hereda (la vacuna, del
+    # animal) o `_tenant_wide` si el modelo no tiene sede.
+    facility: Callable = field(kw_only=True)
 
 
 _T = Notification.Type
+
+
+def _own_facility(instance):
+    return instance.facility_id
+
+
+def _tenant_wide(instance):
+    return TENANT_WIDE
 
 
 def _animal_hook(instance, old, created, actor):
@@ -274,6 +287,7 @@ def _animal_hook(instance, old, created, actor):
                 message=f"{actor_name(actor)} marcó al animal {instance.name} ({instance.code}) como enfermo",
                 metadata=_build_meta(_animal_meta, instance, old, created=False),
                 referencia_id=instance.id,
+                facility_id=instance.facility_id,
             )
     return False
 
@@ -294,6 +308,7 @@ def _supply_hook(instance, old, created, actor):
             titulo=f"Stock bajo: {instance.name}",
             message=f"Stock bajo: {instance.name} ({instance.code}) tiene {instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})",
             metadata=_build_meta(_supply_meta, instance, old, created=False),
+            facility_id=instance.facility_id,
         )
         return True
     return False
@@ -315,6 +330,7 @@ SPECS = [
         _T.ANIMAL_UPDATED,
         _T.ANIMAL_DELETED,
         on_save=_animal_hook,
+        facility=_own_facility,
     ),
     Spec(
         Supply,
@@ -327,6 +343,7 @@ SPECS = [
         _T.SUPPLY_UPDATED,
         _T.SUPPLY_DELETED,
         on_save=_supply_hook,
+        facility=_own_facility,
     ),
     Spec(
         Tool,
@@ -338,6 +355,7 @@ SPECS = [
         _T.TOOL_CREATED,
         _T.TOOL_UPDATED,
         _T.TOOL_DELETED,
+        facility=_own_facility,
     ),
     Spec(
         ProductionBatch,
@@ -349,6 +367,7 @@ SPECS = [
         _T.BATCH_CREATED,
         _T.BATCH_UPDATED,
         _T.BATCH_DELETED,
+        facility=_own_facility,
     ),
     Spec(
         VaccineRecord,
@@ -360,6 +379,8 @@ SPECS = [
         _T.VACCINE_CREATED,
         _T.VACCINE_UPDATED,
         _T.VACCINE_DELETED,
+        # Sin columna de sede: es la del animal, como en los listados.
+        facility=lambda i: i.animal.facility_id,
     ),
     Spec(
         Crop,
@@ -372,6 +393,7 @@ SPECS = [
         _T.CROP_UPDATED,
         _T.CROP_DELETED,
         skip_empty_update=True,
+        facility=_own_facility,
     ),
     Spec(
         Facility,
@@ -384,6 +406,8 @@ SPECS = [
         _T.FACILITY_UPDATED,
         _T.FACILITY_DELETED,
         skip_empty_update=True,
+        # La sede misma: quien no la tiene permitida no se entera de sus cambios.
+        facility=lambda i: i.pk,
     ),
     Spec(
         Supplier,
@@ -396,6 +420,7 @@ SPECS = [
         _T.SUPPLIER_UPDATED,
         _T.SUPPLIER_DELETED,
         skip_empty_update=True,
+        facility=_tenant_wide,
     ),
     Spec(
         Purchase,
@@ -408,6 +433,7 @@ SPECS = [
         _T.PURCHASE_UPDATED,
         _T.PURCHASE_DELETED,
         skip_empty_update=True,
+        facility=_own_facility,
     ),
     Spec(
         LossRecord,
@@ -420,6 +446,7 @@ SPECS = [
         _T.LOSS_UPDATED,
         _T.LOSS_DELETED,
         skip_empty_update=True,
+        facility=_own_facility,
     ),
     Spec(
         User,
@@ -432,6 +459,7 @@ SPECS = [
         _T.USER_UPDATED,
         _T.USER_DELETED,
         skip_empty_update=True,
+        facility=_tenant_wide,
     ),
 ]
 
@@ -475,6 +503,7 @@ def _emit_event(spec, instance, actor, verb, old=None):
         label,
         message=f"{actor_name(actor)} {phrase} {label}",
         metadata=meta,
+        facility_id=spec.facility(instance),
     )
 
 
@@ -595,6 +624,7 @@ def dosis_saved(sender, instance, created, **kwargs):
             "animal_codigo": instance.animal.code,
         },
         referencia_id=instance.id,
+        facility_id=instance.animal.facility_id,
     )
 
 
@@ -627,6 +657,7 @@ def facility_access_granted(sender, instance, created, raw=False, **kwargs):
                 "usuario": instance.user.full_name or instance.user.email,
                 "sede": instance.facility.name,
             },
+            facility_id=TENANT_WIDE,
         )
     except Exception:
         logger.exception("No se pudo registrar el acceso a sede")
@@ -661,6 +692,7 @@ def facility_access_revoked(sender, instance, **kwargs):
                 "usuario": user.full_name or user.email,
                 "sede": facility.name,
             },
+            facility_id=TENANT_WIDE,
         )
     except Exception:
         logger.exception("No se pudo registrar el retiro de acceso a sede")
@@ -709,6 +741,7 @@ def company_saved(sender, instance, created, raw=False, **kwargs):
                 "nit": instance.nit,
                 "direccion": instance.direction,
             },
+            facility_id=TENANT_WIDE,
         )
     except Exception:
         logger.exception("No se pudo registrar el cambio de empresa")
@@ -751,6 +784,7 @@ def tenant_saved(sender, instance, created, raw=False, **kwargs):
                     "plan_anterior": old["plan"],
                     "plan_nuevo": instance.plan,
                 },
+                facility_id=TENANT_WIDE,
             )
         if old["operation_type"] != instance.operation_type and actor is not None:
             emit(
@@ -770,6 +804,7 @@ def tenant_saved(sender, instance, created, raw=False, **kwargs):
                     "tipo_anterior": old["operation_type"],
                     "tipo_nuevo": instance.operation_type,
                 },
+                facility_id=TENANT_WIDE,
             )
     except Exception:
         logger.exception("No se pudo registrar el cambio de la cuenta")
@@ -802,6 +837,7 @@ def payment_method_saved(sender, instance, created, raw=False, **kwargs):
                 "marca": instance.card_brand,
                 "ultimos_cuatro": instance.last_four,
             },
+            facility_id=TENANT_WIDE,
         )
     except Exception:
         logger.exception("No se pudo registrar el método de pago")
@@ -853,6 +889,7 @@ def payment_saved(sender, instance, created, raw=False, **kwargs):
                 "monto_cop": amount,
                 "referencia": instance.wompi_reference,
             },
+            facility_id=TENANT_WIDE,
         )
     except Exception:
         logger.exception("No se pudo registrar el pago")

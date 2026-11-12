@@ -8,11 +8,13 @@ from rest_framework.exceptions import PermissionDenied
 
 from accounts.models import User
 from core.permissions import IsProfessionalOrEnterprise
+from facilities.services import permitted_facility_ids
 from health.models import DosisVacunacion
 from inventory.models import Supply
 
 from . import whatsapp
 from .models import (
+    TENANT_WIDE,
     WHATSAPP_CATEGORY_LABELS,
     WHATSAPP_CATEGORY_TYPES,
     Notification,
@@ -56,8 +58,35 @@ def ensure_notification_plan_access(request, notification):
             raise PermissionDenied("Este módulo no está disponible en tu plan.")
 
 
-def _notify_tenant_admins(tenant, ntype, message, titulo="", metadata=None, referencia_id=None):
-    admins = User.objects.filter(tenant=tenant, role__in=["admin", "operator"], is_active=True)
+def event_recipients(tenant, facility_id):
+    """Admin y operarios activos del tenant que reciben un evento.
+
+    `facility_id` es la sede del registro del que habla el evento, o
+    `TENANT_WIDE` si no habla de un registro con sede: ese lo reciben todos.
+
+    Con sede vale la regla de los listados (`scope_to_permitted_facilities`): el
+    admin nunca está acotado, y el resto lo recibe si no tiene restricción o si
+    esa sede es una de las suyas. `None` es un registro sin sede: pertenece al
+    consolidado, que un usuario acotado no ve, así que no lo recibe. Falla
+    cerrado, también si al usuario acotado no le queda ninguna sede.
+    """
+    users = User.objects.filter(tenant=tenant, role__in=["admin", "operator"], is_active=True)
+    if facility_id is TENANT_WIDE:
+        return list(users)
+    return [user for user in users if _may_see_facility(user, facility_id)]
+
+
+def _may_see_facility(user, facility_id):
+    if user.role == User.Role.ADMIN:
+        return True
+    ids = permitted_facility_ids(user)
+    return ids is None or facility_id in ids
+
+
+def _notify_tenant_admins(
+    tenant, ntype, message, titulo="", metadata=None, referencia_id=None, *, facility_id
+):
+    admins = event_recipients(tenant, facility_id)
     created = Notification.objects.bulk_create(
         [
             Notification(
@@ -106,6 +135,7 @@ def _notificar_dosis_proximas():
                 "fecha_programada": str(d.fecha_programada),
             },
             referencia_id=d.id,
+            facility_id=d.animal.facility_id,
         )
 
 
@@ -140,13 +170,16 @@ def _notificar_vacunas_vencidas():
                 "fecha_programada": str(d.fecha_programada),
             },
             referencia_id=d.id,
+            facility_id=d.animal.facility_id,
         )
 
 
 def _notificar_stock_critico():
     """08:00 — insumos con quantity < min_quantity → stock_critico."""
     hoy = timezone.localdate()
-    suministros_qs = Supply.objects.filter(quantity__lt=F("min_quantity")).select_related("tenant")
+    suministros_qs = Supply.objects.filter(
+        quantity__lt=F("min_quantity"), deleted_at__isnull=True
+    ).select_related("tenant")
     for s in suministros_qs:
         already = Notification.objects.filter(
             tenant=s.tenant,
@@ -173,6 +206,7 @@ def _notificar_stock_critico():
                 "unit": s.unit,
             },
             referencia_id=s.id,
+            facility_id=s.facility_id,
         )
 
 

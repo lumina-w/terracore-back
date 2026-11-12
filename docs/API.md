@@ -1254,6 +1254,24 @@ Las notificaciones las generan señales `post_save` / `post_delete` sobre los
 modelos operativos. Cada una pertenece a un destinatario (`recipient`) dentro
 del tenant: un usuario solo ve las suyas, salvo en el listado global.
 
+**Destinatarios.** Un evento lo reciben los admin y operarios activos del tenant, y quien lo
+hizo (su copia nace leída). Si el evento habla de un registro con sede, solo lo reciben quienes
+pueden ver esa sede, con la misma regla de los listados (`UserFacilityPermission`, ver
+Facilities): los admin siempre, un operario sin sedes asignadas también, y un operario acotado
+solo si la sede es una de las suyas. Un registro sin sede es del consolidado y no le llega a un
+operario acotado. Quien hizo el cambio conserva su copia en cualquier caso.
+
+- **Con sede:** animales, cultivos, insumos, herramientas, lotes, compras y pérdidas (su
+  `facility`); las vacunas (la sede del animal); una sede (ella misma); y las alertas
+  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy`,
+  `vacuna_vencida` y `dosis_completada`, en la app y por WhatsApp.
+- **Del tenant (los reciben todos, como siempre):** usuarios, proveedores, accesos a sedes,
+  datos de la empresa, plan, tipo de operación, método de pago, pagos y los resúmenes de
+  importación o exportación CSV (`csv_import_request`, `csv_export_completado`), que solo traen
+  el módulo y el número de filas.
+
+El recorte se aplica al crear la notificación: las que ya existían no cambian.
+
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
@@ -1290,7 +1308,9 @@ guarda `whatsapp_consent_at` y el número autorizado. Si luego cambias de teléf
 detiene (`whatsapp_active: false`) hasta que vuelvas a activarlo. El teléfono nunca sale
 completo, solo enmascarado. `whatsapp_available` dice si el servidor tiene WhatsApp configurado.
 
-Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), agrupadas en
+Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), y solo a
+quien recibe la notificación (una alerta de un registro con sede no sale a un operario que no
+puede ver esa sede, ver Destinatarios), agrupadas en
 `stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
 `animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`) y `billing` (`trial_10_days`,
 `trial_5_days`, `trial_expired`, `payment_declined`), y nunca las copias que nacen leídas (las
@@ -1334,9 +1354,11 @@ modelo habla; las ediciones traen `metadata.cambios`.
   `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
   insumos, herramientas y producción las hace el cliente (outbox de `/sync/` o REST fila a
   fila): las registra `log-csv`, y el push de `/sync/` agrupa las filas.
-- **`/sync/` (push)**: una entrada por modelo y verbo; con varios registros es una agrupada
+- **`/sync/` (push)**: una entrada por modelo, verbo y sede; con varios registros es una agrupada
   (`metadata.agrupado: true`, `cantidad`, `items`, mismo `type` que la individual, p. ej.
-  `animal_created` con "creó 4 animales: ..."). Un registro rechazado no deja entrada.
+  `animal_created` con "creó 4 animales: ..."). La sede es parte del grupo porque el resumen
+  nombra los registros: un push con registros de dos sedes deja un resumen por sede, y cada uno
+  llega solo a quien puede ver esa sede. Un registro rechazado no deja entrada.
 - **Sin usuario** (comandos, admin interno, otro tenant) no se registra, salvo `plan_changed`
   y `payment_*`, que llegan por webhook y avisan a los admins sin actor.
 - Retención: 90 días (antes 30).
@@ -1873,8 +1895,8 @@ no entra (es del lote). La rentabilidad por lote sigue en `/finance/batch-costs/
 
 **Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
 supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una
-notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el lote siga
-en rojo.
+notificación `lote_sobrecosto` para los admin y los operarios que pueden ver la sede del lote
+(ver Notifications, Destinatarios). No se re-notifica mientras el lote siga en rojo.
 
 **Fuera de alcance (pendiente):** integración DIAN/NIIF, API de integraciones
 externas y forecasting. La vista financiera por sede ya existe (`?facility=`
@@ -1924,7 +1946,9 @@ suave) queda libre: se puede crear otra sede, o renombrar una, con ese nombre.
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
 asignadas ve únicamente esas sedes, y un usuario al que nunca se le asignó una sigue
-viendo el consolidado. El recorte se suma al de tenant, nunca lo sustituye.
+viendo el consolidado. Las notificaciones siguen la misma regla: la actividad y las alertas de
+un registro de otra sede no le llegan (ver Notifications, Destinatarios). El recorte se suma
+al de tenant, nunca lo sustituye.
 
 **Retirar la última sede no abre el consolidado.** El primer acceso que recibe un usuario
 lo marca como acotado (`User.facility_access_restricted`, que no se apaga al retirar
@@ -1934,7 +1958,9 @@ pull de `/sync/` salen vacíos y escribir con `facility` responde `400` ("No tie
 a esta sede."), hasta que un administrador le asigne otra sede. Antes quedaba sin filas y,
 por tanto, sin restricción (veía todo el tenant). El admin sigue sin restricción aunque
 tenga la marca. La migración `facilities 0005_mark_restricted_users` marca a quienes ya
-tenían algún acceso. No hay endpoint que apague la marca. El campo `role`
+tenían algún acceso. No hay endpoint que apague la marca.
+
+El campo `role`
 existe en el schema pero **no se usa para autorización todavía**: el rol efectivo
 sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un acceso
 se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
