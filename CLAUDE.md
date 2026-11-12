@@ -357,9 +357,20 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
 - **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
   consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
+- **Histórico consolidado y por sede**: `FinancialStatement.facility` (`null` = consolidado, que es lo
+  que son todas las filas anteriores a la columna; una sede = el P&L de esa sede) con dos únicos
+  parciales por período, uno por caso. `GET /finance/statements/` sin `?facility=` lista y regenera
+  solo el consolidado; con `?facility=` lista y regenera solo el mes en curso de esa sede. El
+  histórico de una sede empieza el mes en que se lista por primera vez. Las sedes no tienen que sumar
+  el consolidado (un registro sin sede solo cuenta ahí). El permiso vive en
+  `finance.services.statement_history_scope` y va antes de calcular o guardar: un usuario acotado
+  recibe el histórico de cada sede suya y nunca el consolidado (`403`). `generate_statement(persist=True)`
+  calcula con la sede entera a la vista, sin el recorte de `user`. Un camino nuevo que lea o guarde
+  statements pasa por `statement_history_scope` y `statement_history_rows`, o mezcla los dos historiales.
 - **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
   `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
-  (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
+  (consolidado sin `?facility=`, que un usuario acotado no recibe; de una sede con `?facility=`, para
+  quien puede verla); máx. 366 días y `end <= hoy`. Patrimonio
   siempre es de hoy (`equity_as_of`). No persiste jamás.
 - **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que

@@ -2027,8 +2027,8 @@ Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gatin
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
-`summary/`, `batch-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
-`statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
+`summary/`, `statements/` (listado, detalle y `range/`), `batch-costs/`, `purchases/` y
+`losses/` aceptan `?facility=<uuid>`. `suppliers/` no, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
@@ -2053,9 +2053,9 @@ Niveles de plan usados abajo:
 | Method | Path | Auth | Plan | Description |
 |--------|------|:----:|------|-------------|
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
-| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
-| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
-| `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/` (ver abajo) |
+| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`): el consolidado, o el de una sede con `?facility=`. Al listar genera/actualiza el statement del mes en curso de ese histórico. Campos expuestos según plan (ver abajo) |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement, consolidado o de una sede, para quien puede ver ese histórico (ver abajo). Con `?facility=` solo responde filas de esa sede |
+| `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/`, `?facility=` incluido (ver abajo) |
 | `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
@@ -2120,12 +2120,45 @@ movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como ga
 `production_costs` pasan a verse también en Semilla. Una fila de un mes anterior generada antes de
 esta regla trae esas cifras en 0.
 
+**Histórico consolidado y por sede.** `FinancialStatement.facility` dice de quién es cada fila:
+`null` es el consolidado de la empresa y un id, el P&L de esa sede sola. Cada fila trae `facility`
+(el id o `null`). Son dos historiales que nunca se mezclan en una respuesta:
+
+- **Sin `?facility=`**: solo las filas consolidadas, como siempre. Al listar se genera o actualiza
+  la consolidada del mes en curso y ninguna fila de sede.
+- **Con `?facility=<uuid>`**: solo las filas de esa sede. Al listar se genera o actualiza la fila
+  del mes en curso de esa sede (`update_or_create` por tenant, sede y período) y no se toca ni la
+  consolidada ni la de otra sede. La sede se valida como en el resto
+  (`400 {"detail": "Sede no encontrada."}` si no existe, es de otro tenant o está eliminada).
+- **Desde cuándo hay histórico.** Los meses guardados antes de esta columna son el histórico
+  consolidado y lo siguen siendo (no hubo migración de datos). El de una sede empieza el mes en que
+  se lista por primera vez con `?facility=`; un mes anterior solo existe si se listó mientras era el
+  mes en curso, la misma regla del consolidado.
+- **Las sedes no tienen que sumar el consolidado.** Un registro sin sede solo cuenta en el
+  consolidado, así que mientras haya datos sin asignar la suma de las filas por sede de un mes no
+  da la fila consolidada. Las cifras de una sede son las de `/finance/summary/?facility=` para el
+  mismo mes.
+- **Quién lee qué.** Un usuario sin restricción de sedes (el admin siempre) lee el consolidado y
+  el de cualquier sede. Un usuario acotado a sedes lee el histórico de cada una de las suyas y
+  nunca el consolidado: sin `?facility=` recibe `403` ("El histórico consolidado es de toda la
+  empresa y tu usuario está limitado a ciertas sedes. Usa ?facility= con una de tus sedes para ver
+  su histórico.") y con una sede que no es suya, `403` ("No tienes acceso al histórico de esta
+  sede. Usa ?facility= con una de tus sedes."). El permiso se comprueba antes de calcular o guardar
+  nada, y la fila guardada se calcula con la sede entera a la vista, nunca recortada por los
+  permisos de quien la pidió: es la misma fila para todos los que pueden ver esa sede.
+- **Detalle (`/statements/{id}/`).** Con `?facility=` aplica el permiso de arriba y busca solo
+  entre las filas de esa sede (`404` si la fila es del consolidado o de otra sede). Sin el
+  parámetro, un usuario sin restricción lee por id cualquier fila del tenant y uno acotado solo las
+  de sus sedes; para él cualquier otro id (el consolidado, otra sede o uno que no existe) responde
+  el mismo `403` del listado. Las filas de una sede eliminada se conservan pero no se leen (`404`).
+
 **`GET /finance/statements/range/?start=YYYY-MM-DD&end=YYYY-MM-DD`** (Semilla+, solo lectura): el P&L de
 cualquier rango (semana, 3 o 6 meses, personalizado) con el mismo cálculo de `build_statement_data`;
-no escribe nada. Misma regla que `/finance/statements/`: es consolidado (`?facility=` responde `400`
-con `detail`) y un usuario acotado a sedes recibe `403`; los campos que se ven dependen del plan,
+no escribe nada. Misma regla que `/finance/statements/`: sin `?facility=` es el consolidado, que un
+usuario acotado a sedes no recibe (`403`), y con `?facility=<uuid>` es el de esa sede, con la misma
+validación y el mismo permiso que el listado; con o sin sede nunca persiste. Los campos que se ven dependen del plan,
 igual que en las filas de ese listado. Respuesta `200`: la forma de una fila de `/statements/`
-(`id`, `period_start`, `period_end`, `period_type` = `"personalizado"`, `plan_level`, `revenue_total`,
+(`id`, `facility`, `period_start`, `period_end`, `period_type` = `"personalizado"`, `plan_level`, `revenue_total`,
 `revenue_by_product`, `health_expenses`, `expenses_total`, `net_profit`, `inventory_value`,
 `livestock_value`, `estimated_equity`, `animal_expenses`, `crop_expenses`, `animal_sales`,
 `supply_expenses`, `production_costs` y, según plan, `tools_value`/`tool_expenses`/`tools_applicable`,
@@ -2236,11 +2269,12 @@ se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
 `(user, facility)` existente devuelve `400`.
 
 Un usuario acotado que pide `?facility=` de una sede que no tiene asignada recibe una
-lista vacía, no sus datos. `GET /finance/statements/` se le rechaza con `403`: el
-histórico no tiene columna de sede, así que no se puede servir recortado. El detalle
-`GET /finance/statements/{id}/` se le rechaza igual, con el mismo `403` y el mismo
-`detail`: sirve la misma fila consolidada que el listado, así que negar solo el listado
-dejaba la lectura abierta por id.
+lista vacía, no sus datos. El histórico de finanzas es la excepción, porque no se puede
+servir recortado: `GET /finance/statements/` sin `?facility=` (el consolidado) se le rechaza
+con `403`, igual que `statements/range/` y que el detalle `GET /finance/statements/{id}/` de
+una fila consolidada, con el mismo `detail`; con `?facility=` de una de sus sedes recibe el
+histórico de esa sede, y con el de otra, `403` (ver
+[Histórico consolidado y por sede](#finance--apiv1finance)).
 
 **Escritura con sede.** La restricción también vale al escribir, no solo al leer. Un
 usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
@@ -2342,6 +2376,8 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
+| `GET /finance/statements/`, `GET /finance/statements/{id}/` | Histórico de P&L guardado de esa sede (sus filas, nunca las consolidadas) |
+| `GET /finance/statements/range/` | P&L del rango de esa sede, al vuelo |
 | `GET /finance/batch-costs/` | Ranking de márgenes de los lotes de esa sede |
 | `GET /finance/purchases/` | Compras registradas contra esa sede |
 | `GET /finance/losses/` | Pérdidas registradas contra esa sede |
@@ -2356,10 +2392,11 @@ Reglas:
 - Los registros **sin sede asignada** (solo los anteriores a que la sede fuera obligatoria)
   solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
-- `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
-  devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila
-  por (tenant, período) sin columna de sede, así que guardarlo por sede pisaría el
-  consolidado. Para el P&L de una sede está `/finance/summary/?facility=`.
+- `GET /finance/statements/`, `GET /finance/statements/{id}/` y `statements/range/` aceptan
+  el filtro desde que el histórico se guarda también por sede (`FinancialStatement.facility`):
+  sin él responden el consolidado y con él, el de esa sede, que son filas distintas. A
+  diferencia de los listados, un usuario acotado que pide una sede que no es suya recibe
+  `403`, no una lista vacía (ver [Finance](#finance--apiv1finance)).
 - `GET /finance/suppliers/` es siempre consolidado: un proveedor se contrata a nivel de
   empresa y se le compra desde cualquier sede, así que `Supplier` no tiene columna de
   sede. El parámetro se ignora en vez de devolver `400`, para que un cliente con selector

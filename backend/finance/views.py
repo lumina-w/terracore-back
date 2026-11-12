@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
@@ -20,11 +21,7 @@ from core.permissions import (
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from facilities.services import (
-    permitted_facility_ids,
-    resolve_facility,
-    scope_to_permitted_facilities,
-)
+from facilities.services import resolve_facility, scope_to_permitted_facilities
 
 from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
 from .serializers import (
@@ -37,30 +34,19 @@ from .serializers import (
 from .services import (
     crop_profitability,
     current_month_bounds,
+    deny_unreadable_statement,
     generate_statement,
     month_label,
+    readable_statements,
+    refresh_current_statement,
+    statement_history_rows,
+    statement_history_scope,
     summary_methodology,
     tenant_plan_level,
     tools_apply,
 )
 
 _WRITE_PERMS = IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly
-
-# Mismo texto para el listado y el detalle del histórico: es la misma regla, y
-# quien la recibe en /statements/{id}/ necesita la misma salida que en el listado.
-_STATEMENTS_SCOPED_USER_DENIED = (
-    "El histórico de statements es consolidado de toda la empresa y "
-    "tu usuario está limitado a ciertas sedes. Usa /finance/summary/ "
-    "para el P&L de las tuyas."
-)
-
-# Igual de compartido: el listado y el detalle rechazan `?facility=` con el mismo
-# 400, porque ninguno de los dos tiene columna de sede que filtrar.
-_STATEMENTS_FACILITY_PARAM_REFUSED = (
-    "El histórico de statements es consolidado. Para el P&L "
-    "de una sede usa /finance/summary/?facility=."
-)
-
 
 _SUPPLIER_NAME_TAKEN = "Ya existe un proveedor con este nombre."
 
@@ -217,8 +203,9 @@ def _parse_range_date(params, name):
 
 class StatementRangeView(APIView):
     """P&L de un rango de fechas, calculado on-demand y nunca persistido. Mismo plan,
-    rol y alcance que `/finance/statements/`: es consolidado (`?facility=` es 400) y un
-    usuario acotado a sedes no lo recibe."""
+    rol y alcance que `/finance/statements/`: sin `?facility=` es el consolidado, que un
+    usuario acotado a sedes no recibe, y con `?facility=` es el de esa sede, para quien
+    puede verla (`statement_history_scope`)."""
 
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
 
@@ -227,10 +214,7 @@ class StatementRangeView(APIView):
         tenant = request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        if request.query_params.get("facility"):
-            raise ValidationError({"detail": _STATEMENTS_FACILITY_PARAM_REFUSED})
-        if permitted_facility_ids(request.user) is not None:
-            raise PermissionDenied(_STATEMENTS_SCOPED_USER_DENIED)
+        facility = statement_history_scope(tenant, request.user, request.query_params)
 
         start = _parse_range_date(request.query_params, "start")
         end = _parse_range_date(request.query_params, "end")
@@ -242,7 +226,11 @@ class StatementRangeView(APIView):
             raise ValidationError({"end": f"El rango no puede pasar de {MAX_RANGE_DAYS} días."})
 
         level = tenant_plan_level(tenant)
-        stmt = generate_statement(tenant, start, end, level, persist=False)
+        # El permiso ya pasó; el recorte de `user` va igual, como segunda barrera:
+        # con una sede permitida no cambia ninguna cifra.
+        stmt = generate_statement(
+            tenant, start, end, level, persist=False, facility=facility, user=request.user
+        )
         stmt.period_type = FinancialStatement.PeriodType.PERSONALIZADO
         data = FinancialStatementSerializer(stmt, context={"request": request}).data
         return Response(
@@ -261,12 +249,18 @@ class StatementRangeView(APIView):
 )
 class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    Histórico persistido de P&L. Al listar, genera/actualiza el statement del
-    mes en curso (update_or_create por período) para que siempre haya al menos el
+    Histórico persistido de P&L: el consolidado de la empresa (sin `?facility=`)
+    o el de una sede (`?facility=`), que son dos listas que nunca se mezclan. Al
+    listar, genera/actualiza el statement del mes en curso de ese histórico
+    (update_or_create por sede y período) para que siempre haya al menos el
     actual; los meses anteriores existen si se consultaron antes. El nivel de
     detalle se deriva del tenant, no del usuario que llama, para que el dato
     persistido sea estable. La generación proactiva de todos los meses queda
     para un command/cron futuro.
+
+    Quién lee qué lo decide `finance.services` (`statement_history_scope`,
+    `readable_statements`): un usuario acotado a sedes recibe el histórico de
+    cada una de las suyas y nunca el consolidado.
     """
 
     serializer_class = FinancialStatementSerializer
@@ -279,44 +273,36 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return tenant
 
+    def _history_scope(self):
+        """La sede del histórico pedido (`None` = consolidado), con su permiso ya
+        comprobado. Una vez por request: lo usan `list` y `get_queryset`."""
+        if not hasattr(self, "_scope"):
+            self._scope = statement_history_scope(
+                self._tenant(), self.request.user, self.request.query_params
+            )
+        return self._scope
+
+    def _asks_by_id_only(self):
+        return self.action == "retrieve" and not self.request.query_params.get("facility")
+
     def get_queryset(self):
-        return FinancialStatement.objects.for_tenant(self._tenant())
-
-    def _deny_if_scoped_to_facilities(self, user):
-        """El histórico es un informe de empresa y no se puede servir recortado:
-        la tabla guarda una fila por período sin columna de sede. A quien está
-        limitado a unas sedes se le niega entero, en vez de entregarle cifras
-        consolidadas que incluyen sedes que no le corresponden. Vale igual para
-        el detalle: leer una fila por id expone el mismo consolidado que el
-        listado."""
-        if permitted_facility_ids(user) is not None:
-            raise PermissionDenied(_STATEMENTS_SCOPED_USER_DENIED)
-
-    def _refuse_facility_param(self, request):
-        """El histórico persistido no tiene columna de sede: hay una fila por
-        período y tenant. Aceptar el filtro devolvería cifras consolidadas
-        bajo la etiqueta de una sede, que es peor que no ofrecerlo. Vale igual
-        para el detalle: leer una fila por id con `?facility=` es la misma
-        petición engañosa que en el listado."""
-        if request.query_params.get("facility"):
-            raise ValidationError({"detail": _STATEMENTS_FACILITY_PARAM_REFUSED})
+        tenant = self._tenant()
+        if self._asks_by_id_only():
+            return readable_statements(tenant, self.request.user)
+        # El listado, y el detalle con `?facility=`: solo las filas de ese
+        # histórico, así que una fila nunca sale bajo la sede de otra.
+        return statement_history_rows(tenant, self._history_scope())
 
     def get_object(self):
-        self._deny_if_scoped_to_facilities(self.request.user)
-        return super().get_object()
-
-    def retrieve(self, request, *args, **kwargs):
-        self._tenant()
-        self._refuse_facility_param(request)
-        return super().retrieve(request, *args, **kwargs)
+        try:
+            return super().get_object()
+        except Http404:
+            if self._asks_by_id_only():
+                deny_unreadable_statement(self.request.user)
+            raise
 
     def list(self, request, *args, **kwargs):
-        tenant = self._tenant()
-        self._refuse_facility_param(request)
-        self._deny_if_scoped_to_facilities(request.user)
-        period_start, period_end = current_month_bounds()
-        level = tenant_plan_level(tenant)
-        generate_statement(tenant, period_start, period_end, level, persist=True)
+        refresh_current_statement(self._tenant(), request.user, self._history_scope())
         return super().list(request, *args, **kwargs)
 
 

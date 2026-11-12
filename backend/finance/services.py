@@ -3,20 +3,26 @@ Generación del P&L (FinancialStatement) a partir de datos operativos.
 
 El summary usa esto on-demand (sin persistir): un GET nunca escribe un
 statement, se calcula al vuelo, igual que hacía FinanceSummaryView. El
-endpoint /statements/ sí persiste (get_or_create) el período consultado para
-dar histórico inspeccionable, pero eso vive en el ViewSet, no aquí.
+endpoint /statements/ sí persiste (update_or_create) el mes en curso del
+histórico que se lista, el consolidado o el de una sede: ver
+`statement_history_scope` y `refresh_current_statement`.
 """
 
 from calendar import monthrange
 from decimal import Decimal
 
-from django.db.models import Case, DecimalField, F, Sum, When
+from django.db.models import Case, DecimalField, F, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from animals.models import Animal
 from crops.models import Crop
-from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
+from facilities.services import (
+    permitted_facility_ids,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
@@ -498,36 +504,142 @@ def generate_statement(
 ):
     """
     Construye el FinancialStatement del período. persist=False (default) lo
-    devuelve sin guardar (uso on-demand del summary). persist=True hace
-    update_or_create por (tenant, período, tipo) y actualiza los valores.
+    devuelve sin guardar (uso on-demand del summary y de los rangos).
+    persist=True hace update_or_create por (tenant, sede, período, tipo) y
+    actualiza los valores.
 
-    Un statement acotado a una sede nunca se persiste: la tabla tiene una fila
-    por (tenant, período) sin columna de sede, así que guardarlo pisaría el
-    histórico consolidado con el de una sola sede.
+    `facility` decide de quién es la fila que se guarda: sin sede es el
+    consolidado de la empresa y con sede, el histórico de esa sede. Cada llamada
+    toca solo la suya: la del consolidado nunca escribe una fila de sede y la de
+    una sede nunca escribe el consolidado ni la de otra sede.
+
+    Un statement que se persiste se calcula siempre con la sede (o la empresa)
+    entera a la vista, nunca recortado por los permisos de quien lo pide: la fila
+    la leen después todos los que pueden ver esa sede. Por eso al persistir no se
+    aplica el recorte de `user`; quien llama comprueba antes que el usuario puede
+    ver ese histórico (`statement_history_scope`).
     """
-    if persist and facility is not None:
-        raise ValueError("Un statement por sede no se persiste: el histórico es consolidado.")
-    # Mismo motivo para el recorte por permisos: lo que ve un usuario limitado
-    # a una sede es un subconjunto, y persistirlo dejaría el histórico de la
-    # empresa con las cifras de una sola sede.
-    if persist and permitted_facility_ids(user) is not None:
-        raise ValueError("Un statement acotado por permisos de sede no se persiste.")
+    # Segunda barrera, por si quien llama se saltó el permiso: nunca se guarda un
+    # histórico a nombre de un usuario que no lo puede ver (el consolidado para
+    # uno acotado a sedes, o una sede que no es de las suyas). Falla cerrado.
+    if persist:
+        permitted = permitted_facility_ids(user)
+        if permitted is not None and (facility is None or facility.pk not in permitted):
+            raise ValueError("No se persiste un histórico que el usuario no puede ver.")
 
     data = build_statement_data(
-        tenant, period_start, period_end, plan_level, facility=facility, user=user
+        tenant,
+        period_start,
+        period_end,
+        plan_level,
+        facility=facility,
+        user=None if persist else user,
     )
     if not persist:
-        return FinancialStatement(tenant=tenant, **data)
+        return FinancialStatement(tenant=tenant, facility=facility, **data)
 
     defaults = {k: v for k, v in data.items() if k not in ("period_start", "period_end")}
     stmt, _created = FinancialStatement.objects.update_or_create(
         tenant=tenant,
+        facility=facility,
         period_start=period_start,
         period_end=period_end,
         period_type=FinancialStatement.PeriodType.MENSUAL,
         defaults=defaults,
     )
     return stmt
+
+
+# ── Histórico: consolidado o por sede ──────────────────────────────────────
+
+# Mismo texto para el listado, el detalle y el rango: es la misma regla, y quien
+# la recibe en /statements/{id}/ necesita la misma salida que en el listado.
+STATEMENTS_SCOPED_USER_DENIED = (
+    "El histórico consolidado es de toda la empresa y tu usuario está limitado "
+    "a ciertas sedes. Usa ?facility= con una de tus sedes para ver su histórico."
+)
+
+STATEMENTS_FACILITY_NOT_PERMITTED = (
+    "No tienes acceso al histórico de esta sede. Usa ?facility= con una de tus sedes."
+)
+
+
+def statement_history_scope(tenant, user, params):
+    """De quién es el histórico que pide el request: `None` es el consolidado y
+    una `Facility`, el de esa sede. Es el permiso del listado, del detalle con
+    `?facility=` y del rango, y va antes de calcular o guardar nada.
+
+    - `?facility=` se valida contra el tenant (`resolve_facility`: una sede
+      desconocida, de otro tenant o eliminada es un 400).
+    - Sin sede se pide el consolidado, que un usuario acotado a sedes no recibe
+      (403): incluye sedes que no le corresponden y los registros sin sede.
+    - Con sede, un usuario acotado tiene que tenerla entre las suyas (403 si no).
+      Uno acotado sin ninguna sede (`set()`) no pasa por ninguna.
+    """
+    facility = resolve_facility(tenant, params)
+    permitted = permitted_facility_ids(user)
+    if facility is None:
+        if permitted is not None:
+            raise PermissionDenied(STATEMENTS_SCOPED_USER_DENIED)
+        return None
+    if permitted is not None and facility.pk not in permitted:
+        raise PermissionDenied(STATEMENTS_FACILITY_NOT_PERMITTED)
+    return facility
+
+
+def statement_history_rows(tenant, facility):
+    """Filas persistidas de un histórico y solo de ese: las del consolidado
+    (`facility IS NULL`) o las de una sede, nunca mezcladas."""
+    rows = FinancialStatement.objects.for_tenant(tenant)
+    if facility is None:
+        return rows.filter(facility__isnull=True)
+    return rows.filter(facility=facility)
+
+
+def refresh_current_statement(tenant, user, facility):
+    """Genera o actualiza la fila del mes en curso del histórico que se va a
+    listar. Es lo que hace que el histórico de una sede empiece el mes en que se
+    lista por primera vez, igual que siempre pasó con el consolidado; los meses
+    anteriores existen solo si se listaron mientras eran el mes en curso.
+
+    `facility` viene de `statement_history_scope`, que ya comprobó el permiso de
+    `user`. La fila se calcula con la sede entera a la vista, sin su recorte.
+    """
+    period_start, period_end = current_month_bounds()
+    return generate_statement(
+        tenant,
+        period_start,
+        period_end,
+        tenant_plan_level(tenant),
+        persist=True,
+        facility=facility,
+        user=user,
+    )
+
+
+def readable_statements(tenant, user):
+    """Filas que el usuario puede leer por id, sin `?facility=`.
+
+    Sin restricción de sedes: el consolidado y el histórico de cada sede vigente.
+    Acotado a sedes: solo el histórico de las suyas, nunca el consolidado. Una
+    sede eliminada (borrado suave) no se lee, igual que `?facility=` la da por
+    no encontrada; sus filas quedan guardadas.
+    """
+    rows = FinancialStatement.objects.for_tenant(tenant)
+    permitted = permitted_facility_ids(user)
+    if permitted is None:
+        return rows.filter(Q(facility__isnull=True) | Q(facility__deleted_at__isnull=True))
+    return rows.filter(facility__in=permitted, facility__deleted_at__isnull=True)
+
+
+def deny_unreadable_statement(user):
+    """Qué recibe quien pide por id, sin `?facility=`, una fila que no está entre
+    las que puede leer. A un usuario acotado a sedes se le responde el mismo 403
+    que en el listado, sea la fila el consolidado, la de otra sede o no exista:
+    es la regla de siempre para él y no le dice cuál de las tres es. Para el
+    resto no hace nada y el detalle responde su 404."""
+    if permitted_facility_ids(user) is not None:
+        raise PermissionDenied(STATEMENTS_SCOPED_USER_DENIED)
 
 
 # ── LoteCost: costo y margen por lote ──────────────────────────────────────
