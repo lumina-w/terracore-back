@@ -36,6 +36,7 @@ def _payment_method(tenant):
     return PaymentMethod.objects.create(
         tenant=tenant,
         wompi_token="tok_test",
+        wompi_payment_source_id=3891,
         last_four="4242",
         card_brand="VISA",
     )
@@ -44,7 +45,7 @@ def _payment_method(tenant):
 def _wompi_returns(status, tx_id="wompi-tx-1"):
     return patch.object(
         services.wompi_service,
-        "charge_card",
+        "charge_payment_source",
         return_value={"id": tx_id, "status": status},
     )
 
@@ -162,7 +163,7 @@ class TestProcessChargeWompiError:
 
         with patch.object(
             services.wompi_service,
-            "charge_card",
+            "charge_payment_source",
             side_effect=RuntimeError("Wompi connection error"),
         ):
             payment = services.process_charge(tenant)
@@ -296,7 +297,7 @@ class TestProcessChargeDailyIdempotency:
         tenant = self._due()
 
         with patch.object(
-            services.wompi_service, "charge_card", side_effect=RuntimeError("boom")
+            services.wompi_service, "charge_payment_source", side_effect=RuntimeError("boom")
         ) as charge:
             for _ in range(3):
                 services.process_charge(tenant)

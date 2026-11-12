@@ -1055,17 +1055,19 @@ tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-ob
 | `GET` | `/production/batches/` | List batches |
 | `POST` | `/production/batches/` | Create batch |
 | `GET` | `/production/batches/{id}/` | Batch detail |
-| `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin) |
-| `DELETE` | `/production/batches/{id}/` | Soft-delete batch |
+| `PUT`, `PATCH` | `/production/batches/{id}/` | Update batch (sin `responsible` para no-admin); el stock sigue a `supplies_used` |
+| `DELETE` | `/production/batches/{id}/` | Soft-delete batch; devuelve a los insumos lo que tenía descontado |
 | `POST` | `/production/batches/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
-| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
+| `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin); devuelve el stock de cada lote |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
 cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
 Solo Admin, igual que el `DELETE` individual: un Operario recibe `403` (antes
 pasaba, porque la acción es un `POST`). Deja una línea de auditoría por lote
 borrado, la misma que el `DELETE` individual, y solo cuando el borrado de todos
-ya quedó guardado.
+ya quedó guardado. Cada lote devuelve su stock en esa misma transacción (ver
+"Editar y borrar: el stock sigue al lote"): si uno falla, no se borra ninguno ni
+se devuelve nada.
 
 **`POST .../import/`.** Una fila que falla por un error inesperado sale en
 `errors` como `{"row", "detail"}` con un mensaje genérico ("No se pudo importar
@@ -1096,6 +1098,62 @@ bloqueada. Si otro movimiento concurrente lo deja corto justo entre la
 validación y el descuento, el `400` usa la otra forma del Caso 3: `detail`
 más `available`, `requested` y `unit` al mismo nivel (un solo insumo, no una
 lista), la misma que usa el reverso de un movimiento de inventario.
+
+#### Editar y borrar: el stock sigue al lote
+
+El servidor es el dueño del efecto de un lote sobre el stock durante toda su
+vida. El cliente no ajusta insumos después de editar o borrar un lote: si lo
+hace, el movimiento queda contado dos veces.
+
+**`PUT`/`PATCH` con `supplies_used`.** Se compara, insumo por insumo, lo que el
+lote tenía guardado con lo que llega (las líneas con `supply_id`, sumadas por
+insumo como en el alta) y se mueve solo la diferencia, en la misma transacción
+que el guardado:
+
+| Cambio en el insumo | Stock | `StockMovement` |
+|---|---|---|
+| Sube, o entra al lote | se descuenta la diferencia | salida "Producción registrada", nota `Lote <batch_code>` (el mismo del alta) |
+| Baja, o sale del lote | se devuelve la diferencia | entrada "Producción registrada", nota `Devolución por edición del lote <batch_code>` |
+| Igual | nada | ninguno |
+
+- Un update sin `supplies_used` no toca el stock. Uno que la manda igual a la
+  guardada tampoco, así que repetir la misma escritura no mueve nada.
+- La diferencia se calcula contra la fila del lote bloqueada, no contra la copia
+  que leyó el cliente: de dos ediciones simultáneas, la segunda parte de lo que
+  dejó la primera. Editar un lote que otro acaba de borrar es `404`.
+- Descontar de más exige lo mismo que el alta: el insumo vivo y en una sede
+  permitida para el usuario. Si no, `400` con `errors.supplies_used`.
+- Sin stock para lo que se pide de más, `400` con el Caso 3 del alta: `detail`
+  más `insufficient_supplies`. Aquí `requested` es **lo que falta por
+  descontar** (lo nuevo menos lo que el lote ya tenía), que es lo que se compara
+  con `available`. Se valida con los insumos bloqueados, así que no hay segunda
+  forma del error.
+- Con cualquiera de esos `400` no cambia nada: ni el lote, ni su `version`, ni
+  el stock de ningún insumo, tampoco el de los que la misma edición devolvía.
+- Devolver nunca falla y no depende de la sede del insumo: deshace un consumo
+  del propio lote, que el usuario sí puede editar. A un insumo borrado no se le
+  devuelve nada ni queda movimiento (igual que al borrar una vacuna): quitar su
+  línea del lote se acepta y ya.
+- Una línea sin `supply_id` (texto libre, o de un lote anterior al vínculo con
+  el inventario) nunca movió stock y no cuenta en la comparación. Vincularla a
+  un insumo en una edición es, para el stock, agregar ese insumo: se descuenta
+  entera.
+
+**`DELETE` y `bulk-delete`.** Devuelven a cada insumo todo lo que el lote tiene
+descontado en ese momento (lo que dejó la última edición), con una entrada
+"Producción registrada" y la nota `Devolución por borrado del lote
+<batch_code>`, en la misma transacción que el borrado. Un segundo `DELETE` del
+mismo lote es `404` y no devuelve otra vez.
+
+Los movimientos de devolución no llevan `unit_cost`, como el consumo: no son
+gasto ni ingreso en Finanzas (el gasto en insumos es lo pagado al entrar el
+stock). El insumo sube `updated_at`, así que el pull de `/sync/` entrega el
+stock nuevo, y no sube `version`, igual que con el consumo del alta. El costo
+del lote (`/finance/batch-costs/`) se recalcula al guardar y sigue a los
+insumos editados.
+
+No existe restaurar un lote borrado, por REST ni por `/sync/`: un borrado es
+definitivo y su devolución también.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 
@@ -1254,6 +1312,24 @@ Las notificaciones las generan señales `post_save` / `post_delete` sobre los
 modelos operativos. Cada una pertenece a un destinatario (`recipient`) dentro
 del tenant: un usuario solo ve las suyas, salvo en el listado global.
 
+**Destinatarios.** Un evento lo reciben los admin y operarios activos del tenant, y quien lo
+hizo (su copia nace leída). Si el evento habla de un registro con sede, solo lo reciben quienes
+pueden ver esa sede, con la misma regla de los listados (`UserFacilityPermission`, ver
+Facilities): los admin siempre, un operario sin sedes asignadas también, y un operario acotado
+solo si la sede es una de las suyas. Un registro sin sede es del consolidado y no le llega a un
+operario acotado. Quien hizo el cambio conserva su copia en cualquier caso.
+
+- **Con sede:** animales, cultivos, insumos, herramientas, lotes, compras y pérdidas (su
+  `facility`); las vacunas (la sede del animal); una sede (ella misma); y las alertas
+  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy`,
+  `vacuna_vencida` y `dosis_completada`, en la app y por WhatsApp.
+- **Del tenant (los reciben todos, como siempre):** usuarios, proveedores, accesos a sedes,
+  datos de la empresa, plan, tipo de operación, método de pago, pagos y los resúmenes de
+  importación o exportación CSV (`csv_import_request`, `csv_export_completado`), que solo traen
+  el módulo y el número de filas.
+
+El recorte se aplica al crear la notificación: las que ya existían no cambian.
+
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
@@ -1290,7 +1366,9 @@ guarda `whatsapp_consent_at` y el número autorizado. Si luego cambias de teléf
 detiene (`whatsapp_active: false`) hasta que vuelvas a activarlo. El teléfono nunca sale
 completo, solo enmascarado. `whatsapp_available` dice si el servidor tiene WhatsApp configurado.
 
-Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), agrupadas en
+Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar), y solo a
+quien recibe la notificación (una alerta de un registro con sede no sale a un operario que no
+puede ver esa sede, ver Destinatarios), agrupadas en
 `stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
 `animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`) y `billing` (`trial_10_days`,
 `trial_5_days`, `trial_expired`, `payment_declined`), y nunca las copias que nacen leídas (las
@@ -1334,11 +1412,14 @@ modelo habla; las ediciones traen `metadata.cambios`.
   `activity_logged: true`. No se emiten las entradas fila por fila. Las importaciones de
   insumos, herramientas y producción las hace el cliente (outbox de `/sync/` o REST fila a
   fila): las registra `log-csv`, y el push de `/sync/` agrupa las filas.
-- **`/sync/` (push)**: una entrada por modelo y verbo; con varios registros es una agrupada
+- **`/sync/` (push)**: una entrada por modelo, verbo y sede; con varios registros es una agrupada
   (`metadata.agrupado: true`, `cantidad`, `items`, mismo `type` que la individual, p. ej.
-  `animal_created` con "creó 4 animales: ..."). Un registro rechazado no deja entrada.
+  `animal_created` con "creó 4 animales: ..."). La sede es parte del grupo porque el resumen
+  nombra los registros: un push con registros de dos sedes deja un resumen por sede, y cada uno
+  llega solo a quien puede ver esa sede. Un registro rechazado no deja entrada.
 - **Sin usuario** (comandos, admin interno, otro tenant) no se registra, salvo `plan_changed`
-  y `payment_*`, que llegan por webhook y avisan a los admins sin actor.
+  y `payment_*`, que llegan por el webhook de Wompi o por la consulta periódica de cobros
+  pendientes y avisan a los admins sin actor.
 - Retención: 90 días (antes 30).
 
 Tipos añadidos (además de los existentes, `Notification.Type`):
@@ -1356,7 +1437,7 @@ Tipos añadidos (además de los existentes, `Notification.Type`):
 | `plan_changed` | Cambio de `Tenant.plan` (licencia, pago) |
 | `operation_type_changed` | `PATCH /billing/status/` |
 | `payment_method_updated` | Alta o cambio de tarjeta |
-| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi) |
+| `payment_approved` / `payment_declined` | Resultado de un pago (webhook de Wompi o consulta periódica) |
 
 `csv_import_request` es la entrada de importación (cliente o backend); el resto de tipos
 anteriores no cambia.
@@ -1505,7 +1586,9 @@ edición de la fila, entre por donde entre:
 No la suben: la creación (nace en `1`); el descuento de insumos al crear un lote
 o un registro de vacunación, por REST o por `/sync/`, porque es consecuencia de
 crear otro registro y no una edición del insumo (sí mueve `updated_at` del
-insumo, así que el pull entrega el stock descontado); y el ajuste de stock relativo
+insumo, así que el pull entrega el stock descontado); lo que editar o borrar un
+lote descuenta o devuelve a sus insumos, por la misma razón y con el mismo
+efecto sobre `updated_at`; y el ajuste de stock relativo
 que el push aplica sobre un registro con `version` vieja, que ya vuelve en
 `conflicts`.
 
@@ -1525,6 +1608,20 @@ Push del outbox: `{"<clave>": [<registro>, ...], ...}`. Cada registro es
 sin conexión y el servidor lo conserva, así el cliente edita o borra después sin
 conocer ningún id del servidor. Reenviar el mismo push no duplica filas. Un cuerpo que no es un objeto
 es `400` (`{"detail": "El cuerpo debe ser un objeto con una lista por modelo."}`).
+
+**Push reenviado.** Si la respuesta de un push se pierde, el cliente conserva su
+outbox y manda lo mismo otra vez. El servidor lo resuelve por `id`, registro por
+registro:
+
+- un alta cuyo `id` ya existe entra como update: se acepta, `version` sube a 2 y
+  no se repite lo que el alta hizo una sola vez (el descuento de insumos de un
+  lote o de una vacuna, el movimiento "Inventario inicial" de un insumo, las
+  líneas de una compra, que conservan su `id`);
+- la `quantity` del alta reenviada de un insumo no se vuelve a aplicar (ver
+  "Clientes anteriores" abajo);
+- un update ya aplicado vuelve en `conflicts` con la copia vigente, y un ajuste
+  de stock relativo ya aplicado se reconoce por su `adjustment_id`;
+- un borrado ya aplicado se acepta sin devolver stock otra vez.
 
 **Response (200):**
 
@@ -1627,7 +1724,30 @@ con `supply_id`, igual que el `create` REST. Sin stock para el total, el
 registro se rechaza con la forma del Caso 3 del contrato de errores:
 `detail` con el mensaje y `errors.insufficient_supplies` con la lista
 agrupada (`supply_id`, `supply_name`, `available`, `requested`, este último
-ya sumado). Un `supply` que llega con `quantity`
+ya sumado).
+
+Editar y borrar un `production_batches` por el push sigue la misma regla que
+por REST (ver [Editar y borrar: el stock sigue al
+lote](#editar-y-borrar-el-stock-sigue-al-lote)), en el savepoint del registro:
+
+- Un update que trae `supplies_used` descuenta o devuelve la diferencia por
+  insumo contra lo que el servidor tiene guardado, no contra lo que el
+  dispositivo creía. Sin `supplies_used`, no mueve stock.
+- Sin stock para lo que se pide de más, el registro vuelve en `rejected` con
+  `detail` y `errors.insufficient_supplies` (`requested` = lo que falta por
+  descontar); con un insumo que no se puede descontar (borrado, de otra sede,
+  inexistente), con `errors.supplies_used`. En ambos casos `record` trae la
+  copia del servidor y no cambia nada, ni lo que el mismo update devolvía.
+- Un borrado devuelve todo lo que el lote tenía descontado. Uno repetido, o de
+  un lote que ya se borró por REST, se acepta sin devolver otra vez.
+- Un update o un borrado con `version` vieja es un conflicto: no guarda, no
+  descuenta y no devuelve.
+- Reenviar el mismo push no mueve el stock dos veces. Si llega con la `version`
+  de antes es un conflicto; si llega con la vigente, lo guardado ya es lo que
+  trae y la diferencia es cero. Lo mismo vale para un alta reenviada: el lote
+  ya existe, entra como update y solo se mueve lo que cambió desde entonces.
+
+Un `supply` que llega con `quantity`
 en un `update` se traduce en un movimiento "Ajuste manual", porque
 `SupplySerializer` ignora `quantity` en las actualizaciones; un `supply`
 nuevo con `quantity > 0` deja su movimiento "Inventario inicial", igual que
@@ -1660,7 +1780,13 @@ registro trae `updated_at` (el de la copia que el cliente bajó; los clientes
 anteriores mandan la fila entera) y el del servidor es más reciente, la
 `quantity` absoluta **no se aplica**, el resto del update sí, y el registro
 vuelve en `conflicts` con la copia vigente, sin movimiento de stock. Sin
-`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre.
+`updated_at`, o con uno que no es una fecha ISO 8601, se aplica como siempre,
+con una excepción: el alta reenviada de un insumo. Llega sin `quantity_base` ni
+`updated_at` y con la cantidad con que el insumo nació; si esa `quantity` es la
+de su movimiento "Inventario inicial", no es un ajuste: el stock no se toca, el
+resto del registro se guarda y el `id` vuelve en `accepted`. Aplicarla como
+absoluta devolvía el stock a la cantidad inicial con un "Ajuste manual" y
+deshacía lo que un lote o una vacuna del primer intento ya habían descontado.
 
 Alternativas descartadas: comparar `version` en vez de `updated_at` no sirve,
 porque el consumo no la sube (subirla volvería conflicto toda edición offline
@@ -1873,8 +1999,8 @@ no entra (es del lote). La rentabilidad por lote sigue en `/finance/batch-costs/
 
 **Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
 supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una
-notificación `lote_sobrecosto` para los admins. No se re-notifica mientras el lote siga
-en rojo.
+notificación `lote_sobrecosto` para los admin y los operarios que pueden ver la sede del lote
+(ver Notifications, Destinatarios). No se re-notifica mientras el lote siga en rojo.
 
 **Fuera de alcance (pendiente):** integración DIAN/NIIF, API de integraciones
 externas y forecasting. La vista financiera por sede ya existe (`?facility=`
@@ -1924,7 +2050,9 @@ suave) queda libre: se puede crear otra sede, o renombrar una, con ese nombre.
 **`UserFacilityPermission` (híbrido):** hoy solo controla **a qué sedes** accede un
 usuario, y lo hace en todos los listados y agregados con sede: un usuario con filas
 asignadas ve únicamente esas sedes, y un usuario al que nunca se le asignó una sigue
-viendo el consolidado. El recorte se suma al de tenant, nunca lo sustituye.
+viendo el consolidado. Las notificaciones siguen la misma regla: la actividad y las alertas de
+un registro de otra sede no le llegan (ver Notifications, Destinatarios). El recorte se suma
+al de tenant, nunca lo sustituye.
 
 **Retirar la última sede no abre el consolidado.** El primer acceso que recibe un usuario
 lo marca como acotado (`User.facility_access_restricted`, que no se apaga al retirar
@@ -1934,7 +2062,9 @@ pull de `/sync/` salen vacíos y escribir con `facility` responde `400` ("No tie
 a esta sede."), hasta que un administrador le asigne otra sede. Antes quedaba sin filas y,
 por tanto, sin restricción (veía todo el tenant). El admin sigue sin restricción aunque
 tenga la marca. La migración `facilities 0005_mark_restricted_users` marca a quienes ya
-tenían algún acceso. No hay endpoint que apague la marca. El campo `role`
+tenían algún acceso. No hay endpoint que apague la marca.
+
+El campo `role`
 existe en el schema pero **no se usa para autorización todavía**: el rol efectivo
 sigue siendo `User.role` (global). No hay endpoint de update; para cambiar un acceso
 se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
@@ -2102,17 +2232,17 @@ Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccio
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`last_four`, `card_brand`), `referral_code` y `referral_editable` |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`, `last_four`, `card_brand`), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |
 | `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
-| `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta |
-| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
+| `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta: crea la fuente de pago en Wompi y solo guarda si queda `AVAILABLE` (ver "Registrar la tarjeta") |
+| `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta y anular su fuente de pago en Wompi. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
 | `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
-| `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT) |
+| `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT; ver "Webhook de Wompi") |
 
 #### Límites del plan y Herramientas
 
@@ -2210,6 +2340,68 @@ registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
 pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
 
+`has_payment_method` es `true` solo si la tarjeta **se puede cobrar**, es decir,
+si tiene fuente de pago de Wompi. **Cambio de contrato:** antes era `true` con
+cualquier tarjeta guardada. Una tarjeta guardada antes de las fuentes de pago
+solo tiene el token de tarjeta, que Wompi no deja volver a usar: para el cobro
+cuenta como no tener tarjeta, y así la muestra este endpoint:
+
+| Caso | `has_payment_method` | `payment_method_needs_update` | `last_four`, `card_brand` |
+|---|---|---|---|
+| Sin tarjeta | `false` | `false` | `null` |
+| Tarjeta con fuente de pago | `true` | `false` | los de la tarjeta |
+| Tarjeta anterior, sin fuente de pago | `false` | `true` | los de la tarjeta |
+
+Con `payment_method_needs_update=true` el cliente le pide al administrador que
+ingrese la tarjeta de nuevo (`POST /billing/payment-method/`, que la reemplaza).
+Hasta entonces el cobro la trata como "sin tarjeta": el cobro mensual deja al
+tenant `past_due` y una prueba vencida sigue en solo lectura.
+
+#### Registrar la tarjeta
+
+El navegador tokeniza la tarjeta contra Wompi con la llave pública y pide los
+tokens de aceptación (`GET {WOMPI_BASE_URL}/merchants/info` con el header
+`x-merchant-public-key`). El pagador debe aceptar en pantalla los dos documentos
+de Wompi (términos y condiciones, y autorización para el tratamiento de datos
+personales) antes de enviar. `POST /billing/payment-method/`:
+
+```json
+{
+  "wompi_token": "tok_test_...",
+  "last_four": "4242",
+  "card_brand": "VISA",
+  "acceptance_token": "<presigned_acceptance.acceptance_token>",
+  "accept_personal_auth": "<presigned_personal_data_auth.acceptance_token>"
+}
+```
+
+Los cinco campos son obligatorios (`400` con `errors` por campo si falta alguno;
+`last_four` son 4 dígitos). El backend crea la **fuente de pago** en Wompi
+(`POST /payment_sources`, con la llave privada y el correo del admin más antiguo
+del tenant) y responde `201 {"last_four", "card_brand", "created_at"}` solo si
+Wompi la deja en `AVAILABLE`. Nunca devuelve el token ni el id de la fuente de
+pago. Con ella se cobra cada mes: el token de tarjeta no se vuelve a enviar.
+
+Si no queda `AVAILABLE`, o Wompi responde con error, **no se guarda nada** (la
+tarjeta anterior, si había, sigue siendo la del tenant) y la respuesta lleva
+`detail` y un `code`:
+
+| HTTP | `code` | Cuándo |
+|---|---|---|
+| `400` | `payment_source_pending` | La fuente de pago quedó `PENDING`: el banco pide 3-D Secure, que aún no está implementado para fuentes de pago |
+| `400` | `payment_source_declined` | La fuente de pago quedó `DECLINED` |
+| `400` | `payment_source_error` | Quedó en `ERROR`, `VOIDED` o en un estado desconocido |
+| `400` | `payment_source_rejected` | Wompi respondió 4xx (token de tarjeta usado o vencido, token de aceptación vencido) |
+| `502` | `payment_gateway_error` | Wompi no respondió o respondió 5xx |
+| `503` | `payment_gateway_unavailable` | Falta `WOMPI_PRIVATE_KEY` o Wompi la rechaza (`401`): no es un problema de la tarjeta |
+
+El `POST` tiene un cupo de 10 por hora y usuario (`429` al excederlo): cada alta
+crea una fuente de pago con la llave privada del comercio.
+
+Al reemplazar o quitar una tarjeta, su fuente de pago anterior se anula en Wompi
+(`PUT /payment_sources/{id}/void`). Si esa llamada falla, el reemplazo o el
+borrado siguen adelante y el fallo queda en el log con el id de la fuente.
+
 #### Fin de la prueba
 
 La prueba dura 14 días desde el alta (`POST /auth/register/` sin
@@ -2282,9 +2474,56 @@ Hoy no puede exportarla: los pasos del flujo de exportación
 bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
 Semilla no incluye exportación en ningún estado.
 
+#### Webhook de Wompi
+
+`POST /billing/webhook/` recibe el evento con la forma que documenta Wompi: el
+`timestamp` va en la **raíz** y `signature` solo trae `properties` y `checksum`.
+
+```json
+{
+  "event": "transaction.updated",
+  "data": {"transaction": {"id": "1234-1610641025-49201", "reference": "TC-...", "status": "APPROVED", "amount_in_cents": 250000000}},
+  "environment": "prod",
+  "signature": {
+    "properties": ["transaction.id", "transaction.status", "transaction.amount_in_cents"],
+    "checksum": "<sha256 hex>"
+  },
+  "timestamp": 1530291411,
+  "sent_at": "2018-07-20T16:45:05.000Z"
+}
+```
+
+El checksum es SHA256 de los valores de `properties` (rutas relativas a `data`,
+leídas del propio evento, en su orden), más el `timestamp`, más
+`WOMPI_EVENTS_SECRET`, sin separadores; se compara sin distinguir mayúsculas y,
+si viene el header `X-Event-Checksum`, debe coincidir. Antes el `timestamp` se
+leía solo de `signature.timestamp`, que la documentación no trae, y un evento
+real se rechazaba; esa posición se acepta aún como respaldo cuando la raíz no lo
+trae. Sin `WOMPI_EVENTS_SECRET` se rechaza todo.
+
+- Firma inválida o evento fuera de la ventana anti-replay: `400`.
+- Evento válido: `200`, también si no es `transaction.updated` o no se encuentra
+  el pago (Wompi reintenta todo lo que no sea `200`).
+
+**Ventana anti-replay y reintentos de Wompi.** Un evento solo se acepta si su
+`timestamp` está a menos de 300 segundos de la hora del servidor. Ese
+`timestamp` es el del evento, no el del envío, y Wompi reintenta un evento sin
+respuesta `200` a los 30 minutos, a las 3 horas y a las 24 horas: los tres
+reintentos caen fuera de la ventana y se rechazan. Un evento que no entró en su
+primer envío no entra nunca por el webhook; lo recoge la consulta periódica.
+
+**Consulta periódica.** `billing.tasks.poll_pending_payments` corre cada 10
+minutos: pregunta a Wompi (`GET /transactions/{id}`, llave privada) por cada pago
+`pending` que tiene id de transacción y aplica el estado igual que el webhook.
+Aplicar dos veces el mismo estado final no cambia nada, así que webhook y
+consulta pueden coincidir en cualquier orden. Un pago `pending` sin id de
+transacción (el cobro no obtuvo respuesta de Wompi) no se puede consultar.
+
 #### Cobros pendientes y pagos tardíos
 
-El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.updated`):
+Wompi crea toda transacción en `PENDING`, así que un cobro queda `pending` hasta
+que llega su resultado, por `POST /billing/webhook/` (`transaction.updated`) o
+por la consulta periódica:
 
 - `APPROVED`: `billing_status="active"`, `trial_ends_at=null` y
   `next_billing_date` a 30 días.
@@ -2292,6 +2531,18 @@ El resultado de un cobro llega por `POST /billing/webhook/` (`transaction.update
   `past_due`. `ERROR` antes se ignoraba. Un rechazo no degrada al tenant si ya
   tiene un cobro más reciente o si su cuenta está cancelada.
 - `PENDING` no cambia nada.
+- Repetir el estado que el pago ya tiene tampoco cambia nada: ni el pago ni el
+  tenant. Antes un segundo `APPROVED` volvía a contar los 30 días desde ese día.
+
+El cobro se hace con la fuente de pago de la tarjeta (`payment_source_id`), con
+la firma de integridad (`signature`: SHA256 de referencia, monto en centavos,
+moneda y `WOMPI_INTEGRITY_SECRET`) y `recurrent: true`. Si el fallo es de la
+integración y no del cliente (falta `WOMPI_PRIVATE_KEY` o
+`WOMPI_INTEGRITY_SECRET`, Wompi responde `401`, o responde
+`422 INPUT_VALIDATION_ERROR` al cobro), no se registra pago ni se toca al tenant:
+queda un log `CRITICAL` con el marcador `BILLING_WOMPI_MISCONFIGURED` y la
+corrida del día siguiente lo reintenta. Cualquier otro error de Wompi (5xx, sin
+respuesta, otros 4xx) sigue dejando el pago en `error` y al tenant `past_due`.
 
 Con una licencia activa (ver "Activar una licencia") el pago se actualiza
 igual, pero el tenant no cambia: un rechazo no lo deja `past_due` y un
@@ -2360,7 +2611,8 @@ cancelación con `DELETE /billing/cancel/` si quiere seguir.
 ## Rate limiting
 
 Los endpoints públicos (los que no piden JWT) están limitados por IP. Los de
-negocio no: un usuario autenticado no se topa con esto en uso normal.
+negocio no: un usuario autenticado no se topa con esto en uso normal. La
+excepción es el alta de tarjeta, que llama a Wompi con la llave del comercio.
 
 | Endpoint | Límite | Dónde se aplica |
 |---|---|---|
@@ -2371,6 +2623,7 @@ negocio no: un usuario autenticado no se topa con esto en uso normal.
 | `POST /auth/confirm-email/`, `/auth/resend-confirmation/` | 20/hora | DRF |
 | `POST /auth/google/` | 20/hora | DRF |
 | `POST /billing/referral/` | 20/hora | DRF |
+| `POST /billing/payment-method/` | 10/hora por usuario | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
 Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es
@@ -2382,3 +2635,12 @@ el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
 Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión
 viene de un rango publicado de Cloudflare (`set_real_ip_from`), así que el cupo
 de nginx y el de DRF son por visitante y no del nodo de Cloudflare.
+
+Los contadores de DRF se guardan en Redis (`CACHES`, la caché compartida) y son
+uno solo para todos los workers de gunicorn: el límite de la tabla es el real,
+no se multiplica por el número de workers ni se reinicia en cada deploy. Lo
+mismo vale para el tope de 3 reenvíos por correo y hora de
+`/auth/resend-confirmation/`. Si Redis no responde, los endpoints de la tabla
+que limita DRF contestan `500` con el `detail` genérico y no se atienden (falla
+cerrado, en vez de dejar pasar sin contar); el resto de la API no depende de
+Redis. Ver `docs/DEPLOYMENT.md § Shared cache (throttle counters)`.

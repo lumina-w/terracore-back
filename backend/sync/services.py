@@ -45,6 +45,8 @@ from production.services import (
     consume_supply_for_batch,
     get_consumable_supply,
     group_insufficient_supplies,
+    return_batch_supplies,
+    settle_batch_supplies,
 )
 
 from .serializers import (
@@ -153,6 +155,35 @@ def _consume_batch_supplies(ctx, batch):
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
 
 
+def _settle_batch_supplies(ctx, batch, validated):
+    """Lo mismo que el PUT/PATCH REST de lotes (`update_batch`): lo que cambia
+    en `supplies_used` se descuenta o se devuelve, insumo por insumo, en el
+    mismo savepoint que el guardado. Sin stock para lo que se pide de más, o con
+    un insumo que no se puede descontar, `ValidationError`: el registro vuelve
+    en `rejected` y ni el lote ni el stock cambian.
+
+    `batch` es la fila que `_apply_record` bloqueó, todavía con lo guardado: la
+    diferencia se calcula contra eso y no contra lo que el cliente creía que
+    había. Un push reenviado no mueve nada: o llega con la `version` de antes y
+    es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
+    diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    if "supplies_used" in validated:
+        settle_batch_supplies(
+            ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
+        )
+
+
+def _return_batch_supplies(ctx, batch):
+    """Lo mismo que el DELETE REST de lotes (`delete_batch`): lo que el lote
+    tenía descontado vuelve a cada insumo, con su movimiento de entrada, en la
+    misma transacción que el borrado.
+
+    `_apply_record` la llama con el lote bloqueado y todavía vivo: un segundo
+    borrado del mismo lote lo encuentra ya borrado y se acepta sin devolver
+    otra vez, y uno con `version` vieja es un conflicto que no llega aquí."""
+    return_batch_supplies(ctx.tenant, batch, ctx.user)
+
+
 def _stock_decimal(record, name):
     try:
         value = Decimal(str(record[name])).quantize(Decimal("0.001"))
@@ -190,7 +221,8 @@ def _apply_offline_stock(ctx, supply, record):
     Sin `quantity_base` (clientes anteriores) `quantity` es absoluta y el
     ajuste es `quantity - stock actual`. Una absoluta calculada sobre una copia
     que el servidor movió después (`_outdated_absolute_stock`) no llega aquí:
-    `_apply_record` la quita del registro antes de guardar.
+    `_apply_record` la quita del registro antes de guardar. La del alta
+    reenviada de un insumo (`_repeats_opening_stock`) tampoco mueve nada.
     """
     if record.get("quantity") is None:
         return
@@ -219,6 +251,9 @@ def _apply_offline_stock(ctx, supply, record):
                 {"quantity": [f"Stock insuficiente. Disponible: {float(previous)}."]}
             )
     else:
+        if _repeats_opening_stock(ctx, locked, record, new_quantity):
+            logger.info("Sync push: supply %s creation re-sent, stock untouched", locked.pk)
+            return
         target = new_quantity
 
     delta = target - previous
@@ -242,6 +277,33 @@ def _apply_offline_stock(ctx, supply, record):
         unit_cost=locked.unit_cost if delta > 0 else None,
     )
     log_action(ctx.user, "UPDATE", "Supply", locked.pk)
+
+
+def _repeats_opening_stock(ctx, supply, record, quantity):
+    """Si una `quantity` absoluta es la del alta del insumo, reenviada, y no un
+    ajuste.
+
+    Cuando la respuesta de un push se pierde, el cliente lo reenvía entero. El
+    alta de un insumo creado sin conexión llega entonces por segunda vez: el id
+    ya existe, entra como update y trae la cantidad con que nació, sin
+    `quantity_base` (el alta no lo lleva) ni `updated_at`. Aplicada como
+    absoluta devolvía el stock a ese valor: deshacía, con un "Ajuste manual" con
+    costo, lo que un lote o una vacuna del primer intento ya habían descontado.
+
+    La cantidad con que nació el insumo es la de su movimiento "Inventario
+    inicial", que solo se escribe al crearlo. Si la que llega es esa misma, el
+    registro no trae ningún ajuste y el stock no se toca. Con un `updated_at`
+    utilizable decide `_outdated_absolute_stock`, como antes: es la copia de un
+    cliente anterior, que sí vio los movimientos.
+    """
+    if parse_sync_timestamp(record.get("updated_at")) is not None:
+        return False
+    return StockMovement.objects.filter(
+        tenant=ctx.tenant,
+        supply=supply,
+        reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+        cantidad=quantity,
+    ).exists()
 
 
 def _apply_stale_stock(ctx, supply, record):
@@ -347,6 +409,10 @@ class SyncModel:
     allowed_plans: frozenset | None = None
     has_responsible: bool = False
     after_create: Callable | None = None
+    # Recibe (ctx, instance, validated_data) dentro del savepoint del update y
+    # antes de guardar, con la fila bloqueada y todavía con lo guardado: lo que
+    # el update mueve fuera de la fila según lo que cambia en ella.
+    before_update: Callable | None = None
     # Recibe (ctx, obj, record): lo que el update necesita además del serializer.
     after_update: Callable | None = None
     # Recibe (ctx, instance, record): lo que un update con versión vieja todavía
@@ -434,6 +500,8 @@ SYNC_MODELS = (
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
         after_create=_consume_batch_supplies,
+        before_update=_settle_batch_supplies,
+        after_delete=_return_batch_supplies,
     ),
     SyncModel(
         key="vaccine_records",
@@ -734,6 +802,8 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     mark = batch.mark() if batch is not None else 0
     try:
         with transaction.atomic():
+            if not created and spec.before_update:
+                spec.before_update(ctx, serializer.instance, serializer.validated_data)
             obj = serializer.save(**kwargs)
             if created and spec.after_create:
                 spec.after_create(ctx, obj)

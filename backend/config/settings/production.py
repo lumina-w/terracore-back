@@ -1,3 +1,4 @@
+from ..cache import require_shared_cache
 from .base import *
 
 DEBUG = False
@@ -46,5 +47,11 @@ CORS_ALLOWED_ORIGINS = [
 CORS_ALLOW_CREDENTIALS = True
 
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+# Prefijo de las claves de la caché (contadores de throttling), propio de cada
+# entorno. Producción y staging tienen cada uno su Redis; si algún día
+# comparten uno, sus contadores siguen sin mezclarse.
+require_shared_cache(CACHES)
+CACHES = {"default": {**CACHES["default"], "KEY_PREFIX": "terracore-prod"}}
 
 # LOGGING es el de base.py: consola a stdout, que sale en `docker compose logs`.

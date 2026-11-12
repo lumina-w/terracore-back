@@ -17,7 +17,8 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | OAuth | Google OAuth (access_token → tokeninfo: valida `aud` y `email_verified`) |
 | Proxy | Nginx (SSL, rate limiting, restricción de red del admin) |
 | Tareas asíncronas | Celery 5.6 con Redis 7 (broker y result backend) |
-| Scheduler | Celery Beat (`django_celery_beat`, tareas de billing) + `django-apscheduler` (`manage.py runscheduler`) |
+| Caché | Redis 7, el mismo de Celery en otra base de datos (`RedisCache` de Django): contadores de throttling comunes a todos los workers |
+| Scheduler | Celery Beat (`django_celery_beat`, tareas de billing: las diarias y `poll_pending_payments` cada 10 min) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
 | CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
 
@@ -55,6 +56,40 @@ No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está pr
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
+
+## Cobros con Wompi
+
+Hecho con la documentación de Wompi (docs.wompi.co, leída el 2026-11-12) y probado solo con HTTP
+mockeado: nada de esto ha corrido aún contra el sandbox (lista de pendientes en
+`docs/PRODUCTION_READINESS.md § 2`). Todo el HTTP vive en `billing/wompi_service.py`; qué se cobra
+y qué le pasa al tenant, en `billing/services.py`.
+
+- **Tarjeta = fuente de pago.** Un token de tarjeta no se puede reusar, así que
+  `POST /billing/payment-method/` (`services.register_payment_method`) crea la fuente de pago
+  (`POST /payment_sources`, con los dos tokens de aceptación que el pagador aceptó en pantalla) y
+  solo guarda si queda `AVAILABLE` (`PaymentMethod.wompi_payment_source_id`). `PENDING` es 3-D
+  Secure, que no está implementado para fuentes de pago: no se guarda. Reemplazar o quitar la
+  tarjeta anula la fuente anterior sin bloquear si falla.
+- **Cobro.** `process_charge` usa `wompi_service.charge_payment_source`: `payment_source_id`,
+  `signature` (firma de integridad: SHA256 de referencia + monto + moneda +
+  `WOMPI_INTEGRITY_SECRET`) y `recurrent: true`. No manda tokens de aceptación (por confirmar en
+  sandbox). Una tarjeta sin fuente de pago (anterior al cambio) se trata como no tener tarjeta
+  (`services.chargeable_payment_method`) y `GET /billing/status/` la reporta con
+  `has_payment_method=false` y `payment_method_needs_update=true`.
+- **Falla cerrado sin castigar al tenant.** `wompi_service.WompiIntegrationError` (falta
+  `WOMPI_PRIVATE_KEY` o `WOMPI_INTEGRITY_SECRET`, Wompi responde 401, o 422
+  `INPUT_VALIDATION_ERROR` a un cobro) no deja pago fallido ni moroso: log `CRITICAL` con
+  `BILLING_WOMPI_MISCONFIGURED` y reintento en la corrida siguiente. Un camino nuevo que cobre
+  respeta esa excepción.
+- **Resultado.** Wompi crea toda transacción en `PENDING`. El estado final llega por el webhook
+  (`verify_webhook_signature`: `timestamp` en la raíz del evento, ventana anti-replay de 300 s que
+  rechaza los reintentos de Wompi) o por `billing.tasks.poll_pending_payments` (cada 10 min,
+  `GET /transactions/{id}`). Los dos pasan por `services.apply_wompi_transaction`, que es
+  idempotente: cualquier camino nuevo que traiga un resultado de Wompi pasa por ahí.
+- Nunca registres en el log llaves, secretos, tokens de tarjeta ni tokens de aceptación. Los tests
+  no hablan con Wompi: `conftest.py` cierra la red de `billing.wompi_service`.
+
+Detalle en `docs/API.md § Billing` y `docs/DEPLOYMENT.md § Wompi payments`.
 
 ## Código de referido
 
@@ -131,6 +166,52 @@ autorizado) y se exponen en `/notifications/preferences/`. Una notificación nue
 debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
 `docs/DEPLOYMENT.md § WhatsApp notifications`.
 
+**Destinatarios por sede.** `notify_admins`, `activity.emit` y `_notify_tenant_admins` exigen
+`facility_id` (sin valor por defecto): la sede del registro del que habla el evento (`None` si no
+tiene) o `TENANT_WIDE` si el evento no es de un registro con sede (usuarios, proveedores, accesos a
+sedes, empresa, plan, pagos, resumen de importación o exportación CSV). Con sede, el evento y su
+aviso por WhatsApp solo llegan a quien puede verla (`services.event_recipients`: el admin siempre;
+el resto según `permitted_facility_ids`, y un registro sin sede no le llega a un usuario acotado),
+la misma regla de los listados. En `signals.py` cada `Spec` declara `facility=` (`_own_facility`, la
+ruta propia de la vacuna o de la sede, o `_tenant_wide`); un modelo nuevo tiene que elegir.
+
+## Caché compartida y throttling
+
+`CACHES["default"]` (`config/settings/base.py`) es Redis con el backend de Django
+(`django.core.cache.backends.redis.RedisCache`, sin `django-redis`). Ahí viven los contadores de
+`ScopedRateThrottle` (los `throttle_scope` de `accounts/views.py` y `billing/views.py`) y el de
+reenvíos por correo de `ResendConfirmationView`: son uno solo para los workers de gunicorn y
+sobreviven a un deploy. Antes no había `CACHES`, Django usaba una caché por proceso y cada worker
+contaba por su lado.
+
+- **URL**: `CACHE_URL` es opcional. Sin ella, `config/cache.py::default_cache_url` toma
+  `CELERY_BROKER_URL` (mismo host y credenciales) y le pone la primera base de datos, desde la 1,
+  que no usan ni el broker ni `CELERY_RESULT_BACKEND`: la **1** con la configuración de los
+  servidores (Celery en la 0). Con un broker que no es `redis://` o `rediss://` hay que definir
+  `CACHE_URL`: `production.py` y `staging.py` no cargan sin ella (`require_shared_cache`);
+  `base.py` no lanza al importarse, porque también lo cargan los tests y CI.
+- **JSON, no pickle**: el backend de Django guarda con pickle, y leer un pickle ejecuta lo que
+  traiga. `OPTIONS["serializer"]` es `config.cache.JSONCacheSerializer`: quien pudiera escribir en
+  ese Redis (sin contraseña en la red interna de compose) no ejecuta código en `web`. Un valor que
+  no sea JSON falla al guardarlo.
+- **Nunca en la base del broker**: `cache.clear()` es un `FLUSHDB` de la base de la caché (no
+  respeta `KEY_PREFIX`) y en la 0 borraría las tareas encoladas. Ningún código fuera de los tests
+  lo llama.
+- **`KEY_PREFIX`** por entorno: `terracore-prod` (`production.py`) y `terracore-stg`
+  (`staging.py`). Cada stack tiene su propio Redis; el prefijo evita que compartan contadores si
+  algún día comparten uno.
+- **Sin Redis**: `test.py` (y `ci.py`) usan `LocMemCache` siempre, y `local.py` también salvo
+  que se defina `CACHE_URL`.
+- **Redis caído**: un endpoint con `throttle_scope` responde `500` con el contrato de errores
+  (`detail`, sin traza; el error queda en el log con `logger.exception`) y la vista no se ejecuta:
+  falla cerrado. Tarda como mucho los timeouts de `OPTIONS` (2 s de conexión, 2 s de lectura) y se
+  recupera solo cuando Redis vuelve. Los endpoints sin `throttle_scope` (los de negocio,
+  `/health/`, `refresh`) no tocan la caché.
+
+Un uso nuevo de `django.core.cache` queda en Redis y hace que su endpoint dependa de él: no lo
+metas en un endpoint de negocio sin decidir qué pasa cuando Redis no responde. Detalle en
+`docs/DEPLOYMENT.md § Shared cache (throttle counters)`.
+
 ## Costos obligatorios al crear
 
 Todo módulo operativo exige su costo al **crear** (REST, importe CSV/Excel y push de `/sync/`), con
@@ -161,6 +242,29 @@ sobre una cantidad. `core/validators.py::parse_quantity` parsea las del body (`a
 `decrease-stock`), y las de `supplies_used` (JSON) se leen con `Decimal(str(x))`. Detalle en
 `docs/API.md § Cantidades con decimales`.
 
+## Stock de un lote: alta, edición y borrado
+
+El servidor es el dueño del efecto de un `ProductionBatch` sobre el stock durante toda su vida, por REST y
+por `/sync/`, siempre en la misma transacción que la escritura del lote. Lo descontado es lo guardado: las
+líneas de `supplies_used` con `supply_id`, sumadas por insumo (`production.services.batch_supply_totals`).
+
+- **Alta**: descuenta cada línea (`consume_supply_for_batch`; vista REST y `_consume_batch_supplies`).
+- **Edición** (`update_batch`, `sync` `before_update=_settle_batch_supplies`): `settle_batch_supplies`
+  aplica la diferencia por insumo entre lo guardado, leído de la fila del lote bloqueada, y lo que llega.
+  Lo que baja o sale se devuelve (`return_supply_from_batch`), lo que sube o entra se descuenta. Sin
+  `supplies_used` en el update no se toca nada.
+- **Borrado** (`delete_batch` en DELETE y `bulk-delete`, `sync` `after_delete=_return_batch_supplies`):
+  devuelve todo lo descontado.
+
+Reglas que no se rompen: la diferencia sale siempre de lo guardado, nunca de lo que el cliente dice que
+había, así que repetir una escritura (un push reenviado) no mueve nada; descontar de más exige el insumo
+vivo y en una sede permitida (`consumable_supplies`) y stock suficiente (Caso 3, `requested` = lo que falta
+por descontar), y si no, no cambia ni el lote ni ningún insumo; devolver nunca falla, y a un insumo borrado
+no se le devuelve nada; las devoluciones son entradas "Producción registrada" sin `unit_cost` y, como el
+consumo, mueven `updated_at` del insumo y no su `version`. Un camino nuevo que cambie `supplies_used` o
+borre un lote pasa por `settle_batch_supplies`; el cliente nunca ajusta el stock de un lote a mano. No
+existe restaurar un lote borrado. Detalle en `docs/API.md § Editar y borrar: el stock sigue al lote`.
+
 ## Salud animal: dos fechas, dos estados
 
 `VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
@@ -183,7 +287,8 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
 - **Insumos = lo pagado cuando entra stock**, no el consumo. `StockMovement.unit_cost` es el costo por
   unidad pagado en ese movimiento (entradas: inventario inicial, `adjust-stock` entrada, ajuste
   offline; la inversión de una entrada con costo lleva el mismo valor en la salida y resta). Los
-  consumos (lote, vacuna) quedan en `null`: no son un gasto nuevo. En Profesional+ el gasto de insumos
+  consumos (lote, vacuna) y sus devoluciones (editar o borrar el lote, borrar la vacuna) quedan en
+  `null`: no son un gasto nuevo ni lo deshacen. En Profesional+ el gasto de insumos
   son las `Purchase`, no las entradas de stock (para no contar dos veces). Un movimiento que mueva
   dinero nuevo debe fijar `unit_cost`.
 - **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`
@@ -221,8 +326,8 @@ backend/
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
-  billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod, Payment; webhook Wompi
-  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: importaciones CSV y /sync/ resumen en una entrada); borrado suave = *_deleted
+  billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
+  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)

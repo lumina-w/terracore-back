@@ -99,15 +99,17 @@ Variables de entorno requeridas:
 - `WOMPI_PUBLIC_KEY` — clave pública Wompi (prefix: `pub_`)
 - `WOMPI_PRIVATE_KEY` — clave privada Wompi (prefix: `prv_`)
 - `WOMPI_EVENTS_SECRET` — secreto para verificar webhooks
+- `WOMPI_INTEGRITY_SECRET` — secreto de integridad (prefix: `test_integrity_` / `prod_integrity_`): firma cada cobro. Sin él no se envía ningún cobro
 - `WOMPI_BASE_URL` — URL base API Wompi (`https://sandbox.wompi.co/v1` en dev, `https://production.wompi.co/v1` en prod)
 
-Flujo general de cobro:
-1. `PaymentMethod` almacena el token de tarjeta tokenizada por Wompi (nunca PAN completo)
-2. Tarea Celery mensual llama `billing.wompi_service.charge_card(tenant, payment_method, amount, reference)`
-3. `charge_card` hace `POST /v1/transactions` a Wompi y retorna el objeto `transaction`
-4. Se crea `Payment` con `status='pending'`; webhook de Wompi actualiza el status a `approved/declined`
-5. Webhook verificado con `verify_webhook_signature` usando `WOMPI_EVENTS_SECRET`
+Flujo general de cobro (documentación de Wompi leída el 2026-11-12; probado solo con HTTP mockeado):
+1. El navegador tokeniza la tarjeta y trae los dos tokens de aceptación; `POST /billing/payment-method/` crea la fuente de pago (`billing.wompi_service.create_payment_source`, `POST /v1/payment_sources`) y `PaymentMethod` guarda su id (`wompi_payment_source_id`) solo si queda `AVAILABLE` (nunca PAN completo)
+2. La tarea Celery de cobro llama `billing.services.process_charge(tenant)`, que usa `billing.wompi_service.charge_payment_source(tenant, payment_method, amount, reference)`
+3. `charge_payment_source` hace `POST /v1/transactions` con `payment_source_id`, `signature` (firma de integridad) y `recurrent: true`, y retorna el objeto `transaction`. El token de tarjeta no se reusa: una tarjeta sin fuente de pago no se cobra
+4. Se crea `Payment` con `status='pending'`; el webhook de Wompi o la consulta periódica (`billing.tasks.poll_pending_payments`, `GET /v1/transactions/{id}`) lo pasan a `approved/declined` por `billing.services.apply_wompi_transaction`, que es idempotente
+5. Webhook verificado con `verify_webhook_signature` usando `WOMPI_EVENTS_SECRET` (el `timestamp` va en la raíz del evento)
 6. Si `status='past_due'` → notificar admin del tenant
+7. Un fallo de nuestra integración (`WompiIntegrationError`: falta una llave o un secreto, 401, 422 de validación al cobrar) no marca moroso a nadie: log `BILLING_WOMPI_MISCONFIGURED` y reintento en la corrida siguiente
 
 Scheduler: Celery Beat con `DatabaseScheduler` (`django_celery_beat`). Redis como broker y result backend.
 Monto por plan (en centavos COP): `semilla=250_000_000`, `profesional=500_000_000`, `enterprise=1_000_000_000`

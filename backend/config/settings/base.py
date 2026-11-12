@@ -4,6 +4,8 @@ from pathlib import Path
 
 from decouple import Csv, config
 
+from ..cache import default_cache_url
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = config("SECRET_KEY")
@@ -123,7 +125,9 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     # ScopedRateThrottle solo actúa donde la vista declara throttle_scope, así
     # que esto no toca los endpoints de negocio: cubre los públicos, que son
-    # los únicos que un atacante puede martillar sin credenciales.
+    # los únicos que un atacante puede martillar sin credenciales. Los
+    # contadores viven en la caché `default` (CACHES, más abajo), compartida
+    # entre los workers de gunicorn.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": "10/min",
@@ -133,6 +137,7 @@ REST_FRAMEWORK = {
         "auth_google": "20/hour",
         "auth_logout": "30/min",
         "billing_referral": "20/hour",
+        "billing_payment_method": "10/hour",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -318,12 +323,61 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=4, minute=0),
         "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
+    # Consulta en Wompi los cobros que siguen PENDING. Wompi crea toda
+    # transacción en PENDING y avisa el resultado por webhook; esta tarea es el
+    # otro camino que su documentación pide, para el webhook que no llega (o
+    # que llega tarde y la ventana anti-replay rechaza). Cada copia caduca
+    # antes de la corrida siguiente: a lo sumo una viva.
+    "poll-pending-payments": {
+        "task": "billing.tasks.poll_pending_payments",
+        "schedule": crontab(minute="*/10"),
+        "options": {"expire_seconds": 10 * 60},
+    },
+}
+
+# Caché compartida, en el Redis de Celery. Guarda los contadores de throttling de
+# DRF (REST_FRAMEWORK, arriba) y el de reenvíos de `ResendConfirmationView`. Sin
+# CACHES, Django usa una caché en memoria por proceso: cada worker de gunicorn
+# contaba por su lado (el límite real era el configurado por el número de
+# workers) y cada deploy ponía los contadores en cero.
+#
+# - LOCATION: `CACHE_URL` si está definida; si no, la URL del broker de Celery
+#   con otra base de datos (la 1 mientras broker y resultados usen la 0), así
+#   que los servidores no necesitan ninguna variable nueva. Ver config/cache.py.
+#   Con un broker que no es Redis y sin `CACHE_URL` queda vacía: production.py
+#   y staging.py no arrancan así (`require_shared_cache`).
+# - KEY_PREFIX: production.py y staging.py ponen cada uno el suyo.
+# - OPTIONS: redis-py no pone timeouts por defecto. Sin ellos, un Redis que no
+#   contesta dejaría colgado al worker de gunicorn hasta su timeout (120 s).
+#
+# Si Redis no responde, un endpoint con `throttle_scope` contesta 500 con el
+# contrato de errores (core/exception_handler.py) y la vista no se ejecuta:
+# falla cerrado, no deja pasar sin contar. Los endpoints sin `throttle_scope`
+# no tocan la caché. test.py usa memoria local siempre, y local.py también
+# salvo que se defina `CACHE_URL`.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": config("CACHE_URL", default="")
+        or default_cache_url(CELERY_BROKER_URL, CELERY_RESULT_BACKEND),
+        "KEY_PREFIX": "terracore",
+        "OPTIONS": {
+            "socket_connect_timeout": 2,
+            "socket_timeout": 2,
+            # JSON en vez del pickle por defecto: ver config/cache.py.
+            "serializer": "config.cache.JSONCacheSerializer",
+        },
+    }
 }
 
 # Wompi
 WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
 WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
 WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")
+# Secreto de integridad: firma cada transacción que se crea por API (`signature`).
+# Es un tercer secreto, distinto de la llave privada y del secreto de eventos.
+# Sin él no se envía ningún cobro a Wompi (ver `billing/wompi_service.py`).
+WOMPI_INTEGRITY_SECRET = config("WOMPI_INTEGRITY_SECRET", default="")
 WOMPI_BASE_URL = config("WOMPI_BASE_URL", default="https://sandbox.wompi.co/v1")
 GOOGLE_OAUTH_CLIENT_ID = config("GOOGLE_OAUTH_CLIENT_ID", default="")
 

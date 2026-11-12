@@ -1,6 +1,6 @@
 # Roadmap (terracore-back)
 
-Last updated: 2026-10-04
+Last updated: 2026-11-12
 
 Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
@@ -32,6 +32,17 @@ The product-wide roadmap, with the full description of each item, lives in
 - **Device (Web Push) notifications of the PWA verified: they do not exist.** Nothing to change in this
   repo (see Pending).
 
+## Done (2026-11-12, in dev, pending promotion to stg/main)
+
+- **The server owns the stock of a batch for its whole life.** Editing `supplies_used` applies the
+  difference per supply (returns what went down or out, consumes what went up or in) and deleting the
+  batch (DELETE, `bulk-delete` and the delete that arrives through `/sync/`) returns everything it had
+  consumed, in the same transaction as the batch write and without moving anything twice when a write is
+  repeated. `terracore-front` stops adjusting supplies by hand after an edit, so both repos ship in the
+  same promotion: a front from before the change that edits the supplies of a synced batch against this
+  backend still adjusts by hand and counts that edit twice. See `docs/API.md § Editar y borrar: el stock
+  sigue al lote`.
+
 ## Pending
 
 - **Meta WhatsApp setup by the owner.** Business verification, phone number, System User token and the
@@ -40,9 +51,10 @@ The product-wide roadmap, with the full description of each item, lives in
 - **Device (Web Push) notifications of the installed PWA.** Do not exist yet (no `push` handler in the
   front's service worker, no backend support). Separate task, about 3 to 5 days.
 - **Meta delivery-status webhook** (delivered, read, failed). Not built.
-- **The server does not revert stock when an already-synced batch is edited or deleted.** Creating a batch
-  consumes the supplies once (`_consume_batch_supplies`); a later edit or delete does not recompute or
-  return that consumption.
+- **`POST /production/batches/import/` does not consume supplies.** Its rows are saved as they come. The
+  client only sends free-text lines there, which move no stock, but a row sent with a `supply_id` is
+  stored as if it had been consumed: deleting or editing that batch later would return stock that never
+  left. Either consume on import or drop `supply_id` from imported lines.
 - **Excel header formats differ between front and back.** The backend's direct `.xlsx` upload reads API
   field names as headers, while the front converts the sheet to the CSV columns of its own templates and
   sends `records`. Align them before the direct upload is used by a client.

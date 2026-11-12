@@ -54,7 +54,11 @@ def _admin(**tenant_kwargs):
 
 def _card(tenant):
     return PaymentMethod.objects.create(
-        tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
+        tenant=tenant,
+        wompi_token="tok_test",
+        wompi_payment_source_id=3891,
+        last_four="4242",
+        card_brand="VISA",
     )
 
 
@@ -85,7 +89,7 @@ def _expired_trial_with_pending_charge():
     _card(tenant)
     with patch.object(
         services.wompi_service,
-        "charge_card",
+        "charge_payment_source",
         return_value={"id": "wompi-tx-pendiente", "status": "PENDING"},
     ):
         tasks.process_expired_trial(str(tenant.id))
