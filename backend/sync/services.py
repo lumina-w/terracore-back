@@ -639,6 +639,17 @@ def _requested_specs(raw_models):
     return tuple(spec for spec in SYNC_MODELS if spec.key in wanted)
 
 
+def facility_scope(user):
+    """El alcance por sede del usuario como viaja en el pull: `None` si no está
+    acotado (el admin nunca lo está) o la lista ordenada de los ids de sus
+    sedes, vacía si está acotado y no le queda ninguna. Es
+    `permitted_facility_ids` en JSON: nunca se compara con `if not ...`."""
+    permitted = permitted_facility_ids(user)
+    if permitted is None:
+        return None
+    return sorted(str(pk) for pk in permitted)
+
+
 def build_pull(tenant, user, params):
     """Filas cambiadas desde `last_sync`, a lo sumo `PAGE_SIZE` por modelo.
 
@@ -652,9 +663,23 @@ def build_pull(tenant, user, params):
     es de un dispositivo que sincroniza todos los modelos y no debe fallar por
     uno. Al subir de plan, `redeliver_unlocked_models` deja esas filas por
     delante de cualquier `last_sync` para que el pull siguiente las entregue.
+
+    `facility_scope` dice con qué alcance por sede se recortaron las filas
+    (`facility_scope()`). Un cambio de ese alcance no toca ninguna fila, así
+    que el pull incremental no lo delata: cuando a un usuario le retiran una
+    sede sus filas simplemente dejan de venir, y las de una sede que gana
+    quedan detrás de su `last_sync`. El cliente guarda el alcance de su último
+    pull y, si el que llega es otro, pide todo de nuevo y quita lo que ya no
+    le corresponde. Se lee antes que las filas: si el alcance cambia a mitad
+    de la respuesta, lo anunciado es el anterior y el pull siguiente lo nota.
+    Solo informa: lo que el usuario puede leer lo sigue decidiendo
+    `scope_to_permitted_facilities`, modelo por modelo.
     """
     last_sync = parse_sync_timestamp(params.get("last_sync"))
-    payload = {"server_timestamp": timezone.now().isoformat()}
+    payload = {
+        "server_timestamp": timezone.now().isoformat(),
+        "facility_scope": facility_scope(user),
+    }
 
     for spec in _requested_specs(params.get("models")):
         if not plan_allows(tenant, spec):

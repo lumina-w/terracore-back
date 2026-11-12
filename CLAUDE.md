@@ -119,6 +119,17 @@ añade la sede del tenant a las altas, importes y registros nuevos de `/sync/` q
 (como hace el cliente real); un test de la propia regla lo apaga con
 `pytestmark = pytest.mark.no_default_facility`. Detalle en `docs/API.md § Sede obligatoria`.
 
+## Alcance por sede en el pull de `/sync/`
+
+`GET /sync/` (`sync.services.build_pull`) incluye `facility_scope`: `None` si el usuario no está
+acotado, o la lista ordenada de sus sedes, posiblemente vacía (`sync.services.facility_scope`, que
+es `permitted_facility_ids` en JSON). Un cambio de acceso (otorgar, retirar, borrar la sede, pasar
+a admin o dejar de serlo) no toca ninguna fila, así que el pull incremental no lo delataba: el
+dispositivo compara este valor con el de su último pull y, si cambió, pide todo de nuevo y quita lo
+que ya no le corresponde. Se calcula antes que las filas, a propósito: si el alcance cambia a mitad
+de la respuesta, lo anunciado es el anterior y el pull siguiente lo nota. Es solo informativo; lo que
+se lee lo sigue decidiendo `scope_to_permitted_facilities`. Detalle en `docs/API.md § GET /sync/`.
+
 ## Correo de usuario
 
 El correo se guarda en minúsculas completas (`UserManager.normalize_email`; Django solo baja
@@ -174,6 +185,19 @@ aviso por WhatsApp solo llegan a quien puede verla (`services.event_recipients`:
 el resto según `permitted_facility_ids`, y un registro sin sede no le llega a un usuario acotado),
 la misma regla de los listados. En `signals.py` cada `Spec` declara `facility=` (`_own_facility`, la
 ruta propia de la vacuna o de la sede, o `_tenant_wide`); un modelo nuevo tiene que elegir.
+
+**Stock bajo: una alerta por cruce.** `stock_low` (`signals._supply_hook`) sale solo cuando el insumo
+CRUZA a stock bajo: `pre_save` guarda la foto de la fila y el hook compara si ya estaba bajo
+(`_was_low_stock`) con `Supply.is_low_stock` de lo que se guarda. Avisa si estaba en su mínimo o por
+encima y queda debajo, si el mínimo sube por encima del stock, o si nace bajo; mientras siga bajo, el
+guardado es un `supply_updated` normal. No hay columna nueva ni migración. Depende de que todo camino
+que mueve el stock guarde el modelo (`save()`, también con `update_fields`): hoy lo hacen REST,
+`adjust-stock`, `decrease-stock`, borrar e invertir movimientos, lotes, vacunas y `/sync/`. Un
+`QuerySet.update()` o un `F()` sobre `quantity` o `min_quantity` no dispara señales y se saltaría la
+alerta: no lo uses para mover stock. La alerta diaria `stock_critico` (08:00) es el recordatorio
+periódico y no cambia. Una alerta se emite con `emit(..., alert=True)`: dentro de un
+`activity_batch` espera a que el lote termine (un registro deshecho no deja la suya) pero no se
+resume ni se cuenta, sale una por registro.
 
 ## Caché compartida y throttling
 

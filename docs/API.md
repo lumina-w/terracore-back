@@ -916,6 +916,13 @@ debajo del mínimo) y `ok` (con stock y en el mínimo o por encima). Antes
 `status=bajo` incluía el insumo justo en su mínimo y `status=ok` lo excluía,
 al revés que `is_low_stock`.
 
+La notificación `stock_low` sale cuando el insumo **cruza** a stock bajo, no en
+cada guardado mientras sigue bajo: estaba en su mínimo o por encima y queda
+debajo, su mínimo sube por encima del stock que ya tiene, o nace ya bajo. Vale
+para todo lo que mueve el stock: `PUT`/`PATCH`, `adjust-stock`, `decrease-stock`,
+borrar o invertir un movimiento, un lote o una vacuna que lo consumen, `import/`
+y el push de `/sync/`. Ver Notifications.
+
 `quantity` solo se escribe al crear: ahí genera el movimiento
 "Inventario inicial" (también en `import/`). Un `PUT`/`PATCH` que la incluya
 la ignora en silencio, nunca la sobreescribe: el stock después de creado solo
@@ -1436,6 +1443,17 @@ Los destinatarios siguen la sede del animal, como arriba. `referencia_id` es el 
 la que se avisa). El tipo `dosis_completada` ya no lo emite nada (lo emitía el subsistema de
 vacunación retirado); sigue siendo un valor válido de `type` por las filas anteriores.
 
+**Stock bajo (`stock_low`): una alerta por cruce.** Se emite cuando un insumo pasa de
+estar en su mínimo o por encima a estar debajo (`quantity < min_quantity`): porque bajó la
+cantidad, porque subió el mínimo, o porque se creó ya bajo. Mientras siga bajo, guardarlo
+otra vez (editarlo, ajustarlo, consumirlo) queda como una edición normal (`supply_updated`) y
+no repite la alerta ni su aviso por WhatsApp; si se recupera y vuelve a caer, avisa de nuevo.
+En una edición la alerta ocupa el lugar del `supply_updated` de ese guardado; un insumo creado
+bajo deja las dos, `supply_created` y `stock_low`. El recordatorio periódico es `stock_critico`
+(08:00, una vez al día por insumo que siga bajo). En un push de `/sync/`, que resume su actividad
+(una entrada por modelo, verbo y sede), las alertas no se resumen: sale una por insumo que cruzó,
+y ninguna de un registro que el push rechazó.
+
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
 | `GET` | `/notifications/` | Yes | Tus notificaciones, no leídas primero. `count` es el número de no leídas |
@@ -1623,6 +1641,7 @@ resto por `facility`). El admin ve todas las sedes.
 ```json
 {
   "server_timestamp": "2026-09-25T19:40:00.000000+00:00",
+  "facility_scope": null,
   "animals": [ { "...": "AnimalSerializer __all__" } ],
   "supplies": [ "..." ],
   "tools": [ "... (siempre [] en Semilla)" ],
@@ -1648,6 +1667,19 @@ Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
 `tenant`, `version`, `deleted_at`), más `is_expired`/`is_due_soon` para
 `vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
 cliente aplica localmente, no un registro vigente.
+
+**Alcance por sede (`facility_scope`).** Con qué sedes se recortaron las filas de
+esta respuesta: `null` si el usuario no está acotado (el admin nunca lo está), o la
+lista ordenada de los ids de sus sedes, que puede ser `[]` (acotado y sin ninguna
+sede: no recibe filas de los modelos con sede). Viene en todas las páginas, también
+con `models`. Existe porque un cambio de acceso no toca ninguna fila y el pull
+incremental no lo delata: al retirar una sede sus filas solo dejan de venir, y las
+filas anteriores de una sede recién otorgada quedan detrás del `last_sync` del
+dispositivo. El cliente guarda el alcance de su último pull y, cuando el que llega
+es distinto (otorgar, retirar, borrar una sede, pasar a admin o dejar de serlo), pide
+todo de nuevo sin `last_sync` y quita lo que ese pull completo ya no trae. Es solo
+informativo: no cambia lo que el usuario puede leer ni escribir. Un cliente anterior
+lo ignora, y uno nuevo contra un servidor que no lo envía se comporta como antes.
 
 **Plan.** `tools`, `suppliers` y `purchases` son Profesional+ y `losses` es solo
 Enterprise, con el mismo corte que sus rutas REST (`IsProfessionalOrEnterprise`,

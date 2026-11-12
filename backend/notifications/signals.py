@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
@@ -288,26 +289,46 @@ def _animal_hook(instance, old, created, actor):
     return False
 
 
+def _was_low_stock(old):
+    """Si el insumo ya estaba bajo antes de este guardado, según la foto que
+    `pre_save` tomó de la fila guardada (`_supply_meta`). Sin foto (un alta, o
+    un estado previo que no se pudo leer) no lo estaba: se avisa."""
+    if not old:
+        return False
+    return Decimal(old["cantidad"]) < Decimal(old["cantidad_minima"])
+
+
 def _supply_hook(instance, old, created, actor):
     # Mismo criterio que el listado, el dashboard y la alerta diaria
     # (`Supply.is_low_stock`, `quantity < min_quantity`): un insumo justo en su
     # mínimo no está bajo, y con mínimo 0 nunca lo está (0 < 0 es falso).
-    if not created and instance.is_low_stock:
-        emit(
-            instance.tenant,
-            actor,
-            "supply",
-            "updated",
-            "insumos",
-            _T.STOCK_LOW,
-            f"{instance.name} ({instance.code})",
-            titulo=f"Stock bajo: {instance.name}",
-            message=f"Stock bajo: {instance.name} ({instance.code}) tiene {instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})",
-            metadata=_build_meta(_supply_meta, instance, old, created=False),
-            facility_id=instance.facility_id,
-        )
-        return True
-    return False
+    #
+    # La alerta sale solo cuando el insumo CRUZA a stock bajo: estaba en su
+    # mínimo o por encima y este guardado lo deja debajo (bajó la cantidad o
+    # subió el mínimo), o nace ya bajo. Mientras siga bajo, guardarlo otra vez
+    # es una edición normal: el recordatorio periódico es la alerta diaria
+    # `stock_critico`. Todo camino que mueve el stock guarda el modelo
+    # (`save()`), así que pasa por aquí: REST, `adjust-stock`, `decrease-stock`,
+    # movimientos, lotes, vacunas y el push de `/sync/`.
+    if not instance.is_low_stock or (not created and _was_low_stock(old)):
+        return False
+    emit(
+        instance.tenant,
+        actor,
+        "supply",
+        "updated",
+        "insumos",
+        _T.STOCK_LOW,
+        f"{instance.name} ({instance.code})",
+        titulo=f"Stock bajo: {instance.name}",
+        message=f"Stock bajo: {instance.name} ({instance.code}) tiene {instance.quantity} {instance.unit} (mínimo: {instance.min_quantity})",
+        metadata=_build_meta(_supply_meta, instance, old, created=created),
+        facility_id=instance.facility_id,
+        alert=True,
+    )
+    # En una edición la alerta ocupa el lugar del "actualizó"; un alta conserva
+    # además su entrada "registró".
+    return not created
 
 
 def _name_code(i):
