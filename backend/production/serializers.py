@@ -95,7 +95,11 @@ class ProductionBatchSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSe
             "area_hectares": {
                 "min_value": Decimal("0"),
                 "error_messages": {"min_value": "El área no puede ser negativa."},
-            }
+            },
+            "quantity": {
+                "min_value": Decimal("0.001"),
+                "error_messages": {"min_value": "La cantidad debe ser mayor que 0."},
+            },
         }
 
     def get_available_quantity(self, batch):

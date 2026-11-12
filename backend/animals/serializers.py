@@ -113,6 +113,12 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "version",
         ]
         read_only_fields = ["id", "created_at", "version"]
+        extra_kwargs = {
+            "weight_kg": {
+                "min_value": Decimal("0.01"),
+                "error_messages": {"min_value": "El peso debe ser mayor que 0."},
+            },
+        }
 
     def to_internal_value(self, data):
         # Un CSV con las columnas de salida vacías manda "" en un animal que sigue en

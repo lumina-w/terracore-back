@@ -872,6 +872,11 @@ de `/sync/`: el `0` es válido y significa "sin costo" (autoconsumo, animal naci
 `null` o ausente es un `400` por campo (`errors.<campo>`, código `required`, mensaje en español que
 pide escribir 0), y un valor negativo también (`"... no puede ser negativo."`).
 
+Las cantidades siguen la misma idea en toda escritura (alta, edición, importe y `/sync/`): `weight_kg`
+de un animal, `quantity` de un lote, `quantity` de una pérdida y `quantity` de cada línea de compra
+tienen que ser mayores que 0 (`"... debe ser mayor que 0."`); `estimated_value` de una pérdida y
+`unit_cost` de una línea de compra aceptan 0 pero no un negativo.
+
 | Módulo | Campo(s) obligatorios al crear |
 |--------|--------------------------------|
 | Cultivos | `planting_cost`, `maintenance_cost` |
