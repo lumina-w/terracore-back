@@ -329,6 +329,22 @@ class TestAnimalExit:
         resp = self._patch(farm, a1.pk, {"weight_kg": "300"})
         assert resp.status_code == 200, resp.data
 
+    def test_fallecido_only_comes_with_a_death_exit(self, farm):
+        a1 = farm["animals"][0]
+        resp = self._patch(farm, a1, {"health_status": "fallecido"})
+        assert resp.status_code == 400
+        assert "health_status" in resp.data["errors"]
+        body = {"exit_reason": "muerte", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, {**body, "health_status": "fallecido"})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["health_status"] == "fallecido"
+
+    def test_an_old_fallecido_animal_still_saves_other_edits(self, farm):
+        a1 = Animal.objects.get(pk=farm["animals"][0])
+        Animal.objects.filter(pk=a1.pk).update(health_status="fallecido")
+        resp = self._patch(farm, a1.pk, {"health_status": "fallecido", "weight_kg": "310"})
+        assert resp.status_code == 200, resp.data
+
     def test_exit_before_acquisition_is_refused(self, farm):
         a2 = farm["animals"][1]
         resp = self._patch(farm, a2, {"exited_at": (LAST_MONTH - timedelta(days=90)).isoformat()})

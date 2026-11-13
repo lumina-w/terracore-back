@@ -20,6 +20,7 @@ EXIT_DATE_REQUIRED = "La fecha de salida es obligatoria cuando el animal sale de
 EXIT_REASON_REQUIRED = "Indica el motivo de salida del animal."
 EXIT_ONLY_SALE_HAS_VALUE = "Solo una venta tiene valor de venta: escribe 0."
 EXIT_NOTE_REQUIRED = "Describe el motivo de la salida cuando eliges Otro."
+DEATH_ONLY_BY_EXIT = "Para registrar una muerte usa Dar de baja con el motivo Muerte."
 
 
 class AnimalSerializer(serializers.ModelSerializer):
@@ -111,6 +112,17 @@ class AnimalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"acquired_at": "La fecha de adquisición no puede ser anterior al nacimiento."}
             )
+
+        # A death is an exit (it leaves the herd and the counts), never just a health
+        # status: "fallecido" only arrives with the reason "muerte". A record that is
+        # already fallecido keeps it on any other edit.
+        if attrs.get("health_status") == Animal.HealthStatus.FALLECIDO:
+            already = (
+                self.instance is not None
+                and self.instance.health_status == Animal.HealthStatus.FALLECIDO
+            )
+            if not already and self._merged(attrs, "exit_reason") != Animal.ExitReason.MUERTE:
+                raise serializers.ValidationError({"health_status": DEATH_ONLY_BY_EXIT})
 
         # Revertir la salida: `exit_reason: null` limpia los tres campos juntos, así
         # un cliente que reenvía el registro entero no los deja a medias.
