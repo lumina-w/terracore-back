@@ -12,10 +12,16 @@ from .models import Crop
 
 class CropSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     # `note` es la única opcional (`status` tiene valor por defecto).
-    required_on_create = {"variety": "La variedad"}
+    required_on_create = {
+        "name": "El nombre",
+        "variety": "La variedad",
+        "location": "La ubicación",
+    }
 
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    name = serializers.CharField(required=False, allow_blank=True, max_length=100)
     variety = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    location = serializers.CharField(required=False, allow_blank=True, max_length=100)
     facility = PermittedFacilityField()
     # Obligatorios al crear (0 = sin costo), opcionales al editar un cultivo anterior
     # que los tiene en null. Cuentan como gasto "Cultivos" en el mes de `planting_date`.
@@ -28,7 +34,9 @@ class CropSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
             "id",
             "code",
             "type",
+            "name",
             "variety",
+            "location",
             "area_hectares",
             "planting_date",
             "planting_cost",

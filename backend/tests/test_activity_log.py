@@ -75,7 +75,7 @@ def _animal(code="A1", **extra):
 def _crop(code="C1", **extra):
     return {
         "code": code,
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": "1.50",
         "planting_date": "2025-01-15",

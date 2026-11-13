@@ -61,7 +61,9 @@ def _animal(w, **extra):
 def _crop(w, **extra):
     return {
         "code": "CUL-1",
-        "type": "maiz",
+        "type": "cereales",
+        "name": "Maíz",
+        "location": "Lote 1",
         "area_hectares": "2",
         "planting_date": "2026-01-10",
         "facility": str(w["facility"].id),
@@ -216,7 +218,7 @@ class TestOldRowsStayEditable:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],
@@ -229,7 +231,7 @@ class TestOldRowsStayEditable:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD2",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],
@@ -385,7 +387,7 @@ class TestSyncPush:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],

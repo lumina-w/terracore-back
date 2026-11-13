@@ -77,7 +77,7 @@ def _crop(tenant, code, facility=None):
     return Crop.objects.create(
         tenant=tenant,
         code=code,
-        type="cacao",
+        type="bebidas",
         variety="Criollo",
         area_hectares=Decimal("2.00"),
         planting_date=date(2025, 3, 1),
@@ -139,7 +139,7 @@ def _animal_body(code, **extra):
 def _crop_body(code, **extra):
     return {
         "code": code,
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "Criollo",
         "area_hectares": "2.00",
         "planting_date": "2025-03-01",

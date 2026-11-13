@@ -86,6 +86,8 @@ def _drop(body, field):
 # (url, builder, campo que antes era opcional, modelo)
 REQUIRED = [
     ("/api/v1/crops/", _crop, "variety", Crop),
+    ("/api/v1/crops/", _crop, "name", Crop),
+    ("/api/v1/crops/", _crop, "location", Crop),
     ("/api/v1/inventory/supplies/", _supply, "quantity", Supply),
     ("/api/v1/inventory/supplies/", _supply, "min_quantity", Supply),
     ("/api/v1/inventory/supplies/", _supply, "supplier", Supply),
@@ -99,6 +101,8 @@ def _full(world, builder):
     body = builder(world)
     extras = {
         "variety": "Criolla",
+        "name": "Maíz",
+        "location": "Lote 1",
         "quantity": "10",
         "min_quantity": "1",
         "supplier": "Agro",
@@ -221,7 +225,7 @@ class TestRequiredOnCreate:
         crop = Crop.objects.create(
             tenant=t,
             code="C",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=f,

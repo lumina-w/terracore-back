@@ -10,11 +10,20 @@ from facilities.models import Facility
 
 class Crop(SyncFieldsMixin, models.Model):
     class Type(models.TextChoices):
-        PLATANO = "platano", "Plátano"
-        CACAO = "cacao", "Cacao"
-        MAIZ = "maiz", "Maíz"
-        CAFE = "cafe", "Café"
+        # Categories, not species: the crop itself goes in `name`. The front derives
+        # the code prefix from the category (CER, LEG, HOR, ...).
+        CEREALES = "cereales", "Cereales"
+        LEGUMINOSAS = "leguminosas", "Leguminosas de grano"
         HORTALIZAS = "hortalizas", "Hortalizas"
+        FRUTALES = "frutales", "Frutales"
+        RAICES = "raices", "Raíces y tubérculos"
+        OLEAGINOSAS = "oleaginosas", "Oleaginosas"
+        BEBIDAS = "bebidas", "Cultivos para bebidas"
+        AZUCAREROS = "azucareros", "Cultivos azucareros"
+        FORRAJEROS = "forrajeros", "Forrajeros"
+        FIBRA = "fibra", "Cultivos para fibra"
+        AROMATICAS = "aromaticas", "Aromáticas y medicinales"
+        ORNAMENTALES = "ornamentales", "Ornamentales"
         OTRO = "otro", "Otro"
 
     class Status(models.TextChoices):
@@ -27,6 +36,20 @@ class Crop(SyncFieldsMixin, models.Model):
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="crops")
     code = models.CharField(max_length=50)
     type = models.CharField(max_length=20, choices=Type.choices)
+    # Required on create (serializer); blank in the database for crops created
+    # before the categories, which the data migration fills from the old type.
+    name = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Nombre del cultivo, en texto libre (ej: Plátano, Maíz amarillo)",
+    )
+    location = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Ubicación del cultivo, en texto libre (ej: Lote 3)",
+    )
     variety = models.CharField(
         max_length=100,
         blank=True,
@@ -78,7 +101,8 @@ class Crop(SyncFieldsMixin, models.Model):
         ]
 
     def __str__(self):
-        return f"{self.code} — {self.get_type_display()}"
+        label = self.name or self.get_type_display()
+        return f"{self.code}: {label}"
 
     def save(self, *args, **kwargs):
         if self.type:

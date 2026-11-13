@@ -121,7 +121,7 @@ def _crop(tenant, code="CUL-001"):
     return Crop.objects.create(
         tenant=tenant,
         code=code,
-        type="platano",
+        type="frutales",
         area_hectares=Decimal("1.00"),
         planting_date=date(2025, 1, 15),
     )

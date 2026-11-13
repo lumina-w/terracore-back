@@ -149,10 +149,11 @@ def test_xlsx_crops_and_empty_rows_and_numeric_cells(tenant_admin):
     tenant, admin = tenant_admin
     upload = _xlsx(
         [
-            ["code", "type", "variety", "area_hectares", "planting_date", "status"],
-            [1001, "platano", "Hartón", 2.5, date(2025, 1, 15), "activo"],
-            [None, None, None, None, None, None],
-            ["CUL-2", "platano", "Criolla", 3, date(2025, 2, 1), None],
+            ["code", "type", "name", "variety", "location", "area_hectares", "planting_date"],
+            [1001, "Frutales", "Banano", "Hartón", "Lote 1", 2.5, date(2025, 1, 15)],
+            [None, None, None, None, None, None, None],
+            # Old species label and no name: the alias sets both.
+            ["CUL-2", "Plátano", None, "Criolla", "Lote 2", 3, date(2025, 2, 1)],
         ]
     )
 
@@ -160,7 +161,11 @@ def test_xlsx_crops_and_empty_rows_and_numeric_cells(tenant_admin):
 
     assert response.status_code == 201, response.data
     assert response.data["created"] == 2
-    assert Crop.objects.filter(tenant=tenant, code="1001").exists()
+    rows = Crop.objects.filter(tenant=tenant).values_list("code", "type", "name", "location")
+    assert set(rows) == {
+        ("1001", "frutales", "Banano", "Lote 1"),
+        ("CUL-2", "frutales", "Plátano", "Lote 2"),
+    }
 
 
 def test_xlsx_health_accepts_animal_code_column(tenant_admin):

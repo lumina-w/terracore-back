@@ -97,7 +97,7 @@ def _crop(tenant):
     return Crop.objects.create(
         tenant=tenant,
         code=f"C-{_tag()}",
-        type="cacao",
+        type="bebidas",
         area_hectares=Decimal("2.50"),
         planting_date=date(2025, 1, 1),
     )

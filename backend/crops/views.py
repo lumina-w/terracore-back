@@ -1,3 +1,4 @@
+import unicodedata
 from collections import Counter
 
 from django.db import IntegrityError, transaction
@@ -24,7 +25,9 @@ _FIELD_LABELS = {
     "facility": "Sede",
     "code": "Código",
     "type": "Tipo",
+    "name": "Nombre",
     "variety": "Variedad",
+    "location": "Ubicación",
     "area_hectares": "Superficie (ha)",
     "planting_date": "Fecha de siembra",
     "planting_cost": "Costo de siembra",
@@ -38,6 +41,46 @@ _DUPLICATE_CODE_MSG = "Ya existe un cultivo con este código en esta finca."
 
 _TYPE_DISPLAY = [label for _, label in Crop.Type.choices]
 _STATUS_DISPLAY = [label for _, label in Crop.Status.choices]
+
+
+def _fold(text):
+    """Lowercase, accent-free form used to match a `type` cell against the choices."""
+    decomposed = unicodedata.normalize("NFKD", str(text).strip())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+# Labels of the six species-based types before the categories. Old files keep
+# importing: the alias picks the category and, when the row has no name, the name.
+_LEGACY_TYPE_ALIASES = {
+    "platano": (Crop.Type.FRUTALES, "Plátano"),
+    "cacao": (Crop.Type.BEBIDAS, "Cacao"),
+    "maiz": (Crop.Type.CEREALES, "Maíz"),
+    "cafe": (Crop.Type.BEBIDAS, "Café"),
+}
+
+_TYPE_BY_FOLDED = {
+    **{_fold(value): value for value in Crop.Type.values},
+    **{_fold(label): value for value, label in Crop.Type.choices},
+}
+
+
+def _resolve_import_type(record):
+    """Map the `type` cell (value or label, any case or accents) to its category value.
+
+    An unknown value is left as it came so the serializer reports it.
+    """
+    if not isinstance(record, dict) or not isinstance(record.get("type"), str):
+        return record
+    folded = _fold(record["type"])
+    if folded in _TYPE_BY_FOLDED:
+        return {**record, "type": _TYPE_BY_FOLDED[folded]}
+    if folded in _LEGACY_TYPE_ALIASES:
+        category, name = _LEGACY_TYPE_ALIASES[folded]
+        resolved = {**record, "type": category.value}
+        if not str(record.get("name") or "").strip():
+            resolved["name"] = name
+        return resolved
+    return record
 
 
 def _format_import_errors(serializer_errors, record):
@@ -87,7 +130,7 @@ def _format_import_errors(serializer_errors, record):
                 "type",
                 OpenApiTypes.STR,
                 required=False,
-                enum=["platano", "cacao", "maiz", "cafe", "hortalizas", "otro"],
+                enum=Crop.Type.values,
             ),
             OpenApiParameter(
                 "status",
@@ -157,6 +200,7 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     def bulk_import(self, request):
         records = import_records(request, self.get_serializer())
         records = apply_import_facility(records, request.data.get("facility"))
+        records = [_resolve_import_type(r) for r in records]
 
         tenant = request.tenant
         if tenant is None:

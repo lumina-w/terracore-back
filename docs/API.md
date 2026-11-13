@@ -703,7 +703,7 @@ Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran p
 
 | Módulo | Obligatorios nuevos al crear |
 |--------|------------------------------|
-| Cultivos | `variety` |
+| Cultivos | `name`, `variety`, `location` |
 | Insumos | `quantity`, `min_quantity`, `supplier`, `last_purchase` |
 | Herramientas | `last_maintenance` |
 | Producción | `hours_worked` |
@@ -878,8 +878,10 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
 {
   "id": "uuid",
   "code": "string",
-  "type": "platano|cacao|maiz|cafe|hortalizas|otro",
+  "type": "cereales|leguminosas|hortalizas|frutales|raices|oleaginosas|bebidas|azucareros|forrajeros|fibra|aromaticas|ornamentales|otro",
+  "name": "string",
   "variety": "string",
+  "location": "string",
   "area_hectares": "decimal",
   "planting_date": "YYYY-MM-DD",
   "planting_cost": "decimal",
@@ -890,6 +892,14 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
   "version": 1
 }
 ```
+
+`type` es la categoría del cultivo y `name` el cultivo en texto libre ("Plátano", "Maíz amarillo");
+`location` es la ubicación en texto libre ("Lote 3"). Etiquetas de `type`: Cereales, Leguminosas de
+grano, Hortalizas, Frutales, Raíces y tubérculos, Oleaginosas, Cultivos para bebidas, Cultivos
+azucareros, Forrajeros, Cultivos para fibra, Aromáticas y medicinales, Ornamentales, Otro. `name` y
+`location` son obligatorios al crear; un cultivo anterior a las categorías se edita sin mandarlos
+(la migración `crops 0005` pasó `platano` a `frutales`, `cacao` y `cafe` a `bebidas`, `maiz` a
+`cereales` y puso el nombre a partir del tipo anterior; `location` quedó vacío y `code` no cambió).
 
 `planting_cost` (costo de siembra: semilla y preparación) y `maintenance_cost` (costo del ciclo o
 mantenimiento) son obligatorios al crear, `0` = sin costo (ver
@@ -908,7 +918,10 @@ forma de arriba) o un `.xlsx` en el campo `file` (ver
 [Importación desde Excel](#importación-desde-excel-xlsx)); `facility` es obligatoria (en cada
 fila o en la raíz del cuerpo, ver [Sede obligatoria](#sede-obligatoria)). Valida el archivo entero antes de escribir nada: si una fila
 falla, no se crea ninguna y la respuesta es `400` con `error_rows` y el detalle
-por campo. Mismo contrato que `POST /animals/import/`.
+por campo. Mismo contrato que `POST /animals/import/`. La columna `type` acepta el valor o la
+etiqueta de la categoría, sin distinguir mayúsculas ni tildes, y también las etiquetas anteriores
+Plátano, Cacao, Maíz y Café, que se convierten en su categoría y, si la fila no trae `name`, le dan
+ese nombre. En los errores, `name` se llama "Nombre" y `location` "Ubicación".
 
 **Export.** La exportación pasa por el flujo de `/api/v1/exports/`, con
 `module: "cultivos"`.
@@ -1863,7 +1876,7 @@ fija el servidor. Ejemplos de push:
 ```json
 {
   "facilities": [{ "id": "<uuid>", "name": "Finca Norte", "type": "farm", "address": "", "is_active": true }],
-  "crops": [{ "id": "<uuid>", "code": "CUL-001", "type": "cacao", "variety": "CCN-51",
+  "crops": [{ "id": "<uuid>", "code": "CUL-001", "type": "bebidas", "name": "Cacao", "variety": "CCN-51",
               "area_hectares": "2.50", "planting_date": "2025-03-01", "status": "activo",
               "facility": "<uuid de la sede>", "note": "" }],
   "suppliers": [{ "id": "<uuid>", "name": "Agro S.A.", "nit": "900123", "email": "a@agro.co", "is_active": true }],
@@ -2032,7 +2045,8 @@ sale en `errors.end`). `/finance/crop-profitability/` no recibe rango: es de tod
   "facility": "uuid|null",
   "count": 1,
   "results": [{
-    "crop": "uuid", "code": "CUL-001", "type": "maiz", "variety": "string", "status": "activo",
+    "crop": "uuid", "code": "CUL-001", "type": "cereales", "name": "string", "variety": "string", "location": "string",
+    "status": "activo",
     "planting_date": "YYYY-MM-DD", "area_hectares": 2.0, "facility": "uuid|null", "batches": 1,
     "ingresos": 2000000.0, "costo_siembra": 500000.0, "costo_mantenimiento": 200000.0,
     "costo_insumos": 3000.0, "costos_total": 703000.0, "utilidad": 1297000.0,

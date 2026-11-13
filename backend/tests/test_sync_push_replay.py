@@ -266,7 +266,7 @@ def test_replaying_a_whole_push_writes_nothing_twice(tenant, admin, facility):
     crop = {
         "id": str(uuid.uuid4()),
         "code": "CUL-001",
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": "2.50",
         "planting_date": "2025-03-01",

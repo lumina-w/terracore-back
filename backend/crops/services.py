@@ -11,6 +11,8 @@ from .models import Crop
 ALLOWED_ORDERING = {
     "code",
     "-code",
+    "name",
+    "-name",
     "type",
     "-type",
     "variety",
@@ -34,7 +36,11 @@ def get_filtered_crops(tenant, params, user=None) -> object:
     search = params.get("search", "").strip()
     if search:
         qs = qs.filter(
-            Q(code__icontains=search) | Q(variety__icontains=search) | Q(note__icontains=search)
+            Q(code__icontains=search)
+            | Q(name__icontains=search)
+            | Q(variety__icontains=search)
+            | Q(location__icontains=search)
+            | Q(note__icontains=search)
         )
 
     # ── facility ──────────────────────────────────────────────────────────────

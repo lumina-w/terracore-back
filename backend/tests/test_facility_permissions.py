@@ -91,7 +91,7 @@ def world(db):
         Crop.objects.create(
             tenant=tenant,
             code=f"CU-{tag}",
-            type="cacao",
+            type="bebidas",
             variety=f"Variedad {tag}",
             area_hectares=Decimal("2.00"),
             planting_date=date(2025, 3, 1),

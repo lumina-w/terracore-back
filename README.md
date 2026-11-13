@@ -239,8 +239,9 @@ Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
 
 ### Crops: `/api/v1/crops/`
 
-Same shape as animals, plus `POST /import/`. `type` is one of `platano`, `cacao`, `maiz`,
-`cafe`, `hortalizas` or `otro`.
+Same shape as animals, plus `POST /import/`. `type` is the crop category (`cereales`,
+`leguminosas`, `hortalizas`, `frutales`, `raices`, `oleaginosas`, `bebidas`, `azucareros`,
+`forrajeros`, `fibra`, `aromaticas`, `ornamentales` or `otro`); `name` and `location` are free text.
 
 ### Bulk import: `POST .../import/`
 

@@ -80,7 +80,7 @@ def _crop_record(**kw):
     rec = {
         "id": str(uuid.uuid4()),
         "code": "CUL-001",
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": "2.50",
         "planting_date": "2025-03-01",
@@ -92,7 +92,7 @@ def _crop_record(**kw):
 
 
 def _crop(tenant, code="CUL-001", **kw):
-    defaults = dict(type="cacao", area_hectares=Decimal("1.00"), planting_date=date(2025, 1, 1))
+    defaults = dict(type="bebidas", area_hectares=Decimal("1.00"), planting_date=date(2025, 1, 1))
     defaults.update(kw)
     return Crop.objects.create(tenant=tenant, code=code, **defaults)
 
@@ -452,6 +452,37 @@ def test_crop_crear_editar_borrar_offline_en_cualquier_plan(plan):
     assert crop.deleted_at is not None
     row = _pull(admin, models="crops")["crops"][0]
     assert row["deleted_at"] is not None and row["version"] == 3
+
+
+@pytest.mark.django_db
+def test_crop_nombre_y_ubicacion_ida_y_vuelta():
+    tenant, admin = _world()
+    fac = _facility(tenant)
+    rec = _crop_record(facility=str(fac.pk), name="Cacao fino", location="Lote 3")
+
+    data = _push(admin, {"crops": [rec]})
+    assert data["accepted"] == [rec["id"]]
+    row = _pull(admin, models="crops")["crops"][0]
+    assert (row["type"], row["name"], row["location"]) == ("bebidas", "Cacao fino", "Lote 3")
+
+    edit = {"id": rec["id"], "name": "Cacao CCN-51", "location": "Lote 4", "version": 1}
+    data = _push(admin, {"crops": [edit]})
+    assert data["accepted"] == [rec["id"]]
+    row = _pull(admin, models="crops")["crops"][0]
+    assert (row["name"], row["location"], row["version"]) == ("Cacao CCN-51", "Lote 4", 2)
+
+
+@pytest.mark.django_db
+@pytest.mark.no_default_costs
+def test_crop_alta_offline_sin_nombre_ni_ubicacion_se_rechaza():
+    tenant, admin = _world()
+    rec = _crop_record(facility=str(_facility(tenant).pk), planting_cost="0", maintenance_cost="0")
+
+    data = _push(admin, {"crops": [rec]})
+
+    rejected = _rejected(data, "crops")
+    assert {"name", "location"} <= set(rejected["errors"])
+    assert not Crop.objects.filter(pk=rec["id"]).exists()
 
 
 @pytest.mark.django_db

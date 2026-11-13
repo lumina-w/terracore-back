@@ -1,5 +1,6 @@
 """Crop CRUD, tenant isolation, role permissions, filters and CSV import."""
 
+import importlib
 from datetime import date
 from decimal import Decimal
 
@@ -38,7 +39,7 @@ def tenant_admin(db):
 def _payload(code="CUL-001", **overrides):
     payload = {
         "code": code,
-        "type": "platano",
+        "type": "frutales",
         "variety": "Hartón",
         "area_hectares": "2.50",
         "planting_date": "2025-01-15",
@@ -50,7 +51,7 @@ def _payload(code="CUL-001", **overrides):
 
 def _make_crop(tenant, code, **kwargs):
     defaults = {
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": Decimal("1.00"),
         "planting_date": date(2025, 1, 15),
@@ -241,10 +242,10 @@ def test_semilla_plan_has_access(tenant_admin):
 
 def test_filter_by_type_and_status(tenant_admin):
     tenant, admin = tenant_admin
-    _make_crop(tenant, "CUL-001", type="platano", status="activo")
-    _make_crop(tenant, "CUL-002", type="cacao", status="cosechado")
+    _make_crop(tenant, "CUL-001", type="frutales", status="activo")
+    _make_crop(tenant, "CUL-002", type="bebidas", status="cosechado")
 
-    by_type = _client(admin).get(CROPS_URL, {"type": "platano"})
+    by_type = _client(admin).get(CROPS_URL, {"type": "frutales"})
     by_status = _client(admin).get(CROPS_URL, {"status": "cosechado"})
 
     assert [c["code"] for c in by_type.data] == ["CUL-001"]
@@ -387,7 +388,7 @@ def test_create_and_filter_hortalizas_type(tenant_admin):
     client = _client(admin)
 
     created = client.post(CROPS_URL, _payload(code="HOR-001", type="hortalizas"), format="json")
-    _make_crop(tenant, "CUL-002", type="cacao")
+    _make_crop(tenant, "CUL-002", type="bebidas")
 
     assert created.status_code == 201
     assert created.data["type"] == "hortalizas"
@@ -398,6 +399,247 @@ def test_create_and_filter_hortalizas_type(tenant_admin):
 def test_unknown_crop_type_is_still_rejected(tenant_admin):
     _, admin = tenant_admin
 
-    response = _client(admin).post(CROPS_URL, _payload(type="frutales"), format="json")
+    response = _client(admin).post(CROPS_URL, _payload(type="quinoa"), format="json")
 
     assert response.status_code == 400
+
+
+def test_old_species_values_are_no_longer_types(tenant_admin):
+    _, admin = tenant_admin
+
+    response = _client(admin).post(CROPS_URL, _payload(type="platano"), format="json")
+
+    assert response.status_code == 400
+    assert "type" in response.data["errors"]
+
+
+# ── Categorías, nombre y ubicación ────────────────────────────────────────────
+
+
+def test_type_choices_are_the_categories():
+    assert Crop.Type.choices == [
+        ("cereales", "Cereales"),
+        ("leguminosas", "Leguminosas de grano"),
+        ("hortalizas", "Hortalizas"),
+        ("frutales", "Frutales"),
+        ("raices", "Raíces y tubérculos"),
+        ("oleaginosas", "Oleaginosas"),
+        ("bebidas", "Cultivos para bebidas"),
+        ("azucareros", "Cultivos azucareros"),
+        ("forrajeros", "Forrajeros"),
+        ("fibra", "Cultivos para fibra"),
+        ("aromaticas", "Aromáticas y medicinales"),
+        ("ornamentales", "Ornamentales"),
+        ("otro", "Otro"),
+    ]
+
+
+@pytest.mark.parametrize("value", Crop.Type.values)
+def test_every_category_can_be_created(tenant_admin, value):
+    _, admin = tenant_admin
+
+    response = _client(admin).post(CROPS_URL, _payload(type=value), format="json")
+
+    assert response.status_code == 201, response.data
+    assert response.data["type"] == value
+
+
+def test_name_and_location_are_returned_and_searchable(tenant_admin):
+    tenant, admin = tenant_admin
+    client = _client(admin)
+
+    created = client.post(
+        CROPS_URL, _payload(name="Maíz amarillo", location="Lote 3"), format="json"
+    )
+    _make_crop(tenant, "CUL-002", name="Yuca", location="Lote 9")
+
+    assert created.status_code == 201, created.data
+    assert created.data["name"] == "Maíz amarillo"
+    assert created.data["location"] == "Lote 3"
+    assert [c["code"] for c in client.get(CROPS_URL, {"search": "amarillo"}).data] == ["CUL-001"]
+    assert [c["code"] for c in client.get(CROPS_URL, {"search": "Lote 9"}).data] == ["CUL-002"]
+
+
+def test_str_prefers_the_name(tenant_admin):
+    tenant, _ = tenant_admin
+
+    assert str(_make_crop(tenant, "CUL-001", type="frutales", name="Plátano")) == "CUL-001: Plátano"
+    assert str(_make_crop(tenant, "CUL-002", type="frutales")) == "CUL-002: Frutales"
+
+
+@pytest.mark.no_default_costs
+@pytest.mark.parametrize(
+    ("field", "message"), [("name", "el nombre"), ("location", "la ubicación")]
+)
+def test_name_and_location_are_required_on_create(tenant_admin, field, message):
+    tenant, admin = tenant_admin
+    body = _payload(name="Plátano", location="Lote 1", planting_cost="0", maintenance_cost="0")
+    client = _client(admin)
+
+    missing = client.post(CROPS_URL, {k: v for k, v in body.items() if k != field}, format="json")
+    blank = client.post(CROPS_URL, {**body, field: "  "}, format="json")
+
+    assert missing.status_code == 400
+    assert missing.data["errors"][field] == [f"Campo obligatorio: {message}."]
+    assert blank.status_code == 400
+    assert field in blank.data["errors"]
+    assert not Crop.objects.filter(tenant=tenant).exists()
+
+
+@pytest.mark.no_default_costs
+def test_legacy_crop_without_name_or_location_stays_editable(tenant_admin):
+    tenant, admin = tenant_admin
+    crop = _make_crop(tenant, "PLA-001", type="frutales")
+
+    response = _client(admin).patch(
+        f"{CROPS_URL}{crop.id}/", {"status": "cosechado"}, format="json"
+    )
+
+    assert response.status_code == 200, response.data
+    crop.refresh_from_db()
+    assert crop.status == "cosechado"
+    assert crop.name == "" and crop.location == ""
+
+
+@pytest.mark.no_default_costs
+def test_a_name_that_exists_cannot_be_emptied(tenant_admin):
+    tenant, admin = tenant_admin
+    crop = _make_crop(tenant, "CUL-001", name="Plátano", location="Lote 1")
+
+    response = _client(admin).patch(f"{CROPS_URL}{crop.id}/", {"name": ""}, format="json")
+
+    assert response.status_code == 400
+    assert "name" in response.data["errors"]
+
+
+def test_data_migration_maps_the_old_types(tenant_admin):
+    from django.apps import apps as django_apps
+
+    migration = importlib.import_module("crops.migrations.0005_map_legacy_crop_types")
+    tenant, _ = tenant_admin
+    old = {
+        "PLA-001": "platano",
+        "CAC-001": "cacao",
+        "MAI-001": "maiz",
+        "CAF-001": "cafe",
+        "HOR-001": "hortalizas",
+        "OTR-001": "otro",
+    }
+    for code, legacy in old.items():
+        _make_crop(tenant, code)
+        Crop.objects.filter(code=code).update(type=legacy)
+    deleted = _make_crop(tenant, "PLA-002")
+    Crop.objects.filter(pk=deleted.pk).update(type="platano", deleted_at="2025-01-01T00:00:00Z")
+
+    migration.forwards(django_apps, None)
+
+    rows = {c.code: (c.type, c.name, c.location) for c in Crop.objects.filter(tenant=tenant)}
+    assert rows == {
+        "PLA-001": ("frutales", "Plátano", ""),
+        "CAC-001": ("bebidas", "Cacao", ""),
+        "MAI-001": ("cereales", "Maíz", ""),
+        "CAF-001": ("bebidas", "Café", ""),
+        "HOR-001": ("hortalizas", "Hortalizas", ""),
+        "OTR-001": ("otro", "Otro", ""),
+        "PLA-002": ("frutales", "Plátano", ""),
+    }
+
+    migration.backwards(django_apps, None)
+
+    back = dict(Crop.objects.filter(tenant=tenant).values_list("code", "type"))
+    assert back == {**old, "PLA-002": "platano"}
+
+
+# ── Import con categorías y etiquetas anteriores ──────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        ("cereales", "cereales"),
+        ("Raíces y tubérculos", "raices"),
+        ("raices y tuberculos", "raices"),
+        ("CULTIVOS PARA BEBIDAS", "bebidas"),
+        ("Aromaticas y medicinales", "aromaticas"),
+        ("Leguminosas de grano", "leguminosas"),
+    ],
+)
+def test_import_accepts_category_value_or_label(tenant_admin, cell, expected):
+    tenant, admin = tenant_admin
+
+    response = _client(admin).post(
+        IMPORT_URL,
+        {"records": [_payload(type=cell, name="Algo", location="Lote 2")]},
+        format="json",
+    )
+
+    assert response.status_code == 201, response.data
+    crop = Crop.objects.get(tenant=tenant)
+    assert (crop.type, crop.name, crop.location) == (expected, "Algo", "Lote 2")
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected_type", "expected_name"),
+    [
+        ("Plátano", "frutales", "Plátano"),
+        ("platano", "frutales", "Plátano"),
+        ("Cacao", "bebidas", "Cacao"),
+        ("MAIZ", "cereales", "Maíz"),
+        ("Café", "bebidas", "Café"),
+    ],
+)
+@pytest.mark.no_default_costs
+def test_import_maps_the_old_labels_and_fills_the_name(
+    tenant_admin, cell, expected_type, expected_name
+):
+    tenant, admin = tenant_admin
+    row = {
+        **_payload(type=cell),
+        "location": "Lote 1",
+        "planting_cost": "0",
+        "maintenance_cost": "0",
+    }
+
+    response = _client(admin).post(IMPORT_URL, {"records": [row]}, format="json")
+
+    assert response.status_code == 201, response.data
+    crop = Crop.objects.get(tenant=tenant)
+    assert (crop.type, crop.name) == (expected_type, expected_name)
+
+
+def test_import_keeps_the_file_name_over_the_alias(tenant_admin):
+    tenant, admin = tenant_admin
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_payload(type="Plátano", name="Dominico hartón")]}, format="json"
+    )
+
+    assert response.status_code == 201, response.data
+    crop = Crop.objects.get(tenant=tenant)
+    assert (crop.type, crop.name) == ("frutales", "Dominico hartón")
+
+
+@pytest.mark.no_default_costs
+def test_import_reports_missing_name_and_location_with_their_labels(tenant_admin):
+    _, admin = tenant_admin
+    row = {**_payload(type="cereales"), "planting_cost": "0", "maintenance_cost": "0"}
+
+    response = _client(admin).post(IMPORT_URL, {"records": [row]}, format="json")
+
+    assert response.status_code == 400
+    fields = response.data["errors"][0]["fields"]
+    assert fields["name"] == ["Campo 'Nombre' es requerido"]
+    assert fields["location"] == ["Campo 'Ubicación' es requerido"]
+
+
+def test_import_rejects_an_unknown_type_with_the_category_labels(tenant_admin):
+    _, admin = tenant_admin
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_payload(type="Quinoa")]}, format="json"
+    )
+
+    assert response.status_code == 400
+    message = response.data["errors"][0]["fields"]["type"][0]
+    assert message.startswith("'Quinoa' no es válido para 'Tipo'")
+    assert "Raíces y tubérculos" in message

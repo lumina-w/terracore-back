@@ -86,7 +86,7 @@ def farm(db):
         "/api/v1/crops/",
         {
             "code": "C1",
-            "type": "maiz",
+            "type": "cereales",
             "area_hectares": "2",
             "planting_date": FIRST.isoformat(),
             "facility": fid,
@@ -100,7 +100,7 @@ def farm(db):
         "/api/v1/crops/",
         {
             "code": "C0",
-            "type": "maiz",
+            "type": "cereales",
             "area_hectares": "1",
             "planting_date": LAST_MONTH.isoformat(),
             "facility": fid,
