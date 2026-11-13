@@ -561,7 +561,9 @@ Los archivos van a `PRIVATE_MEDIA_ROOT` (nunca bajo `/media/`) y solo el staff l
 `/lw-console/` (Verification requests): un enlace por archivo a
 `/lw-console/verification/<id>/<campo>/`, solo `is_staff`, con `nosniff` y `no-store`.
 Aprobar (acción del listado) o rechazar (escribir el motivo y guardar) borra los archivos y
-deja el resultado: quién, cuándo y el motivo del rechazo, que el admin ve en su perfil.
+deja el resultado: quién, cuándo y el motivo del rechazo, que el admin ve en su perfil. Cada
+admin activo del tenant recibe además `verification_approved` o `verification_rejected` (con el
+motivo) en la campana y, si lo tiene activado, por WhatsApp (categoría `verification`).
 `company_verified` es `true` solo si la solicitud aprobada traía el RUT.
 
 #### POST / DELETE `/users/me/avatar/`
@@ -1395,7 +1397,7 @@ El recorte se aplica al crear la notificación: las que ya existían no cambian.
 {
   "whatsapp_available": true,
   "whatsapp_enabled": false,
-  "whatsapp_categories": ["stock", "vaccines", "animal_health", "finance", "billing"],
+  "whatsapp_categories": ["stock", "vaccines", "animal_health", "finance", "billing", "verification"],
   "whatsapp_consent_at": null,
   "whatsapp_active": false,
   "phone_masked": "+57 ******4567",
@@ -1416,8 +1418,9 @@ Salen por WhatsApp solo las alertas (no la actividad de crear, editar o eliminar
 quien recibe la notificación (una alerta de un registro con sede no sale a un operario que no
 puede ver esa sede, ver Destinatarios), agrupadas en
 `stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
-`animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`) y `billing` (`trial_10_days`,
-`trial_5_days`, `trial_expired`, `payment_declined`), y nunca las copias que nacen leídas (las
+`animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`), `billing` (`trial_10_days`,
+`trial_5_days`, `trial_expired`, `payment_declined`) y `verification` (`verification_approved`,
+`verification_rejected`, solo a los admins), y nunca las copias que nacen leídas (las
 del propio autor). El envío usa plantillas aprobadas de Meta (`docs/DEPLOYMENT.md § WhatsApp
 notifications`).
 

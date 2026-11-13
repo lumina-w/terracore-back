@@ -742,7 +742,7 @@ backoff 1, 2, 4, 8 and 15 min (60 s doubling, capped at 900 s) on network errors
 | `WHATSAPP_API_VERSION` | `v21.0` | Graph API version |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | `es` | Template language code |
 | `WHATSAPP_TEMPLATE_DEFAULT` | `terracore_alerta` | Template name used by every category |
-| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING` | the default | Optional per-category template names |
+| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING`, `_VERIFICATION` | the default | Optional per-category template names |
 
 Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the detail.
 

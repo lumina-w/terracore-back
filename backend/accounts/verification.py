@@ -126,4 +126,7 @@ def review_verification(req, *, approve, reviewer, reason=""):
     req.reviewed_by = reviewer
     req.rejection_reason = "" if approve else reason.strip()
     req.save()
+    from notifications.services import notify_verification_result
+
+    notify_verification_result(req)
     return req

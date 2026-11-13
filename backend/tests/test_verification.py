@@ -162,3 +162,34 @@ class TestReview:
         assert resp["Content-Type"] == "image/webp"
         assert resp["X-Content-Type-Options"] == "nosniff"
         assert client.get(f"/lw-console/verification/{req.pk}/other/").status_code == 404
+
+
+@pytest.mark.django_db
+class TestReviewNotification:
+    def test_admins_get_the_result_in_the_bell(self, admin_ready, auth_client, users):
+        from notifications.models import Notification
+
+        _, operator, _ = users
+        _send(auth_client(admin_ready), rut=_pdf())
+        req = VerificationRequest.objects.get()
+        review_verification(req, approve=True, reviewer=None)
+        note = Notification.objects.get(type=Notification.Type.VERIFICATION_APPROVED)
+        assert note.recipient == admin_ready
+        assert "NIT" in note.message
+        assert not Notification.objects.filter(recipient=operator).exists()
+
+    def test_refusal_carries_the_reason(self, admin_ready, auth_client):
+        from notifications.models import Notification
+
+        _send(auth_client(admin_ready))
+        review_verification(
+            VerificationRequest.objects.get(), approve=False, reviewer=None, reason="Borrosa."
+        )
+        note = Notification.objects.get(type=Notification.Type.VERIFICATION_REJECTED)
+        assert "Borrosa." in note.message
+
+    def test_is_a_whatsapp_category(self):
+        from notifications.services import whatsapp_category
+
+        assert whatsapp_category("verification_approved") == "verification"
+        assert whatsapp_category("verification_rejected") == "verification"

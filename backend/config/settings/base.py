@@ -274,7 +274,7 @@ WHATSAPP_TEMPLATE_LANGUAGE = config("WHATSAPP_TEMPLATE_LANGUAGE", default="es")
 WHATSAPP_TEMPLATE_DEFAULT = config("WHATSAPP_TEMPLATE_DEFAULT", default="terracore_alerta")
 WHATSAPP_TEMPLATES = {
     category: config(f"WHATSAPP_TEMPLATE_{category.upper()}", default=WHATSAPP_TEMPLATE_DEFAULT)
-    for category in ("stock", "vaccines", "animal_health", "finance", "billing")
+    for category in ("stock", "vaccines", "animal_health", "finance", "billing", "verification")
 }
 
 # Celery

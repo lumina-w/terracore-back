@@ -105,6 +105,42 @@ def _notify_tenant_admins(
     dispatch_whatsapp(created)
 
 
+def notify_verification_result(req):
+    """Tells the tenant's active admins how the review of their documents ended."""
+    approved = req.status == "approved"
+    if approved:
+        titulo = "Verificación aprobada"
+        what = "tu identidad y el NIT" if req.includes_company else "tu identidad"
+        message = f"Revisamos tus documentos y verificamos {what}."
+    else:
+        titulo = "Verificación rechazada"
+        message = (
+            f"No pudimos verificar tus documentos: {req.rejection_reason} "
+            "Puedes enviarlos de nuevo desde tu perfil."
+        )
+    admins = User.objects.filter(tenant=req.tenant, role=User.Role.ADMIN, is_active=True)
+    created = Notification.objects.bulk_create(
+        [
+            Notification(
+                tenant=req.tenant,
+                recipient=admin,
+                actor=None,
+                type=(
+                    Notification.Type.VERIFICATION_APPROVED
+                    if approved
+                    else Notification.Type.VERIFICATION_REJECTED
+                ),
+                titulo=titulo,
+                message=message,
+                metadata={"includes_company": req.includes_company},
+                referencia_id=req.id,
+            )
+            for admin in admins
+        ]
+    )
+    dispatch_whatsapp(created)
+
+
 def _notificar_dosis_proximas():
     """22:00 — dosis programadas para mañana → vacuna_hoy."""
     manana = timezone.localdate() + timedelta(days=1)

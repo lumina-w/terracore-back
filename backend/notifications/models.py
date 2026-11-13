@@ -71,6 +71,8 @@ class Notification(models.Model):
         PAYMENT_METHOD_UPDATED = "payment_method_updated", "Método de pago actualizado"
         PAYMENT_APPROVED = "payment_approved", "Pago aprobado"
         PAYMENT_DECLINED = "payment_declined", "Pago rechazado"
+        VERIFICATION_APPROVED = "verification_approved", "Verificación aprobada"
+        VERIFICATION_REJECTED = "verification_rejected", "Verificación rechazada"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="notifications")
@@ -123,6 +125,10 @@ WHATSAPP_CATEGORY_TYPES = {
         Notification.Type.TRIAL_EXPIRED,
         Notification.Type.PAYMENT_DECLINED,
     ),
+    "verification": (
+        Notification.Type.VERIFICATION_APPROVED,
+        Notification.Type.VERIFICATION_REJECTED,
+    ),
 }
 WHATSAPP_CATEGORIES = tuple(WHATSAPP_CATEGORY_TYPES)
 WHATSAPP_CATEGORY_LABELS = {
@@ -131,6 +137,7 @@ WHATSAPP_CATEGORY_LABELS = {
     "animal_health": "Animales enfermos",
     "finance": "Lotes con costo mayor al ingreso",
     "billing": "Prueba gratis y pagos rechazados",
+    "verification": "Resultado de la verificación de identidad y NIT",
 }
 
 
