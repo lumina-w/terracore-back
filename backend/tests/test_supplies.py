@@ -297,11 +297,11 @@ class TestDecreaseStock:
             recipient=other_admin,
             type=Notification.Type.STOCK_LOW,
         ).exists()
-        # the actor keeps their own copy in the activity feed, already read
+        # the actor keeps their own copy in the activity feed, unread until opened
         own = Notification.objects.get(
             tenant=tenant, recipient=user, type=Notification.Type.STOCK_LOW
         )
-        assert own.read is True
+        assert own.read is False
 
     def test_decrease_stock_no_notification_when_still_ok(self, tenant_admin):
         tenant, user = tenant_admin

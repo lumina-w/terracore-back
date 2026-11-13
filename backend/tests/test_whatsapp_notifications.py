@@ -276,3 +276,22 @@ def test_task_retries_transient_and_gives_up_on_permanent(farm):
         side_effect=whatsapp.WhatsAppError("x", retryable=False),
     ):
         assert tasks.send_whatsapp_notification.apply(args=[str(n.pk)]).result == "failed"
+
+
+@override_settings(**WA)
+def test_author_copy_is_unread_but_never_goes_to_whatsapp(farm):
+    tenant, admin, *_ = farm
+    _opt_in(admin)
+    notify_admins(
+        tenant,
+        admin,
+        Notification.Type.STOCK_CRITICO,
+        "msg",
+        titulo="t",
+        facility_id=TENANT_WIDE,
+    )
+    own = Notification.objects.get(recipient=admin, type=Notification.Type.STOCK_CRITICO)
+    assert own.read is False
+    with patch("notifications.whatsapp.requests.post", return_value=_resp()) as post:
+        assert services.send_whatsapp_for(own.pk) == "skipped"
+        post.assert_not_called()

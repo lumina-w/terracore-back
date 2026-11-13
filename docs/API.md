@@ -1363,7 +1363,7 @@ modelos operativos. Cada una pertenece a un destinatario (`recipient`) dentro
 del tenant: un usuario solo ve las suyas, salvo en el listado global.
 
 **Destinatarios.** Un evento lo reciben los admin y operarios activos del tenant, y quien lo
-hizo (su copia nace leída). Si el evento habla de un registro con sede, solo lo reciben quienes
+hizo (su copia nace sin leer, como las demás, hasta que la abre). Si el evento habla de un registro con sede, solo lo reciben quienes
 pueden ver esa sede, con la misma regla de los listados (`UserFacilityPermission`, ver
 Facilities): los admin siempre, un operario sin sedes asignadas también, y un operario acotado
 solo si la sede es una de las suyas. Un registro sin sede es del consolidado y no le llega a un
@@ -1422,8 +1422,8 @@ puede ver esa sede, ver Destinatarios), agrupadas en
 `stock` (`stock_low`, `stock_critico`), `vaccines` (`vacuna_hoy`, `vacuna_vencida`),
 `animal_health` (`animal_enfermo`), `finance` (`lote_sobrecosto`), `billing` (`trial_10_days`,
 `trial_5_days`, `trial_expired`, `payment_declined`) y `verification` (`verification_approved`,
-`verification_rejected`, solo a los admins), y nunca las copias que nacen leídas (las
-del propio autor). El envío usa plantillas aprobadas de Meta (`docs/DEPLOYMENT.md § WhatsApp
+`verification_rejected`, solo a los admins), y nunca las copias leídas ni la
+del propio autor. El envío usa plantillas aprobadas de Meta (`docs/DEPLOYMENT.md § WhatsApp
 notifications`).
 
 `POST /notifications/read/` acepta una lista `ids` y marca solo esas. Si la
@@ -1445,7 +1445,7 @@ badge de no leídas debe leer `unread_count`.
 para importaciones acepta además `created` y `updated` (enteros opcionales; si falta `row_count`
 se toma `created + updated`). `module` uno de `animales`, `cultivos`, `insumos`, `herramientas`,
 `produccion`, `salud`. Genera una notificación para los admins y operarios del tenant **y para
-quien la hizo** (ya leída); `action`, `module` o `row_count` inválidos son `400`. Si el propio
+quien la hizo** (sin leer hasta que la abre); `action`, `module` o `row_count` inválidos son `400`. Si el propio
 backend ya registró esa importación (`activity_logged: true`, ver abajo) en los últimos 2
 minutos, responde `200 {"detail": "Actividad ya registrada."}` sin duplicarla.
 

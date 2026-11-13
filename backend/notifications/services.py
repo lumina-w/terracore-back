@@ -370,12 +370,14 @@ def whatsapp_target(notification):
     """Teléfono E.164 al que debe salir `notification`, o `None` si no debe salir.
 
     Reúne todas las condiciones (también las revisa la tarea al enviar, por si
-    algo cambió en la cola): categoría que sale, copia no leída (la del propio
-    autor nace leída), usuario activo con rol que recibe avisos, opt-in vigente,
+    algo cambió en la cola): categoría que sale, copia no leída y que no sea la del
+    propio autor (nadie recibe un WhatsApp de lo que acaba de hacer), usuario activo con rol que recibe avisos, opt-in vigente,
     categoría elegida y teléfono válido que sigue siendo el autorizado.
     """
     category = whatsapp_category(notification.type)
     if category is None or notification.read or notification.whatsapp_sent_at is not None:
+        return None
+    if notification.actor_id is not None and notification.actor_id == notification.recipient_id:
         return None
     user = notification.recipient
     if not user.is_active or user.role not in _WHATSAPP_ROLES:

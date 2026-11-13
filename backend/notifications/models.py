@@ -197,7 +197,7 @@ def notify_admins(
     un registro con sede. Con sede, el evento solo llega a quien puede verla
     (`services.event_recipients`), igual que los listados.
 
-    El actor también recibe su copia (ya leída): antes se le excluía, y quien
+    El actor también recibe su copia, sin leer hasta que la abra como las demás: antes se le excluía, y quien
     trabaja solo, o el único admin, no veía en su actividad ni en su historial
     nada de lo que hacía. Las copias comparten `event_id`.
     """
@@ -212,7 +212,6 @@ def notify_admins(
         return None
 
     event_id = uuid.uuid4()
-    now = timezone.now()
     actor_pk = actor.pk if actor is not None else None
     created = Notification.objects.bulk_create(
         [
@@ -226,8 +225,6 @@ def notify_admins(
                 titulo=titulo,
                 referencia_id=referencia_id,
                 event_id=event_id,
-                read=recipient.pk == actor_pk,
-                leida_at=now if recipient.pk == actor_pk else None,
             )
             for recipient in recipients.values()
         ]

@@ -86,14 +86,14 @@ def _crop(code="C1", **extra):
 
 @pytest.mark.django_db
 class TestActorSeesOwnChanges:
-    def test_lone_admin_gets_own_entry_already_read(self, solo):
+    def test_lone_admin_gets_own_entry_unread(self, solo):
         tenant, admin = solo
         resp = _client(admin).post("/api/v1/animals/", _animal(), format="json")
         assert resp.status_code == 201
         n = Notification.objects.get(tenant=tenant, recipient=admin)
         assert n.type == T.ANIMAL_CREATED
         assert n.actor == admin
-        assert n.read is True
+        assert n.read is False
         assert n.event_id is not None
 
     def test_other_admin_gets_unread_copy_sharing_the_event(self, solo):
