@@ -11,6 +11,7 @@ from django.urls import include, path
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
+from accounts.admin_views import verification_file
 from animals.views import AnimalHealthView, BulkDeleteAnimalView
 from health.views import HealthCheckView
 
@@ -74,6 +75,11 @@ def waitlist(request):
 
 
 urlpatterns = [
+    path(
+        "lw-console/verification/<uuid:pk>/<str:field>/",
+        verification_file,
+        name="verification-file",
+    ),
     path("lw-console/", admin.site.urls),
     path("console/", include("console.urls")),
     path("api/v1/finance/", include("finance.urls")),

@@ -138,7 +138,10 @@ puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios so
 lo que cambia, para no romper a los usuarios con datos anteriores. El NIT, opcional, lleva el dígito de
 verificación de la DIAN (`core/validators.py::validate_nit`). La foto de perfil solo cambia por
 `POST/DELETE /auth/users/me/avatar/` (`accounts/avatar.py`: 2 MB, tipo por contenido, recodificada a WEBP
-sin metadatos, nombre aleatorio); en el resto de serializers `avatar` es de solo lectura. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
+sin metadatos, nombre aleatorio); en el resto de serializers `avatar` es de solo lectura. La verificación
+opcional de identidad y NIT (`/auth/verification/`, `accounts/verification.py`, `VerificationRequest`) guarda
+los documentos en `PRIVATE_MEDIA_ROOT` (volumen solo de `web`, nunca bajo `/media/`), el staff la revisa a
+mano en `/lw-console/` y revisar borra los archivos. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
 alta con Google, apagada al guardar un nombre real; el nombre en sí puede ser cualquiera). Invitar un usuario es atómico: si el correo no sale (invitar o reenviar acceso), `400` con
 `invitation_email_failed` y no queda usuario ni token (timeout `INVITATION_EMAIL_TIMEOUT`, 5 s). `POST /auth/google/`
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en

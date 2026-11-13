@@ -26,36 +26,45 @@ SIZE_MSG = "La foto pesa más de 2 MB."
 DIMENSIONS_MSG = "La foto es demasiado grande. Usa una de máximo 8000 píxeles por lado."
 
 
-def _invalid(msg):
-    return serializers.ValidationError({"avatar": msg})
+def _invalid(msg, field="avatar"):
+    return serializers.ValidationError({field: msg})
 
 
-def process_avatar(upload) -> ContentFile:
-    """Validates an uploaded photo and returns it re-encoded as a square-bounded WEBP."""
+def read_upload(upload, max_bytes, field, size_msg, type_msg):
+    """The bytes of an upload, refusing a missing, empty or too heavy file."""
     if upload is None:
-        raise _invalid(TYPE_MSG)
-    if upload.size > AVATAR_MAX_BYTES:
-        raise _invalid(SIZE_MSG)
-    raw = upload.read(AVATAR_MAX_BYTES + 1)
-    if len(raw) > AVATAR_MAX_BYTES:
-        raise _invalid(SIZE_MSG)
+        raise _invalid(type_msg, field)
+    if upload.size > max_bytes:
+        raise _invalid(size_msg, field)
+    raw = upload.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise _invalid(size_msg, field)
     if not raw:
-        raise _invalid(TYPE_MSG)
+        raise _invalid(type_msg, field)
+    return raw
 
+
+def reencode_image(raw, *, max_size, field, type_msg):
+    """Decodes JPEG, PNG or WEBP bytes and returns a new WEBP drawn from the pixels only.
+
+    The format comes from the decoded image, never the file name or content type;
+    decompression bombs are refused. Nothing of the original file survives: no EXIF,
+    no ICC, no appended bytes.
+    """
     with warnings.catch_warnings():
         # A decompression bomb warning becomes an error: such a file is refused.
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         try:
             with Image.open(io.BytesIO(raw)) as probe:
                 if probe.format not in ALLOWED_FORMATS:
-                    raise _invalid(TYPE_MSG)
+                    raise _invalid(type_msg, field)
                 width, height = probe.size
                 if (
                     width > AVATAR_MAX_SIDE
                     or height > AVATAR_MAX_SIDE
                     or width * height > AVATAR_MAX_PIXELS
                 ):
-                    raise _invalid(DIMENSIONS_MSG)
+                    raise _invalid(DIMENSIONS_MSG, field)
                 probe.verify()
             with Image.open(io.BytesIO(raw)) as img:
                 img.load()
@@ -67,27 +76,25 @@ def process_avatar(upload) -> ContentFile:
                     img = flat
                 else:
                     img = img.convert("RGB")
-                img.thumbnail((AVATAR_SIZE, AVATAR_SIZE))
-                # A new image from the pixels only: nothing of the original file is carried.
+                img.thumbnail((max_size, max_size))
                 clean = Image.new("RGB", img.size)
                 clean.paste(img)
         except serializers.ValidationError:
             raise
-        except (
-            UnidentifiedImageError,
-            Image.DecompressionBombError,
-            Image.DecompressionBombWarning,
-            OSError,
-            SyntaxError,
-            ValueError,
-        ) as exc:
-            if isinstance(exc, (Image.DecompressionBombError, Image.DecompressionBombWarning)):
-                raise _invalid(DIMENSIONS_MSG) from exc
-            raise _invalid(TYPE_MSG) from exc
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
+            raise _invalid(DIMENSIONS_MSG, field) from exc
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError) as exc:
+            raise _invalid(type_msg, field) from exc
 
     out = io.BytesIO()
     clean.save(out, format="WEBP", quality=85, method=4)
     return ContentFile(out.getvalue(), name=f"{uuid.uuid4().hex}.webp")
+
+
+def process_avatar(upload) -> ContentFile:
+    """Validates an uploaded photo and returns it re-encoded as a WEBP of at most 512 px."""
+    raw = read_upload(upload, AVATAR_MAX_BYTES, "avatar", SIZE_MSG, TYPE_MSG)
+    return reencode_image(raw, max_size=AVATAR_SIZE, field="avatar", type_msg=TYPE_MSG)
 
 
 def avatar_url(user) -> str | None:

@@ -544,6 +544,26 @@ de `GET`/`PATCH` (vive en `Company`, no en el usuario), pero sí se puede
 escribir. `nit` sigue la regla del dígito de verificación de `register/`; el NIT que la
 empresa ya tiene y llega igual no se revalida (NIT guardados antes de la regla).
 
+#### GET / POST `/verification/`
+Verificación opcional de identidad y NIT del tenant, revisada a mano por el equipo. Solo
+**admin** (`403` para otro rol). `GET` responde
+`{status: "none|pending|approved|rejected", submitted_at, reviewed_at, rejection_reason,
+identity_verified, company_verified}`. `POST` (`multipart/form-data`, throttle
+`profile_verification`, 10/hora) recibe `id_front` e `id_back` (fotos JPG/PNG/WEBP del
+documento, se recodifican a WEBP de máximo 2000 px sin metadatos), `rut` opcional (PDF por
+su firma `%PDF-`, o foto) y `consent=true` (autorización de tratamiento de datos, Ley 1581);
+máximo 5 MB por archivo; responde `201` con el estado. Errores: sin `consent`,
+`errors.consent`; sin documento guardado en el perfil, `detail`; `rut` sin NIT guardado,
+`errors.rut`; archivo inválido o pesado, `errors.<campo>`; ya hay una en revisión, `detail`.
+La solicitud guarda una copia del nombre, el documento y el NIT contra los que se revisa.
+
+Los archivos van a `PRIVATE_MEDIA_ROOT` (nunca bajo `/media/`) y solo el staff los ve en
+`/lw-console/` (Verification requests): un enlace por archivo a
+`/lw-console/verification/<id>/<campo>/`, solo `is_staff`, con `nosniff` y `no-store`.
+Aprobar (acción del listado) o rechazar (escribir el motivo y guardar) borra los archivos y
+deja el resultado: quién, cuándo y el motivo del rechazo, que el admin ve en su perfil.
+`company_verified` es `true` solo si la solicitud aprobada traía el RUT.
+
 #### POST / DELETE `/users/me/avatar/`
 Foto de perfil propia, cualquier rol. `POST` en `multipart/form-data` con el archivo en
 `avatar`; `DELETE` la quita. Ambos responden `200` con el perfil de `GET /users/me/`.

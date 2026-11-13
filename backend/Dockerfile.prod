@@ -11,11 +11,11 @@ RUN pip install --no-cache-dir -r requirements/base.txt
 
 COPY . .
 
-# media_data mounts here. A named volume created empty inherits whatever
+# media_data and private_media mount here. A named volume created empty inherits whatever
 # ownership exists at this path in the image at that moment, not whatever
 # process happens to write into it first, so this has to exist (and be
 # owned by app) before the volume is ever created, not fixed after the fact.
-RUN mkdir -p /app/logs /app/media && touch /app/logs/audit.log
+RUN mkdir -p /app/logs /app/media /app/private_media && touch /app/logs/audit.log
 
 # collectstatic runs at build time with dummy vars — no real secrets needed
 # because this API has no admin and no frontend; output goes to /app/staticfiles

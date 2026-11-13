@@ -31,7 +31,11 @@ nothing with them but the machine, and nothing it creates has a generic name:
 - **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
 - **Networks:** `terracore_prod_net` and `terracore_stg_net`.
 - **Volumes:** `terracore_prod_postgres_data`, `terracore_prod_media_data`,
-  `terracore_stg_postgres_data` and `terracore_stg_media_data`.
+  `terracore_stg_postgres_data` and `terracore_stg_media_data`, plus
+  `terracore_prod_private_media` / `terracore_stg_private_media` mounted only in `web` at
+  `/app/private_media` (`PRIVATE_MEDIA_ROOT`): identity documents waiting for manual review.
+  nginx never mounts it, nothing serves it, and its files are deleted when the request is
+  reviewed, so it is deliberately left out of `backup-media.sh`.
 - **Env files:** `backend/.env` and `backend/.env.stg`, one per stack. No
   variable, file or secret is shared between stacks or with another project.
 - **Backups:** `/opt/backups/terracore/{postgres,media}/{daily,weekly}/`, log in

@@ -44,6 +44,7 @@ from .services import (
     touch_last_login_from_refresh,
     update_tenant_company,
 )
+from .verification import submit_verification, verification_status
 
 logger = logging.getLogger(__name__)
 
@@ -534,6 +535,36 @@ class MeAvatarView(APIView):
     def delete(self, request):
         replace_avatar(request.user, None)
         return Response(MeSerializer(request.user).data)
+
+
+class VerificationView(APIView):
+    """Optional identity and NIT verification of the tenant, reviewed by hand by staff.
+
+    `GET` returns the status; `POST` (multipart: `id_front`, `id_back`, optional `rut`,
+    `consent=true`) sends the documents. Admin only. Logic in `accounts/verification.py`.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_verification"
+
+    def get_throttles(self):
+        # Reading the status is not limited; only sending documents is.
+        return super().get_throttles() if self.request.method == "POST" else []
+
+    def get(self, request):
+        return Response(verification_status(request.tenant))
+
+    def post(self, request):
+        consent = str(request.data.get("consent", "")).lower() in ("true", "1", "on")
+        submit_verification(
+            request.user,
+            id_front=request.FILES.get("id_front"),
+            id_back=request.FILES.get("id_back"),
+            rut=request.FILES.get("rut"),
+            consent=consent,
+        )
+        return Response(verification_status(request.tenant), status=201)
 
 
 @extend_schema(tags=["Companies"])

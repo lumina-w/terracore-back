@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import User
+from .models import User, VerificationRequest
 
 
 @admin.register(User)
@@ -28,3 +28,75 @@ class UserAdmin(BaseUserAdmin):
         ),
     )
     filter_horizontal = ()
+
+
+class VerificationRequestAdmin(admin.ModelAdmin):
+    """Manual review: compare the documents with the name, document and NIT, then decide.
+
+    Approving or refusing (with a reason the admin can act on) deletes the files.
+    """
+
+    list_display = ("full_name", "tenant", "status", "includes_company", "submitted_at")
+    list_filter = ("status",)
+    search_fields = ("full_name", "documento", "nit", "tenant__name")
+    readonly_fields = (
+        "tenant",
+        "submitted_by",
+        "status",
+        "full_name",
+        "documento_tipo",
+        "documento",
+        "nit",
+        "includes_company",
+        "consent_at",
+        "submitted_at",
+        "reviewed_at",
+        "reviewed_by",
+        "documents",
+    )
+    fields = readonly_fields + ("rejection_reason",)
+    actions = ("approve",)
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="Documentos")
+    def documents(self, obj):
+        from django.urls import reverse
+        from django.utils.html import format_html_join
+
+        links = [
+            (reverse("verification-file", args=[obj.pk, field]), label)
+            for field, label in (
+                ("id_front", "Documento (frente)"),
+                ("id_back", "Documento (reverso)"),
+                ("rut", "RUT"),
+            )
+            if getattr(obj, field)
+        ]
+        if not links:
+            return "Los archivos se borraron al revisar la solicitud."
+        return format_html_join(" · ", '<a href="{}" target="_blank" rel="noopener">{}</a>', links)
+
+    @admin.action(description="Aprobar las solicitudes seleccionadas")
+    def approve(self, request, queryset):
+        from .verification import review_verification
+
+        done = 0
+        for req in queryset.filter(status=VerificationRequest.Status.PENDING):
+            review_verification(req, approve=True, reviewer=request.user)
+            done += 1
+        self.message_user(request, f"{done} solicitud(es) aprobada(s).")
+
+    def save_model(self, request, obj, form, change):
+        # Writing a reason on a pending request refuses it (and deletes its files).
+        from .verification import review_verification
+
+        reason = (obj.rejection_reason or "").strip()
+        if change and obj.status == VerificationRequest.Status.PENDING and reason:
+            review_verification(obj, approve=False, reviewer=request.user, reason=reason)
+            return
+        super().save_model(request, obj, form, change)
+
+
+admin.site.register(VerificationRequest, VerificationRequestAdmin)
