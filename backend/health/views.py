@@ -75,6 +75,7 @@ IMPORT_COLUMNS = [
     "result",
     "treatment_cost",
     "next_dose_applied",
+    "notes",
 ]
 
 IMPORT_EXAMPLE_ROW = [
@@ -87,6 +88,7 @@ IMPORT_EXAMPLE_ROW = [
     "exitoso",
     "25000",
     "No",
+    "",
 ]
 
 _FIELD_LABELS = {
@@ -99,6 +101,7 @@ _FIELD_LABELS = {
     "result": "Resultado",
     "treatment_cost": "Costo",
     "next_dose_applied": "Próxima dosis aplicada",
+    "notes": "Notas",
 }
 
 _RESULT_DISPLAY = [label for _, label in VaccineRecord.Result.choices]

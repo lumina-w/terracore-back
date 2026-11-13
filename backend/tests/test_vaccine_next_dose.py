@@ -225,9 +225,17 @@ class TestImportColumn:
         assert resp.status_code == 400
         assert "Sí o No" in resp.data["errors"][0]["fields"]["next_dose_applied"][0]
 
+    def test_notes_travel_in_the_import(self, world):
+        resp = world["client"].post(
+            f"{URL}import/", {"records": [self._row(notes="Lote de marzo")]}, format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert VaccineRecord.objects.get().notes == "Lote de marzo"
+
     def test_template_has_the_column(self, world):
         body = world["client"].get(f"{URL}import-template/").content.decode()
-        assert body.splitlines()[0].endswith("next_dose_applied")
+        header = body.splitlines()[0].split(",")
+        assert header[-2:] == ["next_dose_applied", "notes"]
 
 
 @pytest.mark.django_db
@@ -279,3 +287,42 @@ class TestDoseDecimals:
         resp = c.post("/api/v1/sync/", {"vaccine_records": [record]}, format="json")
         assert resp.data["accepted"] == []
         assert "dose" in resp.data["rejected"][0]["errors"]
+
+
+@pytest.mark.django_db
+class TestNotesAndNextDoseTime:
+    def _payload(self, w, **extra):
+        return {
+            "animal": str(w["animal"].id),
+            "vaccine_name": "Aftosa",
+            "applied_at": timezone.now().isoformat(),
+            "expires_at": str(TODAY + timedelta(days=30)),
+            "dose": "2",
+            "unit": "ml",
+            "result": "exitoso",
+            "treatment_cost": "0",
+            **extra,
+        }
+
+    def test_saves_notes_and_the_next_dose_time(self, world):
+        resp = world["client"].post(
+            URL, self._payload(world, notes="Tras el ordeño", expires_time="07:30"), format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert resp.data["notes"] == "Tras el ordeño"
+        assert resp.data["expires_time"] == "07:30:00"
+
+    def test_both_are_optional(self, world):
+        resp = world["client"].post(URL, self._payload(world), format="json")
+        assert resp.status_code == 201, resp.data
+        assert resp.data["notes"] == ""
+        assert resp.data["expires_time"] is None
+
+    def test_time_does_not_change_the_due_state(self, world):
+        rec = _record(world, -1, expires_time="23:59")
+        assert rec.is_expired is True
+
+    def test_notes_are_capped(self, world):
+        resp = world["client"].post(URL, self._payload(world, notes="x" * 501), format="json")
+        assert resp.status_code == 400
+        assert "notes" in resp.data["errors"]

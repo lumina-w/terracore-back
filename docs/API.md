@@ -1278,10 +1278,12 @@ próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `anima
 las mismas reglas.
 
 **Vaccine record fields:** `id`, `code`, `dose`, `unit`, `animal`,
-`vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `next_dose_applied` (escribible, opcional,
+`vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `expires_time` (hora de la próxima dosis,
+`HH:MM:SS` o `null`, opcional; vencida y por vencer siguen mirando solo `expires_at`), `next_dose_applied` (escribible, opcional,
 `false` por defecto; en un CSV/Excel acepta `Sí`/`No`, sin importar mayúsculas ni tilde, y vacío es `No`),
 `responsible`, `result`, `treatment_cost` (obligatorio al crear, `0` = sin costo), `supply_used`,
-`quantity_used`, `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
+`quantity_used`, `notes` (opcional, hasta 500 caracteres; también columna `notes` del importe y la
+plantilla), `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
 
 **Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
 (`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y

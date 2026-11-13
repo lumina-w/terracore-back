@@ -170,6 +170,7 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
     )
     # Obligatorio al crear (0 = sin costo), también por importe y por /sync/.
     treatment_cost = RequiredOnCreateCostField(label="El costo del tratamiento")
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=500)
 
     class Meta:
         model = VaccineRecord
@@ -182,12 +183,14 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "vaccine_name",
             "applied_at",
             "expires_at",
+            "expires_time",
             "next_dose_applied",
             "responsible",
             "result",
             "treatment_cost",
             "supply_used",
             "quantity_used",
+            "notes",
             "is_expired",
             "is_due_soon",
             "version",

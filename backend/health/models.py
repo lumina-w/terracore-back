@@ -102,6 +102,9 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
     # propio estado, independiente de `result` (que solo describe la dosis ya
     # aplicada, en `applied_at`): `next_dose_applied` dice si ya se dio.
     expires_at = models.DateField(help_text="Fecha de la próxima dosis")
+    # Hora de la próxima dosis, aparte de la fecha: vencida y por vencer siguen
+    # comparando solo `expires_at`. Null en los registros anteriores y si no se dio.
+    expires_time = models.TimeField(null=True, blank=True, help_text="Hora de la próxima dosis")
     next_dose_applied = models.BooleanField(
         default=False, help_text="La próxima dosis (expires_at) ya se aplicó"
     )
@@ -140,6 +143,8 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
         blank=True,
         help_text="Cantidad descontada del insumo al crear el registro",
     )
+
+    notes = models.TextField(blank=True, default="")
 
     objects = TenantManager()
 
