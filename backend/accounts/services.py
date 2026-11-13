@@ -270,3 +270,20 @@ def changes_peer_admin_protected_fields(target, actor, data) -> bool:
         if raw != current:
             return True
     return False
+
+
+def replace_avatar(user, content):
+    """Guarda la foto nueva (o ninguna, con `content=None`) y borra el archivo anterior."""
+    old_name = user.avatar.name if user.avatar else None
+    if content is None:
+        user.avatar = None
+        user.save(update_fields=["avatar"])
+    else:
+        user.avatar.save(content.name, content, save=False)
+        user.save(update_fields=["avatar"])
+    if old_name and old_name != (user.avatar.name if user.avatar else None):
+        try:
+            user.avatar.storage.delete(old_name)
+        except OSError:
+            # The new photo is saved; a leftover file only costs disk space.
+            logger.exception("Could not delete the previous avatar %s", old_name)

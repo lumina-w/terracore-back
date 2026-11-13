@@ -265,10 +265,16 @@ nada (ni tenant ni usuario).
 ```
 
 `email`, `password`, `full_name` y `farm_name` son requeridos; el resto es
-opcional. `documento_tipo` es `CC` (cédula de ciudadanía) o `CE` (cédula de
-extranjería) o vacío; si viene `documento` sin `documento_tipo` responde `400` con
-`errors.documento_tipo`. Formato del documento por tipo: CC solo dígitos, 5 a 12;
-CE alfanumérico (sin símbolos ni espacios), 4 a 15; si no cumple, `errors.documento`.
+opcional. `documento_tipo` es `CC` (cédula de ciudadanía), `CE` (cédula de
+extranjería), `PA` (pasaporte), `PPT` (Permiso por Protección Temporal), `PEP` (Permiso
+Especial de Permanencia), `DIE` (documento de identificación extranjero) o vacío; si viene
+`documento` sin `documento_tipo` responde `400` con `errors.documento_tipo`. Formato del
+documento por tipo (sin símbolos ni espacios): CC dígitos, 5 a 12; CE alfanumérico, 4 a 15;
+PA alfanumérico, 5 a 20; PPT y PEP dígitos, 4 a 20; DIE alfanumérico, 4 a 20; si no cumple,
+`errors.documento`. `nit` es opcional; si viene, lleva su dígito de verificación de la DIAN
+(`900123456-7`; puntos y espacios se ignoran y se guarda normalizado): sin guion y dígito,
+`errors.nit` "Escribe el NIT con su dígito de verificación...", y un dígito que no corresponde,
+`errors.nit` "El dígito de verificación del NIT no corresponde.".
 `phone` se envía como `+<indicativo> <número nacional>` (`+` + 1 a 3 dígitos de país,
 un espacio y 6 a 14 dígitos, p. ej. `+57 3001234567`); otro formato responde `400`
 con `errors.phone`. `full_name`, `farm_name`, `nombre_legal`, `position` y
@@ -483,7 +489,7 @@ Return authenticated user profile. **Requires auth.**
 {
   "id": "uuid", "code": "string", "full_name": "string", "email": "string",
   "role": "admin|operator|colaborador", "phone": "string", "position": "string",
-  "documento_tipo": "CC|CE|\"\"", "documento": "string", "company_direction": "string", "avatar": "url|null",
+  "documento_tipo": "CC|CE|PA|PPT|PEP|DIE|\"\"", "documento": "string", "company_direction": "string", "avatar": "/media/avatars/<uuid>.webp|null",
   "is_active": true, "date_joined": "YYYY-MM-DD", "last_login": "ISO 8601|null",
   "tenant_name": "string", "farm_name": "string", "nit": "string",
   "trial_status": "string", "subscription_status": "string",
@@ -517,7 +523,8 @@ usuario de Google que ya fijó una contraseña sin cambiar el nombre queda sin m
 #### PATCH `/users/me/`
 Update profile fields. **Requires auth.**
 
-Cualquier rol puede editar `email`, `documento_tipo`, `documento`, `avatar`. `email` se normaliza
+Cualquier rol puede editar `email`, `documento_tipo` y `documento`. `avatar` es de solo lectura
+aquí (se ignora si llega): la foto cambia solo con `users/me/avatar/`. `email` se normaliza
 (minúsculas) y no puede ser el de otra cuenta, sin distinguir mayúsculas (`400` con `errors.email`);
 reenviar el propio no cuenta. `full_name` (el "nombre de usuario"; no hay un username aparte, el login
 es el correo), `phone` y `position` (cargo) solo los cambia el **admin**: otro rol que mande alguno con
@@ -534,7 +541,26 @@ el tenant), `nit`, `company_direction` y `nombre_legal` (van a la primera
 `Company` del tenant, creándola si no existe); en otro rol esos campos se
 ignoran en silencio, no es un error. `nombre_legal` no viaja en la respuesta
 de `GET`/`PATCH` (vive en `Company`, no en el usuario), pero sí se puede
-escribir.
+escribir. `nit` sigue la regla del dígito de verificación de `register/`; el NIT que la
+empresa ya tiene y llega igual no se revalida (NIT guardados antes de la regla).
+
+#### POST / DELETE `/users/me/avatar/`
+Foto de perfil propia, cualquier rol. `POST` en `multipart/form-data` con el archivo en
+`avatar`; `DELETE` la quita. Ambos responden `200` con el perfil de `GET /users/me/`.
+Throttle `profile_avatar` (20/hora).
+
+- Máximo 2 MB (`400`, `errors.avatar`: "La foto pesa más de 2 MB.").
+- El tipo se decide por el contenido, decodificado con Pillow, nunca por el nombre ni el
+  `Content-Type`: solo JPEG, PNG o WEBP; cualquier otra cosa (GIF, SVG, HTML, PDF, texto) es
+  `400` "Sube una foto JPG, PNG o WEBP.". Más de 8000 px por lado o 25 MP es `400` (bomba de
+  descompresión).
+- Nunca se guarda el archivo subido: se guarda un WEBP nuevo hecho solo con los píxeles
+  (orientación EXIF aplicada, máximo 512 px, sin EXIF ni bytes extra), con nombre
+  `avatars/<uuid>.webp`. La foto anterior se borra.
+- `avatar` sale como url relativa (`/media/avatars/<uuid>.webp`) o `null` en `users/me/`,
+  `GET /users/`, el directorio reducido y el detalle de usuario. nginx sirve `/media/` con
+  `X-Content-Type-Options: nosniff` y una CSP `default-src 'none'; sandbox`.
+- Sin conexión no se encola (el cliente pide conexión).
 
 #### POST `/users/me/change-password/`
 Body: `{"current_password": "...", "new_password": "..."}`. `current_password`

@@ -14,6 +14,7 @@ from core.validators import (
     validate_company_text,
     validate_documento_for_type,
     validate_job_title,
+    validate_nit,
     validate_person_name,
     validate_phone_with_dial_code,
 )
@@ -57,6 +58,11 @@ class CompanySerializer(serializers.ModelSerializer):
 
     def validate_direction(self, value):
         return validate_address_text(value)
+
+    def validate_nit(self, value):
+        if self.instance is not None and self.instance.nit == value:
+            return value
+        return validate_nit(value)
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -117,9 +123,7 @@ class RegisterSerializer(serializers.Serializer):
         documento = (attrs.get("documento") or "").strip()
         tipo = attrs.get("documento_tipo") or ""
         if documento and not tipo:
-            raise serializers.ValidationError(
-                {"documento_tipo": "Elige el tipo de documento (CC o CE)."}
-            )
+            raise serializers.ValidationError({"documento_tipo": "Elige el tipo de documento."})
         if documento:
             attrs["documento"] = validate_documento_for_type(tipo, documento)
             if User.objects.filter(documento=attrs["documento"]).exists():
@@ -132,6 +136,7 @@ class RegisterSerializer(serializers.Serializer):
         return attrs
 
     def validate_nit(self, value):
+        value = validate_nit(value)
         if not value:
             return value
         if Tenant.objects.filter(nit=value).exists():

@@ -7,6 +7,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,6 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from core import plan_limits
 from core.permissions import IsAdminRole
 
+from .avatar import process_avatar
 from .models import PasswordResetToken, User
 from .serializers import (
     ConfirmEmailSerializer,
@@ -38,6 +40,7 @@ from .services import (
     blacklist_refresh_token,
     changes_peer_admin_protected_fields,
     password_policy_errors,
+    replace_avatar,
     touch_last_login_from_refresh,
     update_tenant_company,
 )
@@ -494,7 +497,10 @@ class MeView(APIView):
         serializer.is_valid(raise_exception=True)
         company_fields = None
         if request.user.role == User.Role.ADMIN and request.user.tenant:
-            company = CompanyProfileSerializer(data=request.data)
+            first = request.user.tenant.companies.order_by("created_at").first()
+            company = CompanyProfileSerializer(
+                data=request.data, context={"current_nit": first.nit if first else None}
+            )
             company.is_valid(raise_exception=True)
             company_fields = company.validated_data
         serializer.save()
@@ -506,6 +512,27 @@ class MeView(APIView):
                 company_direction=company_fields.get("company_direction"),
                 nombre_legal=company_fields.get("nombre_legal"),
             )
+        return Response(MeSerializer(request.user).data)
+
+
+class MeAvatarView(APIView):
+    """Foto de perfil propia: `POST` (multipart, campo `avatar`) la cambia, `DELETE` la quita.
+
+    Cualquier rol, solo la suya. La validación y el recodificado viven en
+    `accounts/avatar.py`; lo guardado es siempre un WEBP nuevo con nombre aleatorio.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_avatar"
+
+    def post(self, request):
+        content = process_avatar(request.FILES.get("avatar"))
+        replace_avatar(request.user, content)
+        return Response(MeSerializer(request.user).data)
+
+    def delete(self, request):
+        replace_avatar(request.user, None)
         return Response(MeSerializer(request.user).data)
 
 

@@ -5,11 +5,13 @@ from core.validators import (
     validate_company_text,
     validate_documento_for_type,
     validate_job_title,
+    validate_nit,
     validate_not_future,
     validate_person_name,
     validate_phone_with_dial_code,
 )
 
+from .avatar import avatar_url
 from .models import User
 
 
@@ -50,7 +52,20 @@ class ProfileFieldsMixin:
         return attrs
 
 
-class UserListSerializer(serializers.ModelSerializer):
+class AvatarUrlMixin(serializers.Serializer):
+    """`avatar` as the relative url of the photo (`/media/avatars/<uuid>.webp`) or null.
+
+    Read-only everywhere: the photo only changes through `users/me/avatar/`, which
+    validates and re-encodes it.
+    """
+
+    avatar = serializers.SerializerMethodField()
+
+    def get_avatar(self, obj):
+        return avatar_url(obj)
+
+
+class UserListSerializer(AvatarUrlMixin, serializers.ModelSerializer):
     company_direction = serializers.SerializerMethodField()
 
     def get_company_direction(self, obj):
@@ -72,6 +87,7 @@ class UserListSerializer(serializers.ModelSerializer):
             "documento_tipo",
             "documento",
             "company_direction",
+            "avatar",
             "is_active",
             "date_joined",
             "last_login",
@@ -82,7 +98,7 @@ class UserListSerializer(serializers.ModelSerializer):
         return validate_not_future(value, "La fecha de ingreso")
 
 
-class UserDirectorySerializer(serializers.ModelSerializer):
+class UserDirectorySerializer(AvatarUrlMixin, serializers.ModelSerializer):
     """Vista reducida de `GET auth/users/` para quien no es admin.
 
     Los selectores de responsable (Producción) y de veterinario (Salud Animal)
@@ -92,7 +108,7 @@ class UserDirectorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "code", "full_name", "role", "position", "is_active"]
+        fields = ["id", "code", "full_name", "role", "position", "avatar", "is_active"]
         read_only_fields = fields
 
 
@@ -167,12 +183,11 @@ class UserUpdateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
         return _validate_role_for_plan(self, value)
 
 
-class MeSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
+class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializer):
     tenant_name = serializers.SerializerMethodField()
     farm_name = serializers.SerializerMethodField()
     nit = serializers.SerializerMethodField()
     company_direction = serializers.SerializerMethodField()
-    avatar = serializers.ImageField(required=False, allow_null=True)
     is_trial_expired = serializers.BooleanField(read_only=True)
     days_remaining = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
@@ -280,6 +295,17 @@ class CompanyProfileSerializer(serializers.Serializer):
         validators=[validate_company_text],
     )
     nit = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=30)
+
+    def validate_nit(self, value):
+        # Reenviar el NIT que la empresa ya tiene no lo vuelve a validar: los guardados
+        # antes de verificar el dígito de verificación siguen siendo editables.
+        if value is None:
+            return value
+        current = self.context.get("current_nit")
+        if current is not None and value.strip() == current:
+            return value
+        return validate_nit(value)
+
     company_direction = serializers.CharField(
         required=False,
         allow_blank=True,

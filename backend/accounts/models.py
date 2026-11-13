@@ -67,6 +67,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     class DocumentType(models.TextChoices):
         CC = "CC", "Cédula de ciudadanía"
         CE = "CE", "Cédula de extranjería"
+        PA = "PA", "Pasaporte"
+        PPT = "PPT", "Permiso por Protección Temporal"
+        PEP = "PEP", "Permiso Especial de Permanencia"
+        DIE = "DIE", "Documento de identificación extranjero"
 
     class TrialStatus(models.TextChoices):
         ACTIVE = "active", "Activo"
@@ -89,7 +93,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     phone = models.CharField(max_length=50, blank=True, default="")
     position = models.CharField(max_length=100, blank=True, default="")
     documento_tipo = models.CharField(
-        max_length=2, choices=DocumentType.choices, blank=True, default=""
+        max_length=3, choices=DocumentType.choices, blank=True, default=""
     )
     documento = models.CharField(max_length=50, blank=True, default="")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)

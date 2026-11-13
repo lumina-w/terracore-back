@@ -130,12 +130,15 @@ de una cuenta sin confirmar reenvía el código de confirmación. Detalle en `do
 
 ## Perfil de usuario
 
-`User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;
+`User.documento_tipo` (`CC` / `CE` / `PA` / `PPT` / `PEP` / `DIE`, vacío en usuarios anteriores) acompaña a `documento`;
 el registro exige el tipo si viene el documento y valida el formato por tipo. `phone` se
 escribe `+<indicativo> <número>` (`+57 3001234567`). Nombre, empresa, cargo y dirección
 pasan por los validadores de `core/validators.py` (letras Unicode con tildes, ñ y la
 puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios solo se valida
-lo que cambia, para no romper a los usuarios con datos anteriores. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
+lo que cambia, para no romper a los usuarios con datos anteriores. El NIT, opcional, lleva el dígito de
+verificación de la DIAN (`core/validators.py::validate_nit`). La foto de perfil solo cambia por
+`POST/DELETE /auth/users/me/avatar/` (`accounts/avatar.py`: 2 MB, tipo por contenido, recodificada a WEBP
+sin metadatos, nombre aleatorio); en el resto de serializers `avatar` es de solo lectura. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
 alta con Google, apagada al guardar un nombre real; el nombre en sí puede ser cualquiera). Invitar un usuario es atómico: si el correo no sale (invitar o reenviar acceso), `400` con
 `invitation_email_failed` y no queda usuario ni token (timeout `INVITATION_EMAIL_TIMEOUT`, 5 s). `POST /auth/google/`
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en

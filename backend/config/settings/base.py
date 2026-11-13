@@ -109,6 +109,9 @@ USE_TZ = True
 STATIC_URL = "static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+# The avatar endpoint caps photos at 2 MB itself (`accounts/avatar.py`); this keeps any
+# other multipart body from being buffered in memory past that.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -138,6 +141,7 @@ REST_FRAMEWORK = {
         "auth_logout": "30/min",
         "billing_referral": "20/hour",
         "billing_payment_method": "10/hour",
+        "profile_avatar": "20/hour",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx

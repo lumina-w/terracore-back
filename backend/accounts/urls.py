@@ -8,6 +8,7 @@ from .views import (
     GoogleOAuthView,
     LoginView,
     LogoutView,
+    MeAvatarView,
     MeView,
     RefreshView,
     RegisterView,
@@ -30,6 +31,7 @@ urlpatterns = [
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
     path("users/", UserListCreateView.as_view(), name="user-list-create"),
     path("users/me/", MeView.as_view(), name="user-me"),
+    path("users/me/avatar/", MeAvatarView.as_view(), name="user-me-avatar"),
     path("users/me/change-password/", ChangePasswordView.as_view(), name="user-change-password"),
     path("users/<uuid:pk>/", UserDetailView.as_view(), name="user-detail"),
     path(
