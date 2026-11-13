@@ -1,7 +1,6 @@
 import uuid
 
 from django.db import models
-from django.utils import timezone
 
 from accounts.models import User
 from core.models import Tenant
@@ -212,7 +211,6 @@ def notify_admins(
         return None
 
     event_id = uuid.uuid4()
-    actor_pk = actor.pk if actor is not None else None
     created = Notification.objects.bulk_create(
         [
             Notification(
