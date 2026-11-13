@@ -158,20 +158,27 @@ Detalle de la regla en [Sede obligatoria](#sede-obligatoria).
 
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
+`403`, con el motivo en `detail` y el contexto al mismo nivel, como en el Caso 3:
+
 ```json
 {
-  "detail": {
-    "message": "Este módulo no está disponible en tu plan actual.",
-    "current_plan": "semilla",
-    "required_plan": "profesional",
-    "upgrade_url": "https://terracoreapp.co/#precios"
-  }
+  "detail": "Módulo no disponible en tu plan",
+  "code": "module_not_available",
+  "current_plan": "semilla",
+  "required_plan": "profesional",
+  "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
 
-En este caso `detail` es un objeto (no un string). Aplica exclusivamente a endpoints bloqueados por plan.
+Aplica exclusivamente a endpoints bloqueados por plan (`PlanBasedPermission`); `code` es la clave
+estable para distinguirlo de un `403` de rol, que solo trae `detail`.
 `current_plan` es `Tenant.plan`, la única fuente del plan: no existe un plan `trial`, un tenant en
 prueba se gatea por el plan que está probando.
+
+**Cambio de contrato:** antes este `403` llegaba con el `detail` genérico del Caso 2 ("Hay errores
+en los campos enviados...") y el motivo y el contexto dentro de `errors`, cada uno como lista
+(`errors.message`, `errors.current_plan`, `errors.required_plan`, `errors.upgrade_url`). Ya no trae
+`errors`. Un cliente que lea ambas formas busca el mensaje primero en `errors` y después en `detail`.
 
 #### Caso 5 — Trial expirado (middleware)
 
@@ -183,14 +190,59 @@ prueba se gatea por el plan que está probando.
 }
 ```
 
+#### Caso 6: errores que no escribe una vista
+
+Los errores que arma el framework y no una vista (sin sesión, sin permiso, recurso que no existe,
+método no permitido, cuerpo ilegible, límite de peticiones) responden con el Caso 1 y con estos
+textos, siempre en español con "tú". Los decide `core/exception_handler.py` por la clase de la
+excepción, así que ninguna vista los repite:
+
+| HTTP | Cuándo | `detail` |
+|------|--------|----------|
+| `400` | El cuerpo no se puede leer (JSON mal formado) | `"No pudimos leer los datos que enviaste. Revisa el formato e intenta de nuevo."` |
+| `401` | Sin credenciales | `"Debes iniciar sesión para acceder a este recurso."` |
+| `401` | Token vencido, inválido o en blacklist (con `"code": "token_not_valid"`) | `"Tu sesión expiró. Inicia sesión de nuevo."` |
+| `401` | El token es de una sesión que cerró un cambio de contraseña (con `"code": "token_not_valid"`) | `"La sesión fue cerrada. Inicia sesión de nuevo."` |
+| `401` | El token es de un usuario que ya no puede entrar | `"Tu sesión no es válida. Inicia sesión de nuevo."` |
+| `403` | Sin permiso por rol | `"No tienes permiso para realizar esta acción."` |
+| `404` | El recurso no existe o no es de tu tenant | `"El recurso solicitado no existe."` |
+| `405` | Método no permitido | `"El método PUT no está permitido en este endpoint."` |
+| `406` | Ningún formato de `Accept` está disponible | `"El formato de respuesta que pides no está disponible en este endpoint."` |
+| `415` | `Content-Type` no admitido | `"El tipo de contenido que enviaste no es compatible con este endpoint."` |
+| `429` | Límite de peticiones (ver [Rate limiting](#rate-limiting)) | `"Demasiados intentos. Espera un momento e intenta de nuevo."` |
+| `500` | Error interno | `"Ocurrió un error interno. Por favor intenta de nuevo más tarde."` |
+
+Solo cambia el cuerpo: el código HTTP y las cabeceras (`Retry-After` en el `429`,
+`WWW-Authenticate` en el `401`, `Allow` en el `405`) son los de siempre. Un mensaje que escribe
+una vista (por ejemplo `404 "El lote no existe o ya fue eliminado."`) se respeta tal cual.
+
+**Cambio de contrato:** antes estos textos eran los de Django REST Framework, simplejwt y Django:
+en inglés (`"No Animal matches the given query."`, con el nombre del modelo; `"Token is invalid"`)
+o en el español de sus catálogos (`"Solicitud fue regulada (throttled). Se espera que esté
+disponible en 59 segundos."`, `"Usted no tiene permiso para realizar esta acción."`,
+`"Las credenciales de autenticación no se proveyeron."`). El `401` de un token rechazado ya no
+trae la lista `messages` de simplejwt; conserva `code`.
+
+**Rutas que no existen y errores fuera de una vista.** Bajo `/api/`, una ruta que no existe
+responde `404 {"detail": "El recurso solicitado no existe."}` y un error que salta fuera de una
+vista de DRF (un middleware, una vista de Django) responde
+`500 {"detail": "Ocurrió un error interno. Por favor intenta de nuevo más tarde."}`, los dos como
+`application/json`, sin la ruta pedida, sin traza y sin nombres internos (`handler404` y
+`handler500` en `config/urls.py`). Antes respondían con la página HTML de Django. Fuera de `/api/`
+no cambia nada: el admin (`/lw-console/`) y el panel interno (`/console/`) son sitios HTML y
+conservan sus páginas de error. Una ruta real pedida sin la barra final sigue respondiendo `301`
+a la ruta con barra (`APPEND_SLASH`), y `/health/` conserva su propio cuerpo (`{"status": ...}`).
+Django solo usa estos handlers con `DEBUG = False`, que es lo que fijan `production.py` y
+`staging.py`; con `DEBUG = True` (solo en local) muestra sus páginas técnicas.
+
 #### Resumen para el frontend
 
 ```js
 // Cómo consumir cualquier error de la API:
 const err = await res.json();
 
-// Siempre hay un mensaje legible:
-showToast(typeof err.detail === 'string' ? err.detail : err.detail.message);
+// Siempre hay un mensaje legible, y `detail` siempre es un string:
+showToast(err.detail);
 
 // Si hay errores de campo:
 if (err.errors) {
@@ -245,6 +297,13 @@ confirmar el email). Envía el código de confirmación por email.
 `400` con `errors.referral_code: ["Código de referido inválido."]` y no se crea
 nada (ni tenant ni usuario).
 
+`accept_terms` es obligatorio y solo vale `true`: es la casilla "Acepto los
+Términos y la Política de privacidad" del formulario. Ausente, `false`, `null` o
+cualquier otro valor es `400` con
+`errors.accept_terms: ["Debes aceptar los Términos y la Política de privacidad."]`
+y no se crea nada. La cuenta nace con la constancia (ver "Aceptación de los
+Términos").
+
 **Body:**
 ```json
 {
@@ -252,6 +311,7 @@ nada (ni tenant ni usuario).
   "password": "StrongPass123!",
   "full_name": "Juan García",
   "farm_name": "Finca La Esperanza",
+  "accept_terms": true,
   "license_code": "",
   "referral_code": null,
   "phone": "",
@@ -301,8 +361,11 @@ serializer directamente.
 
 **Response (200):**
 ```json
-{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false }
+{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false, "terms_acceptance_required": false }
 ```
+
+`terms_acceptance_required` es el mismo valor de `GET /auth/users/me/` (ver
+"Aceptación de los Términos").
 
 No incluye ningún dato del usuario ni del tenant: el cliente los pide después
 con `GET /auth/users/me/`. Un email/password inválido, un usuario inactivo o
@@ -324,6 +387,12 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 **Body:** `{ "refresh": "<refresh_token>" }`
 
 **Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`
+
+El refresh de una sesión cerrada por un cambio de contraseña (ver "Cambio de
+contraseña y sesiones") responde
+`401 {"detail": "La sesión fue cerrada. Inicia sesión de nuevo.", "code": "token_not_valid"}`,
+el mismo `401` de un refresh en blacklist. También el de un usuario que ya no
+existe, que antes respondía `500`.
 
 #### POST `/logout/`
 Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
@@ -359,7 +428,9 @@ invitación manda al mismo enlace).
 **Response (200):** `{ "detail": "Tu contraseña se restableció correctamente." }`.
 Valida la misma política de contraseña que `register/`. Al guardar limpia
 `must_change_password` y quema todos los `PasswordResetToken` pendientes del
-usuario, no solo el usado.
+usuario, no solo el usado. **Cierra todas las sesiones del usuario** (ver
+"Cambio de contraseña y sesiones"): la respuesta no trae tokens, se entra de
+nuevo con la contraseña nueva.
 
 #### POST `/confirm-email/`
 Verify email address using the 6-digit code from the confirmation email.
@@ -378,7 +449,8 @@ token quemado) responden `400` con el mismo mensaje.
 #### POST `/google/`
 Authenticate with Google access token.
 
-**Body:** `{ "access_token": "<google_access_token>" }`
+**Body:** `{ "access_token": "<google_access_token>", "accept_terms": true }`
+(`accept_terms` es opcional, ver abajo)
 
 El token se valida contra `oauth2.googleapis.com/tokeninfo`: su `aud` debe
 estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
@@ -389,6 +461,7 @@ el endpoint rechaza todo, no pasa de largo.
 ```json
 {
   "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true,
+  "terms_acceptance_required": false,
   "profile": {
     "name": "José Ángel Muñoz", "given_name": "José Ángel", "family_name": "Muñoz",
     "phone": "+57 3001234567", "picture": "https://...", "locale": "es-419",
@@ -402,6 +475,19 @@ usuario admin activo de una vez, sin paso de confirmación. El `full_name` del
 usuario nuevo es el nombre real de Google (sin el email como nombre salvo que
 Google no lo dé); el tenant nace con el nombre provisional "Mi finca", que el
 onboarding reemplaza con `farm_name` (`PATCH /users/me/`).
+
+**Crear la cuenta exige `accept_terms: true`.** Si el correo de Google no tiene
+cuenta y la petición no lo trae (o trae `false`), no se crea nada y la respuesta
+es `400 {"detail": "Debes aceptar los Términos y la Política de privacidad.", "code": "terms_required"}`.
+El cliente muestra la casilla y repite la petición con el mismo `access_token` y
+`accept_terms: true`: el token de Google no es de un solo uso, sirve mientras no
+venza (alrededor de una hora). Si venció entre las dos peticiones, la segunda es
+el `400` de siempre de un token inválido (`"Token de Google inválido."`, sin
+`code`) y tampoco crea nada: la persona vuelve a elegir su cuenta de Google.
+Entrar a una cuenta que ya existe no cambia y no necesita `accept_terms` (si
+llega, se ignora: la aceptación de una cuenta existente se registra con
+`users/me/accept-terms/`). Un valor que no es booleano es `400` en
+`errors.accept_terms`.
 
 `profile` es lo que Google expone del dueño del token y solo se devuelve tras
 validar `aud` y `email_verified`; cada campo es `null` si Google no lo da.
@@ -489,7 +575,8 @@ Return authenticated user profile. **Requires auth.**
   "trial_status": "string", "subscription_status": "string",
   "trial_start_date": "ISO 8601|null", "trial_end_date": "ISO 8601|null",
   "is_trial_expired": false, "days_remaining": 0,
-  "must_change_password": false, "has_usable_password": true
+  "must_change_password": false, "has_usable_password": true,
+  "terms_acceptance_required": false
 }
 ```
 
@@ -501,6 +588,10 @@ extra). Un usuario que nunca entró sigue en `null`; los valores existentes se c
 
 `has_usable_password` es solo lectura: `false` en una cuenta creada con Google que
 aún no define contraseña (ver `change-password/`).
+
+`terms_acceptance_required` es solo lectura: `true` cuando a la cuenta le falta
+aceptar los Términos (ver "Aceptación de los Términos"). Se apaga con
+`POST users/me/accept-terms/`, no con `PATCH`.
 
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
@@ -544,7 +635,21 @@ registro con Google) define la primera con solo `new_password`: no se le pide
 `current_password`; la política sigue aplicando. Con contraseña usable,
 `current_password` es obligatoria. El backend solo
 define `POST`; un `PUT` a esta ruta responde `405`. Respuesta:
-`{"detail": "Contraseña actualizada correctamente."}`.
+`{"detail": "Contraseña actualizada correctamente.", "access": "<jwt>", "refresh": "<jwt>"}`.
+**Cierra todas las sesiones del usuario, también la de la petición** (ver "Cambio
+de contraseña y sesiones"): el cliente tiene que guardar el par de la respuesta
+para seguir dentro; el access y el refresh que tenía dejan de servir. Un cambio
+rechazado (`400`) no cierra nada ni trae tokens.
+
+#### POST `/users/me/accept-terms/`
+Deja constancia de que el usuario autenticado aceptó los Términos y la Política
+de privacidad. Body: `{"accept_terms": true}`; cualquier otra cosa es `400` con
+`errors.accept_terms`. Respuesta:
+`{"detail": "Registramos tu aceptación.", "terms_acceptance_required": false, "terms_accepted_at": "ISO 8601"}`.
+Idempotente: aceptar dos veces responde `200` y conserva la primera constancia
+(fecha y versiones). Responde también en una cuenta de solo lectura (prueba
+vencida, mora) y en una inactiva, que a las demás escrituras les contestan
+`403`: aceptar es de la persona, no del tenant.
 
 #### GET, POST `/companies/`
 Datos legales del tenant (`nit`, `nombre_legal`, `direction`,
@@ -561,7 +666,7 @@ en **todo** endpoint, salvo el allowlist que necesita para entender qué pasa y
 reactivarse: las rutas públicas (`login`, `register`, `refresh`,
 `confirm-email`, `resend-confirmation`, `google`, `forgot-password`,
 `reset-password`, `waitlist`, `health-check`, `billing/webhook/`), las de la
-propia cuenta (`logout`, `users/me/change-password/`), `billing/activate/` (lo
+propia cuenta (`logout`, `users/me/change-password/`, `users/me/accept-terms/`), `billing/activate/` (lo
 que vuelve a poner `active=True`) y, de solo lectura, `GET billing/status/` y
 `GET users/me/`.
 
@@ -579,6 +684,84 @@ Todos los tokens que emite la API llevan el claim (`login`, `register`,
 `confirm-email`, `google`, y `refresh` lo copia). Un usuario staff sin tenant no
 obtiene un JWT utilizable: abre `/api/v1/schema/`, `/docs/` y `/redoc/` con la
 sesión de `/lw-console/`, que no usa JWT.
+
+#### Cambio de contraseña y sesiones
+
+Cambiar la contraseña cierra las sesiones abiertas del usuario. La sesión
+deslizante de 180 días no cambia; lo que cambia es que deja de sobrevivir a un
+cambio de contraseña.
+
+| Qué pasa | Sesiones que se cierran | Tokens en la respuesta |
+|---|---|---|
+| `POST reset-password/` (enlace de recuperación o de invitación) | Todas las del usuario | No |
+| `POST users/me/change-password/` | Todas las del usuario; el dispositivo que hizo el cambio sigue con el par nuevo | `access` y `refresh` |
+| `POST users/{id}/reset-password/` (un admin envía el enlace) | Ninguna, hasta que el enlace se usa | No |
+
+**Mecanismo.** `User.session_version` (entero, `0` al crear) sube en uno en el
+mismo `UPDATE` que guarda la contraseña (`accounts.services.set_new_password`).
+Cada JWT lleva el valor que había al emitirlo en el claim `session_version`:
+lo ponen `login`, `confirm-email`, `google` y `change-password`, la rotación de
+`refresh/` lo conserva y el access lo copia del refresh. Un token solo sirve
+mientras su valor coincide con el del usuario
+(`accounts.services.session_is_current`), y eso se comprueba en tres sitios:
+`TenantMiddleware`, `JWTAuthenticationWithUser` (toda la API REST y `/sync/`) y
+`refresh/`. No hay consulta adicional por petición: se compara con el usuario
+que la autenticación ya cargó. Es un contador y no una fecha contra `iat`
+porque `iat` va en segundos enteros y no distinguiría un token emitido en el
+mismo segundo que el cambio del par nuevo.
+
+**Respuesta de una sesión cerrada.** Access:
+`401 {"detail": "Tu sesión no es válida. Inicia sesión de nuevo.", "code": "token_not_valid"}`
+en todo endpoint que no sea público (también en una cuenta inactiva o de solo
+lectura, que a una sesión abierta le responderían `403`). Refresh: `401` con el
+mismo `code` (ver `refresh/`). Los otros usuarios del tenant no se ven afectados.
+
+**Sesiones anteriores a este cambio.** Sus tokens no traen el claim y cuentan
+como `0`: siguen sirviendo tras el despliegue y se cierran, como las demás, con
+el primer cambio de contraseña del usuario.
+
+**Fuera de alcance.** Una contraseña cambiada desde `/lw-console/` (admin de
+Django) o con `manage.py changepassword` no pasa por `set_new_password` y no
+cierra las sesiones JWT del usuario.
+
+#### Aceptación de los Términos
+
+Cada cuenta guarda la constancia de que la persona aceptó los textos legales:
+`User.terms_accepted_at` (hora del servidor) y `User.terms_versions` (la versión
+de cada documento que nombra la casilla del cliente, "Acepto los Términos y la
+Política de privacidad").
+
+| Documento | Página pública | Versión vigente | Se guarda con la aceptación |
+|---|---|---|---|
+| Términos (`terminos`) | `/terminos/` | `2026-07-18` | Sí |
+| Política de privacidad (`privacidad`) | `/privacidad/` | `2026-09-24` | Sí |
+| Habeas Data (`habeas_data`) | `/habeas-data/` | `2026-05-06` | No: la casilla no lo nombra |
+
+La versión es la fecha de "Última actualización" de la página. Viven en un solo
+lugar, `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS` y
+`TERMS_ACCEPTANCE_DOCUMENTS`): **cuando cambie un texto público hay que subir ahí
+su fecha en el mismo despliegue**. **Un cambio de versión no vuelve a pedir la
+aceptación**: lo único que se le exige a una cuenta es tener una, cualquiera que
+sea su versión (`accounts.services.terms_acceptance_required`).
+
+| Cómo llega la cuenta | Cuándo acepta |
+|---|---|
+| `POST register/` | En el alta: `accept_terms: true` es obligatorio |
+| `POST google/` con un correo sin cuenta | En el alta: sin `accept_terms: true` responde `terms_required` y no crea nada |
+| Invitada por un admin (`POST users/`) | Al entrar por primera vez, con contraseña o con Google |
+| Anterior a este cambio | La próxima vez que entre |
+
+A las dos últimas `GET users/me/` (y las respuestas de `login/` y `google/`) les
+dicen `terms_acceptance_required: true`, y `POST users/me/accept-terms/` la
+registra. **El resto de la API no se bloquea** por eso: quien frena es el
+cliente, igual que con `must_change_password`. El personal interno (`is_staff`)
+queda fuera: para ellos el valor es siempre `false`, y `/lw-console/` y
+`/console/` no lo miran.
+
+**Clientes anteriores.** Un frontend en caché de antes de este cambio no manda
+`accept_terms`: su registro con correo recibe el `400` de campo y su alta con
+Google el `terms_required`, hasta que se actualice. Entrar a una cuenta que ya
+existe le sigue funcionando.
 
 ---
 
@@ -916,6 +1099,13 @@ debajo del mínimo) y `ok` (con stock y en el mínimo o por encima). Antes
 `status=bajo` incluía el insumo justo en su mínimo y `status=ok` lo excluía,
 al revés que `is_low_stock`.
 
+La notificación `stock_low` sale cuando el insumo **cruza** a stock bajo, no en
+cada guardado mientras sigue bajo: estaba en su mínimo o por encima y queda
+debajo, su mínimo sube por encima del stock que ya tiene, o nace ya bajo. Vale
+para todo lo que mueve el stock: `PUT`/`PATCH`, `adjust-stock`, `decrease-stock`,
+borrar o invertir un movimiento, un lote o una vacuna que lo consumen, `import/`
+y el push de `/sync/`. Ver Notifications.
+
 `quantity` solo se escribe al crear: ahí genera el movimiento
 "Inventario inicial" (también en `import/`). Un `PUT`/`PATCH` que la incluya
 la ignora en silencio, nunca la sobreescribe: el stock después de creado solo
@@ -1209,7 +1399,7 @@ Registro sanitario sobre `VaccineRecord`. El listado acepta
 | `POST` | `/health/vaccines/` | Create vaccine record |
 | `GET` | `/health/vaccines/{id}/` | Vaccine detail |
 | `PUT`, `PATCH` | `/health/vaccines/{id}/` | Update vaccine record (sin `responsible` para no-admin) |
-| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve el insumo descontado (Admin) |
+| `DELETE` | `/health/vaccines/{id}/` | Soft-delete vaccine record y devuelve lo descontado: el insumo y la dosis (Admin) |
 | `GET` | `/health/vaccines/import-template/` | Plantilla CSV del import (admin) |
 | `POST` | `/health/vaccines/import/` | Import de historiales sanitarios desde `records` o `file` `.xlsx` (admin) |
 
@@ -1233,7 +1423,9 @@ las mismas reglas.
 `vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `next_dose_applied` (escribible, opcional,
 `false` por defecto; en un CSV/Excel acepta `Sí`/`No`, sin importar mayúsculas ni tilde, y vacío es `No`),
 `responsible`, `result`, `treatment_cost` (obligatorio al crear, `0` = sin costo), `supply_used`,
-`quantity_used`, `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
+`quantity_used`, `dose_supply` y `dose_quantity_used` (solo lectura: de qué insumo se descontó la dosis
+y cuánto, ver "Descuento de la dosis"), `is_expired` (solo lectura), `is_due_soon` (solo lectura),
+`version` (solo lectura).
 
 **Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
 (`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y
@@ -1241,6 +1433,16 @@ solo admite `exitoso` o `reaccion` (`errors.result`: "El resultado de una dosis 
 reacción adversa."): una dosis que aún no se aplicó no puede verse "exitosa", así que `pendiente` ya no
 se acepta en un registro nuevo. `pendiente` sigue siendo legible, y editable sin cambiarlo, en los
 registros anteriores. Las vacunas del `calculo` de la salud no usan `result`.
+
+**La próxima dosis no puede ser anterior a la aplicación (REST, importe y `/sync/`).** `expires_at`
+menor que el día de `applied_at` es `400` con `errors.expires_at`: "La fecha de la próxima dosis no
+puede ser anterior a la fecha de aplicación." El mismo día vale. Se comparan fechas locales de Bogotá
+(el día de `applied_at` es el de esa zona, no el de UTC). Solo se valida lo que cambia: en un
+`PUT`/`PATCH`, o en un update que llega por `/sync/`, si ninguna de las dos fechas viene, o las que
+vienen son las que el registro ya tiene (el formulario y el outbox reenvían el registro entero), no se
+comprueba nada, así que un registro anterior que ya incumple la regla sigue editable; en cuanto una de
+las dos cambia, el par tiene que quedar válido. En el importe el error sale en la fila, bajo
+`expires_at` ("Campo 'Fecha de vencimiento': ...").
 
 **Migración `0012_vaccinerecord_next_dose_applied` (confirmada por el dueño del producto):**
 añade `next_dose_applied` y rellena `true` en los registros anteriores con `result = exitoso` y
@@ -1258,27 +1460,98 @@ un `StockMovement` ("Vacuna registrada"); stock insuficiente es `400` con
 y en una sede permitida del usuario (como el de un lote): uno borrado, de otra
 sede o sin sede (para un usuario acotado) es `400` con `errors.supply_used`
 ("El insumo no existe en tu inventario."), también en el push de `/sync/`.
+La respuesta del `POST` lo dice en `supply_decreased` (`supply_id`,
+`supply_name`, `quantity_decreased`, `remaining`).
+
+#### Descuento de la dosis
+
+Además del descuento explícito (`supply_used` por `quantity_used`), crear un
+registro descuenta la **dosis aplicada** (`dose`) del insumo de categoría
+`Vacuna` que se llama como la vacuna. Lo hace el servidor, en la misma
+transacción del alta, por REST y por el push de `/sync/`
+(`health.services.discount_vaccine_stock`). Antes lo hacía el navegador con un
+`decrease-stock` aparte: no era atómico con el registro, se aplicaba aunque
+`/sync/` rechazara el registro y nunca se devolvía al borrarlo. **El cliente ya
+no ajusta ningún insumo por una vacunación.**
+
+- **Qué insumo.** Uno vivo del tenant, de categoría `vacuna`, cuyo `name` es
+  exactamente `vaccine_name` (sin normalizar mayúsculas ni espacios), entre los
+  que el usuario puede descontar: un usuario acotado a unas sedes solo de esas
+  sedes, nunca de un insumo sin sede (el mismo recorte de `supply_used`). Si
+  coinciden varios gana el de la sede del animal; entre los que queden
+  empatados, el de menor `code` y, a igual código, el de menor id. El stock no
+  decide: si el elegido no alcanza, la dosis no se descuenta de otro.
+- **Nunca dos veces el mismo insumo.** Si el que coincide es `supply_used`, solo
+  vale el descuento explícito.
+- **Sin stock no se bloquea la vacunación.** Si el insumo no alcanza para la
+  dosis, el registro se guarda (`201`), no se descuenta nada por ella (nunca un
+  descuento parcial) y la respuesta lo dice. `supply_used` sigue bloqueando con
+  `400`, y entonces tampoco se descuenta la dosis.
+- **Cantidad y unidad.** Se descuenta `dose` tal cual, en `Decimal` de 3
+  decimales, sin convertir entre la `unit` del registro y la del insumo.
+- **Movimiento.** Salida "Vacuna registrada" (la razón que dejaba el navegador),
+  `unit_cost` en `null` (un consumo no es un gasto nuevo en Finanzas) y nota
+  `Dosis del registro de vacuna <código> (<uuid>)`. Como el consumo de
+  `supply_used`, mueve `updated_at` del insumo y no su `version`.
+- **Lo descontado queda en el registro:** `dose_supply` y `dose_quantity_used`,
+  de solo lectura para el cliente (se ignoran si llegan) y `null` cuando no se
+  descontó nada. Los registros anteriores al cambio los tienen en `null`: su
+  dosis la descontó el navegador sin dejar constancia.
+- **Editar no mueve el stock.** Como `supply_used`/`quantity_used`, el descuento
+  de la dosis se fija al crear: cambiar después `vaccine_name` o `dose` no
+  descuenta ni devuelve nada, y `dose_supply`/`dose_quantity_used` siguen
+  diciendo lo que se descontó. Para corregir el stock se ajusta el insumo.
+- **El importe no descuenta la dosis** (`POST /health/vaccines/import/`), igual
+  que no descuenta `supply_used`: es historia.
+
+La respuesta del `POST` trae `dose_decreased` cuando algún insumo coincide con
+la vacuna:
+
+```json
+{ "supply_id": "<uuid>", "supply_name": "Aftosa", "discounted": true,
+  "quantity_decreased": 2.0, "remaining": 8.0, "unit": "ml" }
+```
+
+Con `discounted: false` trae el motivo en `reason`: `insufficient_stock` (con
+`available`, `requested` y `unit`; el cliente avisa al usuario) o `same_supply`
+(el insumo es el propio `supply_used`, ya descontado una vez; no hay nada que
+avisar). Sin `dose_decreased`, ningún insumo coincidía y no se movió nada.
+
+**Versiones distintas de cliente y servidor.** No hay bandera de compatibilidad.
+Un front anterior al cambio (en caché) contra este backend descuenta la dosis
+dos veces: el servidor al crear y el navegador con su `decrease-stock`; lo mismo
+con lo que ese front dejó en su outbox (el registro y un ajuste de stock
+relativo, que entra como "Ajuste manual"). El front nuevo contra un backend
+anterior funciona, pero nadie descuenta la dosis: sin `dose_decreased` el
+servidor no hizo nada y el cliente no lo hace en su lugar. Por eso los dos
+repos se promueven juntos, el backend primero.
 
 **`DELETE /health/vaccines/{id}/`** (Admin) responde `204` y, en la misma
-transacción que el borrado suave, devuelve al insumo lo que el `POST`
-descontó: una entrada de `quantity_used` sobre `supply_used`, con un
-`StockMovement` de razón "Vacuna registrada" (la misma de la salida, así el
-historial filtrado por esa razón da el consumo neto) y nota
-`Devolución por borrado del registro de vacuna <código> (<uuid>)` (solo el
-uuid si el registro no tiene código). Sube `version` y `updated_at` del
-insumo, como `reverse`. Casos sin devolución (el registro se borra igual):
+transacción que el borrado suave, devuelve a cada insumo lo que el `POST`
+descontó (`health.services.return_vaccine_stock`): `quantity_used` a
+`supply_used` y `dose_quantity_used` a `dose_supply`. Cada devolución es una
+entrada con un `StockMovement` de razón "Vacuna registrada" (la misma de la
+salida, así el historial filtrado por esa razón da el consumo neto), sin
+`unit_cost`, y nota `Devolución por borrado del registro de vacuna <código>
+(<uuid>)` para `supply_used` y `Devolución de la dosis por borrado del registro
+de vacuna <código> (<uuid>)` para la dosis (solo el uuid si el registro no tiene
+código). Sube `version` y `updated_at` del insumo, como `reverse`. Casos sin
+devolución (el registro se borra igual):
 
-- el registro no descontó nada: sin `supply_used` o sin `quantity_used`
-  (importados, sin insumo o creados antes de que existiera el campo);
+- el registro no descontó nada de ese insumo: sin `supply_used` o sin
+  `quantity_used`, o sin `dose_supply` (ningún insumo coincidía, era el mismo
+  `supply_used`, no había stock, o el registro es importado o anterior al campo);
 - el insumo ya está borrado: ese stock salió del inventario con él.
 
-Si el insumo cambió de `unit` después de la vacunación, se devuelve la misma
-cantidad sin convertir: el sistema no convierte unidades y cambiar la unidad
-tampoco convierte el stock. Un registro ya borrado responde `404`, también
-si dos `DELETE` llegan a la vez: el stock se devuelve una sola vez. Solo se
-devuelve lo que descontó el servidor: un descuento que el cliente hizo aparte
-con `decrease-stock` no queda ligado al registro. Un borrado que llega por el
-push de `/sync/` todavía no devuelve el stock.
+Se devuelve lo que el registro guarda, no lo que diga hoy su `dose` ni su
+`vaccine_name`. Si el insumo cambió de `unit` después de la vacunación, se
+devuelve la misma cantidad sin convertir: el sistema no convierte unidades y
+cambiar la unidad tampoco convierte el stock. Un registro ya borrado responde
+`404`, también si dos `DELETE` llegan a la vez: el stock se devuelve una sola
+vez. Solo se devuelve lo que descontó el servidor: la dosis que un front
+anterior descontó aparte con `decrease-stock` no quedó ligada al registro. El
+borrado que llega por el push de `/sync/` devuelve lo mismo (ver
+[POST `/sync/`](#post-sync)).
 
 #### Import de historiales sanitarios
 
@@ -1302,7 +1575,8 @@ y la respuesta es `400` con `error_rows` y el detalle por campo.
 
 El import **no descuenta insumos**: ese consumo ya ocurrió cuando se aplicó la
 vacuna y moverlo hoy falsearía el inventario actual. Un registro con
-`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice.
+`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice, y la
+dosis tampoco se descuenta (ver [Descuento de la dosis](#descuento-de-la-dosis)).
 
 ---
 
@@ -1321,14 +1595,47 @@ operario acotado. Quien hizo el cambio conserva su copia en cualquier caso.
 
 - **Con sede:** animales, cultivos, insumos, herramientas, lotes, compras y pérdidas (su
   `facility`); las vacunas (la sede del animal); una sede (ella misma); y las alertas
-  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy`,
-  `vacuna_vencida` y `dosis_completada`, en la app y por WhatsApp.
+  `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy` y
+  `vacuna_vencida`, en la app y por WhatsApp.
 - **Del tenant (los reciben todos, como siempre):** usuarios, proveedores, accesos a sedes,
   datos de la empresa, plan, tipo de operación, método de pago, pagos y los resúmenes de
   importación o exportación CSV (`csv_import_request`, `csv_export_completado`), que solo traen
   el módulo y el número de filas.
 
 El recorte se aplica al crear la notificación: las que ya existían no cambian.
+
+**Avisos de próxima dosis.** Dos jobs de `manage.py runscheduler` leen `VaccineRecord` (la próxima
+dosis es `expires_at`; qué es vencida o por vencer lo decide la misma regla del listado y del Panel,
+`health.services.get_filtered_vaccine_records`):
+
+- `vacuna_hoy` (22:00): la próxima dosis cae mañana y no está aplicada. Un aviso por registro y por
+  fecha de próxima dosis: correr el job dos veces no duplica, y una dosis reprogramada recibe su
+  propio aviso la víspera de la fecha nueva.
+- `vacuna_vencida` (00:01): la próxima dosis ya pasó y no está aplicada. Se repite **todos los días**
+  mientras siga así, sin tope de antigüedad (decisión de la dueña del producto, 2026-11-12): un aviso
+  por registro y por día. La política vive en un solo lugar,
+  `notifications.services._vencidas_ya_avisadas`. Deja de avisar desde la corrida siguiente cuando la
+  próxima dosis se marca como aplicada (`next_dose_applied`), se reprograma a hoy o después, se borra
+  el registro o el animal sale del hato.
+
+Ninguno avisa de un registro borrado, de un animal borrado ni de un animal que ya no está en el hato
+(con salida registrada o `fallecido`, la regla de los animales activos del Panel: `Animal.in_herd_q`).
+Los destinatarios siguen la sede del animal, como arriba. `referencia_id` es el id del registro y
+`metadata` lleva las claves de la actividad de una vacunación: `model` (`vaccine_record`), `id`,
+`vacuna`, `codigo`, `animal`, `animal_codigo` y `fecha_vencimiento` (la fecha de la próxima dosis por
+la que se avisa). El tipo `dosis_completada` ya no lo emite nada (lo emitía el subsistema de
+vacunación retirado); sigue siendo un valor válido de `type` por las filas anteriores.
+
+**Stock bajo (`stock_low`): una alerta por cruce.** Se emite cuando un insumo pasa de
+estar en su mínimo o por encima a estar debajo (`quantity < min_quantity`): porque bajó la
+cantidad, porque subió el mínimo, o porque se creó ya bajo. Mientras siga bajo, guardarlo
+otra vez (editarlo, ajustarlo, consumirlo) queda como una edición normal (`supply_updated`) y
+no repite la alerta ni su aviso por WhatsApp; si se recupera y vuelve a caer, avisa de nuevo.
+En una edición la alerta ocupa el lugar del `supply_updated` de ese guardado; un insumo creado
+bajo deja las dos, `supply_created` y `stock_low`. El recordatorio periódico es `stock_critico`
+(08:00, una vez al día por insumo que siga bajo). En un push de `/sync/`, que resume su actividad
+(una entrada por modelo, verbo y sede), las alertas no se resumen: sale una por insumo que cruzó,
+y ninguna de un registro que el push rechazó.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
@@ -1450,8 +1757,8 @@ si la notificación existe para otro usuario.
 `tool_updated`, `tool_deleted`, o cualquier notificación cuya `metadata.model`
 sea `tool`) completa la `metadata` leyendo la herramienta viva, así que exige el
 mismo plan que el módulo: en Semilla responde `403` con el cuerpo de
-`module_not_available` (`errors.current_plan`, `errors.required_plan`,
-`errors.upgrade_url`), igual que `/inventory/tools/`. El `404` de una
+`module_not_available` (`code`, `current_plan`, `required_plan`,
+`upgrade_url`; ver Caso 4), igual que `/inventory/tools/`. El `404` de una
 notificación ajena va antes. Las notificaciones de los demás módulos no dependen
 del plan. `PATCH` y `DELETE` siguen abiertos en cualquier plan, para poder marcar
 como leída o quitar una notificación de herramienta que quedó de un plan
@@ -1517,6 +1824,7 @@ resto por `facility`). El admin ve todas las sedes.
 ```json
 {
   "server_timestamp": "2026-09-25T19:40:00.000000+00:00",
+  "facility_scope": null,
   "animals": [ { "...": "AnimalSerializer __all__" } ],
   "supplies": [ "..." ],
   "tools": [ "... (siempre [] en Semilla)" ],
@@ -1542,6 +1850,19 @@ Cada fila trae todos los campos del modelo (`fields = "__all__"`, incluidos
 `tenant`, `version`, `deleted_at`), más `is_expired`/`is_due_soon` para
 `vaccine_records`. Una fila con `deleted_at` no nulo es un borrado que el
 cliente aplica localmente, no un registro vigente.
+
+**Alcance por sede (`facility_scope`).** Con qué sedes se recortaron las filas de
+esta respuesta: `null` si el usuario no está acotado (el admin nunca lo está), o la
+lista ordenada de los ids de sus sedes, que puede ser `[]` (acotado y sin ninguna
+sede: no recibe filas de los modelos con sede). Viene en todas las páginas, también
+con `models`. Existe porque un cambio de acceso no toca ninguna fila y el pull
+incremental no lo delata: al retirar una sede sus filas solo dejan de venir, y las
+filas anteriores de una sede recién otorgada quedan detrás del `last_sync` del
+dispositivo. El cliente guarda el alcance de su último pull y, cuando el que llega
+es distinto (otorgar, retirar, borrar una sede, pasar a admin o dejar de serlo), pide
+todo de nuevo sin `last_sync` y quita lo que ese pull completo ya no trae. Es solo
+informativo: no cambia lo que el usuario puede leer ni escribir. Un cliente anterior
+lo ignora, y uno nuevo contra un servidor que no lo envía se comporta como antes.
 
 **Plan.** `tools`, `suppliers` y `purchases` son Profesional+ y `losses` es solo
 Enterprise, con el mismo corte que sus rutas REST (`IsProfessionalOrEnterprise`,
@@ -1647,13 +1968,28 @@ registro:
       "changes": { "code": { "sent": "CUL-001", "final": "CUL-002" } },
       "record": { "...": "copia del servidor ya con el valor final" }
     }
+  ],
+  "warnings": [
+    {
+      "model": "vaccine_records",
+      "id": "<uuid>",
+      "code": "dose_not_discounted",
+      "detail": "La vacunación se registró, pero la dosis no se descontó de 'Aftosa': tienes 1 ml y la dosis usa 2 ml. Ajusta el stock en Insumos.",
+      "dose_decreased": { "...": "el mismo bloque del create REST" }
+    }
   ]
 }
 ```
 
 `code` solo aparece en rechazos con código estable (hoy `plan_limit_reached`).
 `reconciled` es aditivo y casi siempre `[]`: lo que el servidor cambió en un alta
-aceptada (ver "Códigos de cultivo").
+aceptada (ver "Códigos de cultivo"). `warnings` también es aditivo y casi siempre
+`[]`: avisos de registros que **sí** están en `accepted`. Hoy solo
+`dose_not_discounted`: la dosis de una vacunación creada por el push que no se
+descontó por falta de stock (el `dose_decreased` con `insufficient_stock` del
+create REST). `terracore-front` lo muestra en la bandeja de cambios rechazados.
+Si la respuesta del push se pierde, el reenvío entra como update y no repite el
+aviso.
 
 Cada registro del outbox cae en una de tres listas:
 
@@ -1709,11 +2045,23 @@ Cada registro del outbox cae en una de tres listas:
 autogenera. `vaccine_records` descuenta el insumo (`supply_used`/
 `quantity_used`) igual que el `create` REST, dentro de la misma transacción
 que la creación del registro: sin stock, se rechaza y el registro tampoco se
-crea. Borrarlo por el push devuelve al insumo lo descontado, igual que
+crea. En esa misma transacción descuenta también la dosis del insumo `Vacuna`
+que se llama como la vacuna, con las reglas de
+[Descuento de la dosis](#descuento-de-la-dosis): nunca el mismo insumo dos
+veces, y si no hay stock para la dosis el registro se acepta igual, no se
+descuenta nada y el push lo dice en `warnings`. Un registro rechazado no mueve
+ningún stock, y un alta reenviada entra como update y no descuenta otra vez.
+`skip_dose_discount: true` (solo escritura, solo cuenta al crear por el push)
+deja la dosis sin descontar: lo manda el importe de historiales hecho sin
+conexión, cuyas filas entran como altas, para que haga lo mismo que el importe
+REST. Un cliente anterior que importe sin conexión no lo manda y sus filas sí
+descuentan la dosis. Borrarlo por el push devuelve a cada insumo lo descontado
+(`supply_used` y la dosis), igual que
 `DELETE /health/vaccines/{id}/` y en la misma transacción del borrado:
 movimiento de entrada "Vacuna registrada" con una nota que nombra el registro,
-y `version` del insumo sube. No devuelve nada si el registro no descontó (sin
-`supply_used` o sin `quantity_used`) ni si el insumo ya fue borrado. Un
+y `version` del insumo sube. No devuelve nada de lo que el registro no descontó
+(sin `supply_used` o sin `quantity_used`, sin `dose_supply`) ni a un insumo ya
+borrado. Un
 borrado repetido (o de un registro que ya se borró por REST) se acepta sin
 devolver otra vez; uno con `version` vieja es un conflicto y no borra ni
 devuelve. `production_batches` valida el stock de `supplies_used` agrupado por
@@ -1862,8 +2210,8 @@ Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gatin
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
-`summary/`, `batch-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
-`statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
+`summary/`, `statements/` (listado, detalle y `range/`), `batch-costs/`, `purchases/` y
+`losses/` aceptan `?facility=<uuid>`. `suppliers/` no, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
@@ -1888,9 +2236,9 @@ Niveles de plan usados abajo:
 | Method | Path | Auth | Plan | Description |
 |--------|------|:----:|------|-------------|
 | `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
-| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
-| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
-| `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/` (ver abajo) |
+| `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`): el consolidado, o el de una sede con `?facility=`. Al listar genera/actualiza el statement del mes en curso de ese histórico. Campos expuestos según plan (ver abajo) |
+| `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement, consolidado o de una sede, para quien puede ver ese histórico (ver abajo). Con `?facility=` solo responde filas de esa sede |
+| `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/`, `?facility=` incluido (ver abajo) |
 | `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
 | `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
 | `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
@@ -1955,12 +2303,45 @@ movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como ga
 `production_costs` pasan a verse también en Semilla. Una fila de un mes anterior generada antes de
 esta regla trae esas cifras en 0.
 
+**Histórico consolidado y por sede.** `FinancialStatement.facility` dice de quién es cada fila:
+`null` es el consolidado de la empresa y un id, el P&L de esa sede sola. Cada fila trae `facility`
+(el id o `null`). Son dos historiales que nunca se mezclan en una respuesta:
+
+- **Sin `?facility=`**: solo las filas consolidadas, como siempre. Al listar se genera o actualiza
+  la consolidada del mes en curso y ninguna fila de sede.
+- **Con `?facility=<uuid>`**: solo las filas de esa sede. Al listar se genera o actualiza la fila
+  del mes en curso de esa sede (`update_or_create` por tenant, sede y período) y no se toca ni la
+  consolidada ni la de otra sede. La sede se valida como en el resto
+  (`400 {"detail": "Sede no encontrada."}` si no existe, es de otro tenant o está eliminada).
+- **Desde cuándo hay histórico.** Los meses guardados antes de esta columna son el histórico
+  consolidado y lo siguen siendo (no hubo migración de datos). El de una sede empieza el mes en que
+  se lista por primera vez con `?facility=`; un mes anterior solo existe si se listó mientras era el
+  mes en curso, la misma regla del consolidado.
+- **Las sedes no tienen que sumar el consolidado.** Un registro sin sede solo cuenta en el
+  consolidado, así que mientras haya datos sin asignar la suma de las filas por sede de un mes no
+  da la fila consolidada. Las cifras de una sede son las de `/finance/summary/?facility=` para el
+  mismo mes.
+- **Quién lee qué.** Un usuario sin restricción de sedes (el admin siempre) lee el consolidado y
+  el de cualquier sede. Un usuario acotado a sedes lee el histórico de cada una de las suyas y
+  nunca el consolidado: sin `?facility=` recibe `403` ("El histórico consolidado es de toda la
+  empresa y tu usuario está limitado a ciertas sedes. Usa ?facility= con una de tus sedes para ver
+  su histórico.") y con una sede que no es suya, `403` ("No tienes acceso al histórico de esta
+  sede. Usa ?facility= con una de tus sedes."). El permiso se comprueba antes de calcular o guardar
+  nada, y la fila guardada se calcula con la sede entera a la vista, nunca recortada por los
+  permisos de quien la pidió: es la misma fila para todos los que pueden ver esa sede.
+- **Detalle (`/statements/{id}/`).** Con `?facility=` aplica el permiso de arriba y busca solo
+  entre las filas de esa sede (`404` si la fila es del consolidado o de otra sede). Sin el
+  parámetro, un usuario sin restricción lee por id cualquier fila del tenant y uno acotado solo las
+  de sus sedes; para él cualquier otro id (el consolidado, otra sede o uno que no existe) responde
+  el mismo `403` del listado. Las filas de una sede eliminada se conservan pero no se leen (`404`).
+
 **`GET /finance/statements/range/?start=YYYY-MM-DD&end=YYYY-MM-DD`** (Semilla+, solo lectura): el P&L de
 cualquier rango (semana, 3 o 6 meses, personalizado) con el mismo cálculo de `build_statement_data`;
-no escribe nada. Misma regla que `/finance/statements/`: es consolidado (`?facility=` responde `400`
-con `detail`) y un usuario acotado a sedes recibe `403`; los campos que se ven dependen del plan,
+no escribe nada. Misma regla que `/finance/statements/`: sin `?facility=` es el consolidado, que un
+usuario acotado a sedes no recibe (`403`), y con `?facility=<uuid>` es el de esa sede, con la misma
+validación y el mismo permiso que el listado; con o sin sede nunca persiste. Los campos que se ven dependen del plan,
 igual que en las filas de ese listado. Respuesta `200`: la forma de una fila de `/statements/`
-(`id`, `period_start`, `period_end`, `period_type` = `"personalizado"`, `plan_level`, `revenue_total`,
+(`id`, `facility`, `period_start`, `period_end`, `period_type` = `"personalizado"`, `plan_level`, `revenue_total`,
 `revenue_by_product`, `health_expenses`, `expenses_total`, `net_profit`, `inventory_value`,
 `livestock_value`, `estimated_equity`, `animal_expenses`, `crop_expenses`, `animal_sales`,
 `supply_expenses`, `production_costs` y, según plan, `tools_value`/`tool_expenses`/`tools_applicable`,
@@ -2071,11 +2452,12 @@ se borra y se recrea. Asignar una sede de otro tenant o repetir una asignación
 `(user, facility)` existente devuelve `400`.
 
 Un usuario acotado que pide `?facility=` de una sede que no tiene asignada recibe una
-lista vacía, no sus datos. `GET /finance/statements/` se le rechaza con `403`: el
-histórico no tiene columna de sede, así que no se puede servir recortado. El detalle
-`GET /finance/statements/{id}/` se le rechaza igual, con el mismo `403` y el mismo
-`detail`: sirve la misma fila consolidada que el listado, así que negar solo el listado
-dejaba la lectura abierta por id.
+lista vacía, no sus datos. El histórico de finanzas es la excepción, porque no se puede
+servir recortado: `GET /finance/statements/` sin `?facility=` (el consolidado) se le rechaza
+con `403`, igual que `statements/range/` y que el detalle `GET /finance/statements/{id}/` de
+una fila consolidada, con el mismo `detail`; con `?facility=` de una de sus sedes recibe el
+histórico de esa sede, y con el de otra, `403` (ver
+[Histórico consolidado y por sede](#finance--apiv1finance)).
 
 **Escritura con sede.** La restricción también vale al escribir, no solo al leer. Un
 usuario con filas de `UserFacilityPermission` (cualquier rol, admin incluido: igual que en
@@ -2177,6 +2559,8 @@ Aceptado por los listados y los agregados que leen esos modelos:
 | `GET /health/vaccines/` | Vacunas de los animales de esa sede (`animal__facility`) |
 | `GET /dashboard/` | Las 7 métricas acotadas (las vacunas, vía `animal__facility`) |
 | `GET /finance/summary/` | P&L del mes de esa sede; el payload incluye `facility` |
+| `GET /finance/statements/`, `GET /finance/statements/{id}/` | Histórico de P&L guardado de esa sede (sus filas, nunca las consolidadas) |
+| `GET /finance/statements/range/` | P&L del rango de esa sede, al vuelo |
 | `GET /finance/batch-costs/` | Ranking de márgenes de los lotes de esa sede |
 | `GET /finance/purchases/` | Compras registradas contra esa sede |
 | `GET /finance/losses/` | Pérdidas registradas contra esa sede |
@@ -2191,10 +2575,11 @@ Reglas:
 - Los registros **sin sede asignada** (solo los anteriores a que la sede fuera obligatoria)
   solo aparecen en el consolidado. Mientras queden
   datos sin asignar, la suma de las sedes no da el consolidado.
-- `GET /finance/statements/` y `GET /finance/statements/{id}/` **no** aceptan el filtro y
-  devuelven `400` (mismo mensaje) si se les pasa: el histórico persistido tiene una fila
-  por (tenant, período) sin columna de sede, así que guardarlo por sede pisaría el
-  consolidado. Para el P&L de una sede está `/finance/summary/?facility=`.
+- `GET /finance/statements/`, `GET /finance/statements/{id}/` y `statements/range/` aceptan
+  el filtro desde que el histórico se guarda también por sede (`FinancialStatement.facility`):
+  sin él responden el consolidado y con él, el de esa sede, que son filas distintas. A
+  diferencia de los listados, un usuario acotado que pide una sede que no es suya recibe
+  `403`, no una lista vacía (ver [Finance](#finance--apiv1finance)).
 - `GET /finance/suppliers/` es siempre consolidado: un proveedor se contrata a nivel de
   empresa y se le compra desde cualquier sede, así que `Supplier` no tiene columna de
   sede. El parámetro se ignora en vez de devolver `400`, para que un cliente con selector
@@ -2226,20 +2611,48 @@ creación.
 Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccion`,
 `salud`.
 
+#### Exportar en solo lectura
+
+Una cuenta morosa (`past_due`) o cancelada (`cancelled`) está en solo lectura (ver Billing), pero
+conserva el flujo de exportación para poder llevarse sus datos: `TrialExpiredMiddleware` deja
+pasar estas cuatro escrituras, cada una con su método, y ninguna otra:
+`POST /exports/request/`, `PATCH /exports/{id}/approve/`, `PATCH /exports/{id}/reject/` y
+`POST /exports/{id}/consume/`. Las reglas de la tabla de arriba no cambian: plan Profesional o
+Enterprise (Semilla no exporta en ningún estado), el rol de cada paso y una solicitud aprobada
+por un administrador antes de consumir. El backend no genera el archivo: el cliente lo arma con
+los datos que ya puede leer, y estos endpoints son el registro de quién pidió y quién aprobó.
+
+| Estado de la cuenta | Flujo de exportación | Resto de escrituras |
+|---|---|---|
+| `active`, o `trial` con la prueba vigente | Sí | Sí |
+| `active` con cancelación programada (los 30 días de aviso) | Sí | Sí |
+| `past_due` (morosa), con o sin cancelación programada | Sí | `403` de solo lectura |
+| `cancelled` (la cancelación ya se aplicó) | Sí | `403` de solo lectura |
+| `trial` con la prueba vencida y sin tarjeta | `403` de solo lectura | `403` de solo lectura |
+| Tenant inactivo (`active=false`) | `403 tenant_inactive`, también `check/` | `403 tenant_inactive` |
+
+"Sí" es siempre con el plan y el rol de la tabla de endpoints. La prueba vencida sin tarjeta
+queda fuera porque nunca hubo una suscripción (y una prueba corre en Semilla, que no exporta); el
+tenant inactivo, porque no es solo lectura: no puede leer nada (ver "Tenant inactivo").
+`POST /notifications/log-csv/`, con el que el cliente anota la exportación en la actividad, no
+está en la excepción: en solo lectura responde `403` y esa exportación no queda en el historial
+de actividad (sí en las solicitudes de exportación). La descarga completa de los datos al cerrar
+la cuenta es otra función, que no existe todavía.
+
 ---
 
 ### Billing — `/api/v1/billing/`
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`, `last_four`, `card_brand`), `referral_code` y `referral_editable` |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`; `last_four`, `card_brand` y `recent_payments` solo para Admin, ver "Tarjeta en `status/`"), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |
-| `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
+| `GET` | `/billing/payment-method/` | Admin | Tarjeta registrada (marca y últimos 4 dígitos) |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta: crea la fuente de pago en Wompi y solo guarda si queda `AVAILABLE` (ver "Registrar la tarjeta") |
 | `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta y anular su fuente de pago en Wompi. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
-| `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
+| `GET` | `/billing/payments/` | Admin | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT; ver "Webhook de Wompi") |
@@ -2336,9 +2749,18 @@ qué se muestra, y el gate de acceso sigue siendo el plan y el rol.
 #### Tarjeta en `status/`
 
 `GET /billing/status/` incluye `last_four` y `card_brand` de la tarjeta
-registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
-pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
+registrada (`null` para ambos si no hay ninguna): la pantalla de Suscripción
+pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
+
+**Solo para el Admin.** La tarjeta y los pagos son del administrador del tenant:
+`GET /billing/payment-method/` y `GET /billing/payments/` responden `403` a
+cualquier otro rol (**cambio de contrato:** antes los leía cualquier usuario del
+tenant). `GET /billing/status/` lo sigue leyendo todo rol, porque de ahí salen
+el plan, los topes y los módulos, pero a quien no es Admin le llega con
+`last_four: null`, `card_brand: null` y `recent_payments: []` (las claves siguen
+presentes) y con el resto de campos igual, incluidos `has_payment_method` y
+`payment_method_needs_update`, que dicen si hay una tarjeta cobrable y no cuál.
 
 `has_payment_method` es `true` solo si la tarjeta **se puede cobrar**, es decir,
 si tiene fuente de pago de Wompi. **Cambio de contrato:** antes era `true` con
@@ -2468,11 +2890,11 @@ pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant que
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
 consultando su información: las lecturas responden normal.
 
-Hoy no puede exportarla: los pasos del flujo de exportación
-(`POST /exports/request/`, `PATCH /exports/{id}/approve/` y
-`POST /exports/{id}/consume/`) son escrituras, que `TrialExpiredMiddleware`
-bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
-Semilla no incluye exportación en ningún estado.
+También puede exportarla si su plan incluye exportación: las cuatro escrituras
+del flujo de exportación son la única excepción al solo lectura de una cuenta
+`cancelled` o `past_due` (ver Exports, "Exportar en solo lectura"). El plan
+Semilla no incluye exportación en ningún estado. **Cambio de contrato:** antes
+`TrialExpiredMiddleware` las bloqueaba con `403` como cualquier otra escritura.
 
 #### Webhook de Wompi
 
@@ -2600,7 +3022,7 @@ cancelación con `DELETE /billing/cancel/` si quiere seguir.
 | `403` | Sin permiso por rol o plan | `"No tienes permiso para realizar esta acción."` |
 | `404` | Recurso no existe o no pertenece al tenant | `"El recurso solicitado no existe."` |
 | `429` | Rate limit excedido (reenvío de emails, etc.) | `"Demasiados intentos. Espera un momento..."` |
-| `500` | Error interno inesperado | `"Error interno. Intenta de nuevo."` |
+| `500` | Error interno inesperado | `"Ocurrió un error interno. Por favor intenta de nuevo más tarde."` |
 | `502` | Servicio externo caído (Brevo, Google) | `"Error al contactar el servicio externo."` |
 | `503` | Base de datos no disponible | `{"status": "db_error"}` (solo en `/health/`) |
 
@@ -2626,10 +3048,12 @@ excepción es el alta de tarjeta, que llama a Wompi con la llave del comercio.
 | `POST /billing/payment-method/` | 10/hora por usuario | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
-Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es
-`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`
-(`application/json`; antes nginx contestaba un `503` sin JSON que el cliente
-mostraba como error del servidor). Detrás de nginx la IP se toma de la
+Al excederlos la respuesta es `429` con el cuerpo
+`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`,
+el mismo lo corte DRF (que añade la cabecera `Retry-After`, en segundos) o
+nginx (`application/json`; antes nginx contestaba un `503` sin JSON que el
+cliente mostraba como error del servidor, y DRF contestaba "Solicitud fue
+regulada (throttled)..."). Detrás de nginx la IP se toma de la
 última entrada de `X-Forwarded-For` (`NUM_PROXIES = 1`), que es la que añade
 el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
 Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión

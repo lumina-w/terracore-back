@@ -8,7 +8,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
-from health.models import DosisVacunacion, Vacuna
+from health.models import VaccineRecord
 from inventory.models import Supply
 from notifications.middleware import set_current_user
 from notifications.models import Notification
@@ -126,17 +126,11 @@ def test_notification_timestamp_ordering(farm):
 # ── New tests: scheduled generation ──
 
 
-@pytest.mark.django_db
-def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
-    """_notificar_dosis_proximas creates vacuna_hoy for tomorrow's programmed doses."""
-    tenant, admin, _ = farm
-    from django.utils import timezone
-
-    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Antiparasitario")
-    animal = Animal.objects.create(
+def _animal(tenant, code, name):
+    return Animal.objects.create(
         tenant=tenant,
-        code="A001",
-        name="Vaca1",
+        code=code,
+        name=name,
         type="bovino",
         breed="Holstein",
         birth_date=date(2020, 1, 1),
@@ -144,14 +138,28 @@ def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
         location="potrero",
         purchase_price=Decimal("1500000.00"),
     )
-    manana = timezone.localdate() + timedelta(days=1)
-    dosis = DosisVacunacion.objects.create(
+
+
+def _vaccine_record(tenant, animal, vaccine_name, next_dose):
+    from django.utils import timezone
+
+    return VaccineRecord.objects.create(
         tenant=tenant,
         animal=animal,
-        vacuna=vacuna,
-        fecha_programada=manana,
-        estado=DosisVacunacion.Estado.PROGRAMADA,
+        vaccine_name=vaccine_name,
+        applied_at=timezone.now() - timedelta(days=60),
+        expires_at=next_dose,
     )
+
+
+@pytest.mark.django_db
+def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
+    """_notificar_dosis_proximas creates vacuna_hoy for a next dose that falls tomorrow."""
+    tenant, admin, _ = farm
+    from django.utils import timezone
+
+    manana = timezone.localdate() + timedelta(days=1)
+    record = _vaccine_record(tenant, _animal(tenant, "A001", "Vaca1"), "Antiparasitario", manana)
 
     _notificar_dosis_proximas()
 
@@ -161,35 +169,17 @@ def test_notificar_dosis_proximas_creates_vacuna_hoy(farm):
         type=Notification.Type.VACUNA_HOY,
     )
     assert notifs.count() == 1
-    assert notifs.first().referencia_id == dosis.id
+    assert notifs.first().referencia_id == record.id
 
 
 @pytest.mark.django_db
 def test_notificar_vacunas_vencidas_creates_notification(farm):
-    """_notificar_vacunas_vencidas creates vacuna_vencida for overdue doses."""
+    """_notificar_vacunas_vencidas creates vacuna_vencida for a next dose that passed."""
     tenant, admin, _ = farm
     from django.utils import timezone
 
-    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa")
-    animal = Animal.objects.create(
-        tenant=tenant,
-        code="A002",
-        name="Toro1",
-        type="bovino",
-        breed="Angus",
-        birth_date=date(2019, 6, 1),
-        weight_kg=Decimal("600.00"),
-        location="potrero",
-        purchase_price=Decimal("3000000.00"),
-    )
     ayer = timezone.localdate() - timedelta(days=1)
-    dosis = DosisVacunacion.objects.create(
-        tenant=tenant,
-        animal=animal,
-        vacuna=vacuna,
-        fecha_programada=ayer,
-        estado=DosisVacunacion.Estado.PROGRAMADA,
-    )
+    record = _vaccine_record(tenant, _animal(tenant, "A002", "Toro1"), "Aftosa", ayer)
 
     _notificar_vacunas_vencidas()
 
@@ -199,7 +189,7 @@ def test_notificar_vacunas_vencidas_creates_notification(farm):
         type=Notification.Type.VACUNA_VENCIDA,
     )
     assert notifs.count() == 1
-    assert notifs.first().referencia_id == dosis.id
+    assert notifs.first().referencia_id == record.id
 
 
 @pytest.mark.django_db
@@ -257,46 +247,6 @@ def test_animal_enfermo_signal(farm):
     )
     assert notifs.count() == 1
     assert notifs.first().referencia_id == animal.id
-
-
-@pytest.mark.django_db
-def test_dosis_completada_signal(farm):
-    """dosis_completada notification fires when DosisVacunacion.estado → aplicada."""
-    tenant, admin, operator = farm
-    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Brucelosis")
-    animal = Animal.objects.create(
-        tenant=tenant,
-        code="D001",
-        name="DosisTester",
-        type="bovino",
-        breed="Holstein",
-        birth_date=date(2020, 5, 1),
-        weight_kg=Decimal("400.00"),
-        location="potrero",
-        purchase_price=Decimal("2000000.00"),
-    )
-    dosis = DosisVacunacion.objects.create(
-        tenant=tenant,
-        animal=animal,
-        vacuna=vacuna,
-        fecha_programada=date(2026, 6, 1),
-        estado=DosisVacunacion.Estado.PROGRAMADA,
-    )
-
-    set_current_user(operator)
-    try:
-        dosis.estado = DosisVacunacion.Estado.APLICADA
-        dosis.save()
-    finally:
-        set_current_user(None)
-
-    notifs = Notification.objects.filter(
-        tenant=tenant,
-        recipient=admin,
-        type=Notification.Type.DOSIS_COMPLETADA,
-    )
-    assert notifs.count() == 1
-    assert notifs.first().referencia_id == dosis.id
 
 
 @pytest.mark.django_db

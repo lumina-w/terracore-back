@@ -42,6 +42,25 @@ The product-wide roadmap, with the full description of each item, lives in
   same promotion: a front from before the change that edits the supplies of a synced batch against this
   backend still adjusts by hand and counts that edit twice. See `docs/API.md § Editar y borrar: el stock
   sigue al lote`.
+- **The server discounts the dose of a vaccination.** Creating a `VaccineRecord` (REST or `/sync/`)
+  takes the applied dose from the `Vacuna` supply named like the vaccine, in the same transaction, keeps
+  on the record what it took (`dose_supply`, `dose_quantity_used`, migration `health 0014`) and says so
+  in `dose_decreased` (in `warnings` for a push); deleting the record gives it back. Never the same
+  supply twice, and no stock for the dose does not block the record. `terracore-front` stops discounting
+  the dose from the browser, so both repos ship in the same promotion, backend first: a front from
+  before the change against this backend discounts the dose twice (also what it left queued in its
+  outbox), and the new front against the old backend discounts it nowhere. See `docs/API.md § Descuento
+  de la dosis`.
+- **Next-dose reminders run on `VaccineRecord`.** The two scheduled jobs (`vacuna_hoy` at 22:00,
+  `vacuna_vencida` at 00:01) read the next dose of the vaccine records instead of the retired
+  `DosisVacunacion`, which nothing wrote, so they never fired. The overdue one repeats every day while
+  the next dose is not marked as applied (owner's decision, policy in
+  `notifications.services._vencidas_ya_avisadas`). See `docs/API.md § Notifications`.
+- **The next dose cannot be earlier than the application date** (`errors.expires_at`), by REST, import
+  and `/sync/`; a record that already breaks the rule stays editable until one of its dates changes.
+- **The retired vaccination subsystem has no code left.** The unrouted viewsets, serializers, service
+  filters, signal receivers and tests of `Vacuna` / `RegistroVacunacion` / `DosisVacunacion` are gone.
+  The three models, their tables and their migrations stay (see Pending).
 
 ## Pending
 
@@ -60,5 +79,18 @@ The product-wide roadmap, with the full description of each item, lives in
   sends `records`. Align them before the direct upload is used by a client.
 - **Size and row limits are duplicated by hand** (5 MB, 50 MB unzipped, 5000 rows, 50 columns) in
   `core/spreadsheet.py` and in `terracore-front` `src/lib/importFile.ts`. Change both together.
+- **Drop the `Vacuna`, `RegistroVacunacion` and `DosisVacunacion` tables.** Only the models and their
+  migrations remain. Owner's decision: it needs a row count from production first (`SELECT count(*)` on
+  `vacunas`, `registros_vacunacion` and `dosis_vacunacion`). `Notification.Type.DOSIS_COMPLETADA` stays as
+  a choice for old rows; nothing emits it.
+- **Volume of the daily overdue reminder.** One `vacuna_vencida` per overdue record, per recipient, per
+  day, in the app and by WhatsApp for whoever opted in, with no age limit. A history import with past
+  next-dose dates left as "No" turns every row into a daily reminder. A daily digest per facility, or a
+  cap, is a product decision still open.
+- **A new vaccination does not close the next dose of the previous one.** Nothing links two records of
+  the same animal and vaccine: the reminders stop when the user marks "Próxima dosis aplicada" (or moves
+  the date) on the old record. Same rule as the Alerts tab and the Panel.
+- **The Alerts tab, the Panel and `?expired=true` still count records of deleted or exited animals.**
+  Only the reminders leave them out (`Animal.in_herd_q`). Aligning the listing is a visible change.
 - **Stale docstring in `notifications/tasks.py`.** It still says the last WhatsApp retry waits 16 minutes;
   the code backs off 1, 2, 4, 8 and 15 minutes (capped at 900 s). Fix the text with the next change to that file.

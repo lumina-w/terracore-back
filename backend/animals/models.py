@@ -103,3 +103,15 @@ class Animal(SyncFieldsMixin, models.Model):
         if self.type:
             self.type = self.type.lower()
         super().save(*args, **kwargs)
+
+    # Sigue en el hato: sin salida registrada (`exit_reason`) y no `fallecido`.
+    # Es la regla de los animales activos del Panel, del valor del hato de
+    # Finanzas y de los avisos de próxima dosis (`notifications.services`): todos
+    # la leen de aquí. `prefix` es la ruta hasta el animal desde otro modelo
+    # (`"animal__"` desde un registro de vacuna). No mira el borrado suave, que
+    # filtra quien consulta.
+    @staticmethod
+    def in_herd_q(prefix=""):
+        return models.Q(**{f"{prefix}exit_reason__isnull": True}) & ~models.Q(
+            **{f"{prefix}health_status": Animal.HealthStatus.FALLECIDO}
+        )

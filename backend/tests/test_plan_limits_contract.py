@@ -113,5 +113,6 @@ def test_tools_endpoint_requires_profesional():
     _, semilla_admin = _tenant("semilla")
     resp = _client(semilla_admin).get("/api/v1/inventory/tools/")
     assert resp.status_code == 403
-    assert resp.data["errors"]["required_plan"] == ["profesional"]
-    assert resp.data["errors"]["current_plan"] == ["semilla"]
+    assert resp.data["code"] == "module_not_available"
+    assert resp.data["required_plan"] == "profesional"
+    assert resp.data["current_plan"] == "semilla"

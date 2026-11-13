@@ -1,4 +1,3 @@
-from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -10,7 +9,6 @@ from core.fields import (
     RequiredOnCreateCostField,
     TenantScopedPrimaryKeyRelatedField,
 )
-from core.validators import validate_not_future
 from facilities.services import (
     ANIMAL_FACILITY_NOT_PERMITTED_MSG,
     ensure_facility_permitted,
@@ -18,87 +16,15 @@ from facilities.services import (
 )
 from inventory.models import Supply
 
-from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
+from .models import VaccineRecord
 
 User = get_user_model()
 
-
-class VacunaSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Vacuna
-        fields = ["id", "nombre", "descripcion", "created_at"]
-        read_only_fields = ["id", "created_at"]
-
-
-class RegistroVacunacionSerializer(serializers.ModelSerializer):
-    vacuna_nombre = serializers.CharField(source="vacuna.nombre", read_only=True)
-    can_edit = serializers.SerializerMethodField()
-
-    class Meta:
-        model = RegistroVacunacion
-        fields = [
-            "id",
-            "animal",
-            "vacuna",
-            "vacuna_nombre",
-            "fecha_aplicacion",
-            "lote",
-            "observaciones",
-            "created_at",
-            "can_edit",
-        ]
-        read_only_fields = ["id", "vacuna_nombre", "created_at", "can_edit"]
-
-    def get_can_edit(self, obj):
-        request = self.context.get("request")
-        if request and request.user.role == "admin":
-            return True
-        return timezone.now() - obj.created_at <= timedelta(minutes=10)
-
-    def validate_fecha_aplicacion(self, value):
-        return validate_not_future(value, "La fecha de aplicación")
-
-    def validate_animal(self, animal):
-        tenant = self.context["request"].tenant
-        if animal.tenant_id != tenant.id:
-            raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
-        return animal
-
-    def validate_vacuna(self, vacuna):
-        tenant = self.context["request"].tenant
-        if vacuna.tenant_id != tenant.id:
-            raise serializers.ValidationError("Vacuna no pertenece al tenant autenticado.")
-        return vacuna
-
-
-class DosisVacunacionSerializer(serializers.ModelSerializer):
-    vacuna_nombre = serializers.CharField(source="vacuna.nombre", read_only=True)
-
-    class Meta:
-        model = DosisVacunacion
-        fields = [
-            "id",
-            "animal",
-            "vacuna",
-            "vacuna_nombre",
-            "fecha_programada",
-            "tipo_dosis",
-            "estado",
-            "created_at",
-        ]
-        read_only_fields = ["id", "vacuna_nombre", "created_at"]
-
-    def validate_animal(self, animal):
-        tenant = self.context["request"].tenant
-        if animal.tenant_id != tenant.id:
-            raise serializers.ValidationError("Animal no pertenece al tenant autenticado.")
-        return animal
-
-    def validate_vacuna(self, vacuna):
-        tenant = self.context["request"].tenant
-        if vacuna.tenant_id != tenant.id:
-            raise serializers.ValidationError("Vacuna no pertenece al tenant autenticado.")
-        return vacuna
+# La próxima dosis no puede caer antes del día en que se aplicó la dosis del
+# registro. El mismo texto usa el formulario y el importe del front.
+NEXT_DOSE_BEFORE_APPLIED_MSG = (
+    "La fecha de la próxima dosis no puede ser anterior a la fecha de aplicación."
+)
 
 
 class YesNoBooleanField(serializers.BooleanField):
@@ -131,6 +57,11 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
     el stock (`health.services.discount_vaccine_supply`). En PUT/PATCH son de
     solo lectura: se ignoran si llegan, porque cambiarlos no mueve el stock y el
     registro dejaría de decir lo que se descontó.
+
+    `dose_supply` y `dose_quantity_used` son siempre de solo lectura: los fija el
+    servidor al crear, cuando descuenta la dosis del insumo Vacuna que se llama
+    como la vacuna (`health.services.discount_vaccine_dose`). Editar después
+    `vaccine_name` o `dose` no mueve el stock ni cambia esos dos campos.
     """
 
     CREATE_ONLY_FIELDS = ("supply_used", "quantity_used")
@@ -188,11 +119,13 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "treatment_cost",
             "supply_used",
             "quantity_used",
+            "dose_supply",
+            "dose_quantity_used",
             "is_expired",
             "is_due_soon",
             "version",
         ]
-        read_only_fields = ["id", "version"]
+        read_only_fields = ["id", "version", "dose_supply", "dose_quantity_used"]
 
     def get_fields(self):
         fields = super().get_fields()
@@ -274,4 +207,38 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             raise serializers.ValidationError(
                 {"supply_used": "Requerido cuando se especifica quantity_used."}
             )
+        self._check_next_dose_date(data)
         return data
+
+    def _check_next_dose_date(self, data):
+        """La próxima dosis (`expires_at`) no puede ser anterior al día en que se
+        aplicó la del registro (`applied_at`). El mismo día vale. Se comparan
+        fechas locales (America/Bogota), como en `validate_applied_at`.
+
+        Corre por REST, por importe y por `/sync/` (sus serializers heredan). Solo
+        se valida lo que cambia: en un update, si ninguna de las dos fechas viene,
+        o las que vienen son las que el registro ya tiene (el formulario y el
+        outbox reenvían el registro entero), no se comprueba nada, y un registro
+        anterior que ya incumple la regla sigue editable.
+        """
+        instance = self.instance
+        applied_at = data.get("applied_at", getattr(instance, "applied_at", None))
+        expires_at = data.get("expires_at", getattr(instance, "expires_at", None))
+        if applied_at is None or expires_at is None:
+            return
+        applied_day = timezone.localtime(applied_at).date()
+        if instance is not None:
+            unchanged = (
+                applied_day == timezone.localtime(instance.applied_at).date()
+                and expires_at == instance.expires_at
+            )
+            if unchanged:
+                return
+        if expires_at < applied_day:
+            raise serializers.ValidationError(
+                {
+                    "expires_at": serializers.ErrorDetail(
+                        NEXT_DOSE_BEFORE_APPLIED_MSG, code="next_dose_before_applied"
+                    )
+                }
+            )

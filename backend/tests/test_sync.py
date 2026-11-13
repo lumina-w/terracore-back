@@ -278,7 +278,7 @@ def test_pull_pagina_sin_perder_filas_con_el_mismo_updated_at(tenant_admin, monk
 def test_pull_models_limita_los_modelos(tenant_admin):
     _, user = tenant_admin
     data = _client(user).get(SYNC_URL, {"models": "animals,tools"}).json()
-    assert set(data) == {"server_timestamp", "animals", "tools"}
+    assert set(data) == {"server_timestamp", "facility_scope", "animals", "tools"}
 
 
 @pytest.mark.django_db

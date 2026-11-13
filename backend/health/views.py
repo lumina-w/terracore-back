@@ -1,9 +1,7 @@
 import logging
-from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
-from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status, viewsets
@@ -19,25 +17,17 @@ from core.mixins import VersionedUpdateMixin
 from core.spreadsheet import import_records
 from notifications.activity import activity_batch
 
-from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord, Vacuna
+from .models import VaccineRecord
 from .permissions import (
-    IsAdminOrOperator,
     IsAdminRole,
     IsOperatorOrAbove,
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from .serializers import (
-    DosisVacunacionSerializer,
-    RegistroVacunacionSerializer,
-    VaccineRecordSerializer,
-    VacunaSerializer,
-)
+from .serializers import VaccineRecordSerializer
 from .services import (
     delete_vaccine_record,
-    discount_vaccine_supply,
-    get_filtered_dosis_vacunacion,
-    get_filtered_registros_vacunacion,
+    discount_vaccine_stock,
     get_filtered_vaccine_records,
 )
 
@@ -191,10 +181,6 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # quantity_used se guarda en el registro: es lo que se descontó del insumo.
-        quantity_used = serializer.validated_data.get("quantity_used")
-        supply_used = serializer.validated_data.get("supply_used")
-
         save_kwargs = {"tenant": tenant}
         if request.user.role != "admin":
             save_kwargs["responsible"] = request.user
@@ -206,15 +192,15 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 raise ValidationError({"code": "Ya existe un registro con este código."}) from None
             log_action(request.user, "CREATE", "VaccineRecord", instance.pk)
 
-            supply_info = None
-            if supply_used and quantity_used:
-                supply_info = discount_vaccine_supply(
-                    tenant, supply_used, quantity_used, request.user
-                )
+            # El stock que el registro mueve (`supply_used` por `quantity_used` y
+            # la dosis), en la misma transacción: lo descontado queda en el registro.
+            supply_info, dose_info = discount_vaccine_stock(tenant, instance, request.user)
 
         response_data = dict(serializer.data)
         if supply_info:
             response_data["supply_decreased"] = supply_info
+        if dose_info:
+            response_data["dose_decreased"] = dose_info
 
         return Response(response_data, status=status.HTTP_201_CREATED)
 
@@ -354,189 +340,3 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             },
             status=201,
         )
-
-
-@extend_schema_view(
-    list=extend_schema(tags=["Vaccination (Legacy)"]),
-    create=extend_schema(tags=["Vaccination (Legacy)"]),
-    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
-    update=extend_schema(tags=["Vaccination (Legacy)"]),
-    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
-    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
-)
-class VacunaViewSet(viewsets.ModelViewSet):
-    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
-
-    Vaccination in the product runs on VaccineRecord (`/api/v1/health/vaccines/`).
-    This parallel subsystem never had a consumer in the frontend. The class is
-    kept so re-registering the route is a one-line change if that call is
-    reversed; the models and their tables are untouched. See the TODO in
-    config/api_router.py about deleting them for good.
-    """
-
-    serializer_class = VacunaSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
-    queryset = Vacuna.objects.none()
-
-    def get_queryset(self):
-        tenant = self.request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        return Vacuna.objects.for_tenant(tenant)
-
-    def perform_create(self, serializer):
-        tenant = self.request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        serializer.save(tenant=tenant)
-
-    def perform_update(self, serializer):
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        log_action(self.request.user, "DELETE", "Vacuna", instance.pk)
-        instance.delete()
-
-
-@extend_schema_view(
-    list=extend_schema(
-        tags=["Vaccination (Legacy)"],
-        parameters=[
-            OpenApiParameter(
-                "animal_id",
-                OpenApiTypes.UUID,
-                required=False,
-                description="Filtrar por UUID de animal.",
-            ),
-        ],
-    ),
-    create=extend_schema(tags=["Vaccination (Legacy)"]),
-    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
-    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
-    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
-)
-class RegistroVacunacionViewSet(viewsets.ModelViewSet):
-    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
-
-    See VacunaViewSet above for why.
-    """
-
-    serializer_class = RegistroVacunacionSerializer
-    permission_classes = [IsAuthenticated, IsAdminOrOperator | IsSafeMethodOnly]
-    queryset = RegistroVacunacion.objects.none()
-    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
-
-    def get_queryset(self):
-        tenant = self.request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_registros_vacunacion(tenant, self.request.query_params)
-
-    def _check_edit_window(self, instance):
-        if self.request.user.role == "admin":
-            return
-        if timezone.now() - instance.created_at > timedelta(minutes=10):
-            raise PermissionDenied("Ventana de edición cerrada")
-
-    def create(self, request, *args, **kwargs):
-        tenant = request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        instance = serializer.save(tenant=tenant)
-        log_action(request.user, "CREATE", "RegistroVacunacion", instance.pk)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        self._check_edit_window(instance)
-        serializer = self.get_serializer(instance, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        log_action(request.user, "UPDATE", "RegistroVacunacion", instance.pk)
-        return Response(serializer.data)
-
-    def perform_destroy(self, instance):
-        self._check_edit_window(instance)
-        log_action(self.request.user, "DELETE", "RegistroVacunacion", instance.pk)
-        instance.delete()
-
-
-@extend_schema_view(
-    list=extend_schema(
-        tags=["Vaccination (Legacy)"],
-        parameters=[
-            OpenApiParameter(
-                "animal_id",
-                OpenApiTypes.UUID,
-                required=False,
-                description="Filtrar por UUID de animal.",
-            ),
-            OpenApiParameter(
-                "fecha_desde",
-                OpenApiTypes.DATE,
-                required=False,
-                description="Fecha programada desde (YYYY-MM-DD).",
-            ),
-            OpenApiParameter(
-                "fecha_hasta",
-                OpenApiTypes.DATE,
-                required=False,
-                description="Fecha programada hasta (YYYY-MM-DD).",
-            ),
-            OpenApiParameter(
-                "estado",
-                OpenApiTypes.STR,
-                required=False,
-                enum=["programada", "aplicada", "cancelada"],
-                description="Filtrar por estado.",
-            ),
-        ],
-    ),
-    create=extend_schema(tags=["Vaccination (Legacy)"]),
-    retrieve=extend_schema(tags=["Vaccination (Legacy)"]),
-    partial_update=extend_schema(tags=["Vaccination (Legacy)"]),
-    destroy=extend_schema(tags=["Vaccination (Legacy)"]),
-)
-class DosisVacunacionViewSet(viewsets.ModelViewSet):
-    """DEPRECATED: unregistered from config/api_router.py, no route reaches it.
-
-    See VacunaViewSet above for why.
-    """
-
-    serializer_class = DosisVacunacionSerializer
-    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
-    queryset = DosisVacunacion.objects.none()
-    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
-
-    def get_queryset(self):
-        tenant = self.request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        return get_filtered_dosis_vacunacion(tenant, self.request.query_params)
-
-    def create(self, request, *args, **kwargs):
-        tenant = request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        instance = serializer.save(tenant=tenant)
-        log_action(request.user, "CREATE", "DosisVacunacion", instance.pk)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-    def partial_update(self, request, *args, **kwargs):
-        kwargs["partial"] = True
-        instance = self.get_object()
-        serializer = self.get_serializer(instance, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        log_action(request.user, "UPDATE", "DosisVacunacion", instance.pk)
-        return Response(serializer.data)
-
-    def perform_destroy(self, instance):
-        if instance.estado == DosisVacunacion.Estado.APLICADA:
-            raise ValidationError({"detail": "No se puede eliminar una dosis ya aplicada."})
-        log_action(self.request.user, "DELETE", "DosisVacunacion", instance.pk)
-        instance.delete()

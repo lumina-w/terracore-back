@@ -91,6 +91,23 @@ y qué le pasa al tenant, en `billing/services.py`.
 
 Detalle en `docs/API.md § Billing` y `docs/DEPLOYMENT.md § Wompi payments`.
 
+## Datos de pago y solo lectura
+
+- **La tarjeta y los pagos son del admin.** `GET /billing/payment-method/` y
+  `GET /billing/payments/` exigen `IsAdminRole`. `GET /billing/status/` lo lee todo rol (plan,
+  topes y módulos salen de ahí), así que `TenantStatusView` le quita a quien no es admin solo
+  `last_four`, `card_brand` y `recent_payments` (`null`, `null`, `[]`, con las claves presentes).
+  Un campo nuevo de `status/` con datos de la tarjeta o de un pago sigue esa regla; uno que el
+  cliente use para decidir menú, rutas o avisos va para todos los roles.
+- **Solo lectura.** `TrialExpiredMiddleware` (`core/middleware.py`) rechaza las escrituras de una
+  cuenta `past_due`, `cancelled` o con la prueba vencida sin tarjeta, salvo `EXEMPT_PATHS`. Una
+  cuenta `past_due` o `cancelled` conserva además el flujo de exportación (`EXPORT_FLOW_ROUTES`:
+  las cuatro escrituras de `exports/`, cada una con su método), para poder llevarse sus datos; la
+  prueba vencida y el tenant inactivo no. La excepción solo salta el middleware: el plan (Semilla
+  no exporta), el rol y la aprobación los siguen decidiendo las vistas de `exports/`. No la
+  amplíes a otra ruta ni a otro estado sin decisión de producto. Tabla por estado en
+  `docs/API.md § Exportar en solo lectura`.
+
 ## Código de referido
 
 `Tenant.referral_code` identifica al vendedor que trajo al cliente (catálogo
@@ -118,6 +135,17 @@ registro que ya la tiene. Los importes CSV aceptan `facility` en la raíz del cu
 añade la sede del tenant a las altas, importes y registros nuevos de `/sync/` que no la traen
 (como hace el cliente real); un test de la propia regla lo apaga con
 `pytestmark = pytest.mark.no_default_facility`. Detalle en `docs/API.md § Sede obligatoria`.
+
+## Alcance por sede en el pull de `/sync/`
+
+`GET /sync/` (`sync.services.build_pull`) incluye `facility_scope`: `None` si el usuario no está
+acotado, o la lista ordenada de sus sedes, posiblemente vacía (`sync.services.facility_scope`, que
+es `permitted_facility_ids` en JSON). Un cambio de acceso (otorgar, retirar, borrar la sede, pasar
+a admin o dejar de serlo) no toca ninguna fila, así que el pull incremental no lo delataba: el
+dispositivo compara este valor con el de su último pull y, si cambió, pide todo de nuevo y quita lo
+que ya no le corresponde. Se calcula antes que las filas, a propósito: si el alcance cambia a mitad
+de la respuesta, lo anunciado es el anterior y el pull siguiente lo nota. Es solo informativo; lo que
+se lee lo sigue decidiendo `scope_to_permitted_facilities`. Detalle en `docs/API.md § GET /sync/`.
 
 ## Correo de usuario
 
@@ -174,6 +202,19 @@ aviso por WhatsApp solo llegan a quien puede verla (`services.event_recipients`:
 el resto según `permitted_facility_ids`, y un registro sin sede no le llega a un usuario acotado),
 la misma regla de los listados. En `signals.py` cada `Spec` declara `facility=` (`_own_facility`, la
 ruta propia de la vacuna o de la sede, o `_tenant_wide`); un modelo nuevo tiene que elegir.
+
+**Stock bajo: una alerta por cruce.** `stock_low` (`signals._supply_hook`) sale solo cuando el insumo
+CRUZA a stock bajo: `pre_save` guarda la foto de la fila y el hook compara si ya estaba bajo
+(`_was_low_stock`) con `Supply.is_low_stock` de lo que se guarda. Avisa si estaba en su mínimo o por
+encima y queda debajo, si el mínimo sube por encima del stock, o si nace bajo; mientras siga bajo, el
+guardado es un `supply_updated` normal. No hay columna nueva ni migración. Depende de que todo camino
+que mueve el stock guarde el modelo (`save()`, también con `update_fields`): hoy lo hacen REST,
+`adjust-stock`, `decrease-stock`, borrar e invertir movimientos, lotes, vacunas y `/sync/`. Un
+`QuerySet.update()` o un `F()` sobre `quantity` o `min_quantity` no dispara señales y se saltaría la
+alerta: no lo uses para mover stock. La alerta diaria `stock_critico` (08:00) es el recordatorio
+periódico y no cambia. Una alerta se emite con `emit(..., alert=True)`: dentro de un
+`activity_batch` espera a que el lote termine (un registro deshecho no deja la suya) pero no se
+resume ni se cuenta, sale una por registro.
 
 ## Caché compartida y throttling
 
@@ -276,6 +317,43 @@ dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applie
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
 aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
 
+`expires_at` no puede ser anterior al día de `applied_at` (fechas locales de Bogotá, el mismo día vale):
+`400` en `errors.expires_at`, por REST, importe y `/sync/` (`VaccineRecordSerializer._check_next_dose_date`).
+Solo se valida lo que cambia: un registro anterior que ya incumple la regla se edita mientras no cambie
+ninguna de las dos fechas (reenviar las mismas no cuenta).
+
+**Avisos de próxima dosis** (`notifications/services.py`, `manage.py runscheduler`): `_notificar_dosis_proximas`
+(22:00, `vacuna_hoy`, próxima dosis mañana, un aviso por registro y fecha) y `_notificar_vacunas_vencidas`
+(00:01, `vacuna_vencida`, próxima dosis pasada). Los dos leen `VaccineRecord` con
+`get_filtered_vaccine_records` y dejan fuera el registro borrado, el animal borrado y el que ya no está en
+el hato (`Animal.in_herd_q`, la regla del Panel y de Finanzas). La política del vencido vive solo en
+`_vencidas_ya_avisadas`: se repite cada día mientras la próxima dosis siga sin marcarse como aplicada, un
+aviso por registro y por día, sin tope de antigüedad (decisión de la dueña, 2026-11-12). No la cambies en
+otro sitio.
+
+## Stock de una vacunación: `supply_used` y la dosis
+
+El servidor es el dueño de lo que una vacunación mueve en el inventario, por REST y por `/sync/`, en la
+transacción del alta (`health.services.discount_vaccine_stock`) y en la del borrado
+(`return_vaccine_stock`). El cliente nunca ajusta un insumo por una vacunación.
+
+- **Descuento explícito**: `supply_used` por `quantity_used` (`discount_vaccine_supply`). Sin stock, `400`
+  y el registro no se crea.
+- **Dosis** (`discount_vaccine_dose`): `dose` sale del insumo de categoría `Vacuna` cuyo nombre es
+  exactamente `vaccine_name` (`match_dose_supply`: vivo, de una sede permitida del usuario; gana el de la
+  sede del animal, luego el de menor `code`, luego el de menor id). Nunca el mismo insumo dos veces: si
+  coincide con `supply_used`, solo vale el explícito. Sin stock NO bloquea: el registro se guarda, no se
+  descuenta nada y la respuesta lo dice (`dose_decreased.discounted = false`; en el push, `warnings`).
+- Lo descontado queda en el registro (`quantity_used`, y `dose_supply` + `dose_quantity_used`, de solo
+  lectura) y es lo que el borrado devuelve. Editar `vaccine_name` o `dose` no mueve el stock.
+- Movimientos "Vacuna registrada" con `unit_cost` en `null`. El consumo mueve `updated_at` del insumo; la
+  devolución, también su `version`. Repetir una escritura no mueve nada: el alta reenviada por `/sync/`
+  entra como update y un borrado repetido encuentra la fila ya borrada.
+- El importe de historiales no descuenta nada: el REST no llama al servicio y el hecho sin conexión manda
+  `skip_dose_discount` en cada fila del push.
+
+Detalle en `docs/API.md § Descuento de la dosis`.
+
 ## Finanzas de Semilla (ingresos, gastos por categoría, utilidad)
 
 `finance/services.py::build_statement_data` calcula, en todos los planes, ingresos (producción +
@@ -296,9 +374,20 @@ por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas 
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
 - **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
   consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
+- **Histórico consolidado y por sede**: `FinancialStatement.facility` (`null` = consolidado, que es lo
+  que son todas las filas anteriores a la columna; una sede = el P&L de esa sede) con dos únicos
+  parciales por período, uno por caso. `GET /finance/statements/` sin `?facility=` lista y regenera
+  solo el consolidado; con `?facility=` lista y regenera solo el mes en curso de esa sede. El
+  histórico de una sede empieza el mes en que se lista por primera vez. Las sedes no tienen que sumar
+  el consolidado (un registro sin sede solo cuenta ahí). El permiso vive en
+  `finance.services.statement_history_scope` y va antes de calcular o guardar: un usuario acotado
+  recibe el histórico de cada sede suya y nunca el consolidado (`403`). `generate_statement(persist=True)`
+  calcula con la sede entera a la vista, sin el recorte de `user`. Un camino nuevo que lea o guarde
+  statements pasa por `statement_history_scope` y `statement_history_rows`, o mezcla los dos historiales.
 - **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
   `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
-  (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
+  (consolidado sin `?facility=`, que un usuario acotado no recibe; de una sede con `?facility=`, para
+  quien puede verla); máx. 366 días y `end <= hoy`. Patrimonio
   siempre es de hoy (`equity_as_of`). No persiste jamás.
 - **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
@@ -312,6 +401,38 @@ login (`generate_tokens_for_user`: Google, confirmación de correo), y con tope 
 `JWTAuthenticationWithUser` (actividad) y en `RefreshView`. Un camino nuevo que entregue tokens pasa por
 `generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`, `phone` y `position` (`ADMIN_ONLY_PROFILE_FIELDS`, `403`; reenviar el mismo valor no cuenta); el correo lo cambia cualquier rol (normalizado, único sin distinguir mayúsculas).
 
+## Cambio de contraseña: cierre de sesiones
+
+Cambiar o restablecer la contraseña cierra las sesiones del usuario. `User.session_version` sube en uno en el
+mismo `UPDATE` que guarda la contraseña (`accounts.services.set_new_password`, el único camino por el que la API
+cambia una contraseña: `ResetPasswordView` y `ChangePasswordView`) y cada JWT lleva el valor que había al emitirlo
+(claim `session_version`; la rotación lo conserva y el access lo copia). Un token solo sirve mientras coincide
+(`session_is_current`), comparado con el usuario que la autenticación ya cargó, en `TenantMiddleware`,
+`JWTAuthenticationWithUser` y `RefreshView` (`SessionTokenRefreshSerializer`): `401` con `code: "token_not_valid"`.
+`change-password/` devuelve un par nuevo (`access`, `refresh`) para el dispositivo que hizo el cambio;
+`reset-password/` no devuelve tokens. Un token sin el claim (anterior a este cambio) cuenta como `0`. Un camino
+nuevo que emita tokens pone el claim (`generate_tokens_for_user` ya lo hace) y uno nuevo que cambie una contraseña
+llama a `set_new_password`, nunca a `set_password` a secas. No lo cubre un cambio hecho desde `/lw-console/`.
+Detalle en `docs/API.md § Cambio de contraseña y sesiones`.
+
+## Aceptación de los Términos
+
+Cada cuenta guarda cuándo aceptó los textos legales y qué versión (`User.terms_accepted_at`, hora del servidor, y
+`User.terms_versions`). Las versiones vigentes viven solo en `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS`: la
+fecha de "Última actualización" de `/terminos/`, `/privacidad/` y `/habeas-data/`; `TERMS_ACCEPTANCE_DOCUMENTS`: los
+que nombra la casilla del cliente, Términos y Política de privacidad): súbelas ahí cuando cambie un texto público.
+Un cambio de versión no vuelve a pedir la aceptación: la regla (`accounts.services.terms_acceptance_required`) solo
+mira si existe una, y deja fuera a `is_staff`. `register/` exige `accept_terms: true` (`400` en
+`errors.accept_terms`); `google/` lo exige solo para crear la cuenta y, sin él, no crea nada y responde `400` con
+`code: "terms_required"` (entrar a una cuenta existente no cambia). A quien no tiene constancia (cuentas anteriores,
+usuarios invitados) `GET users/me/`, `login/` y `google/` le dicen `terms_acceptance_required: true` y
+`POST users/me/accept-terms/` la registra, idempotente (`record_terms_acceptance` conserva la primera) y exenta del
+solo lectura y de la cuenta inactiva. El resto de la API no se bloquea: el freno es del cliente, como
+`must_change_password`. Un camino nuevo que cree cuentas de clientes pasa `**terms_acceptance_fields(now)` o deja
+la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.py` añade `accept_terms` a
+`register/` y `google/` cuando no viene; un test de la propia regla lo apaga con
+`pytestmark = pytest.mark.no_default_terms`. Detalle en `docs/API.md § Aceptación de los Términos`.
+
 ## Estructura de Apps
 
 ```
@@ -322,7 +443,7 @@ backend/
   crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
   production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
-  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
+  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: solo quedan los modelos, sus tablas y sus migraciones, intactos; ningún código los lee ni los escribe. Borrarlos necesita un conteo de filas en producción)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
@@ -546,6 +667,23 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 - ❌ "tenés", "debés", "iniciá", "revisá"
 
 **`logger.exception` obligatorio** en todo `except` que no re-lance la excepción.
+
+**Restricción de plan**: `ModuleNotAvailableError` (`core/permissions.py`) sale como `403` con el
+motivo en `detail` y, al mismo nivel, `code: "module_not_available"`, `current_plan`,
+`required_plan` y `upgrade_url` (`docs/API.md § Caso 4`). No le pases un `detail` de tipo dict a
+una excepción de DRF: el handler lo lee como errores de campo.
+
+**Textos de la librería**: el handler reemplaza por clase de excepción los mensajes por defecto de
+DRF, simplejwt y Django (404 de `get_object_or_404`, 401, 403, 405, 406, 415, 429, cuerpo
+ilegible), que llegaban en inglés o en el español de sus catálogos (`_LIBRARY_MESSAGES`,
+`_DEFAULT_MESSAGES`); conserva el código HTTP y cabeceras como `Retry-After`. Un mensaje propio
+(`raise NotFound("El lote no existe o ya fue eliminado.")`) se respeta. No traduzcas esos textos
+vista por vista: una clase nueva de DRF se añade a esas tablas (`docs/API.md § Caso 6`).
+
+**Fuera de DRF**: `handler404` y `handler500` (`config/urls.py` → `core.exception_handler`)
+responden con el contrato bajo `/api/` (ruta que no existe, error en un middleware o en una vista
+de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. Solo actúan con
+`DEBUG = False` (`production.py`, `staging.py`).
 
 ## Seguridad — Reglas Críticas
 
