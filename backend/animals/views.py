@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import date
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -161,6 +162,32 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
         instance.soft_delete()
+
+    @extend_schema(
+        tags=["Animals"],
+        parameters=[
+            OpenApiParameter(
+                "date", OpenApiTypes.DATE, required=False, description="Day (default today)."
+            )
+        ],
+        description="Facility and location the animal was in on `date`, from its location history.",
+    )
+    @action(detail=True, methods=["get"], url_path="location-at")
+    def location_at(self, request, pk=None):
+        animal = self.get_object()
+        raw = request.query_params.get("date")
+        try:
+            day = date.fromisoformat(raw) if raw else timezone.localdate()
+        except ValueError:
+            raise ValidationError({"date": "Fecha inválida (formato: YYYY-MM-DD)."}) from None
+        facility_id, location = animal.location_on(day)
+        return Response(
+            {
+                "date": day.isoformat(),
+                "facility": str(facility_id) if facility_id else None,
+                "location": location,
+            }
+        )
 
     @extend_schema(tags=["Animals"])
     @action(

@@ -5,10 +5,12 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
+from animals.models import Animal
 from core.audit import log_action
 from core.mixins import next_version
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
+from inventory.units import dose_to_stock
 
 from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 
@@ -46,19 +48,10 @@ def get_filtered_vaccine_records(tenant, params, user=None) -> object:
     return qs
 
 
-def discount_vaccine_supply(tenant, supply, quantity, user):
-    """Descuenta `quantity` de `supply` por una vacunación y deja el movimiento.
-
-    Es el único descuento de stock de un registro de vacunación: el cliente no
-    vuelve a llamar `decrease-stock` después de crearlo. Por eso registra el
-    `StockMovement` de salida con razón "Vacuna registrada", el mismo que dejaba
-    esa segunda llamada, y el historial de Movimientos no pierde la fila.
-
-    Debe correr dentro de `transaction.atomic()`, junto con la creación del
-    registro: si no hay stock, lanza `ValidationError` sobre `quantity_used` y
-    el registro tampoco se crea. Devuelve lo que la respuesta del create expone
-    como `supply_decreased`.
-    """
+def _take_stock(tenant, supply, quantity, user, field, nota=""):
+    """Discount `quantity` of a live `supply` with its "Vacuna registrada" exit
+    movement. Raises `ValidationError` on `field` without stock. Returns the
+    locked supply and the movement."""
     # Solo un insumo vivo: un borrado suave no se descuenta ni deja movimiento.
     locked = (
         Supply.objects.select_for_update()
@@ -66,16 +59,16 @@ def discount_vaccine_supply(tenant, supply, quantity, user):
         .first()
     )
     if locked is None:
-        raise ValidationError({"supply_used": "El insumo no existe en tu inventario."})
+        raise ValidationError({field: "El insumo no existe en tu inventario."})
     cantidad_anterior = locked.quantity
     cantidad_nueva = cantidad_anterior - quantity
 
     if cantidad_nueva < 0:
         raise ValidationError(
             {
-                "quantity_used": (
+                field: (
                     f"Stock insuficiente de '{locked.name}': tienes "
-                    f"{float(cantidad_anterior)} {locked.unit} y la vacunación usa "
+                    f"{float(cantidad_anterior)} {locked.unit} y el evento usa "
                     f"{float(quantity)} {locked.unit}."
                 )
             }
@@ -85,7 +78,7 @@ def discount_vaccine_supply(tenant, supply, quantity, user):
     # `updated_at` para que el pull de /sync/ entregue el stock nuevo; `version`
     # no, igual que `decrease_supply_stock` (ver ahí por qué).
     locked.save(update_fields=["quantity", "updated_at"])
-    StockMovement.objects.create(
+    movement = StockMovement.objects.create(
         tenant=tenant,
         supply=locked,
         user=user,
@@ -94,15 +87,194 @@ def discount_vaccine_supply(tenant, supply, quantity, user):
         cantidad_anterior=cantidad_anterior,
         cantidad_nueva=cantidad_nueva,
         reason=StockMovement.StockReason.VACUNA_REGISTRADA,
+        nota=nota,
     )
     log_action(user, "UPDATE", "Supply", locked.pk)
+    return locked, movement
 
+
+def discount_vaccine_supply(tenant, supply, quantity, user):
+    """Descuenta `quantity` de `supply` (el insumo extra, `supply_used`) por una
+    vacunación y deja el movimiento "Vacuna registrada".
+
+    Debe correr dentro de `transaction.atomic()`, junto con la creación del
+    registro: si no hay stock, lanza `ValidationError` sobre `quantity_used` y
+    el registro tampoco se crea. Devuelve lo que la respuesta del create expone
+    como `supply_decreased`.
+    """
+    locked, _ = _take_stock(tenant, supply, quantity, user, "quantity_used")
     return {
         "supply_id": str(locked.id),
         "supply_name": locked.name,
         "quantity_decreased": float(quantity),
         "remaining": float(locked.quantity),
     }
+
+
+def discount_dose_supply(tenant, record, user):
+    """Discount the product of a vaccination or treatment (`dose_supply`) by its
+    dose converted to the stock's unit (`inventory.units.dose_to_stock`), and
+    keep on the record what moved: quantity, stock unit, that day's unit cost
+    and the movement. The form shows that quantity read-only before saving.
+
+    Must run inside the transaction that creates the record. Returns the
+    `dose_decreased` summary, or `None` when the event has no product supply.
+    """
+    if record.dose_supply_id is None or not record.dose:
+        return None
+    supply = record.dose_supply
+    quantity = dose_to_stock(supply, record.dose, record.unit, field="dose")
+    locked, movement = _take_stock(
+        tenant,
+        supply,
+        quantity,
+        user,
+        "dose",
+        nota=f"{record.get_event_type_display()} de {record.animal.code}",
+    )
+    record.dose_quantity = quantity
+    record.dose_supply_unit = locked.unit
+    record.dose_unit_cost = locked.unit_cost
+    record.dose_movement = movement
+    return {
+        "supply_id": str(locked.id),
+        "supply_name": locked.name,
+        "quantity_decreased": float(quantity),
+        "unit": locked.unit,
+        "remaining": float(locked.quantity),
+    }
+
+
+def link_previous_dose(tenant, record):
+    """A vaccination gives the pending next dose of the same vaccine for the
+    animal: the latest earlier record still waiting for it is marked applied,
+    with this application's real date, and points to it. Both doses keep their
+    own row in the history."""
+    if record.event_type != VaccineRecord.EventType.VACUNACION or not record.vaccine_name:
+        return None
+    previous = (
+        VaccineRecord.objects.select_for_update()
+        .filter(
+            tenant=tenant,
+            animal_id=record.animal_id,
+            event_type=VaccineRecord.EventType.VACUNACION,
+            vaccine_name__iexact=record.vaccine_name,
+            deleted_at__isnull=True,
+            next_dose_applied=False,
+            next_dose_record__isnull=True,
+            expires_at__isnull=False,
+            applied_at__lt=record.applied_at,
+        )
+        .exclude(pk=record.pk)
+        .order_by("-applied_at")
+        .first()
+    )
+    if previous is None:
+        return None
+    previous.next_dose_applied = True
+    previous.next_dose_applied_at = timezone.localtime(record.applied_at).date()
+    previous.next_dose_record = record
+    previous.version = next_version()
+    previous.save(
+        update_fields=[
+            "next_dose_applied",
+            "next_dose_applied_at",
+            "next_dose_record",
+            "version",
+            "updated_at",
+        ]
+    )
+    return previous
+
+
+def apply_status_change(record):
+    """A health-status change keeps the status the animal had and gives it the
+    new one."""
+    if record.event_type != VaccineRecord.EventType.CAMBIO_ESTADO:
+        return
+    animal = Animal.objects.select_for_update().get(pk=record.animal_id)
+    record.health_status_before = animal.health_status
+    animal.health_status = record.health_status_after
+    animal.version = next_version()
+    animal.save(update_fields=["health_status", "version", "updated_at"])
+
+
+def apply_health_event(tenant, record, user):
+    """Everything creating a health event does besides saving the row, in the
+    caller's transaction: by REST, by the /sync/ push alike. Returns
+    `(supply_decreased, dose_decreased)` for the create response."""
+    supply_info = None
+    if record.supply_used_id and record.quantity_used:
+        supply_info = discount_vaccine_supply(
+            tenant, record.supply_used, record.quantity_used, user
+        )
+    dose_info = discount_dose_supply(tenant, record, user)
+    apply_status_change(record)
+    record.save(
+        update_fields=[
+            "dose_quantity",
+            "dose_supply_unit",
+            "dose_unit_cost",
+            "dose_movement",
+            "health_status_before",
+            "updated_at",
+        ]
+    )
+    link_previous_dose(tenant, record)
+    return supply_info, dose_info
+
+
+def undo_health_event(tenant, record, user):
+    """What deleting a health event gives back: the product stock it used, the
+    pending state of the dose it fulfilled and, if the animal still has the
+    status it set, the status it had before."""
+    if record.dose_supply_id and record.dose_quantity:
+        locked = (
+            Supply.objects.select_for_update()
+            .filter(pk=record.dose_supply_id, tenant=tenant, deleted_at__isnull=True)
+            .first()
+        )
+        if locked is not None:
+            anterior = locked.quantity
+            locked.quantity = anterior + record.dose_quantity
+            locked.version = next_version()
+            locked.save(update_fields=["quantity", "version", "updated_at"])
+            ident = f"{record.code} ({record.pk})" if record.code else str(record.pk)
+            StockMovement.objects.create(
+                tenant=tenant,
+                supply=locked,
+                user=user,
+                tipo=StockMovement.Tipo.ENTRADA,
+                cantidad=record.dose_quantity,
+                cantidad_anterior=anterior,
+                cantidad_nueva=anterior + record.dose_quantity,
+                reason=StockMovement.StockReason.VACUNA_REGISTRADA,
+                nota=f"Devolución por borrado del evento de salud {ident}",
+            )
+            log_action(user, "UPDATE", "Supply", locked.pk)
+
+    previous = VaccineRecord.objects.filter(next_dose_record=record).first()
+    if previous is not None:
+        previous.next_dose_applied = False
+        previous.next_dose_applied_at = None
+        previous.next_dose_record = None
+        previous.version = next_version()
+        previous.save(
+            update_fields=[
+                "next_dose_applied",
+                "next_dose_applied_at",
+                "next_dose_record",
+                "version",
+                "updated_at",
+            ]
+        )
+
+    if record.event_type == VaccineRecord.EventType.CAMBIO_ESTADO and record.health_status_before:
+        animal = Animal.objects.select_for_update().get(pk=record.animal_id)
+        if animal.health_status == record.health_status_after:
+            animal.health_status = record.health_status_before
+            animal.version = next_version()
+            animal.save(update_fields=["health_status", "version", "updated_at"])
 
 
 def return_vaccine_supply(tenant, record, user):
@@ -186,6 +358,7 @@ def delete_vaccine_record(tenant, record, user):
         if locked is None:
             raise NotFound("El registro de vacunación no existe o ya fue eliminado.")
         returned = return_vaccine_supply(tenant, locked, user)
+        undo_health_event(tenant, locked, user)
         log_action(user, "DELETE", "VaccineRecord", locked.pk)
         locked.soft_delete()
     return returned

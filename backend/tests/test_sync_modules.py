@@ -441,7 +441,19 @@ def test_crop_crear_editar_borrar_offline_en_cualquier_plan(plan):
     crop = Crop.objects.get(pk=rec["id"])
     assert crop.facility == fac and crop.version == 1 and crop.code == "CUL-001"
 
-    data = _push(admin, {"crops": [{"id": rec["id"], "status": "cosechado", "version": 1}]})
+    data = _push(
+        admin,
+        {
+            "crops": [
+                {
+                    "id": rec["id"],
+                    "close_reason": "cosecha_final",
+                    "closed_at": TODAY.isoformat(),
+                    "version": 1,
+                }
+            ]
+        },
+    )
     assert data["accepted"] == [rec["id"]]
     crop.refresh_from_db()
     assert crop.status == "cosechado" and crop.version == 2

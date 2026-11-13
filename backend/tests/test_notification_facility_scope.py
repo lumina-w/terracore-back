@@ -353,9 +353,12 @@ class TestRecipientRule:
         assert Notification.objects.count() == 0
 
     def test_every_model_with_a_facility_column_is_scoped_by_it(self):
+        # A health event's `facility` records where the animal was that day, not
+        # its scope: the list and its notices follow the animal's facility.
+        historical = {"vaccine_record"}
         for spec in signals.SPECS:
             has_column = any(f.name == "facility" for f in spec.model._meta.get_fields())
-            if has_column:
+            if has_column and spec.key not in historical:
                 assert spec.facility is signals._own_facility, spec.key
 
 

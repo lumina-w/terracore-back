@@ -33,6 +33,11 @@ _FIELD_LABELS = {
     "planting_cost": "Costo de siembra",
     "maintenance_cost": "Costo de mantenimiento",
     "status": "Estado",
+    "close_reason": "Motivo de cierre",
+    "closed_at": "Fecha de cierre",
+    "loss_cause": "Causa de la pérdida",
+    "close_note": "Notas del cierre",
+    "partial_losses": "Pérdidas parciales",
 }
 
 # Mismo mensaje en create y update: el código es único por tenant, y la fila

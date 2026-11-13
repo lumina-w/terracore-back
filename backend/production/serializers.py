@@ -48,6 +48,7 @@ class ProductionBatchSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSe
             "batch_code",
             "facility",
             "date",
+            "branch",
             "product_type",
             "crop",
             "quantity",

@@ -36,7 +36,7 @@ from facilities.services import (
 )
 from finance.models import Expense, LossRecord, Payment, Purchase, Sale, Supplier, Worker, WorkLog
 from health.models import VaccineRecord
-from health.services import discount_vaccine_supply, return_vaccine_supply
+from health.services import apply_health_event, return_vaccine_supply, undo_health_event
 from inventory.models import StockMovement, Supply, Tool
 from notifications.activity import activity_batch, current_batch
 from production.models import ProductionBatch
@@ -107,9 +107,9 @@ _FIELD_ERROR_SUMMARY = (
 def _discount_vaccine_stock(ctx, record):
     """Lo mismo que el create REST de vacunas: el insumo aplicado se descuenta al
     crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
-    sobre `quantity_used` y el registro tampoco se crea."""
-    if record.supply_used_id and record.quantity_used:
-        discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
+    sobre `quantity_used` y el registro tampoco se crea. Also the product dose,
+    the next-dose link and a status change (`apply_health_event`)."""
+    apply_health_event(ctx.tenant, record, ctx.user)
 
 
 def _drop_facility_permissions(ctx, facility):
@@ -130,6 +130,7 @@ def _return_vaccine_stock(ctx, record):
     segundo borrado del mismo registro lo encuentra ya borrado y se acepta sin
     devolver otra vez."""
     return_vaccine_supply(ctx.tenant, record, ctx.user)
+    undo_health_event(ctx.tenant, record, ctx.user)
 
 
 def _consume_batch_supplies(ctx, batch):

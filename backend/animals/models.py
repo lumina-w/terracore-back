@@ -1,6 +1,8 @@
 import uuid
+from datetime import date
 
 from django.db import models
+from django.utils import timezone
 
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
@@ -124,4 +126,78 @@ class Animal(SyncFieldsMixin, models.Model):
     def save(self, *args, **kwargs):
         if self.type:
             self.type = self.type.lower()
+        previous = None
+        if not self._state.adding:
+            previous = Animal.objects.filter(pk=self.pk).values("facility_id", "location").first()
         super().save(*args, **kwargs)
+        self._record_location(previous)
+
+    def _record_location(self, previous):
+        """Keep `AnimalLocation` in step: one entry when the animal is created and
+        one each time its facility or location changes (grazing rotation).
+
+        A new animal is there since it entered the herd (`acquired_at`); a move
+        counts from today, the day it is saved.
+        """
+        if previous is not None and (
+            previous["facility_id"] == self.facility_id and previous["location"] == self.location
+        ):
+            return
+        if previous is None:
+            since = self.acquired_at or self.birth_date or timezone.localdate()
+        else:
+            since = timezone.localdate()
+        if isinstance(since, str):
+            since = date.fromisoformat(since)
+        AnimalLocation.objects.update_or_create(
+            animal=self,
+            since=since,
+            defaults={
+                "tenant_id": self.tenant_id,
+                "facility_id": self.facility_id,
+                "location": self.location or "",
+            },
+        )
+
+    def location_on(self, day):
+        """Facility and location the animal was in on `day`, from its history.
+
+        Before the first entry it answers with that first one: the herd has no
+        record of where it was earlier, and it is the closest known place.
+        """
+        history = self.location_history.all()
+        entry = history.filter(since__lte=day).order_by("-since", "-created_at").first()
+        if entry is None:
+            entry = history.order_by("since", "created_at").first()
+        if entry is None:
+            return self.facility_id, self.location or ""
+        return entry.facility_id, entry.location
+
+
+class AnimalLocation(models.Model):
+    """Where an animal was from `since` on: its facility and its location
+    (potrero, corral). The next entry by date closes it. Health events read it to
+    store where the animal was on the day of the event, so a later move (a
+    pasture rotation) does not rewrite that history."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="animal_locations")
+    animal = models.ForeignKey(Animal, on_delete=models.CASCADE, related_name="location_history")
+    facility = models.ForeignKey(
+        Facility, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    location = models.CharField(max_length=255, blank=True, default="")
+    since = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "animal_locations"
+        ordering = ["animal", "-since"]
+        constraints = [
+            models.UniqueConstraint(fields=["animal", "since"], name="animal_location_day_uniq"),
+        ]
+
+    def __str__(self):
+        return f"{self.animal_id} @ {self.location} since {self.since}"

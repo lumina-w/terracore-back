@@ -46,6 +46,19 @@ class Supply(SyncFieldsMixin, models.Model):
         max_digits=12, decimal_places=2, null=True, blank=True, help_text="Costo por unidad (COP)"
     )
     nota = models.TextField(blank=True, default="")
+    # Presentation equivalence: how much of `content_unit` one `unit` holds
+    # (1 caja = 200 ml). A vaccine or medication bought in boxes and applied in ml
+    # needs it so the dose can be discounted in the stock's own unit
+    # (`inventory.units.dose_to_stock`). Empty when the stock is kept in the
+    # dose's unit.
+    content_per_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Contenido de cada unidad del stock, en content_unit (1 caja = 200 ml)",
+    )
+    content_unit = models.CharField(max_length=20, blank=True, default="")
 
     objects = TenantManager()
 

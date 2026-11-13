@@ -718,7 +718,7 @@ Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran p
   `Purchase.notes`, `Supplier.notes`. `LossRecord.description` es el único texto libre de una pérdida
   (su "nota").
 - `code` de insumos, herramientas y vacunas: identificador asignado, puede quedar vacío.
-- Campos con valor por defecto con sentido: `Animal.health_status` (sano), `Crop.status` (activo),
+- Campos con valor por defecto con sentido: `Animal.health_status` (sano), `Crop.status` (activo, derivado del cierre),
   `Tool.condition` (bueno), `VaccineRecord.result` (pendiente), `Purchase.status` (pendiente),
   `Supplier.is_active` (activo).
 - Vínculos opcionales por diseño: `ProductionBatch.crop` (solo lotes de cultivos), `responsible` de
@@ -775,6 +775,14 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `POST` | `/animals/import/` | Bulk import desde `records` (CSV leído por el cliente) o `file` `.xlsx` (admin only), mismo contrato que `/crops/import/` |
 | `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
+| `GET` | `/animals/{id}/location-at/?date=YYYY-MM-DD` | Sede y ubicación del animal en esa fecha (hoy si falta): `{date, facility, location}` |
+
+**Historial de ubicaciones (`AnimalLocation`).** Cada animal guarda dónde estuvo desde qué fecha
+(`facility`, `location`, `since`). Se escribe solo: una entrada al crear el animal (desde
+`acquired_at`, o `birth_date` si falta) y otra cada vez que cambian su sede o su ubicación, con fecha de
+hoy, por REST, importe o `/sync/`. Antes de la primera entrada responde con la primera conocida. La
+migración `animals 0017_animallocation` creó una entrada por animal con su ubicación actual. Los
+eventos de salud lo leen para guardar dónde estaba el animal ese día.
 
 **Animal fields:**
 ```json
@@ -887,11 +895,27 @@ Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
   "planting_cost": "decimal",
   "maintenance_cost": "decimal",
   "status": "activo|cosechado|perdido|otro",
+  "close_reason": "cosecha_final|perdida_total|renovacion|otro|null",
+  "closed_at": "YYYY-MM-DD|null",
+  "loss_cause": "clima|plaga_enfermedad|otra|",
+  "close_note": "string",
+  "partial_losses": [{"date": "YYYY-MM-DD", "area_hectares": "decimal", "cause": "clima|plaga_enfermedad|otra", "note": "string"}],
   "facility": "uuid|null",
   "note": "string",
   "version": 1
 }
 ```
+
+**Cierre de ciclo.** Un cultivo que termina no se borra: se edita con `close_reason` y `closed_at`
+(juntos; `closed_at` entre la siembra y hoy). `perdida_total` exige `loss_cause`, que ninguna otra
+razón admite, y `otro` exige `close_note`. `close_reason: null` reabre el ciclo y limpia los cuatro
+campos. `status` es de solo lectura y lo deriva el cierre (`activo` abierto, `cosecha_final` ->
+`cosechado`, `perdida_total` -> `perdido`, `renovacion` y `otro` -> `otro`). `?closed=true|false`
+filtra el listado. El cierre no mueve cifras: lo vendido sigue en los lotes ligados. Un lote de
+producción con fecha posterior al `closed_at` de su cultivo se rechaza (`400` en `crop`).
+`partial_losses` es la lista completa de pérdidas que no cierran el ciclo; su suma debe quedar por
+debajo de `area_hectares`. La migración `crops 0007` cerró los cultivos que ya estaban en
+`cosechado`, `perdido` u `otro` con la fecha de su última edición.
 
 `type` es la categoría del cultivo y `name` el cultivo en texto libre ("Plátano", "Maíz amarillo");
 `location` es la ubicación en texto libre ("Lote 3"). Etiquetas de `type`: Cereales, Leguminosas de
@@ -952,7 +976,9 @@ Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
 
 **Supply fields:** `id`, `facility`, `code`, `name`, `category`, `quantity`,
 `min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
-`is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
+`content_per_unit` y `content_unit` (equivalencia de presentación, opcional y siempre en pareja: cuánto
+de `content_unit` trae cada `unit`, `200` `ml` por `caja`; con ella una dosis en ml se descuenta de un
+stock en cajas, ver Health), `is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
 lectura, ver [`version` y conflictos](#version-y-conflictos)).
 
 **`unit_cost` es obligatorio al crear** (`0` = sin costo; ver
@@ -1260,9 +1286,12 @@ contar.
 **Nota:** `/api/v1/health/` (sin recurso) es el liveness probe, no este
 módulo; ver [Utility](#utility) más abajo.
 
-Registro sanitario sobre `VaccineRecord`. El listado acepta
-`?facility=<uuid>`, acotado por la sede del animal (`animal__facility`, ver
-[Filtro `?facility=`](#filtro-facilityuuid)): la vacuna no tiene sede propia.
+Historial sanitario sobre `VaccineRecord`: cada fila es un **evento de salud** con
+`event_type` (`vacunacion` por defecto, `tratamiento`, `revision`, `cambio_estado`). El
+modelo y la ruta conservan el nombre histórico. El listado acepta `?facility=<uuid>`,
+acotado por la sede actual del animal (`animal__facility`, ver
+[Filtro `?facility=`](#filtro-facilityuuid)); la sede guardada en el evento (`facility`)
+es la del día del evento y no se usa para ese filtro.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -1290,13 +1319,49 @@ próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `anima
 (`vaccines_expired`, `vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen
 las mismas reglas.
 
-**Vaccine record fields:** `id`, `code`, `dose`, `unit`, `animal`,
-`vaccine_name`, `applied_at`, `expires_at` (próxima dosis), `expires_time` (hora de la próxima dosis,
+**Vaccine record fields:** `id`, `code`, `event_type` (solo al crear), `dose`, `unit`, `animal`,
+`vaccine_name` (vacuna o medicamento; vacío en revisión y cambio de estado), `applied_at`,
+`facility` y `location` (dónde estaba el animal ese día, ver abajo), `applied_by` (usuario que la
+administró, opcional), `batch_lot` (lote de la vacuna, opcional), `expires_at` (próxima dosis, **opcional**), `expires_time` (hora de la próxima dosis,
 `HH:MM:SS` o `null`, opcional; vencida y por vencer siguen mirando solo `expires_at`), `next_dose_applied` (escribible, opcional,
 `false` por defecto; en un CSV/Excel acepta `Sí`/`No`, sin importar mayúsculas ni tilde, y vacío es `No`),
-`responsible`, `result`, `treatment_cost` (obligatorio al crear, `0` = sin costo), `supply_used`,
-`quantity_used`, `notes` (opcional, hasta 500 caracteres; también columna `notes` del importe y la
-plantilla), `is_expired` (solo lectura), `is_due_soon` (solo lectura), `version` (solo lectura).
+`next_dose_applied_at` y `next_dose_record` (solo lectura: fecha real y registro que dio la próxima dosis),
+`responsible`, `result`, `treatment_cost` (**costo extra**: mano de obra u otros gastos; obligatorio al
+crear, `0` = sin costo), `supply_used`, `quantity_used`, `dose_supply` (insumo del producto, solo al
+crear), `dose_quantity`, `dose_supply_unit`, `dose_unit_cost`, `dose_movement` (solo lectura: lo que se
+descontó, en la unidad del stock, con el costo unitario de ese día y su `StockMovement`), `product_cost`
+(solo lectura, `dose_quantity × dose_unit_cost`), `total_cost` (solo lectura, `treatment_cost +
+product_cost`), `findings` (hallazgos de una revisión), `health_status_after` y `health_status_before`
+(cambio de estado; el anterior es de solo lectura), `notes` (opcional, hasta 500 caracteres; también
+columna `notes` del importe y la plantilla), `is_expired` (solo lectura), `is_due_soon` (solo lectura),
+`version` (solo lectura).
+
+**Obligatorios al crear por tipo** (además de `animal`, `applied_at` y `treatment_cost`):
+`vacunacion` y `tratamiento` piden `vaccine_name`, `dose`, `unit` y `result`; `revision` pide
+`findings`; `cambio_estado` pide `health_status_after`, que no puede ser `fallecido` (la muerte va por
+la baja del animal) ni el estado que el animal ya tiene. Un cambio de estado guarda el estado anterior
+en `health_status_before` y cambia `health_status` del animal. Solo `vacunacion` y `tratamiento`
+aceptan `dose_supply`.
+
+**Sede y ubicación del evento.** Salen del historial de ubicaciones del animal (`AnimalLocation`,
+ver Animals) en la fecha local de `applied_at` y se guardan en el evento: un traslado posterior (una
+rotación de potrero) no las cambia. Vacías, el servidor las llena; enviadas, tienen que coincidir con
+ese historial (así la ubicación pertenece a la sede), si no es `400` en `errors.facility` o
+`errors.location`. La migración `0015_health_events` copió en los registros anteriores la sede y la
+ubicación actuales de su animal.
+
+**Descuento del producto (`dose_supply`).** La dosis se convierte a la unidad del stock del insumo
+(`inventory.units.dose_to_stock`): igual unidad (`ml` y `cc` son la misma), la dosis tal cual; si no,
+con la equivalencia del insumo (`content_per_unit` de `content_unit` por unidad, `1 caja = 200 ml`):
+5 ml son 0,025 cajas. Se redondea a 3 decimales y nunca baja de 0,001. Sin equivalencia que sirva es
+`400` en `errors.dose` y nada se crea. El `POST` descuenta el resultado con un `StockMovement`
+"Vacuna registrada" y responde además `dose_decreased` (`supply_id`, `supply_name`,
+`quantity_decreased`, `unit`, `remaining`). El push de `/sync/` hace lo mismo al crear.
+
+**Próxima dosis aplicada.** Una `vacunacion` nueva da la próxima dosis pendiente de la misma vacuna
+(sin importar mayúsculas) del animal: el registro anterior más reciente con `expires_at`, sin aplicar y
+anterior a esta aplicación queda `next_dose_applied: true`, con `next_dose_applied_at` (la fecha real) y
+`next_dose_record` (esta aplicación). Ambas dosis conservan su fila. El importe también enlaza.
 
 **Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
 (`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y
@@ -1335,6 +1400,11 @@ insumo, como `reverse`. Casos sin devolución (el registro se borra igual):
   (importados, sin insumo o creados antes de que existiera el campo);
 - el insumo ya está borrado: ese stock salió del inventario con él.
 
+En la misma transacción también devuelve `dose_quantity` a `dose_supply` (nota `Devolución por borrado
+del evento de salud …`), deja otra vez pendiente la dosis que esta aplicación había dado y, en un
+cambio de estado, devuelve al animal `health_status_before` si todavía tiene el estado que el evento
+le puso. El push de `/sync/` deshace lo mismo.
+
 Si el insumo cambió de `unit` después de la vacunación, se devuelve la misma
 cantidad sin convertir: el sistema no convierte unidades y cambiar la unidad
 tampoco convierte el stock. Un registro ya borrado responde `404`, también
@@ -1349,9 +1419,13 @@ push de `/sync/` todavía no devuelve el stock.
 esperada y una fila de ejemplo:
 
 ```
-animal_code,vaccine_name,applied_at,expires_at,dose,unit,result,treatment_cost,next_dose_applied
-ANI-001,Aftosa,2025-03-14,2026-03-14,2,ml,exitoso,25000,No
+animal_code,event_type,vaccine_name,applied_at,facility_name,location,expires_at,dose,unit,batch_lot,result,treatment_cost,next_dose_applied,findings,health_status_after,notes
+ANI-001,vacunacion,Aftosa,2025-03-14,,,2026-03-14,2,ml,L-2025-03,exitoso,25000,No,,,Sin novedad
 ```
+
+`event_type` vacío es `vacunacion` (también acepta `vacuna`, `vacunación`, `revisión`, `cambio de estado`).
+`facility_name` (nombre de la sede) y `location` vacías se deducen del historial del animal; informadas,
+se validan contra él.
 
 `POST /health/vaccines/import/` recibe `{"records": [...]}` con esas columnas;
 `treatment_cost` (Costo) es obligatorio en cada fila, `0` = sin costo. El
@@ -1365,7 +1439,7 @@ y la respuesta es `400` con `error_rows` y el detalle por campo.
 
 El import **no descuenta insumos**: ese consumo ya ocurrió cuando se aplicó la
 vacuna y moverlo hoy falsearía el inventario actual. Un registro con
-`supply_used` o `quantity_used` se rechaza con un mensaje que lo dice.
+`supply_used`, `quantity_used` o `dose_supply` se rechaza con un mensaje que lo dice.
 
 ---
 

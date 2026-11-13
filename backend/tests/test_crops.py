@@ -492,7 +492,9 @@ def test_legacy_crop_without_name_or_location_stays_editable(tenant_admin):
     crop = _make_crop(tenant, "PLA-001", type="frutales")
 
     response = _client(admin).patch(
-        f"{CROPS_URL}{crop.id}/", {"status": "cosechado"}, format="json"
+        f"{CROPS_URL}{crop.id}/",
+        {"close_reason": "cosecha_final", "closed_at": "2025-06-01"},
+        format="json",
     )
 
     assert response.status_code == 200, response.data

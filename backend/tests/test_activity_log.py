@@ -132,7 +132,11 @@ class TestEveryModuleIsRecorded:
         tenant, admin = solo
         client = _client(admin)
         crop_id = client.post("/api/v1/crops/", _crop(), format="json").data["id"]
-        client.patch(f"/api/v1/crops/{crop_id}/", {"status": "cosechado"}, format="json")
+        client.patch(
+            f"/api/v1/crops/{crop_id}/",
+            {"close_reason": "cosecha_final", "closed_at": date.today().isoformat()},
+            format="json",
+        )
         client.delete(f"/api/v1/crops/{crop_id}/")
         assert _types(tenant, admin) == [T.CROP_CREATED, T.CROP_UPDATED, T.CROP_DELETED]
 

@@ -41,6 +41,8 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "last_purchase",
             "unit_cost",
             "nota",
+            "content_per_unit",
+            "content_unit",
             "is_low_stock",
             "version",
         ]
@@ -69,6 +71,22 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
         if value is not None and value < 0:
             raise serializers.ValidationError("La cantidad mínima no puede ser negativa.")
         return value
+
+    def validate(self, data):
+        data = super().validate(data)
+        content = data.get("content_per_unit", getattr(self.instance, "content_per_unit", None))
+        content_unit = data.get("content_unit", getattr(self.instance, "content_unit", ""))
+        if content is not None and content <= 0:
+            raise serializers.ValidationError(
+                {"content_per_unit": "El contenido por unidad debe ser mayor que 0."}
+            )
+        # The pair travels together: a number without its unit cannot convert.
+        if (content is None) != (not content_unit):
+            field = "content_unit" if content is not None else "content_per_unit"
+            raise serializers.ValidationError(
+                {field: "El contenido por unidad y su unidad van juntos."}
+            )
+        return data
 
 
 class StockMovementSerializer(serializers.ModelSerializer):

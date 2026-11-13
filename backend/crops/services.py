@@ -23,6 +23,8 @@ ALLOWED_ORDERING = {
     "-planting_date",
     "status",
     "-status",
+    "closed_at",
+    "-closed_at",
     "created_at",
     "-created_at",
 }
@@ -69,6 +71,15 @@ def get_filtered_crops(tenant, params, user=None) -> object:
                 {"detail": f"Estado inválido: {invalid}. Opciones: {valid_statuses}."}
             )
         qs = qs.filter(status__in=statuses)
+
+    # ── closed (cierre de ciclo) ──────────────────────────────────────────────
+    # `?closed=false` deja solo los cultivos con el ciclo abierto; `true`, solo los
+    # cerrados. Sin el parámetro, todos (como `?exited=` en Animales).
+    closed = params.get("closed")
+    if closed == "true":
+        qs = qs.filter(close_reason__isnull=False)
+    elif closed == "false":
+        qs = qs.filter(close_reason__isnull=True)
 
     # ── planting_date ─────────────────────────────────────────────────────────
     # El formato se valida antes de tocar la base: una fecha basura filtrada

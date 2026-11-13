@@ -282,6 +282,14 @@ dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applie
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
 aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
 
+`VaccineRecord` es además el **historial de eventos de salud** (`event_type`: vacunación, tratamiento,
+revisión, cambio de estado); el nombre del modelo y de la tabla es histórico. `expires_at` es opcional. Todo
+lo que crear un evento hace además de guardar la fila (descontar el producto convertido a la unidad del
+stock con `inventory.units.dose_to_stock`, enlazar la próxima dosis pendiente, aplicar un cambio de
+estado) vive en `health.services.apply_health_event`, y lo que borrar deshace en `undo_health_event`:
+REST y `/sync/` llaman a las mismas. La sede y la ubicación del evento salen del historial
+`animals.AnimalLocation` en su fecha (`Animal.location_on`), que `Animal.save()` mantiene solo.
+
 ## Finanzas de Semilla (resultado, caja y saldos)
 
 `finance/services.py::build_statement_data` calcula, en todos los planes, tres cifras que no se
@@ -326,7 +334,8 @@ Reglas que no se rompen:
   `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
   (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
   siempre es de hoy (`equity_as_of`). No persiste jamás.
-- **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
+- **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+); cada fila lleva `close_reason`, `closed_at` y `loss_cause`.
+- **Cierre de ciclo de cultivos**: no se borran, se editan con `close_reason` / `closed_at` (`crops/serializers.py`); `status` es de solo lectura y lo deriva el cierre; `DELETE` es solo para registros cargados por error.
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
   cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
 
@@ -348,7 +357,7 @@ backend/
   crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
   production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
-  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
+  health/        # VaccineRecord = evento de salud tipado (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem, Worker, Expense, WorkLog, Sale, Payment (ledger.py: resultado, caja y saldos); CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py

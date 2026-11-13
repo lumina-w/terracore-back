@@ -32,6 +32,19 @@ class Crop(SyncFieldsMixin, models.Model):
         PERDIDO = "perdido", "Perdido"
         OTRO = "otro", "Otro"
 
+    class CloseReason(models.TextChoices):
+        # A seasonal crop ends with its final harvest; a perennial one (coffee, cacao,
+        # fruit trees) harvests many times and only ends when it is renewed or removed.
+        COSECHA_FINAL = "cosecha_final", "Cosecha final"
+        PERDIDA_TOTAL = "perdida_total", "Pérdida total"
+        RENOVACION = "renovacion", "Renovación o erradicación"
+        OTRO = "otro", "Otro"
+
+    class LossCause(models.TextChoices):
+        CLIMA = "clima", "Clima"
+        PLAGA_ENFERMEDAD = "plaga_enfermedad", "Plaga o enfermedad"
+        OTRA = "otra", "Otra"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="crops")
     code = models.CharField(max_length=50)
@@ -60,7 +73,43 @@ class Crop(SyncFieldsMixin, models.Model):
         max_digits=10, decimal_places=2, help_text="Superficie sembrada en hectáreas"
     )
     planting_date = models.DateField()
+    # Derived from `close_reason` by the serializer (activo while the cycle is open), kept
+    # as a column for the `?status=` filter and for clients from before the closure.
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVO)
+    # End of the cycle. The crop is NOT deleted: it keeps its history and its production
+    # batches, and leaves the active area and counts. `close_reason` and `closed_at`
+    # travel together; `close_reason: null` reopens the cycle (serializer).
+    close_reason = models.CharField(  # noqa: DJ001
+        max_length=20,
+        choices=CloseReason.choices,
+        null=True,
+        blank=True,
+        help_text="Motivo de cierre del ciclo; vacío mientras el cultivo sigue activo",
+    )
+    closed_at = models.DateField(null=True, blank=True, help_text="Fecha de cierre del ciclo")
+    # Only for a total loss.
+    loss_cause = models.CharField(
+        max_length=20,
+        choices=LossCause.choices,
+        blank=True,
+        default="",
+        help_text="Causa de la pérdida total",
+    )
+    close_note = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Notas del cierre; obligatorias cuando el motivo es otro",
+    )
+    # Partial losses while the cycle stays open: a list of
+    # {"date", "area_hectares", "cause", "note"} (validated by the serializer). It lives
+    # on the row so it syncs offline with the crop; the active area is `area_hectares`
+    # minus their sum.
+    partial_losses = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Pérdidas parciales: fecha, hectáreas, causa y nota",
+    )
     facility = models.ForeignKey(
         Facility,
         on_delete=models.PROTECT,

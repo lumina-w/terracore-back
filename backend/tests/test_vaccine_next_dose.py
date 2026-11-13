@@ -235,7 +235,7 @@ class TestImportColumn:
     def test_template_has_the_column(self, world):
         body = world["client"].get(f"{URL}import-template/").content.decode()
         header = body.splitlines()[0].split(",")
-        assert header[-2:] == ["next_dose_applied", "notes"]
+        assert "next_dose_applied" in header and header[-1] == "notes"
 
 
 @pytest.mark.django_db
