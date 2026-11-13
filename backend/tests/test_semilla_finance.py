@@ -301,6 +301,34 @@ class TestAnimalExit:
         assert resp.status_code == 400
         assert "sale_value" in resp.data["errors"]
 
+    def test_other_reason_requires_a_note(self, farm):
+        a1 = farm["animals"][0]
+        body = {"exit_reason": "otro", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, body)
+        assert resp.status_code == 400
+        assert "exit_note" in resp.data["errors"]
+        resp = self._patch(farm, a1, {**body, "exit_note": "Se donó a la vereda"})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["exit_note"] == "Se donó a la vereda"
+
+    def test_note_is_cleared_for_other_reasons_and_on_revert(self, farm):
+        a1 = farm["animals"][0]
+        body = {"exit_reason": "otro", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        self._patch(farm, a1, {**body, "exit_note": "Se donó"})
+        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": "x"})
+        assert resp.data["exit_note"] == ""
+        self._patch(farm, a1, {**body, "exit_note": "Se donó"})
+        resp = self._patch(farm, a1, {"exit_reason": None})
+        assert resp.data["exit_note"] == ""
+
+    def test_editing_an_old_other_exit_without_note_still_saves(self, farm):
+        a1 = Animal.objects.get(pk=farm["animals"][0])
+        Animal.objects.filter(pk=a1.pk).update(
+            exit_reason="otro", sale_value=0, exited_at=TODAY, exit_note=""
+        )
+        resp = self._patch(farm, a1.pk, {"weight_kg": "300"})
+        assert resp.status_code == 200, resp.data
+
     def test_exit_before_acquisition_is_refused(self, farm):
         a2 = farm["animals"][1]
         resp = self._patch(farm, a2, {"exited_at": (LAST_MONTH - timedelta(days=90)).isoformat()})

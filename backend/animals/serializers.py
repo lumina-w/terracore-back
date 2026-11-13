@@ -19,6 +19,7 @@ EXIT_SALE_VALUE_REQUIRED = (
 EXIT_DATE_REQUIRED = "La fecha de salida es obligatoria cuando el animal sale del hato."
 EXIT_REASON_REQUIRED = "Indica el motivo de salida del animal."
 EXIT_ONLY_SALE_HAS_VALUE = "Solo una venta tiene valor de venta: escribe 0."
+EXIT_NOTE_REQUIRED = "Describe el motivo de la salida cuando eliges Otro."
 
 
 class AnimalSerializer(serializers.ModelSerializer):
@@ -73,6 +74,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "exit_reason",
             "sale_value",
             "exited_at",
+            "exit_note",
             "note",
             "created_at",
             "version",
@@ -115,6 +117,7 @@ class AnimalSerializer(serializers.ModelSerializer):
         if "exit_reason" in attrs and attrs["exit_reason"] is None:
             attrs["sale_value"] = None
             attrs["exited_at"] = None
+            attrs["exit_note"] = ""
             return attrs
 
         reason = self._merged(attrs, "exit_reason")
@@ -134,9 +137,18 @@ class AnimalSerializer(serializers.ModelSerializer):
             errors["sale_value"] = EXIT_SALE_VALUE_REQUIRED
         elif reason != Animal.ExitReason.VENTA and sale_value != 0:
             errors["sale_value"] = EXIT_ONLY_SALE_HAS_VALUE
+        # Only checked when the exit itself is being written: editing the weight of
+        # an animal that left as "otro" before the note existed must still save.
+        touches_exit = "exit_reason" in attrs or "exit_note" in attrs
+        exit_note = (self._merged(attrs, "exit_note") or "").strip()
+        if touches_exit and reason == Animal.ExitReason.OTRO and not exit_note:
+            errors["exit_note"] = EXIT_NOTE_REQUIRED
         if errors:
             raise serializers.ValidationError(errors)
 
+        # The note only belongs to "otro": a sale or a death never keeps a stale one.
+        if touches_exit:
+            attrs["exit_note"] = exit_note if reason == Animal.ExitReason.OTRO else ""
         if reason == Animal.ExitReason.MUERTE:
             attrs["health_status"] = Animal.HealthStatus.FALLECIDO
         return attrs

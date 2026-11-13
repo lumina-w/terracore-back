@@ -77,6 +77,13 @@ class Animal(SyncFieldsMixin, models.Model):
         help_text="Valor de la venta (COP); 0 si la salida no es una venta",
     )
     exited_at = models.DateField(null=True, blank=True, help_text="Fecha de salida del hato")
+    # Why an animal left when the reason is "otro": required then, empty otherwise.
+    exit_note = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Detalle de la salida cuando el motivo es otro",
+    )
     # null=True alongside default="" is a real anti-pattern, but changing it means a
     # migration plus a decision on existing NULL rows — out of scope for a lint cleanup.
     note = models.TextField(  # noqa: DJ001
