@@ -168,9 +168,8 @@ class AnimalSerializer(serializers.ModelSerializer):
         if errors:
             raise serializers.ValidationError(errors)
 
-        # The note only belongs to "otro": a sale or a death never keeps a stale one.
         if touches_exit:
-            attrs["exit_note"] = exit_note if reason == Animal.ExitReason.OTRO else ""
+            attrs["exit_note"] = exit_note
         if reason == Animal.ExitReason.MUERTE:
             # Keep what it was, from the stored row first: a client cannot rewrite it.
             current = self.instance.health_status if self.instance is not None else None

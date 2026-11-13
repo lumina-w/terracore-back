@@ -311,12 +311,14 @@ class TestAnimalExit:
         assert resp.status_code == 200, resp.data
         assert resp.data["exit_note"] == "Se donó a la vereda"
 
-    def test_note_is_cleared_for_other_reasons_and_on_revert(self, farm):
+    def test_any_reason_keeps_its_note_and_revert_clears_it(self, farm):
         a1 = farm["animals"][0]
         body = {"exit_reason": "otro", "sale_value": "0", "exited_at": TODAY.isoformat()}
         self._patch(farm, a1, {**body, "exit_note": "Se donó"})
-        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": "x"})
-        assert resp.data["exit_note"] == ""
+        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": "Rayo"})
+        assert resp.data["exit_note"] == "Rayo"
+        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": ""})
+        assert resp.status_code == 200, resp.data
         self._patch(farm, a1, {**body, "exit_note": "Se donó"})
         resp = self._patch(farm, a1, {"exit_reason": None})
         assert resp.data["exit_note"] == ""

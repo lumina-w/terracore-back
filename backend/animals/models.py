@@ -86,12 +86,12 @@ class Animal(SyncFieldsMixin, models.Model):
         default="",
         help_text="Estado de salud previo a una baja por muerte",
     )
-    # Why an animal left when the reason is "otro": required then, empty otherwise.
+    # Notes on the exit, any reason; required when the reason is "otro".
     exit_note = models.CharField(
         max_length=500,
         blank=True,
         default="",
-        help_text="Detalle de la salida cuando el motivo es otro",
+        help_text="Notas de la salida; obligatorias cuando el motivo es otro",
     )
     # null=True alongside default="" is a real anti-pattern, but changing it means a
     # migration plus a decision on existing NULL rows — out of scope for a lint cleanup.
