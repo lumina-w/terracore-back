@@ -76,6 +76,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "sale_value",
             "exited_at",
             "exit_note",
+            "health_before_exit",
             "note",
             "created_at",
             "version",
@@ -130,6 +131,15 @@ class AnimalSerializer(serializers.ModelSerializer):
             attrs["sale_value"] = None
             attrs["exited_at"] = None
             attrs["exit_note"] = ""
+            instance = self.instance
+            if (
+                instance is not None
+                and instance.health_status == Animal.HealthStatus.FALLECIDO
+                and instance.health_before_exit
+                and attrs.get("health_status") in (None, Animal.HealthStatus.FALLECIDO)
+            ):
+                attrs["health_status"] = instance.health_before_exit
+            attrs["health_before_exit"] = ""
             return attrs
 
         reason = self._merged(attrs, "exit_reason")
@@ -162,5 +172,9 @@ class AnimalSerializer(serializers.ModelSerializer):
         if touches_exit:
             attrs["exit_note"] = exit_note if reason == Animal.ExitReason.OTRO else ""
         if reason == Animal.ExitReason.MUERTE:
+            # Keep what it was, from the stored row first: a client cannot rewrite it.
+            current = self.instance.health_status if self.instance is not None else None
+            if current and current != Animal.HealthStatus.FALLECIDO:
+                attrs["health_before_exit"] = current
             attrs["health_status"] = Animal.HealthStatus.FALLECIDO
         return attrs

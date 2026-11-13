@@ -77,6 +77,15 @@ class Animal(SyncFieldsMixin, models.Model):
         help_text="Valor de la venta (COP); 0 si la salida no es una venta",
     )
     exited_at = models.DateField(null=True, blank=True, help_text="Fecha de salida del hato")
+    # Health the animal had before a death set it fallecido, so reverting that exit
+    # gives it back instead of leaving a living animal marked dead.
+    health_before_exit = models.CharField(
+        max_length=20,
+        choices=HealthStatus.choices,
+        blank=True,
+        default="",
+        help_text="Estado de salud previo a una baja por muerte",
+    )
     # Why an animal left when the reason is "otro": required then, empty otherwise.
     exit_note = models.CharField(
         max_length=500,

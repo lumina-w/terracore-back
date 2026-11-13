@@ -345,6 +345,18 @@ class TestAnimalExit:
         resp = self._patch(farm, a1.pk, {"health_status": "fallecido", "weight_kg": "310"})
         assert resp.status_code == 200, resp.data
 
+    def test_reverting_a_death_gives_back_the_previous_health(self, farm):
+        a1 = farm["animals"][0]
+        self._patch(farm, a1, {"health_status": "enfermo"})
+        body = {"exit_reason": "muerte", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, body)
+        assert resp.data["health_status"] == "fallecido"
+        assert resp.data["health_before_exit"] == "enfermo"
+        resp = self._patch(farm, a1, {"exit_reason": None})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["health_status"] == "enfermo"
+        assert resp.data["health_before_exit"] == ""
+
     def test_exit_before_acquisition_is_refused(self, farm):
         a2 = farm["animals"][1]
         resp = self._patch(farm, a2, {"exited_at": (LAST_MONTH - timedelta(days=90)).isoformat()})
