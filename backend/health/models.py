@@ -140,6 +140,27 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
         blank=True,
         help_text="Cantidad descontada del insumo al crear el registro",
     )
+    # Descuento de la dosis: el insumo de categoría Vacuna que se llama como la
+    # vacuna (`health.services.match_dose_supply`) y lo que se le descontó por la
+    # dosis aplicada. Los fija el servidor al crear, nunca el cliente, y no cambian
+    # después: son lo que el borrado devuelve. Null si no se descontó nada (ningún
+    # insumo coincide, es el mismo `supply_used`, o no había stock) y en los
+    # registros anteriores al campo, cuya dosis descontaba el navegador.
+    dose_supply = models.ForeignKey(
+        "inventory.Supply",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="vaccine_dose_records",
+        help_text="Insumo (categoría Vacuna) del que se descontó la dosis",
+    )
+    dose_quantity_used = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Cantidad descontada de dose_supply por la dosis al crear el registro",
+    )
 
     objects = TenantManager()
 

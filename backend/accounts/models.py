@@ -104,6 +104,22 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=20, choices=SubscriptionStatus.choices, default=SubscriptionStatus.ACTIVE
     )
     must_change_password = models.BooleanField(default=False)
+    # Se enciende con el primer `UserFacilityPermission` del usuario y no se apaga
+    # al quitarle accesos: sin él, retirar la última sede dejaba al usuario sin
+    # filas y, por tanto, sin restricción (veía todo el tenant). Encendido y sin
+    # filas, el usuario no ve ninguna sede (`facilities.services.permitted_facility_ids`).
+    facility_access_restricted = models.BooleanField(default=False)
+    # Sube en uno cada vez que cambia la contraseña (`accounts.services.set_new_password`).
+    # Cada JWT lleva en el claim `session_version` el valor que había al emitirlo y
+    # solo sirve mientras coincida, así que un access o un refresh anterior al cambio
+    # deja de valer en el acto (`accounts.services.session_is_current`).
+    session_version = models.PositiveIntegerField(default=0)
+    # Constancia de que la persona aceptó los textos legales: cuándo (hora del
+    # servidor) y qué versión de cada documento que nombra la casilla
+    # (`accounts.constants`). Sin valor en las cuentas anteriores y en un usuario
+    # invitado, hasta que acepta al entrar (`accounts.services.record_terms_acceptance`).
+    terms_accepted_at = models.DateTimeField(null=True, blank=True)
+    terms_versions = models.JSONField(default=dict, blank=True)
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []

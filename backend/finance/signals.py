@@ -56,4 +56,5 @@ def recalc_lote_cost_on_batch_save(sender, instance, **kwargs):
                 "margin": str(cost.margin),
             },
             referencia_id=instance.id,
+            facility_id=instance.facility_id,
         )

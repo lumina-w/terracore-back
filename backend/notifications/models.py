@@ -163,6 +163,14 @@ class NotificationPreference(models.Model):
         return f"NotificationPreference({self.user_id}, whatsapp={self.whatsapp_enabled})"
 
 
+# `facility_id` de un evento que no habla de un registro con sede (usuarios,
+# proveedores, accesos a sedes, empresa, plan, pagos, el resumen de una
+# importación): lo reciben los admin y operarios de siempre. No es lo mismo que
+# `None`, que es un registro sin sede (del consolidado, que un usuario acotado a
+# sus sedes no ve). Quien registra un evento tiene que elegir uno de los dos.
+TENANT_WIDE = object()
+
+
 def notify_admins(
     tenant,
     actor,
@@ -172,17 +180,23 @@ def notify_admins(
     titulo="",
     referencia_id=None,
     include_actor=True,
+    *,
+    facility_id,
 ):
     """Registra un evento para los admin y operarios activos del tenant.
+
+    `facility_id` es obligatorio: la sede del registro del que habla el evento
+    (`None` si el registro no tiene sede) o `TENANT_WIDE` si el evento no es de
+    un registro con sede. Con sede, el evento solo llega a quien puede verla
+    (`services.event_recipients`), igual que los listados.
 
     El actor también recibe su copia (ya leída): antes se le excluía, y quien
     trabaja solo, o el único admin, no veía en su actividad ni en su historial
     nada de lo que hacía. Las copias comparten `event_id`.
     """
-    recipients = {
-        u.pk: u
-        for u in User.objects.filter(tenant=tenant, role__in=["admin", "operator"], is_active=True)
-    }
+    from .services import dispatch_whatsapp, event_recipients
+
+    recipients = {u.pk: u for u in event_recipients(tenant, facility_id)}
     if actor is not None and include_actor and getattr(actor, "tenant_id", None) == tenant.pk:
         recipients[actor.pk] = actor
     elif actor is not None:
@@ -211,7 +225,5 @@ def notify_admins(
             for recipient in recipients.values()
         ]
     )
-    from .services import dispatch_whatsapp
-
     dispatch_whatsapp(created)
     return event_id

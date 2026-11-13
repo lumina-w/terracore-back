@@ -15,6 +15,7 @@ def _payment_method(tenant):
     return PaymentMethod.objects.create(
         tenant=tenant,
         wompi_token="tok_test",
+        wompi_payment_source_id=3891,
         last_four="4242",
         card_brand="VISA",
     )

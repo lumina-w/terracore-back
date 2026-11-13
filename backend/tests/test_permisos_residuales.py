@@ -546,8 +546,9 @@ class TestToolNotificationDetailByPlan:
 
         assert detail.status_code == module.status_code == 403
         assert detail.data == module.data
-        assert detail.data["errors"]["current_plan"] == ["semilla"]
-        assert detail.data["errors"]["required_plan"] == ["profesional"]
+        assert detail.data["code"] == "module_not_available"
+        assert detail.data["current_plan"] == "semilla"
+        assert detail.data["required_plan"] == "profesional"
         # Ni el estado vivo de la herramienta ni sus notas salen en la respuesta.
         assert "Guadaña" not in detail.content.decode()
         assert "afilar" not in detail.content.decode()

@@ -2,6 +2,7 @@ import base64
 import json
 
 import pytest
+import requests
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from rest_framework.test import APIClient
@@ -18,6 +19,32 @@ def _clear_cache():
     cache.clear()
     yield
     cache.clear()
+
+
+class _WompiNetworkClosed:
+    """Reemplaza a `requests` dentro de `billing.wompi_service` en los tests.
+
+    Toda petición falla como una red caída. Un test que prueba una llamada a
+    Wompi mockea el método que le toca (`billing.wompi_service.requests.post`,
+    `.get` o `.put`) y ese mock reemplaza al de aquí.
+    """
+
+    HTTPError = requests.HTTPError
+
+    @staticmethod
+    def _closed(*args, **kwargs):
+        raise requests.ConnectionError("Los tests no hablan con Wompi: mockea la llamada.")
+
+    get = post = put = _closed
+
+
+@pytest.fixture(autouse=True)
+def _no_real_wompi_calls(monkeypatch):
+    """Ningún test sale a Wompi, ni por un camino que olvidó mockear (quitar o
+    reemplazar una tarjeta anula su fuente de pago, por ejemplo)."""
+    from billing import wompi_service
+
+    monkeypatch.setattr(wompi_service, "requests", _WompiNetworkClosed())
 
 
 @pytest.fixture
@@ -270,6 +297,36 @@ def _is_new_sync_id(spec, record):
         return not spec.model.objects.filter(pk=record.get("id")).exists()
     except ValidationError, ValueError:
         return False
+
+
+# ── Aceptación de los Términos en las altas de los tests ────────────────────────
+#
+# Crear una cuenta exige `accept_terms: true` (`register/`, y `google/` cuando el
+# correo no tiene cuenta). Como con la sede y los costos, la mayoría de los tests
+# registra a alguien para probar otra cosa: igual que el cliente real, que manda la
+# casilla marcada, el `APIClient.post` añade `accept_terms` a esas dos rutas cuando
+# no viene. Solo rellena lo que falta. Los tests de la propia regla lo desactivan
+# con `pytestmark = pytest.mark.no_default_terms`.
+
+_TERMS_PATHS = {"/api/v1/auth/register/", "/api/v1/auth/google/"}
+
+
+def _with_default_terms(path, data):
+    if not isinstance(data, dict) or path.split("?")[0] not in _TERMS_PATHS:
+        return data
+    return data if "accept_terms" in data else {**data, "accept_terms": True}
+
+
+@pytest.fixture(autouse=True)
+def _default_terms_on_signups(request, monkeypatch):
+    if request.node.get_closest_marker("no_default_terms"):
+        return
+    original = APIClient.post
+
+    def post(self, path, data=None, *args, **kwargs):
+        return original(self, path, _with_default_terms(path, data), *args, **kwargs)
+
+    monkeypatch.setattr(APIClient, "post", post)
 
 
 @pytest.fixture(autouse=True)

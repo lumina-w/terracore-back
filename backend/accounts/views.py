@@ -18,12 +18,14 @@ from core.permissions import IsAdminRole
 
 from .models import PasswordResetToken, User
 from .serializers import (
+    AcceptTermsSerializer,
     ConfirmEmailSerializer,
     CustomTokenObtainPairSerializer,
     ForgotPasswordSerializer,
     GoogleOAuthSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
+    SessionTokenRefreshSerializer,
 )
 from .serializers_users import (
     CompanyProfileSerializer,
@@ -35,9 +37,16 @@ from .serializers_users import (
 )
 from .services import (
     PEER_ADMIN_MSG,
+    TERMS_REQUIRED_CODE,
+    TERMS_REQUIRED_MSG,
+    TermsAcceptanceRequired,
     blacklist_refresh_token,
     changes_peer_admin_protected_fields,
+    generate_tokens_for_user,
     password_policy_errors,
+    record_terms_acceptance,
+    set_new_password,
+    terms_acceptance_required,
     touch_last_login_from_refresh,
     update_tenant_company,
 )
@@ -54,6 +63,7 @@ class LoginView(TokenObtainPairView):
 
 @extend_schema(tags=["Auth"])
 class RefreshView(TokenRefreshView):
+    serializer_class = SessionTokenRefreshSerializer
     permission_classes = [AllowAny]
 
     def post(self, request, *args, **kwargs):
@@ -210,12 +220,11 @@ class ResetPasswordView(APIView):
         user = reset_token.user
 
         with transaction.atomic():
-            user.set_password(new_password)
             # La contraseña la eligió el propio usuario con un enlace que solo
-            # él recibe (también es el enlace de la invitación): no hay nada
-            # temporal que obligarle a cambiar al entrar.
-            user.must_change_password = False
-            user.save()
+            # él recibe (también es el enlace de la invitación): se guarda, se
+            # apaga `must_change_password` y se cierran todas sus sesiones. Quien
+            # recupera la cuenta entra de nuevo con la contraseña nueva.
+            set_new_password(user, new_password)
             reset_token.used_at = timezone.now()
             reset_token.save()
             PasswordResetToken.objects.filter(user=user, used_at__isnull=True).exclude(
@@ -277,7 +286,16 @@ class GoogleOAuthView(APIView):
     def post(self, request):
         serializer = GoogleOAuthSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        tokens = serializer.create(serializer.validated_data)
+        try:
+            tokens = serializer.create(serializer.validated_data)
+        except TermsAcceptanceRequired:
+            # El token de Google es válido y el correo no tiene cuenta, pero no
+            # llegó `accept_terms`: no se creó nada. El cliente muestra la casilla
+            # y repite la petición con el mismo token y la aceptación.
+            return Response(
+                {"detail": TERMS_REQUIRED_MSG, "code": TERMS_REQUIRED_CODE},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(tokens, status=status.HTTP_200_OK)
 
 
@@ -509,6 +527,28 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
 
+@extend_schema(tags=["Users"])
+class AcceptTermsView(APIView):
+    """Deja constancia de que el usuario aceptó los Términos y la Política de
+    privacidad. Es lo que apaga `terms_acceptance_required` de `users/me/` para las
+    cuentas que no la tenían (anteriores al cambio o invitadas por un admin)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = AcceptTermsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        # Idempotente: aceptar dos veces conserva la primera constancia.
+        record_terms_acceptance(request.user)
+        return Response(
+            {
+                "detail": "Registramos tu aceptación.",
+                "terms_acceptance_required": terms_acceptance_required(request.user),
+                "terms_accepted_at": request.user.terms_accepted_at,
+            }
+        )
+
+
 @extend_schema(tags=["Companies"])
 class CompanyListCreateView(APIView):
     """List companies for tenant or create a new one (trial limited to 1)."""
@@ -557,7 +597,11 @@ class ChangePasswordView(APIView):
         errors = password_policy_errors(new_pw)
         if errors:
             return Response({"detail": " ".join(errors)}, status=400)
-        request.user.set_password(new_pw)
-        request.user.must_change_password = False
-        request.user.save()
-        return Response({"detail": "Contraseña actualizada correctamente."})
+        # Cierra todas las sesiones del usuario, también la de esta petición: el
+        # par nuevo de la respuesta es lo que mantiene dentro a este dispositivo.
+        # En una transacción: si el par no se pudiera emitir, la contraseña no
+        # cambia y el usuario no queda fuera de su propia cuenta.
+        with transaction.atomic():
+            set_new_password(request.user, new_pw)
+            tokens = generate_tokens_for_user(request.user)
+        return Response({"detail": "Contraseña actualizada correctamente.", **tokens})

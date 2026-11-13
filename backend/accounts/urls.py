@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    AcceptTermsView,
     ChangePasswordView,
     CompanyListCreateView,
     ConfirmEmailView,
@@ -31,6 +32,7 @@ urlpatterns = [
     path("users/", UserListCreateView.as_view(), name="user-list-create"),
     path("users/me/", MeView.as_view(), name="user-me"),
     path("users/me/change-password/", ChangePasswordView.as_view(), name="user-change-password"),
+    path("users/me/accept-terms/", AcceptTermsView.as_view(), name="user-accept-terms"),
     path("users/<uuid:pk>/", UserDetailView.as_view(), name="user-detail"),
     path(
         "users/<uuid:pk>/reset-password/",

@@ -11,7 +11,12 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from notifications import services, tasks, whatsapp
-from notifications.models import Notification, NotificationPreference, notify_admins
+from notifications.models import (
+    TENANT_WIDE,
+    Notification,
+    NotificationPreference,
+    notify_admins,
+)
 
 PREFS_URL = "/api/v1/notifications/preferences/"
 WA = {
@@ -224,8 +229,17 @@ def test_notify_admins_dispatches_only_eligible(farm, django_capture_on_commit_c
     _opt_in(admin)
     with patch.object(tasks.send_whatsapp_notification, "delay") as delay:
         with django_capture_on_commit_callbacks(execute=True):
-            notify_admins(tenant, None, Notification.Type.STOCK_CRITICO, "msg", titulo="t")
-            notify_admins(tenant, None, Notification.Type.ANIMAL_CREATED, "msg")
+            notify_admins(
+                tenant,
+                None,
+                Notification.Type.STOCK_CRITICO,
+                "msg",
+                titulo="t",
+                facility_id=TENANT_WIDE,
+            )
+            notify_admins(
+                tenant, None, Notification.Type.ANIMAL_CREATED, "msg", facility_id=TENANT_WIDE
+            )
     # 2 copias de la alerta (admin y operario) se encolan; la actividad no.
     assert delay.call_count == 2
     with patch("notifications.whatsapp.requests.post", return_value=_resp()) as post:
@@ -238,7 +252,7 @@ def test_dispatch_disabled_is_noop(farm):
     tenant, admin, *_ = farm
     _opt_in(admin)
     with patch.object(tasks.send_whatsapp_notification, "delay") as delay:
-        notify_admins(tenant, None, Notification.Type.STOCK_CRITICO, "msg")
+        notify_admins(tenant, None, Notification.Type.STOCK_CRITICO, "msg", facility_id=TENANT_WIDE)
     delay.assert_not_called()
 
 

@@ -43,7 +43,23 @@ _REGISTER = {
     "full_name": "Trial Signup",
     "farm_name": "Finca Trial Signup",
 }
-_CARD = {"wompi_token": "tok_test", "last_four": "4242", "card_brand": "visa"}
+_CARD = {
+    "wompi_token": "tok_test",
+    "last_four": "4242",
+    "card_brand": "visa",
+    "acceptance_token": "acceptance-token",
+    "accept_personal_auth": "personal-auth-token",
+}
+
+
+def _add_card(user):
+    """Alta de tarjeta por la vista real; Wompi crea la fuente de pago (mock)."""
+    with patch.object(
+        services.wompi_service,
+        "create_payment_source",
+        return_value={"id": 3891, "status": "AVAILABLE"},
+    ):
+        return _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
 
 
 def _at(moment):
@@ -129,7 +145,7 @@ class TestSignupStartsTheTrial:
         tenant, user = _register()
 
         with _at(SIGNUP + timedelta(days=3)):
-            resp = _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
+            resp = _add_card(user)
         assert resp.status_code == 201
 
         tenant.refresh_from_db()
@@ -168,7 +184,7 @@ class TestDay15WithoutACard:
         tenant, user = _register()
 
         with _at(self.DAY_15):
-            resp = _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
+            resp = _add_card(user)
             assert resp.status_code == 201
 
             with patch.object(tasks.process_expired_trial, "delay") as delay:
@@ -177,7 +193,7 @@ class TestDay15WithoutACard:
 
             with patch.object(
                 services.wompi_service,
-                "charge_card",
+                "charge_payment_source",
                 return_value={"id": "wompi-tx-trial", "status": "APPROVED"},
             ):
                 result = tasks.process_expired_trial(str(tenant.id))
@@ -195,7 +211,7 @@ class TestTenantsAlreadyInTrial:
         tenant = Tenant.objects.create(name="Legacy", billing_status="trial")
 
         with _at(SIGNUP):
-            services.save_payment_method(tenant, "tok_test", "4242", "visa")
+            services.save_payment_method(tenant, "tok_test", "4242", "visa", payment_source_id=3891)
 
         tenant.refresh_from_db()
         assert tenant.trial_ends_at == SIGNUP + timedelta(days=14)

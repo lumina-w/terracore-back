@@ -219,7 +219,11 @@ class TestDeletingCardMarksPastDue:
         el plan seguía activo y el servicio quedaba gratis para siempre."""
         tenant, user = _tenant_with_user()
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
 
         resp = _client(user).delete(PAYMENT_METHOD_URL)
@@ -231,7 +235,11 @@ class TestDeletingCardMarksPastDue:
     def test_does_not_downgrade_a_tenant_that_is_already_cancelling(self):
         tenant, user = _tenant_with_user()
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
         client = _client(user)
         client.post(CANCEL_URL)

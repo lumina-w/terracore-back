@@ -131,7 +131,9 @@ trusting a test, check:
   JavaScript origin in Google Cloud Console, or the Google button fails in staging.
 - **Wompi sandbox.** The public key must start with `pub_test_` and `WOMPI_BASE_URL`
   must be the sandbox. The sandbox events URL points at
-  `https://stg.terracoreapp.co/api/v1/billing/webhook/`.
+  `https://stg.terracoreapp.co/api/v1/billing/webhook/`. `.env.stg` also needs
+  `WOMPI_INTEGRITY_SECRET` with the sandbox value, the one that starts with `test_integrity_`
+  (see § Wompi payments).
 - **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
   disposable. Nothing there is worth keeping.
 
@@ -220,10 +222,15 @@ BREVO_LIST_ID=<numeric list ID>
 # Inside compose the broker is the service name, not localhost
 CELERY_BROKER_URL=redis://redis:6379/0
 CELERY_RESULT_BACKEND=redis://redis:6379/0
+# Optional: the shared cache (throttle counters). Left out, it is the broker's Redis
+# on database 1; see § Shared cache (throttle counters)
+# CACHE_URL=redis://redis:6379/1
 
 WOMPI_PUBLIC_KEY=<pub_prod_...>
 WOMPI_PRIVATE_KEY=<prv_prod_...>
 WOMPI_EVENTS_SECRET=<events secret from the Wompi webhook config>
+# Third secret, not the private key nor the events secret. See § Wompi payments
+WOMPI_INTEGRITY_SECRET=<prod_integrity_...>
 WOMPI_BASE_URL=https://production.wompi.co/v1
 
 # Optional: WhatsApp alerts. Off by default; see § WhatsApp notifications
@@ -655,6 +662,62 @@ line per service in the two compose files and keeps history across deploys and
 reboots under a host-wide cap. Decide once the VPS audit reports the daemon's
 log driver and the journal settings.
 
+### Wompi payments
+
+Card billing follows the Wompi documentation read on 2026-11-12 (docs.wompi.co, Colombia). It was
+built from that documentation and tested with mocked HTTP only: nothing here has run against the
+Wompi sandbox yet (see the checklist in `docs/PRODUCTION_READINESS.md` § 2).
+
+| Variable | Where the owner finds it | Used for |
+|---|---|---|
+| `WOMPI_PUBLIC_KEY` (`pub_test_` / `pub_prod_`) | Merchant dashboard, comercios.wompi.co | Not read by the backend: the front tokenizes the card with its own `VITE_WOMPI_PUBLIC_KEY` |
+| `WOMPI_PRIVATE_KEY` (`prv_test_` / `prv_prod_`) | Same place | Every backend call: create and void a payment source, charge, query a transaction |
+| `WOMPI_EVENTS_SECRET` (`test_events_` / `prod_events_`) | Merchant dashboard, "Secretos para integración técnica" | Checksum of the `transaction.updated` webhook |
+| `WOMPI_INTEGRITY_SECRET` (`test_integrity_` / `prod_integrity_`) | Merchant dashboard, "Desarrolladores > Secretos para integración técnica" | `signature` of every charge (`POST /transactions`) |
+| `WOMPI_BASE_URL` | `https://sandbox.wompi.co/v1` or `https://production.wompi.co/v1` | API host; it must match the environment of the keys |
+
+The menu names are the ones the Wompi documentation gives (its events page places the same
+"Secretos para integración técnica" section under "Mi cuenta"); the prefix of each value tells
+them apart.
+
+Each environment has its own four values: a sandbox key against the production URL (or the
+other way around) is answered `401`.
+
+**`WOMPI_INTEGRITY_SECRET` is new and has no default.** After adding it to `.env` / `.env.stg`,
+recreate `web`, the Celery worker and beat (`docker compose up -d`). Billing fails closed
+without it, and without the private key:
+
+- No charge is sent to Wompi. The tenant is not marked `past_due` and no failed payment is
+  recorded: the nightly tasks answer `wompi_integration_error`, log at `CRITICAL` with the marker
+  `BILLING_WOMPI_MISCONFIGURED` and the next daily run tries again. The same happens when Wompi
+  answers `401` (wrong key) or `422 INPUT_VALIDATION_ERROR` to a charge (for example a signature
+  made with the wrong integrity secret). Search the worker logs for that marker after the first
+  night.
+- `POST /billing/payment-method/` answers `503` (no private key) and no card is saved.
+
+**Events URL.** In the Wompi dashboard, the events URL of each environment points at
+`https://<host>/api/v1/billing/webhook/`. An event is accepted only within 300 seconds of its own
+`timestamp` (anti-replay window), so Wompi's retries of an event that was not answered `200`
+(30 minutes, 3 hours and 24 hours later, with the same timestamp) are all rejected with `400`.
+What the webhook does not deliver is picked up by polling.
+
+**Polling.** Beat runs `billing.tasks.poll_pending_payments` every 10 minutes (queue `celery`).
+It asks Wompi (`GET /transactions/{id}`) for each payment still `pending` that has a transaction
+id and applies the answer the same way the webhook does; both are idempotent with each other. It
+makes no request when nothing is pending. Each message expires after 10 minutes
+(`expire_seconds`), so while no worker consumes the `celery` queue the list grows by six
+messages an hour that the worker discards unread when it comes back (§ Celery queues).
+
+**Cards saved before payment sources.** A card saved before this change only has a card token,
+which Wompi does not allow to be charged again. It is never sent: such a tenant is treated as
+having no card (a monthly charge marks it `past_due`, read-only, and an expired trial stays
+read-only) and the Suscripción screen asks the admin to enter the card again. Count them before
+the deploy and warn those customers:
+
+```sql
+SELECT count(*) FROM payment_methods WHERE wompi_payment_source_id IS NULL;
+```
+
 ### WhatsApp notifications
 
 In-app alerts can also go out by WhatsApp (WhatsApp Business Cloud API of Meta). Sending is
@@ -693,6 +756,74 @@ Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the
 7. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
 8. Not built yet: Meta delivery-status webhooks (delivered, read, failed) and a payment method on
    the WhatsApp Business account for conversations outside the free tier.
+
+### Shared cache (throttle counters)
+
+`web` keeps the DRF throttle counters (login, register, password recovery, email
+confirmation, Google login, logout, referral code) and the per-email counter of
+`resend-confirmation/` in Redis, through Django's built-in
+`django.core.cache.backends.redis.RedisCache` (`CACHES` in
+`config/settings/base.py`). All the gunicorn workers share one count, and a
+deploy that recreates `web` does not reset it. Before, with no `CACHES` setting,
+each worker counted in its own memory, so the real limit was the configured one
+times the number of workers (`GUNICORN_WORKERS`, 3 by default).
+
+**Nothing to do on the VPS.** No new variable, service or volume: the cache is the
+`redis` container each stack already runs for Celery.
+
+| | Production | Staging |
+|---|---|---|
+| Redis container | `terracore-redis` | `terracore-stg-redis` |
+| Database 0 | Celery broker and results | Celery broker and results |
+| Database 1 | cache | cache |
+| Key prefix | `terracore-prod` | `terracore-stg` |
+
+- **Location.** `CACHE_URL` is optional. Left out, the URL is `CELERY_BROKER_URL`
+  with another database number (`config/cache.py`): same host, port and
+  credentials, and the first database from 1 up that neither the broker nor
+  `CELERY_RESULT_BACKEND` uses. With `redis://redis:6379/0` for both, that is
+  `redis://redis:6379/1`. If `CELERY_BROKER_URL` is not a `redis://` or `rediss://`
+  URL, `CACHE_URL` is mandatory: `config.settings.production` and
+  `config.settings.staging` refuse to load without it (`require_shared_cache`).
+- **Stored as JSON, not pickle.** Django's Redis backend pickles values by default,
+  and reading a pickle runs whatever it carries. The cache uses
+  `config.cache.JSONCacheSerializer` instead, so a write to that Redis (it has no
+  password on the internal compose network) cannot run code in `web`.
+- **Never the broker's database.** Django's `cache.clear()` runs `FLUSHDB` on the
+  cache's database, whatever the key prefix. Pointing `CACHE_URL` at database 0
+  would let it wipe the queued Celery tasks.
+- **Key prefix.** Each stack has its own Redis container on its own network, so
+  production and staging cannot see each other's keys today. The prefix
+  (`production.py`, `staging.py`) keeps the counters apart if they ever share one.
+- **Local and tests.** `config.settings.test` and `config.settings.ci` always use
+  the in-process memory cache. `config.settings.local` does too unless `CACHE_URL`
+  is set, so local development needs no Redis to log in.
+
+A key looks like `terracore-prod:1:throttle_auth_login_203.0.113.7` (prefix,
+Django's key version, DRF's `throttle_<scope>_<client>`). The client is the user
+id on an authenticated request and otherwise the address nginx reports (§ What
+the nginx configs rely on from Cloudflare). Every key expires by itself, in an
+hour at most. To look at them, or to lift a limit for one address:
+
+```bash
+docker exec terracore-redis redis-cli -n 1 --scan --pattern 'terracore-prod:*'
+docker exec terracore-redis redis-cli -n 1 DEL 'terracore-prod:1:throttle_auth_login_203.0.113.7'
+```
+
+Redis has no volume: recreating the `redis` container empties the counters. A
+normal deploy leaves it running.
+
+**When Redis does not answer.** A throttled endpoint cannot count, so it does not
+serve the request: it answers `500` with
+`{"detail": "Ocurrió un error interno. Por favor intenta de nuevo más tarde."}`
+and the view does not run (nobody logs in while the counters are unreachable).
+`web` logs `Unhandled exception in API view` with a `redis.exceptions` traceback.
+Each attempt gives up after the 2 second connect and read timeouts set in
+`CACHES["default"]["OPTIONS"]`, and the endpoints recover by themselves when Redis
+is back. Endpoints with no throttle scope (the business API, `auth/refresh/`,
+`/api/v1/health/`) never touch the cache and keep working. `web` has no
+`depends_on: redis` in the compose files: it connects on the first throttled
+request, not at startup.
 
 ### Celery queues
 
@@ -1038,8 +1169,11 @@ Internet → Nginx (:80/:443)
               ↑
            scheduler (apscheduler), celery (worker), celery-beat
               ↓
-           redis (:6379, internal only): broker + result backend
+           redis (:6379, internal only): broker + result backend (database 0)
 ```
+
+`web` also talks to `redis`, on database 1: the shared cache that holds the
+throttle counters (§ Shared cache (throttle counters)).
 
 `celery-beat` enqueues the billing jobs defined in `CELERY_BEAT_SCHEDULE`
 (`config/settings/base.py`): monthly charges at 02:00, trial expiry checks at
@@ -1076,6 +1210,11 @@ Nginx serves:
 **SSL errors:** Check cert expiry: `openssl x509 -in /etc/letsencrypt/live/app.terracoreapp.co/cert.pem -noout -dates`.
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
+
+**Login, register or password recovery answer 500 while the rest of the API works:**
+`web` cannot reach the Redis that holds the throttle counters. Check that the
+`redis` container is up and that `CELERY_BROKER_URL` (or `CACHE_URL`, if set) names
+it (`redis://redis:6379/0`, not `localhost`). See § Shared cache (throttle counters).
 
 **Double payment (billing):** a charge given up as failed that Wompi approves
 late, after its retry was already approved, means the customer paid twice for

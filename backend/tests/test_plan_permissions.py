@@ -69,11 +69,12 @@ def test_semilla_cannot_create_tool(user_semilla):
 def test_semilla_error_includes_upgrade_url(user_semilla):
     response = _client(user_semilla).get(TOOLS_URL)
     assert response.status_code == 403
-    errors = response.data.get("errors", {})
-    assert "upgrade_url" in errors
-    assert "terracoreapp.co" in errors["upgrade_url"][0]
-    assert errors["current_plan"][0] == Tenant.Plan.SEMILLA
-    assert errors["required_plan"][0] == "profesional"
+    # El motivo va en `detail` y el contexto al mismo nivel (docs/API.md, Caso 4).
+    assert response.data["detail"] == "Módulo no disponible en tu plan"
+    assert "errors" not in response.data
+    assert "terracoreapp.co" in response.data["upgrade_url"]
+    assert response.data["current_plan"] == Tenant.Plan.SEMILLA
+    assert response.data["required_plan"] == "profesional"
 
 
 # --- Tools: allowed for profesional ---

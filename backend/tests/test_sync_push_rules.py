@@ -807,7 +807,9 @@ def test_acotado_no_descuenta_insumos_de_otra_sede(tenant, two_sites):
 
 
 @pytest.mark.django_db
-def test_editar_un_lote_por_sync_no_mueve_stock(tenant):
+def test_editar_un_lote_por_sync_descuenta_la_diferencia(tenant):
+    """El resto de la regla (devolver, borrar, reintentos, conflictos) está en
+    `tests/test_batch_stock_lifecycle.py`."""
     admin = _user(tenant)
     sal = _supply(tenant, "10")
     payload = _batch_payload(supplies_used=[_line(sal, 4)])
@@ -822,8 +824,8 @@ def test_editar_un_lote_por_sync_no_mueve_stock(tenant):
 
     assert data["accepted"] == [payload["id"]]
     sal.refresh_from_db()
-    assert sal.quantity == Decimal("6")
-    assert StockMovement.objects.filter(supply=sal).count() == 1
+    assert sal.quantity == Decimal("1")
+    assert StockMovement.objects.filter(supply=sal).count() == 2
 
 
 @pytest.mark.django_db

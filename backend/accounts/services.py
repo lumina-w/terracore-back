@@ -7,8 +7,12 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.mail import get_connection, send_mail
+from django.db.models import F
 from django.utils import timezone
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from .constants import LEGAL_DOCUMENT_VERSIONS, TERMS_ACCEPTANCE_DOCUMENTS
 
 
 def _ascii_safe(text: str) -> str:
@@ -178,6 +182,61 @@ def touch_last_login_from_refresh(refresh_token: str) -> None:
         touch_last_login(user)
 
 
+# Cierre de sesiones al cambiar la contraseña. `User.session_version` sube en uno
+# con cada cambio y cada JWT lleva el valor que había al emitirlo: el refresh lo
+# recibe aquí o en el login, la rotación lo conserva y el access lo copia. Un
+# token solo sirve mientras su valor coincide con el del usuario, así que el
+# cambio deja sin efecto, en la misma escritura, todos los access y refresh
+# anteriores. Es un contador y no una fecha contra `iat` porque `iat` va en
+# segundos enteros: un token emitido en el mismo segundo que el cambio no se
+# podría distinguir del par nuevo.
+SESSION_VERSION_CLAIM = "session_version"
+SESSION_CLOSED_MSG = "La sesión fue cerrada. Inicia sesión de nuevo."
+
+
+def session_is_current(user, token) -> bool:
+    """Si `token` (access o refresh ya validado) es de una sesión que sigue abierta.
+
+    Un token emitido antes de que existiera el claim no lo trae y cuenta como 0,
+    el valor con el que nace todo usuario: esas sesiones siguen sirviendo hasta el
+    primer cambio de contraseña y se cierran con él, igual que las demás.
+    """
+    return token.get(SESSION_VERSION_CLAIM, 0) == user.session_version
+
+
+def ensure_refresh_session_is_current(refresh_token: str) -> None:
+    """Rechaza el refresh de una sesión cerrada, como si estuviera en la blacklist.
+
+    Levanta `TokenError`, que `RefreshView` responde como cualquier otro refresh
+    que ya no sirve (`401`, `code: "token_not_valid"`). También lo levanta si el
+    usuario ya no existe: sin esto simplejwt lo buscaba con `get()` y respondía 500.
+    """
+    # `TokenError` si es inválido, venció o ya está en la blacklist.
+    token = RefreshToken(refresh_token)
+    user = get_user_model().objects.filter(pk=token.get("user_id")).only("session_version").first()
+    if user is None or not session_is_current(user, token):
+        raise TokenError(SESSION_CLOSED_MSG)
+
+
+def set_new_password(user, raw_password: str) -> None:
+    """Guarda la contraseña nueva de `user` y cierra todas sus sesiones.
+
+    Es por donde pasa todo cambio de contraseña de la API: el del usuario con
+    sesión iniciada y el del enlace del correo (recuperación e invitación). La
+    contraseña y `session_version` van en un solo UPDATE: no hay un instante en
+    que la contraseña sea la nueva y los tokens anteriores sigan sirviendo. Quien
+    deba seguir dentro (el dispositivo que hizo el cambio) recibe un par nuevo
+    con `generate_tokens_for_user`, emitido después de esta llamada.
+    """
+    user.set_password(raw_password)
+    # La eligió el propio usuario: no hay nada temporal que obligarle a cambiar.
+    user.must_change_password = False
+    user.session_version = F("session_version") + 1
+    user.save(update_fields=["password", "must_change_password", "session_version"])
+    # El valor que quedó guardado, para los tokens que se emitan con este objeto.
+    user.refresh_from_db(fields=["session_version"])
+
+
 def generate_tokens_for_user(user) -> dict:
     # Todo camino que entrega tokens (Google, confirmación de correo) es un login.
     touch_last_login(user, force=True)
@@ -185,6 +244,7 @@ def generate_tokens_for_user(user) -> dict:
         refresh = RefreshToken.for_user(user)
         refresh["tenant_id"] = str(user.tenant_id)
         refresh["role"] = user.role
+        refresh[SESSION_VERSION_CLAIM] = user.session_version
         return {
             "access": str(refresh.access_token),
             "refresh": str(refresh),
@@ -192,6 +252,56 @@ def generate_tokens_for_user(user) -> dict:
     except Exception:
         logger.exception("Error generating tokens for user %s", user.pk)
         raise
+
+
+# Aceptación de los textos legales. La casilla del cliente nombra los Términos y la
+# Política de privacidad; aquí queda la constancia (cuándo y qué versiones) y la
+# regla de a quién le falta. Las versiones viven en `accounts.constants`.
+TERMS_REQUIRED_CODE = "terms_required"
+TERMS_REQUIRED_MSG = "Debes aceptar los Términos y la Política de privacidad."
+
+
+class TermsAcceptanceRequired(Exception):
+    """Se intentó crear una cuenta sin la aceptación de los textos legales."""
+
+
+def current_terms_versions() -> dict:
+    """La versión vigente de cada documento que nombra la casilla de aceptación."""
+    return {doc: LEGAL_DOCUMENT_VERSIONS[doc] for doc in TERMS_ACCEPTANCE_DOCUMENTS}
+
+
+def terms_acceptance_fields(now=None) -> dict:
+    """Los campos de `User` de una aceptación hecha ahora: para las altas, que
+    nacen con ella (`register/`, cuenta nueva de `google/`)."""
+    return {
+        "terms_accepted_at": now or timezone.now(),
+        "terms_versions": current_terms_versions(),
+    }
+
+
+def terms_acceptance_required(user) -> bool:
+    """Si a `user` le falta aceptar los textos legales para seguir.
+
+    Solo mira si existe una aceptación, no su versión: un texto que cambia no
+    vuelve a pedirla. El personal interno (`is_staff`, consola) queda fuera.
+    """
+    return user.terms_accepted_at is None and not user.is_staff
+
+
+def record_terms_acceptance(user) -> bool:
+    """Deja constancia de que `user` aceptó ahora; devuelve si la escribió.
+
+    Idempotente: si ya había una aceptación se conserva la primera (fecha y
+    versiones). El `UPDATE` es condicional, así que dos peticiones a la vez
+    tampoco la pisan.
+    """
+    written = (
+        type(user)
+        .objects.filter(pk=user.pk, terms_accepted_at__isnull=True)
+        .update(**terms_acceptance_fields())
+    )
+    user.refresh_from_db(fields=["terms_accepted_at", "terms_versions"])
+    return bool(written)
 
 
 INVITATION_TTL_DAYS = 7

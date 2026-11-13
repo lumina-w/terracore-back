@@ -3,16 +3,26 @@
 Cada cambio de un módulo llega aquí desde `notifications/signals.py`. Fuera de un
 lote el evento se notifica en el acto. Dentro de `activity_batch()` (una
 importación CSV, un push de `/sync/`) los eventos se acumulan y al salir se
-resumen en una sola entrada por modelo y verbo, o, con `import_module`, en una
-sola entrada de importación CSV con lo creado y lo actualizado. Así importar 300
-filas no deja 300 notificaciones.
+resumen en una sola entrada por modelo, verbo y sede, o, con `import_module`, en
+una sola entrada de importación CSV con lo creado y lo actualizado. Así importar
+300 filas no deja 300 notificaciones.
+
+Cada evento lleva su `facility_id` (la sede del registro, o `TENANT_WIDE`): de ahí
+sale quién lo recibe (`notify_admins`). Por eso la sede es parte del grupo: un
+resumen lista los registros por nombre, y mezclar sedes se los mostraría a quien
+solo puede ver una.
+
+Una alerta (`emit(..., alert=True)`, hoy el stock bajo de un insumo) no es
+actividad que se resuma: dentro de un lote espera igual a que termine, para que
+un registro deshecho no deje la suya, pero sale una por registro, con su propio
+texto, y no cuenta como fila creada ni actualizada.
 """
 
 import logging
 import threading
 from contextlib import contextmanager
 
-from .models import Notification, notify_admins
+from .models import TENANT_WIDE, Notification, notify_admins
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +41,22 @@ def actor_name(actor):
 
 
 class _Event:
-    __slots__ = ("tenant", "actor", "key", "verb", "plural", "ntype", "kwargs", "label")
+    __slots__ = (
+        "tenant",
+        "actor",
+        "key",
+        "verb",
+        "plural",
+        "ntype",
+        "kwargs",
+        "label",
+        "facility_id",
+        "alert",
+    )
 
-    def __init__(self, tenant, actor, key, verb, plural, ntype, kwargs, label):
+    def __init__(
+        self, tenant, actor, key, verb, plural, ntype, kwargs, label, facility_id, alert=False
+    ):
         self.tenant = tenant
         self.actor = actor
         self.key = key
@@ -42,6 +65,8 @@ class _Event:
         self.ntype = ntype
         self.kwargs = kwargs
         self.label = label
+        self.facility_id = facility_id
+        self.alert = alert
 
 
 class ActivityBatch:
@@ -59,13 +84,17 @@ class ActivityBatch:
         self.events.append(event)
 
     def flush(self):
-        events, self.events = self.events, []
-        if not events:
-            return
-        if self.import_module:
+        pending, self.events = self.events, []
+        events = [ev for ev in pending if not ev.alert]
+        if events and self.import_module:
             self._flush_import(events)
-        else:
+        elif events:
             self._flush_grouped(events)
+        # Las alertas van después del resumen y una por una: cada una habla de
+        # un registro que pide atención, no de cuántos se tocaron.
+        for ev in pending:
+            if ev.alert:
+                notify_admins(**ev.kwargs)
 
     def _flush_import(self, events):
         by_actor = {}
@@ -89,7 +118,13 @@ class ActivityBatch:
     def _flush_grouped(self, events):
         groups = {}
         for ev in events:
-            gk = (ev.tenant.pk, ev.actor.pk if ev.actor else None, ev.key, ev.verb)
+            gk = (
+                ev.tenant.pk,
+                ev.actor.pk if ev.actor else None,
+                ev.key,
+                ev.verb,
+                ev.facility_id,
+            )
             groups.setdefault(gk, []).append(ev)
         for evs in groups.values():
             if len(evs) == 1:
@@ -113,6 +148,7 @@ class ActivityBatch:
                     "cantidad": n,
                     "items": items,
                 },
+                facility_id=first.facility_id,
             )
 
 
@@ -147,18 +183,31 @@ def activity_batch(import_module=None):
         logger.exception("No se pudo registrar la actividad del lote")
 
 
-def emit(tenant, actor, key, verb, plural, ntype, label, **kwargs):
-    """Notifica el evento, o lo acumula si hay un lote abierto."""
-    kwargs.update(tenant=tenant, actor=actor, ntype=ntype)
+def emit(tenant, actor, key, verb, plural, ntype, label, *, facility_id, alert=False, **kwargs):
+    """Notifica el evento, o lo acumula si hay un lote abierto.
+
+    `facility_id` es obligatorio, como en `notify_admins`: la sede del registro
+    (`None` si no tiene) o `TENANT_WIDE` si el evento no es de un registro con sede.
+
+    `alert=True` marca una alerta: en un lote no se resume ni se cuenta, sale tal
+    cual al terminar (ver el encabezado del módulo).
+    """
+    kwargs.update(tenant=tenant, actor=actor, ntype=ntype, facility_id=facility_id)
     batch = current_batch()
     if batch is not None:
-        batch.add(_Event(tenant, actor, key, verb, plural, ntype, kwargs, label))
+        batch.add(
+            _Event(tenant, actor, key, verb, plural, ntype, kwargs, label, facility_id, alert)
+        )
         return
     notify_admins(**kwargs)
 
 
 def log_csv_import(tenant, actor, module, *, created=0, updated=0, row_count=None):
-    """Una entrada resumen por importación CSV (`csv_import_request`)."""
+    """Una entrada resumen por importación CSV (`csv_import_request`).
+
+    Es de todo el tenant (`TENANT_WIDE`): solo trae el módulo y cuántas filas, no
+    qué registros ni de qué sede.
+    """
     from .labels import MODULE_LABELS
 
     label = MODULE_LABELS.get(module, module)
@@ -183,4 +232,5 @@ def log_csv_import(tenant, actor, module, *, created=0, updated=0, row_count=Non
             "updated": updated,
             "source": "server",
         },
+        facility_id=TENANT_WIDE,
     )
