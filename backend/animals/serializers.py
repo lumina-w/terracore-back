@@ -7,6 +7,7 @@ from core.fields import (
     RequiredFieldsOnCreateMixin,
     RequiredOnCreateCostField,
     RequiredOnCreateDateField,
+    TenantScopedPrimaryKeyRelatedField,
 )
 from core.validators import validate_not_future
 
@@ -46,6 +47,15 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
     required_on_create = {"sex": "El sexo"}
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     facility = PermittedFacilityField()
+    purposes = serializers.ListField(
+        child=serializers.ChoiceField(choices=Animal.Purpose.choices),
+        required=False,
+        allow_empty=True,
+    )
+    # The mother, set by a birth record: an animal of the same tenant.
+    mother = TenantScopedPrimaryKeyRelatedField(
+        queryset=Animal.objects.all(), required=False, allow_null=True
+    )
     purchase_price = RequiredOnCreateCostField(label="El precio de compra")
     acquired_at = RequiredOnCreateDateField(
         message="La fecha de adquisición es obligatoria. Si nació en la finca, usa su fecha de nacimiento."
@@ -68,6 +78,9 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "type",
             "breed",
             "sex",
+            "species",
+            "purposes",
+            "mother",
             "birth_date",
             "weight_kg",
             "health_status",
@@ -109,9 +122,22 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             return attrs[name]
         return getattr(self.instance, name, None) if self.instance is not None else None
 
+    def validate_purposes(self, value):
+        return list(dict.fromkeys(value))
+
     def validate(self, attrs):
         birth_date = self._merged(attrs, "birth_date")
         acquired_at = self._merged(attrs, "acquired_at")
+        mother = attrs.get("mother")
+        if mother is not None:
+            if self.instance is not None and mother.pk == self.instance.pk:
+                raise serializers.ValidationError({"mother": "Un animal no es su propia madre."})
+            if mother.sex and mother.sex != Animal.Sex.HEMBRA:
+                raise serializers.ValidationError({"mother": f"{mother.code} no es hembra."})
+            if birth_date and mother.birth_date and mother.birth_date >= birth_date:
+                raise serializers.ValidationError(
+                    {"mother": f"{mother.code} no puede haber nacido después de su cría."}
+                )
         if birth_date and acquired_at and acquired_at < birth_date:
             raise serializers.ValidationError(
                 {"acquired_at": "La fecha de adquisición no puede ser anterior al nacimiento."}

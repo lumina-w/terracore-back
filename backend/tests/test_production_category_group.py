@@ -34,11 +34,12 @@ def tenant_user(db):
     return tenant, user
 
 
-def _batch(tenant, product_type, **kwargs):
+def _batch(tenant, product_type, branch="pecuaria", **kwargs):
     return ProductionBatch.objects.create(
         tenant=tenant,
         date=date(2026, 5, 3),
         product_type=product_type,
+        branch=branch,
         quantity=Decimal("10.00"),
         unit="kg",
         **kwargs,
@@ -49,61 +50,61 @@ def _codes(response):
     return {b["product_type"] for b in response.data}
 
 
-def test_no_param_returns_both_halves(tenant_user):
+def test_no_param_returns_both_branches(tenant_user):
     """El consolidado es el comportamiento histórico y no debe cambiar."""
     tenant, user = tenant_user
     _batch(tenant, "leche")
-    _batch(tenant, "cultivo")
+    _batch(tenant, "cereales", branch="agricola")
 
     response = _client(user).get(BATCHES_URL)
 
     assert response.status_code == 200
-    assert _codes(response) == {"leche", "cultivo"}
+    assert _codes(response) == {"leche", "cereales"}
 
 
-def test_ganaderia_group(tenant_user):
+def test_ganaderia_is_the_livestock_branch(tenant_user):
     tenant, user = tenant_user
     _batch(tenant, "leche")
-    _batch(tenant, "queso")
-    _batch(tenant, "cultivo")
+    _batch(tenant, "huevos")
+    _batch(tenant, "cereales", branch="agricola")
 
     response = _client(user).get(BATCHES_URL, {"category_group": "ganaderia"})
 
-    assert _codes(response) == {"leche", "queso"}
+    assert _codes(response) == {"leche", "huevos"}
 
 
-def test_cultivos_group(tenant_user):
+def test_cultivos_is_the_crop_branch(tenant_user):
     tenant, user = tenant_user
-    _batch(tenant, "cultivo")
-    _batch(tenant, "cafe")
+    _batch(tenant, "cereales", branch="agricola")
+    _batch(tenant, "cafe_cacao", branch="agricola")
     _batch(tenant, "leche")
 
     response = _client(user).get(BATCHES_URL, {"category_group": "cultivos"})
 
-    assert _codes(response) == {"cultivo", "cafe"}
+    assert _codes(response) == {"cereales", "cafe_cacao"}
 
 
-def test_otro_shows_up_in_both(tenant_user):
+def test_otro_follows_its_own_branch(tenant_user):
     tenant, user = tenant_user
-    _batch(tenant, "otro")
+    _batch(tenant, "otro", branch="agricola")
 
     ganaderia = _client(user).get(BATCHES_URL, {"category_group": "ganaderia"})
     cultivos = _client(user).get(BATCHES_URL, {"category_group": "cultivos"})
 
-    assert _codes(ganaderia) == {"otro"}
+    assert _codes(ganaderia) == set()
     assert _codes(cultivos) == {"otro"}
 
 
 def test_group_combines_with_product_type(tenant_user):
     tenant, user = tenant_user
     _batch(tenant, "leche")
-    _batch(tenant, "queso")
+    _batch(tenant, "huevos")
 
     response = _client(user).get(
-        BATCHES_URL, {"category_group": "ganaderia", "product_type": "queso"}
+        BATCHES_URL, {"category_group": "ganaderia", "product_type": "huevos"}
     )
 
-    assert _codes(response) == {"queso"}
+    assert _codes(response) == {"huevos"}
 
 
 def test_invalid_group_is_a_400(tenant_user):
@@ -186,19 +187,20 @@ def test_crop_of_another_tenant_is_not_reachable(tenant_user):
     assert response.status_code == 400
 
 
-def test_crop_is_optional(tenant_user):
+@pytest.mark.no_default_origin
+def test_a_crop_batch_needs_its_cycle(tenant_user):
     _, user = tenant_user
 
     response = _client(user).post(
         BATCHES_URL,
         {
             "date": "2026-05-03",
-            "product_type": "cultivo",
+            "product_type": "cereales",
             "quantity": "500.00",
             "unit": "kg",
         },
         format="json",
     )
 
-    assert response.status_code == 201
-    assert response.data["crop"] is None
+    assert response.status_code == 400
+    assert "crop" in response.data["errors"]

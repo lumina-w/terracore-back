@@ -26,7 +26,7 @@ from core.audit import log_action
 from core.models import Tenant
 from crops.models import Crop
 from crops.services import reconcile_code
-from facilities.models import Facility
+from facilities.models import Facility, Location
 from facilities.services import (
     FACILITY_REQUIRED_CODE,
     FACILITY_REQUIRED_MSG,
@@ -39,7 +39,7 @@ from health.models import VaccineRecord
 from health.services import apply_health_event, return_vaccine_supply, undo_health_event
 from inventory.models import StockMovement, Supply, Tool
 from notifications.activity import activity_batch, current_batch
-from production.models import ProductionBatch
+from production.models import BatchMovement, ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
     consume_supply_for_batch,
@@ -52,12 +52,16 @@ from production.services import (
 from .serializers import (
     AnimalSyncSerializer,
     AnimalSyncWriteSerializer,
+    BatchMovementSyncSerializer,
+    BatchMovementSyncWriteSerializer,
     CropSyncSerializer,
     CropSyncWriteSerializer,
     ExpenseSyncSerializer,
     ExpenseSyncWriteSerializer,
     FacilitySyncSerializer,
     FacilitySyncWriteSerializer,
+    LocationSyncSerializer,
+    LocationSyncWriteSerializer,
     LossRecordSyncSerializer,
     LossRecordSyncWriteSerializer,
     PaymentSyncSerializer,
@@ -177,6 +181,8 @@ def _settle_batch_supplies(ctx, batch, validated):
     había. Un push reenviado no mueve nada: o llega con la `version` de antes y
     es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
     diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    if batch.voided_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado: ya no se puede editar."]})
     if "supplies_used" in validated:
         settle_batch_supplies(
             ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
@@ -190,8 +196,44 @@ def _return_batch_supplies(ctx, batch):
 
     `_apply_record` la llama con el lote bloqueado y todavía vivo: un segundo
     borrado del mismo lote lo encuentra ya borrado y se acepta sin devolver
-    otra vez, y uno con `version` vieja es un conflicto que no llega aquí."""
-    return_batch_supplies(ctx.tenant, batch, ctx.user)
+    otra vez, y uno con `version` vieja es un conflicto que no llega aquí. Un
+    lote anulado ya devolvió sus insumos."""
+    if batch.voided_at is None:
+        return_batch_supplies(ctx.tenant, batch, ctx.user)
+
+
+def _rename_location_everywhere(ctx, location, validated):
+    """Renaming a place offline renames its text in every record, as REST does."""
+    from facilities.services import rename_location
+
+    if validated.get("name") and validated["name"].strip() != location.name:
+        rename_location(location, validated["name"])
+
+
+def _check_batch_movement(ctx, movement):
+    """The same rules as `record_batch_movement` for an exit or an adjustment
+    pushed offline: the batch is not voided, an exit fits in what is left and an
+    adjustment does not leave it below zero. Then the batch status follows."""
+    from finance.ledger import available_quantity
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.select_for_update().get(pk=movement.batch_id)
+    if batch.voided_at is not None or batch.deleted_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado o eliminado: no admite salidas."]})
+    if available_quantity(batch) < 0:
+        raise ValidationError(
+            {"quantity": [f"La salida supera lo que queda del lote {batch.batch_code}."]}
+        )
+    refresh_batch_status(batch)
+
+
+def _refresh_movement_batch(ctx, movement):
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.filter(pk=movement.batch_id).first()
+    if batch is not None and batch.deleted_at is None:
+        # The movement row is still live here: the status follows once it is gone.
+        transaction.on_commit(lambda: refresh_batch_status(batch))
 
 
 def _stock_decimal(record, name):
@@ -453,6 +495,16 @@ SYNC_MODELS = (
         create_guard=_facility_limit_rejection,
         after_delete=_drop_facility_permissions,
     ),
+    # A place goes after its facility and before the records that name it.
+    SyncModel(
+        key="locations",
+        model=Location,
+        read_serializer=LocationSyncSerializer,
+        write_serializer=LocationSyncWriteSerializer,
+        audit_name="Location",
+        duplicate_error={"name": ["Ya existe una ubicación con ese nombre en esta sede."]},
+        before_update=_rename_location_everywhere,
+    ),
     SyncModel(
         key="animals",
         model=Animal,
@@ -508,9 +560,22 @@ SYNC_MODELS = (
         audit_name="ProductionBatch",
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
+        prefetch=("animals",),
         after_create=_consume_batch_supplies,
         before_update=_settle_batch_supplies,
         after_delete=_return_batch_supplies,
+    ),
+    SyncModel(
+        key="batch_movements",
+        model=BatchMovement,
+        read_serializer=BatchMovementSyncSerializer,
+        write_serializer=BatchMovementSyncWriteSerializer,
+        audit_name="BatchMovement",
+        duplicate_error={"detail": ["No se pudo guardar esta salida."]},
+        facility_field="batch__facility",
+        creator_field="created_by",
+        after_create=_check_batch_movement,
+        after_delete=_refresh_movement_batch,
     ),
     SyncModel(
         key="vaccine_records",

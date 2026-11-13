@@ -150,6 +150,9 @@ def farm(db):
             "quantity": "100",
             "unit": "L",
             "facility": fid,
+            # The milk came from A1, which was in the Potrero that day.
+            "animals": [a1.data["id"]],
+            "location": "Potrero",
             "cost": "30000",
             "sale_price": "2000",
             "supplies_used": [

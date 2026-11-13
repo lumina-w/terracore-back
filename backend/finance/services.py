@@ -596,7 +596,9 @@ def generate_statement(
 
 
 def _supplies_cost(batch):
-    """Suma quantity × unit_cost de cada insumo en supplies_used (JSON)."""
+    """Suma quantity × unit_cost de cada insumo en supplies_used (JSON), al costo
+    aplicado al consumir (`unit_cost` de la línea) o, en líneas anteriores, al
+    costo actual del insumo."""
     items = [item for item in (batch.supplies_used or []) if isinstance(item, dict)]
 
     # Resolve every referenced supply in one query instead of one per item. The
@@ -620,10 +622,12 @@ def _supplies_cost(batch):
             qty = Decimal(str(item.get("quantity") or 0))
         except TypeError, ValueError:
             continue
+        # The cost frozen on the line when it was consumed wins; the supply's
+        # current cost only prices a line saved before costs were frozen.
         supply_id = item.get("supply_id")
-        unit_cost = unit_costs.get(str(supply_id)) if supply_id else None
-        if unit_cost is None:
-            unit_cost = item.get("unit_cost")
+        unit_cost = item.get("unit_cost")
+        if unit_cost is None and supply_id:
+            unit_cost = unit_costs.get(str(supply_id))
         if unit_cost is None:
             continue
         total += qty * Decimal(str(unit_cost))

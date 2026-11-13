@@ -1,5 +1,6 @@
 import base64
 import json
+import uuid
 
 import pytest
 import requests
@@ -326,5 +327,119 @@ def _default_facility_on_creates(request, monkeypatch):
 
     def post(self, path, data=None, *args, **kwargs):
         return original(self, path, _with_default_facility(self, path, data), *args, **kwargs)
+
+    monkeypatch.setattr(APIClient, "post", post)
+
+
+# ── Origen por defecto de los lotes de producción ──────────────────────────────
+#
+# Un lote pecuario exige al menos un animal compatible en su sede y ubicación, y uno
+# agrícola su ciclo de cultivo (`production.services.validate_batch_origin`). Como
+# con la sede y los costos, la mayoría de los tests de lotes no trata de eso: el
+# `APIClient.post` crea un animal (o un cultivo) compatible y lo vincula a las altas,
+# filas de importe y registros nuevos de `/sync/` que no traen `animals` ni `crop`.
+# Los tests de la propia regla lo apagan con `pytestmark = pytest.mark.no_default_origin`.
+
+_TEST_PLACE = "Lote de pruebas"
+_BATCH_CREATE_PATH = "/api/v1/production/batches/"
+
+
+def _default_origin(tenant_id, record):
+    from animals.models import Animal
+    from crops.models import Crop
+    from production.catalog import AGRICOLA, type_branch
+    from production.models import LEGACY_TYPES
+
+    if not isinstance(record, dict) or record.get("deleted_at"):
+        return record
+    if "animals" in record or record.get("crop"):
+        return record
+    product_type = record.get("product_type")
+    product_type = LEGACY_TYPES.get(product_type, (product_type, ""))[0]
+    branch = record.get("branch") or type_branch(product_type)
+    if record.get("product_type") == "cultivo":
+        branch = AGRICOLA
+    facility_id = record.get("facility") or _default_facility_id(tenant_id)
+    if branch == AGRICOLA:
+        crop_types = {
+            "frutas": "frutales",
+            "cafe_cacao": "bebidas",
+            "forrajes": "forrajeros",
+        }
+        crop = Crop.objects.create(
+            tenant_id=tenant_id,
+            facility_id=facility_id,
+            code=f"TST-{uuid.uuid4().hex[:8]}",
+            type=crop_types.get(product_type, product_type if product_type != "otro" else "otro"),
+            name="Cultivo de pruebas",
+            variety="Criolla",
+            location=_TEST_PLACE,
+            area_hectares="100",
+            planting_date="2000-01-01",
+            planting_cost="0",
+            maintenance_cost="0",
+        )
+        return {**record, "crop": str(crop.pk)}
+    if product_type == "apicolas":
+        return {"location": _TEST_PLACE, **record}
+    kinds = {
+        "huevos": ("avicola", "gallina"),
+        "fibras": ("ovino", ""),
+    }
+    animal_type, species = kinds.get(product_type, ("bovino", ""))
+    animal = Animal.objects.create(
+        tenant_id=tenant_id,
+        facility_id=facility_id,
+        code=f"TST-{uuid.uuid4().hex[:8]}",
+        name="Animal de pruebas",
+        type=animal_type,
+        species=species,
+        breed="Criolla",
+        sex="hembra",
+        birth_date="2000-01-01",
+        acquired_at="2000-01-01",
+        weight_kg="100",
+        location=record.get("location") or _TEST_PLACE,
+        purchase_price="0",
+    )
+    return {"location": _TEST_PLACE, **record, "animals": [str(animal.pk)]}
+
+
+def _with_default_origin(client, path, data):
+    if not isinstance(data, dict):
+        return data
+    base = path.split("?")[0]
+    tenant_id = _tenant_id_of(client)
+    if tenant_id is None:
+        return data
+    if base == _BATCH_CREATE_PATH:
+        return _default_origin(tenant_id, data)
+    if base == _BATCH_CREATE_PATH + "import/" and isinstance(data.get("records"), list):
+        return {**data, "records": [_default_origin(tenant_id, r) for r in data["records"]]}
+    if base == _SYNC_PATH and isinstance(data.get("production_batches"), list):
+        from production.models import ProductionBatch
+
+        records = []
+        for r in data["production_batches"]:
+            try:
+                new = (
+                    isinstance(r, dict)
+                    and not ProductionBatch.objects.filter(pk=r.get("id")).exists()
+                )
+            except ValidationError, ValueError:
+                new = False
+            records.append(_default_origin(tenant_id, r) if new else r)
+        return {**data, "production_batches": records}
+    return data
+
+
+@pytest.fixture(autouse=True)
+def _default_origin_on_creates(request, monkeypatch):
+    if request.node.get_closest_marker("no_default_origin"):
+        return
+    original = APIClient.post
+
+    def post(self, path, data=None, *args, **kwargs):
+        return original(self, path, _with_default_origin(self, path, data), *args, **kwargs)
 
     monkeypatch.setattr(APIClient, "post", post)

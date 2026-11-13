@@ -90,8 +90,7 @@ REQUIRED = [
     ("/api/v1/crops/", _crop, "location", Crop),
     ("/api/v1/inventory/supplies/", _supply, "quantity", Supply),
     ("/api/v1/inventory/supplies/", _supply, "min_quantity", Supply),
-    ("/api/v1/inventory/supplies/", _supply, "supplier", Supply),
-    ("/api/v1/inventory/supplies/", _supply, "last_purchase", Supply),
+    ("/api/v1/inventory/supplies/", _supply, "min_quantity", Supply),
     ("/api/v1/inventory/tools/", _tool, "last_maintenance", Tool),
     ("/api/v1/production/batches/", _batch, "hours_worked", ProductionBatch),
 ]
@@ -269,9 +268,20 @@ class TestRequiredOnCreate:
         assert resp.status_code == 400
         assert "phone" in resp.data["errors"]
 
+    @pytest.mark.no_default_costs
+    def test_a_supply_with_no_purchase_on_record_is_accepted(self, world):
+        # Stock already on the farm: no supplier and no last purchase yet.
+        body = _drop(_drop(_full(world, _supply), "supplier"), "last_purchase")
+        resp = world["client"].post(
+            "/api/v1/inventory/supplies/", {**body, "unit_cost": "0"}, format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert resp.data["supplier"] == ""
+        assert resp.data["last_purchase"] is None
+
     def test_import_row_is_rejected_with_a_readable_error(self, world):
         c = world["client"]
-        row = _drop(_full(world, _supply), "supplier")
+        row = _drop(_full(world, _supply), "min_quantity")
         resp = c.post("/api/v1/inventory/supplies/import/", {"records": [row]}, format="json")
         assert resp.status_code == 400
         assert "obligatorio" in resp.data["errors"][0]["detail"]
@@ -282,10 +292,14 @@ class TestRequiredOnCreate:
 
     def test_sync_push_is_rejected_into_rejections(self, world):
         c = world["client"]
-        record = {"id": str(uuid.uuid4()), "version": 1, **_drop(_full(world, _supply), "supplier")}
+        record = {
+            "id": str(uuid.uuid4()),
+            "version": 1,
+            **_drop(_full(world, _supply), "min_quantity"),
+        }
         resp = c.post(SYNC_URL, {"supplies": [record]}, format="json")
         assert resp.data["accepted"] == []
-        assert resp.data["rejected"][0]["errors"]["supplier"]
+        assert resp.data["rejected"][0]["errors"]["min_quantity"]
         loss = {"id": str(uuid.uuid4()), "version": 1, **_drop(_loss(world), "quantity")}
         resp = c.post(SYNC_URL, {"losses": [loss]}, format="json")
         assert resp.data["rejected"][0]["errors"]["quantity"]

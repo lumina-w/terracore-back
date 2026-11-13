@@ -85,7 +85,7 @@ class TestBatchCode:
         resp = _client(user).post(
             BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-03"), format="json"
         )
-        assert resp.data["batch_code"] == "LCH-2026-05-03-001"
+        assert resp.data["batch_code"] == "LEC-001"
 
     def test_sequential_increments_per_day_and_type(self, tenant_user):
         _, user = tenant_user
@@ -96,10 +96,10 @@ class TestBatchCode:
         r2 = c.post(
             BATCHES_URL, _batch_payload(product_type="carne", date="2026-05-03"), format="json"
         )
-        assert r1.data["batch_code"] == "CRN-2026-05-03-001"
-        assert r2.data["batch_code"] == "CRN-2026-05-03-002"
+        assert r1.data["batch_code"] == "CAR-001"
+        assert r2.data["batch_code"] == "CAR-002"
 
-    def test_different_days_restart_sequence(self, tenant_user):
+    def test_the_sequence_runs_per_type_across_days(self, tenant_user):
         _, user = tenant_user
         c = _client(user)
         r1 = c.post(
@@ -108,18 +108,42 @@ class TestBatchCode:
         r2 = c.post(
             BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-02"), format="json"
         )
-        assert r1.data["batch_code"].endswith("-001")
-        assert r2.data["batch_code"].endswith("-001")
+        r3 = c.post(
+            BATCHES_URL, _batch_payload(product_type="huevos", date="2026-05-02"), format="json"
+        )
+        assert r1.data["batch_code"] == "LEC-001"
+        assert r2.data["batch_code"] == "LEC-002"
+        assert r3.data["batch_code"] == "HUE-001"
+
+    def test_old_codes_are_kept_and_skipped(self, tenant_user):
+        tenant, user = tenant_user
+        ProductionBatch.objects.create(
+            tenant=tenant,
+            batch_code="LCH-2026-05-03-001",
+            date="2026-05-03",
+            product_type="leche",
+            quantity="1",
+            unit="L",
+        )
+        resp = _client(user).post(
+            BATCHES_URL, _batch_payload(product_type="leche", date="2026-05-04"), format="json"
+        )
+        assert resp.data["batch_code"] == "LEC-001"
 
     @pytest.mark.parametrize(
         "product_type,prefix",
         [
-            ("leche", "LCH"),
-            ("carne", "CRN"),
-            ("huevo", "HVO"),
-            ("miel", "MIL"),
-            ("lana", "LNA"),
+            ("leche", "LEC"),
+            ("carnes", "CAR"),
+            ("huevos", "HUE"),
+            ("apicolas", "API"),
+            ("fibras", "FIB"),
+            ("cereales", "CER"),
+            ("cafe_cacao", "CAF"),
             ("otro", "OTR"),
+            # Old types an offline client may still push.
+            ("huevo", "HUE"),
+            ("miel", "API"),
         ],
     )
     def test_prefix_per_product_type(self, tenant_user, product_type, prefix):

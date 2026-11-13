@@ -26,6 +26,10 @@ ALLOWED_ORDERING = {
     "-health_status",
     "type",
     "-type",
+    "species",
+    "-species",
+    "mother__code",
+    "-mother__code",
 }
 
 
@@ -78,6 +82,28 @@ def get_filtered_animals(tenant, params, user=None) -> object:
         for loc in locations:
             q |= Q(location__icontains=loc)
         qs = qs.filter(q)
+
+    # ── species (multi-valor, exacto sin mayúsculas) ──────────────────────────
+    species = params.getlist("species")
+    if species:
+        q = Q()
+        for sp in species:
+            q |= Q(species__iexact=sp)
+        qs = qs.filter(q)
+
+    # ── purpose (multi-valor: tiene alguna de ellas) ──────────────────────────
+    purposes = params.getlist("purpose")
+    if purposes:
+        q = Q()
+        for p in purposes:
+            # `purposes` is a JSON list: match the quoted value, portable to SQLite.
+            q |= Q(purposes__icontains=f'"{p}"')
+        qs = qs.filter(q)
+
+    # ── mother (código o nombre de la madre) ──────────────────────────────────
+    mother = params.get("mother", "").strip()
+    if mother:
+        qs = qs.filter(Q(mother__code__icontains=mother) | Q(mother__name__icontains=mother))
 
     # ── breed (multi-valor, icontains OR) ─────────────────────────────────────
     breeds = params.getlist("breed")

@@ -210,3 +210,44 @@ def save_facility(serializer, **extra):
             return serializer.save(**extra)
     except IntegrityError:
         raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None
+
+
+def rename_location(location, new_name):
+    """Rename a catalog place and the same text (case-insensitive, same facility)
+    everywhere it is written: animals and their location history, crops,
+    supplies, production batches and health events. With `.update()`, never
+    `.save()`: `Animal.save()` would log the rename as a move to a new place."""
+    from animals.models import Animal, AnimalLocation
+    from crops.models import Crop
+    from health.models import VaccineRecord
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    old = location.name
+    new_name = new_name.strip()
+    if old == new_name:
+        return location
+    scope = {"tenant_id": location.tenant_id, "location__iexact": old}
+    with transaction.atomic():
+        for model in (Animal, AnimalLocation, Crop, Supply, ProductionBatch, VaccineRecord):
+            model.objects.filter(facility_id=location.facility_id, **scope).update(
+                location=new_name
+            )
+        location.name = new_name
+    return location
+
+
+def save_location(serializer, **extra):
+    """Create or rename a place of the catalog. A name already used by another
+    live place of the same facility (any case) is a field error, not a 500."""
+    instance = serializer.instance
+    new_name = serializer.validated_data.get("name")
+    try:
+        with transaction.atomic():
+            if instance is not None and new_name and new_name.strip() != instance.name:
+                rename_location(instance, new_name)
+            return serializer.save(**extra)
+    except IntegrityError:
+        raise ValidationError(
+            {"name": ["Ya existe una ubicación con ese nombre en esta sede."]}
+        ) from None

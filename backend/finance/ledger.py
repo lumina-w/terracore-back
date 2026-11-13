@@ -64,8 +64,15 @@ def sold_quantity(batch, exclude_sale=None):
 
 
 def available_quantity(batch, exclude_sale=None):
-    """What the batch still has to sell: its quantity minus its live sales."""
-    return Decimal(str(batch.quantity or 0)) - sold_quantity(batch, exclude_sale)
+    """What the batch still has: its quantity minus its live sales and exits,
+    plus its adjustments (`production.services.movements_delta`)."""
+    from production.services import movements_delta
+
+    return (
+        Decimal(str(batch.quantity or 0))
+        - sold_quantity(batch, exclude_sale)
+        + movements_delta(batch)
+    )
 
 
 def batch_unit_cost(batch):

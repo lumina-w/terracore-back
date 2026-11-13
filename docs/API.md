@@ -704,7 +704,7 @@ Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran p
 | Módulo | Obligatorios nuevos al crear |
 |--------|------------------------------|
 | Cultivos | `name`, `variety`, `location` |
-| Insumos | `quantity`, `min_quantity`, `supplier`, `last_purchase` |
+| Insumos | `quantity`, `min_quantity` |
 | Herramientas | `last_maintenance` |
 | Producción | `hours_worked` |
 | Salud animal | `dose`, `unit` |
@@ -718,6 +718,8 @@ Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran p
   `Purchase.notes`, `Supplier.notes`. `LossRecord.description` es el único texto libre de una pérdida
   (su "nota").
 - `code` de insumos, herramientas y vacunas: identificador asignado, puede quedar vacío.
+- `Supply.supplier` y `Supply.last_purchase`: un insumo puede estar en la finca sin una compra
+  registrada (la carga inicial); una compra de Finanzas trae los dos.
 - Campos con valor por defecto con sentido: `Animal.health_status` (sano), `Crop.status` (activo, derivado del cierre),
   `Tool.condition` (bueno), `VaccineRecord.result` (pendiente), `Purchase.status` (pendiente),
   `Supplier.is_active` (activo).
@@ -863,6 +865,17 @@ solo cuando el borrado de todos ya quedó guardado.
 
 ---
 
+
+#### Especie, finalidad productiva y madre
+
+`species` (texto; en aves `Gallina`, `Codorniz`...), `purposes` (lista de `leche`,
+`huevos_consumo`, `huevos_fertiles`, `reproduccion`, `carne`, `fibra`; vacía = sin
+marcar) y `mother` (uuid de una hembra del tenant nacida antes; el registro de
+nacimiento). Deciden qué animales puede vincular un lote de producción. El listado filtra
+por `?species=` y `?purpose=` (multivalor) y `?mother=` (código o nombre), y ordena por
+`species` y `mother__code`. `exit_reason` admite `beneficio` (sale del hato y su carne es
+un lote de producción).
+
 ### Crops — `/api/v1/crops/`
 
 Registro de cultivos, con la misma forma que Animals: alcance por tenant, código
@@ -975,7 +988,7 @@ Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
 | `GET` | `/inventory/supplies/{id}/movements/` | Paginated movement history for that supply |
 
 **Supply fields:** `id`, `facility`, `code`, `name`, `category`, `quantity`,
-`min_quantity`, `unit`, `supplier`, `last_purchase`, `unit_cost`, `nota`,
+`min_quantity`, `unit`, `supplier` (opcional), `last_purchase` (opcional), `unit_cost`, `nota`,
 `content_per_unit` y `content_unit` (equivalencia de presentación, opcional y siempre en pareja: cuánto
 de `content_unit` trae cada `unit`, `200` `ml` por `caja`; con ella una dosis en ml se descuenta de un
 stock en cajas, ver Health), `is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
@@ -1146,6 +1159,9 @@ tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-ob
 | `DELETE` | `/production/batches/{id}/` | Soft-delete batch; devuelve a los insumos lo que tenía descontado |
 | `POST` | `/production/batches/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 | `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin); devuelve el stock de cada lote |
+| `POST` | `/production/batches/{id}/void/` | Anula un lote cargado por error (`{"reason"}`): devuelve sus insumos y lo deja `anulado` |
+| `GET`, `POST` | `/production/movements/` | Salidas y ajustes de existencias de los lotes (`?batch=<uuid>`) |
+| `DELETE` | `/production/movements/{id}/` | Borra una salida o un ajuste; el saldo del lote vuelve |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
 cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
@@ -1162,8 +1178,73 @@ esta fila...", el mismo de los `import/` de inventario); el texto de la
 excepción ya no se devuelve, queda solo en el log del servidor.
 
 `batch_code` es de solo lectura: el servidor lo genera al guardar, con el
-formato `PREFIJO-YYYY-MM-DD-NNN` (prefijo por `product_type`, secuencial por
-día y tenant). Enviarlo no tiene efecto.
+formato `PREFIJO-NNN` (`HUE-001`; prefijo por `product_type`, secuencial por
+tenant y prefijo, sin reutilizar números de lotes borrados). Los códigos
+anteriores (`LCH-2026-05-03-001`) se conservan. Enviarlo no tiene efecto.
+
+#### Rama, tipo de producción y producto
+
+`branch` (`pecuaria`/`agricola`) es la rama del lote; `product_type` el tipo de
+producción, que fija el prefijo del ID; `product`, texto libre, lo que se obtuvo
+dentro del tipo (`Huevo de gallina`). La rama sale del tipo; solo `otro` la toma del
+cuerpo (o del ciclo: con `crop` es agrícola).
+
+| Rama | `product_type` (prefijo) |
+|---|---|
+| `pecuaria` | `leche` (LEC), `huevos` (HUE), `carnes` (CAR), `apicolas` (API), `fibras` (FIB) |
+| `agricola` | `cereales` (CER), `leguminosas` (LEG), `frutas` (FRU), `hortalizas` (HOR), `raices` (RAI), `cafe_cacao` (CAF), `oleaginosas` (OLE), `azucareros` (AZU), `forrajes` (FOR) |
+| las dos | `otro` (OTR) |
+
+Los tipos anteriores se siguen aceptando al escribir (un cliente offline puede
+empujar un lote viejo) y se guardan como el nuevo: `huevo`→`huevos`, `carne`→`carnes`,
+`queso`→`leche` (producto Queso), `miel`→`apicolas` (Miel), `lana`→`fibras` (Lana),
+`cafe`→`cafe_cacao`, `cultivo`→`otro` agrícola. La migración `production.0012` hizo lo
+mismo con los lotes guardados.
+
+#### Origen del lote
+
+Al crear, y al cambiar el origen, el producto, la ubicación o la fecha de un lote que
+ya tiene origen (`production.services.validate_batch_origin`):
+
+- **Pecuaria:** `animals` (lista de uuid) con al menos un animal, salvo `apicolas`.
+  Cada animal tiene que ser compatible con el producto (tipo, especie, sexo y una
+  finalidad productiva que sirva; un animal sin finalidades marcadas no se excluye),
+  haber estado en el hato y en la sede y la `location` del lote en la fecha del lote
+  (`Animal.location_on`). La carne sale de un animal dado de baja por `beneficio`.
+  `location` es obligatoria.
+- **Agrícola:** `crop` obligatorio, de la sede del lote, de una categoría que da ese
+  tipo, sembrado antes de la fecha y sin cerrar antes. El lote toma la sede y la
+  `location` del ciclo. `area_hectares` es el **área cosechada** y no supera la
+  sembrada del ciclo.
+
+Un ciclo alimenta varios lotes. Los lotes guardados antes del origen se editan sin él.
+
+#### Existencias: estado, salidas, ajustes y anulación
+
+`status` es de solo lectura: `disponible`, `agotado` (cuando `available_quantity`, la
+cantidad menos sus ventas y salidas más sus ajustes, llega a 0) o `anulado`. Lo
+recalcula cada salida, ajuste o venta (`production.services.refresh_batch_status`).
+
+`POST /production/movements/` con `kind`:
+
+- `salida`: `reason` `consumo_interno`, `perdida`, `donacion` u `otro` (con
+  `reason_detail`), `quantity` > 0 que no pase de lo que queda, `date` desde la del lote.
+  Una venta no es una salida: es un `Sale` de Finanzas con el lote.
+- `ajuste`: corrección de la cantidad, `quantity` con signo, `reason_detail` obligatorio;
+  no puede dejar el saldo por debajo de 0. El servidor guarda `reason: correccion`.
+
+`POST .../{id}/void/` anula: devuelve los insumos consumidos (entradas "Producción
+registrada"), borra sus salidas y deja `voided_at` y `void_reason`; el lote queda en el
+historial y ya no se edita. Con ventas o gastos vinculados vivos responde `400`. Las
+salidas viajan por `/sync/` (`batch_movements`); anular necesita conexión.
+
+#### Costo aplicado de los insumos
+
+Al consumir, cada línea de `supplies_used` con `supply_id` guarda `unit_cost`, el costo
+del insumo en ese momento, y el `StockMovement` de la salida lo guarda en
+`applied_unit_cost` con el lote en `batch`. El costo del lote usa ese valor congelado:
+si después cambia el costo del insumo, el lote conserva el suyo. Las líneas anteriores
+se valoran al costo actual del insumo.
 
 **`supplies_used`** acepta líneas `{"supply_id": "uuid", "quantity": n, ...}`.
 Cada `supply_id` con stock vivo en una sede permitida descuenta del insumo y
@@ -1244,23 +1325,16 @@ definitivo y su devolución también.
 
 #### Filtro `?category_group=ganaderia|cultivos`
 
-Corta el listado por la mitad del negocio a la que pertenece el tipo de producto:
-
-| Grupo | `product_type` |
-|---|---|
-| `ganaderia` | `leche`, `huevo`, `carne`, `queso`, `miel`, `lana`, `otro` |
-| `cultivos` | `cultivo`, `frutas`, `hortalizas`, `cafe`, `otro` |
-
-`otro` aparece en los dos a propósito: es el cajón de sastre, y dejarlo fuera de
-un grupo escondería lotes de todo listado filtrado. Sin el parámetro se devuelve
-el consolidado de ambos grupos, que es el comportamiento de siempre. Se combina
-con `product_type`: el filtro más estrecho manda.
+Corta el listado por rama: `ganaderia` es `branch=pecuaria` y `cultivos` es
+`branch=agricola`. Un lote `otro` sale en la rama que tiene guardada. Sin el
+parámetro se devuelve el consolidado, que es el comportamiento de siempre. Se
+combina con `product_type`: el filtro más estrecho manda.
 
 #### Campo `crop`
 
 El lote acepta un `crop` opcional (uuid de `/crops/`) para trazar de qué cultivo
-salió. Solo lo admiten los `product_type` del grupo `cultivos`; en un lote
-ganadero la API responde `400`. Los lotes existentes lo tienen en `null`.
+salió. Es obligatorio en la rama agrícola y no se admite en la pecuaria (ver
+"Origen del lote").
 
 #### Costo y precio obligatorios al crear
 
@@ -1273,7 +1347,8 @@ anterior con `null` se sigue editando sin mandarlos. `hours_worked` es solo info
 convierte en dinero (no hay tarifa por hora).
 
 **Costo por lote (`/finance/batch-costs/`).** `other_cost` = el `cost` del lote, `supplies_cost` =
-insumos consumidos (`supplies_used` x `unit_cost` del insumo), `total_cost` = la suma (más
+insumos consumidos (`supplies_used` x el `unit_cost` congelado de cada línea, o el del insumo en
+líneas anteriores), `total_cost` = la suma (más
 `labor_cost` y `health_cost`, hoy en 0), `revenue` = `quantity x sale_price`, `margin` = `revenue -
 total_cost`. El P&L (`gastos.produccion`) suma el `cost` de los lotes del mes: la misma base que
 `other_cost`; los insumos del lote se gastaron al entrar al stock, así que el P&L no los vuelve a
@@ -2388,6 +2463,19 @@ Reglas:
   (`/finance/purchases/?facility=`), que es donde el dato existe.
 
 ---
+
+
+#### Ubicaciones de cada sede (`/api/v1/facilities/locations/`)
+
+Catálogo de lugares dentro de una sede (Potrero 1, Gallinero 2, Bodega), compartido por
+Animales, Cultivos, Insumos y Producción. Los registros guardan la ubicación como texto;
+el catálogo es la lista que ofrecen los formularios. CRUD para Operario y Admin
+(`?facility=<uuid>` filtra), acotado a las sedes permitidas. El nombre es único por sede
+sin distinguir mayúsculas. Renombrar (`PATCH name`) renombra el mismo texto, sin
+mayúsculas y en la misma sede, en animales y su historial de ubicaciones, cultivos,
+insumos, lotes y eventos de salud (`facilities.services.rename_location`, con `.update()`:
+no cuenta como traslado). Borrar solo la quita del catálogo. Viaja por `/sync/`
+(`locations`).
 
 ### Exports (`/api/v1/exports/`)
 

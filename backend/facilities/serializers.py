@@ -1,9 +1,9 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from core.fields import TenantScopedPrimaryKeyRelatedField
+from core.fields import PermittedFacilityField, TenantScopedPrimaryKeyRelatedField
 
-from .models import Facility, UserFacilityPermission
+from .models import Facility, Location, UserFacilityPermission
 
 User = get_user_model()
 
@@ -52,3 +52,23 @@ class UserFacilityPermissionSerializer(serializers.ModelSerializer):
         model = UserFacilityPermission
         fields = ["id", "user", "facility", "role", "user_role", "has_all_access", "created_at"]
         read_only_fields = ["id", "created_at"]
+
+
+class LocationSerializer(serializers.ModelSerializer):
+    facility = PermittedFacilityField()
+
+    class Meta:
+        model = Location
+        fields = ["id", "facility", "name", "created_at", "version"]
+        read_only_fields = ["id", "created_at", "version"]
+
+    def validate_name(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("El nombre de la ubicación es obligatorio.")
+        return value
+
+    def validate_facility(self, value):
+        if self.instance is not None and value != self.instance.facility:
+            raise serializers.ValidationError("Una ubicación no se cambia de sede.")
+        return value

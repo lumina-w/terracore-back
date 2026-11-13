@@ -28,7 +28,7 @@ from animals.serializers import AnimalSerializer
 from core.mixins import SyncFieldsMixin, VersionedUpdateMixin
 from core.models import Tenant
 from crops.models import Crop
-from facilities.models import Facility
+from facilities.models import Facility, Location
 from finance.models import (
     Expense,
     LossRecord,
@@ -42,7 +42,7 @@ from finance.models import (
 )
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool
-from production.models import ProductionBatch
+from production.models import BatchMovement, ProductionBatch
 
 pytestmark = pytest.mark.django_db
 
@@ -305,6 +305,8 @@ def test_every_routed_update_of_a_synced_model_bumps_version():
         WorkLog,
         Sale,
         Payment,
+        Location,
+        BatchMovement,
     }
 
 

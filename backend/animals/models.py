@@ -34,7 +34,17 @@ class Animal(SyncFieldsMixin, models.Model):
     class ExitReason(models.TextChoices):
         VENTA = "venta", "Venta"
         MUERTE = "muerte", "Muerte"
+        # Slaughter: the animal leaves the herd and its meat becomes a production batch.
+        BENEFICIO = "beneficio", "Beneficio"
         OTRO = "otro", "Otro"
+
+    class Purpose(models.TextChoices):
+        LECHE = "leche", "Leche"
+        HUEVOS_CONSUMO = "huevos_consumo", "Huevos para consumo"
+        HUEVOS_FERTILES = "huevos_fertiles", "Huevos fértiles"
+        REPRODUCCION = "reproduccion", "Reproducción"
+        CARNE = "carne", "Carne"
+        FIBRA = "fibra", "Fibra"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="animals")
@@ -44,6 +54,15 @@ class Animal(SyncFieldsMixin, models.Model):
     breed = models.CharField(max_length=100)
     # Obligatorio al crear (serializer); vacío en la base para los animales anteriores.
     sex = models.CharField(max_length=10, choices=Sex.choices, blank=True, default="")
+    # Species inside the type where it matters (aves: gallina, codorniz, pato...).
+    species = models.CharField(max_length=50, blank=True, default="")
+    # Productive purposes, several per animal (`Purpose` values). Empty means not
+    # marked: a production batch does not exclude it.
+    purposes = models.JSONField(default=list, blank=True)
+    # The mother, when the animal was born in the herd (birth record).
+    mother = models.ForeignKey(
+        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="offspring"
+    )
     birth_date = models.DateField()
     weight_kg = models.DecimalField(max_digits=7, decimal_places=2)
     health_status = models.CharField(

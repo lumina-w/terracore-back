@@ -11,13 +11,12 @@ from .models import StockMovement, Supply, Tool
 
 
 class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
-    # Opcionales a propósito: `code` (identificador asignado, se puede dejar vacío) y
-    # `nota`. Todo lo demás se pide al crear.
+    # Opcionales a propósito: `code` (identificador asignado, se puede dejar vacío),
+    # `nota`, y `supplier` y `last_purchase`: un insumo puede estar en la finca sin una
+    # compra registrada; la compra de Finanzas trae los dos. Todo lo demás se pide al crear.
     required_on_create = {
         "quantity": "La cantidad",
         "min_quantity": "La cantidad mínima",
-        "supplier": "El proveedor",
-        "last_purchase": "La fecha de última compra",
     }
     is_low_stock = serializers.BooleanField(read_only=True)
     facility = PermittedFacilityField()

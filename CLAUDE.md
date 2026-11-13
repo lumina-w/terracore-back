@@ -271,6 +271,31 @@ consumo, mueven `updated_at` del insumo y no su `version`. Un camino nuevo que c
 borre un lote pasa por `settle_batch_supplies`; el cliente nunca ajusta el stock de un lote a mano. No
 existe restaurar un lote borrado. Detalle en `docs/API.md § Editar y borrar: el stock sigue al lote`.
 
+## Producción: rama, origen y existencias
+
+Un `ProductionBatch` tiene `branch` (`pecuaria`/`agricola`), `product_type` (fija el prefijo del ID
+`PREFIJO-NNN`, `production.models.next_batch_code`) y `product` (texto libre). El catálogo de tipos,
+ramas y qué animales o ciclos sirven para cada producto vive en `production/catalog.py`; los tipos
+anteriores (`huevo`, `miel`...) se aceptan al escribir (`LEGACY_TYPES`).
+
+- **Origen** (`production.services.validate_batch_origin`, desde el serializer, así que vale por
+  REST, importe y `/sync/`): pecuario = `animals` compatibles, en la sede y la ubicación del lote en
+  su fecha (`Animal.location_on`); agrícola = un `crop` de la sede que da ese tipo, del que el lote
+  toma sede y ubicación. Los lotes anteriores sin origen se editan sin él. En los tests,
+  `conftest.py` crea un animal o un ciclo compatible para las altas que no traen origen;
+  `pytest.mark.no_default_origin` lo apaga.
+- **Existencias**: `status` es derivado (`refresh_batch_status`): `agotado` cuando
+  `finance.ledger.available_quantity` (cantidad menos ventas y salidas, más ajustes) llega a 0,
+  `anulado` con `voided_at`. Las salidas y ajustes son `BatchMovement` (`record_batch_movement`;
+  una venta es un `finance.Sale`). Anular (`void_batch`) devuelve los insumos y se niega con ventas o
+  gastos vinculados; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
+- **Costo aplicado**: al consumir, cada línea de `supplies_used` guarda el `unit_cost` del insumo
+  (`stamp_applied_costs`) y el `StockMovement` lo guarda en `applied_unit_cost` con su `batch`.
+  `finance.services._supplies_cost` usa ese valor congelado primero.
+- **Ubicaciones**: `facilities.Location` es el catálogo por sede; los registros guardan la ubicación
+  como texto y `rename_location` renombra ese texto en todos (con `.update()`, para que
+  `Animal.save()` no lo registre como traslado).
+
 ## Salud animal: dos fechas, dos estados
 
 `VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
@@ -356,15 +381,15 @@ backend/
   animals/       # Animal
   crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
-  production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
+  production/    # ProductionBatch (rama, origen en animales o un ciclo de Crop, existencias) y BatchMovement (salidas y ajustes); catalog.py: tipos y compatibilidad
   health/        # VaccineRecord = evento de salud tipado (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem, Worker, Expense, WorkLog, Sale, Payment (ledger.py: resultado, caja y saldos); CRUD por plan
-  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
+  facilities/    # Facility, Location (catálogo de ubicaciones por sede), UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
   notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
-  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
+  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, locations, animals, crops, supplies, tools, suppliers, production_batches, batch_movements, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
 

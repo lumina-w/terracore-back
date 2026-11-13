@@ -119,6 +119,18 @@ class StockMovement(models.Model):
         blank=True,
         help_text="Costo por unidad pagado en este movimiento; solo si es un gasto (COP)",
     )
+    # Cost per unit charged to what consumed the supply (a production batch), frozen
+    # when the consumption is recorded: a later price change does not move it.
+    # Unlike `unit_cost` it is not an expense of its own.
+    applied_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # The batch that consumed (or returned) the stock, when there is one.
+    batch = models.ForeignKey(
+        "production.ProductionBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()

@@ -136,7 +136,7 @@ class TestSuppliesCostQueryCount:
         batch = ProductionBatch.objects.create(
             tenant=tenant,
             date=date.today() - timedelta(days=1),
-            product_type=ProductionBatch.ProductType.HUEVO,
+            product_type=ProductionBatch.ProductType.HUEVOS,
             quantity=1,
             unit="u",
             supplies_used=[{"quantity": 3, "unit_cost": 7}],

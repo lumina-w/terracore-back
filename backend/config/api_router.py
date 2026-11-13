@@ -4,7 +4,7 @@ from animals.views import AnimalViewSet
 from crops.views import CropViewSet
 from health.views import VaccineRecordViewSet
 from inventory.views import StockMovementViewSet, SupplyViewSet, ToolViewSet
-from production.views import ProductionBatchViewSet
+from production.views import BatchMovementViewSet, ProductionBatchViewSet
 
 router = DefaultRouter()
 router.register("animals", AnimalViewSet, basename="animal")
@@ -13,6 +13,7 @@ router.register("inventory/supplies", SupplyViewSet, basename="supply")
 router.register("inventory/tools", ToolViewSet, basename="tool")
 router.register("inventory/movements", StockMovementViewSet, basename="stock-movement")
 router.register("production/batches", ProductionBatchViewSet, basename="production-batch")
+router.register("production/movements", BatchMovementViewSet, basename="batch-movement")
 router.register("health/vaccines", VaccineRecordViewSet, basename="vaccine-record")
 
 # `salud-animal/vacunas`, `salud-animal/vacunaciones` and `salud-animal/dosis`

@@ -20,8 +20,8 @@ from animals.serializers import AnimalSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from crops.models import Crop
 from crops.serializers import CropSerializer
-from facilities.models import Facility
-from facilities.serializers import FacilitySerializer
+from facilities.models import Facility, Location
+from facilities.serializers import FacilitySerializer, LocationSerializer
 from finance.models import (
     Expense,
     LossRecord,
@@ -48,8 +48,8 @@ from health.models import VaccineRecord
 from health.serializers import VaccineRecordSerializer
 from inventory.models import Supply, Tool
 from inventory.serializers import SupplySerializer, ToolSerializer
-from production.models import ProductionBatch
-from production.serializers import ProductionBatchSerializer
+from production.models import BatchMovement, ProductionBatch
+from production.serializers import BatchMovementSerializer, ProductionBatchSerializer
 
 
 def _with_fields(base_fields, *extra):
@@ -282,4 +282,26 @@ class SaleSyncWriteSerializer(SaleSerializer):
 
 
 class PaymentSyncWriteSerializer(PaymentSerializer):
+    pass
+
+
+class BatchMovementSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = BatchMovement
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class BatchMovementSyncWriteSerializer(BatchMovementSerializer):
+    pass
+
+
+class LocationSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Location
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class LocationSyncWriteSerializer(LocationSerializer):
     pass
