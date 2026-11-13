@@ -54,6 +54,7 @@ class TenantMiddleware:
         {
             # De la cuenta del usuario, no de los datos del tenant.
             "/api/v1/auth/users/me/change-password/",
+            "/api/v1/auth/users/me/accept-terms/",
             # Activar una licencia es lo que vuelve a poner `active=True`.
             "/api/v1/billing/activate/",
         }
@@ -117,6 +118,14 @@ class TenantMiddleware:
                 user = None
                 if "tenant_id" in validated:
                     user = self._resolve_user(validated.get("user_id"), validated.get("tenant_id"))
+                if user is not None:
+                    from accounts.services import session_is_current
+
+                    # Un token de antes de un cambio de contraseña es de una sesión
+                    # cerrada: tampoco resuelve tenant, para que responda el 401 de
+                    # abajo y no el 403 de cuenta inactiva o de solo lectura.
+                    if not session_is_current(user, validated):
+                        user = None
                 if user is None:
                     # Token firmado sin claim `tenant_id`, o cuyo tenant no es un
                     # UUID, no existe o no es el del usuario: es una credencial
@@ -166,6 +175,9 @@ class TrialExpiredMiddleware:
             "/api/v1/auth/reset-password/",
             "/api/v1/auth/logout/",
             "/api/v1/auth/users/me/change-password/",
+            # Aceptar los Términos es de la persona, no del tenant: una cuenta de
+            # solo lectura también tiene que poder pasar esa pantalla.
+            "/api/v1/auth/users/me/accept-terms/",
             "/api/v1/billing/activate/",
             "/api/v1/billing/payment-method/",
             # Un moroso tiene que poder cancelar para dejar de acumular cobros, y

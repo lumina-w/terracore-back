@@ -6,7 +6,7 @@ import requests as http_requests
 from django.conf import settings
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 
 from core.models import Company, Tenant
 from core.validators import (
@@ -20,7 +20,17 @@ from core.validators import (
 
 from .constants import GOOGLE_PROVISIONAL_TENANT_NAME
 from .models import EmailConfirmationToken, PasswordResetToken, User
-from .services import generate_tokens_for_user, password_policy_errors, send_confirmation_email
+from .services import (
+    SESSION_VERSION_CLAIM,
+    TERMS_REQUIRED_MSG,
+    TermsAcceptanceRequired,
+    ensure_refresh_session_is_current,
+    generate_tokens_for_user,
+    password_policy_errors,
+    send_confirmation_email,
+    terms_acceptance_fields,
+    terms_acceptance_required,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +45,50 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token = super().get_token(user)
         token["tenant_id"] = str(user.tenant_id)
         token["role"] = user.role
+        token[SESSION_VERSION_CLAIM] = user.session_version
         return token
 
     def validate(self, attrs):
         try:
             data = super().validate(attrs)
             data["must_change_password"] = self.user.must_change_password
+            data["terms_acceptance_required"] = terms_acceptance_required(self.user)
             return data
         except AuthenticationFailed, serializers.ValidationError:
             raise serializers.ValidationError(_GENERIC_AUTH_ERROR) from None
+
+
+class SessionTokenRefreshSerializer(TokenRefreshSerializer):
+    """El refresh de simplejwt, que además no renueva una sesión cerrada por un
+    cambio de contraseña (`accounts.services.session_is_current`)."""
+
+    def validate(self, attrs):
+        ensure_refresh_session_is_current(attrs["refresh"])
+        return super().validate(attrs)
+
+
+class AcceptTermsField(serializers.BooleanField):
+    """`accept_terms`: la aceptación de los Términos y la Política de privacidad.
+
+    Solo vale `true`. Ausente, `false`, `null` o cualquier otra cosa es el mismo
+    error de campo, en español.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("write_only", True)
+        kwargs.setdefault(
+            "error_messages", dict.fromkeys(("required", "invalid", "null"), TERMS_REQUIRED_MSG)
+        )
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if super().to_internal_value(data) is not True:
+            self.fail("required")
+        return True
+
+
+class AcceptTermsSerializer(serializers.Serializer):
+    accept_terms = AcceptTermsField()
 
 
 class CompanySerializer(serializers.ModelSerializer):
@@ -68,6 +113,8 @@ class RegisterSerializer(serializers.Serializer):
     referral_code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, write_only=True, default=None
     )
+    # La casilla "Acepto los Términos y la Política de privacidad" del formulario.
+    accept_terms = AcceptTermsField()
     phone = serializers.CharField(
         required=False, allow_blank=True, default="", validators=[validate_phone_with_dial_code]
     )
@@ -198,6 +245,8 @@ class RegisterSerializer(serializers.Serializer):
                 trial_end_date=now + timedelta(days=TRIAL_DAYS),
                 trial_status=User.TrialStatus.ACTIVE,
                 subscription_status=User.SubscriptionStatus.ACTIVE,
+                # `accept_terms` ya se validó: la cuenta nace con su constancia.
+                **terms_acceptance_fields(now),
             )
 
             Company.objects.create(
@@ -367,6 +416,14 @@ class GoogleOAuthSerializer(serializers.Serializer):
     referral_code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, write_only=True, default=None
     )
+    # Opcional: entrar a una cuenta que ya existe no lo necesita. Crear una sí
+    # (`create`), y sin él no se crea nada.
+    accept_terms = serializers.BooleanField(
+        required=False,
+        default=False,
+        write_only=True,
+        error_messages=dict.fromkeys(("invalid", "null"), TERMS_REQUIRED_MSG),
+    )
 
     def _google_get(self, url, **kwargs):
         try:
@@ -492,6 +549,11 @@ class GoogleOAuthSerializer(serializers.Serializer):
         try:
             user = User.objects.get_by_natural_key(email)
         except User.DoesNotExist:
+            # El correo no tiene cuenta: crearla exige la aceptación. Sin ella no
+            # queda nada creado y la vista responde `terms_required`.
+            if validated_data.get("accept_terms") is not True:
+                raise TermsAcceptanceRequired from None
+
             from datetime import timedelta
 
             from django.db import transaction
@@ -522,6 +584,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                     trial_end_date=now + timedelta(days=TRIAL_DAYS),
                     trial_status=User.TrialStatus.ACTIVE,
                     subscription_status=User.SubscriptionStatus.ACTIVE,
+                    **terms_acceptance_fields(now),
                 )
                 Company.objects.create(
                     tenant=tenant,
@@ -533,4 +596,5 @@ class GoogleOAuthSerializer(serializers.Serializer):
         tokens = generate_tokens_for_user(user)
         tokens["is_new_user"] = is_new
         tokens["profile"] = payload["profile"]
+        tokens["terms_acceptance_required"] = terms_acceptance_required(user)
         return tokens

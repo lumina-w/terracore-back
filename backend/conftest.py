@@ -299,6 +299,36 @@ def _is_new_sync_id(spec, record):
         return False
 
 
+# ── Aceptación de los Términos en las altas de los tests ────────────────────────
+#
+# Crear una cuenta exige `accept_terms: true` (`register/`, y `google/` cuando el
+# correo no tiene cuenta). Como con la sede y los costos, la mayoría de los tests
+# registra a alguien para probar otra cosa: igual que el cliente real, que manda la
+# casilla marcada, el `APIClient.post` añade `accept_terms` a esas dos rutas cuando
+# no viene. Solo rellena lo que falta. Los tests de la propia regla lo desactivan
+# con `pytestmark = pytest.mark.no_default_terms`.
+
+_TERMS_PATHS = {"/api/v1/auth/register/", "/api/v1/auth/google/"}
+
+
+def _with_default_terms(path, data):
+    if not isinstance(data, dict) or path.split("?")[0] not in _TERMS_PATHS:
+        return data
+    return data if "accept_terms" in data else {**data, "accept_terms": True}
+
+
+@pytest.fixture(autouse=True)
+def _default_terms_on_signups(request, monkeypatch):
+    if request.node.get_closest_marker("no_default_terms"):
+        return
+    original = APIClient.post
+
+    def post(self, path, data=None, *args, **kwargs):
+        return original(self, path, _with_default_terms(path, data), *args, **kwargs)
+
+    monkeypatch.setattr(APIClient, "post", post)
+
+
 @pytest.fixture(autouse=True)
 def _default_costs_on_creates(request, monkeypatch):
     if request.node.get_closest_marker("no_default_costs"):

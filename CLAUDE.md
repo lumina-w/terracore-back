@@ -384,6 +384,38 @@ login (`generate_tokens_for_user`: Google, confirmación de correo), y con tope 
 `JWTAuthenticationWithUser` (actividad) y en `RefreshView`. Un camino nuevo que entregue tokens pasa por
 `generate_tokens_for_user`. `PATCH /auth/users/me/`: solo el admin cambia `full_name`, `phone` y `position` (`ADMIN_ONLY_PROFILE_FIELDS`, `403`; reenviar el mismo valor no cuenta); el correo lo cambia cualquier rol (normalizado, único sin distinguir mayúsculas).
 
+## Cambio de contraseña: cierre de sesiones
+
+Cambiar o restablecer la contraseña cierra las sesiones del usuario. `User.session_version` sube en uno en el
+mismo `UPDATE` que guarda la contraseña (`accounts.services.set_new_password`, el único camino por el que la API
+cambia una contraseña: `ResetPasswordView` y `ChangePasswordView`) y cada JWT lleva el valor que había al emitirlo
+(claim `session_version`; la rotación lo conserva y el access lo copia). Un token solo sirve mientras coincide
+(`session_is_current`), comparado con el usuario que la autenticación ya cargó, en `TenantMiddleware`,
+`JWTAuthenticationWithUser` y `RefreshView` (`SessionTokenRefreshSerializer`): `401` con `code: "token_not_valid"`.
+`change-password/` devuelve un par nuevo (`access`, `refresh`) para el dispositivo que hizo el cambio;
+`reset-password/` no devuelve tokens. Un token sin el claim (anterior a este cambio) cuenta como `0`. Un camino
+nuevo que emita tokens pone el claim (`generate_tokens_for_user` ya lo hace) y uno nuevo que cambie una contraseña
+llama a `set_new_password`, nunca a `set_password` a secas. No lo cubre un cambio hecho desde `/lw-console/`.
+Detalle en `docs/API.md § Cambio de contraseña y sesiones`.
+
+## Aceptación de los Términos
+
+Cada cuenta guarda cuándo aceptó los textos legales y qué versión (`User.terms_accepted_at`, hora del servidor, y
+`User.terms_versions`). Las versiones vigentes viven solo en `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS`: la
+fecha de "Última actualización" de `/terminos/`, `/privacidad/` y `/habeas-data/`; `TERMS_ACCEPTANCE_DOCUMENTS`: los
+que nombra la casilla del cliente, Términos y Política de privacidad): súbelas ahí cuando cambie un texto público.
+Un cambio de versión no vuelve a pedir la aceptación: la regla (`accounts.services.terms_acceptance_required`) solo
+mira si existe una, y deja fuera a `is_staff`. `register/` exige `accept_terms: true` (`400` en
+`errors.accept_terms`); `google/` lo exige solo para crear la cuenta y, sin él, no crea nada y responde `400` con
+`code: "terms_required"` (entrar a una cuenta existente no cambia). A quien no tiene constancia (cuentas anteriores,
+usuarios invitados) `GET users/me/`, `login/` y `google/` le dicen `terms_acceptance_required: true` y
+`POST users/me/accept-terms/` la registra, idempotente (`record_terms_acceptance` conserva la primera) y exenta del
+solo lectura y de la cuenta inactiva. El resto de la API no se bloquea: el freno es del cliente, como
+`must_change_password`. Un camino nuevo que cree cuentas de clientes pasa `**terms_acceptance_fields(now)` o deja
+la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.py` añade `accept_terms` a
+`register/` y `google/` cuando no viene; un test de la propia regla lo apaga con
+`pytestmark = pytest.mark.no_default_terms`. Detalle en `docs/API.md § Aceptación de los Términos`.
+
 ## Estructura de Apps
 
 ```

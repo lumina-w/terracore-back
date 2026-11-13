@@ -245,6 +245,13 @@ confirmar el email). Envía el código de confirmación por email.
 `400` con `errors.referral_code: ["Código de referido inválido."]` y no se crea
 nada (ni tenant ni usuario).
 
+`accept_terms` es obligatorio y solo vale `true`: es la casilla "Acepto los
+Términos y la Política de privacidad" del formulario. Ausente, `false`, `null` o
+cualquier otro valor es `400` con
+`errors.accept_terms: ["Debes aceptar los Términos y la Política de privacidad."]`
+y no se crea nada. La cuenta nace con la constancia (ver "Aceptación de los
+Términos").
+
 **Body:**
 ```json
 {
@@ -252,6 +259,7 @@ nada (ni tenant ni usuario).
   "password": "StrongPass123!",
   "full_name": "Juan García",
   "farm_name": "Finca La Esperanza",
+  "accept_terms": true,
   "license_code": "",
   "referral_code": null,
   "phone": "",
@@ -301,8 +309,11 @@ serializer directamente.
 
 **Response (200):**
 ```json
-{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false }
+{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false, "terms_acceptance_required": false }
 ```
+
+`terms_acceptance_required` es el mismo valor de `GET /auth/users/me/` (ver
+"Aceptación de los Términos").
 
 No incluye ningún dato del usuario ni del tenant: el cliente los pide después
 con `GET /auth/users/me/`. Un email/password inválido, un usuario inactivo o
@@ -324,6 +335,12 @@ el que llega queda invalidado y la respuesta trae uno nuevo.
 **Body:** `{ "refresh": "<refresh_token>" }`
 
 **Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`
+
+El refresh de una sesión cerrada por un cambio de contraseña (ver "Cambio de
+contraseña y sesiones") responde
+`401 {"detail": "La sesión fue cerrada. Inicia sesión de nuevo.", "code": "token_not_valid"}`,
+el mismo `401` de un refresh en blacklist. También el de un usuario que ya no
+existe, que antes respondía `500`.
 
 #### POST `/logout/`
 Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
@@ -359,7 +376,9 @@ invitación manda al mismo enlace).
 **Response (200):** `{ "detail": "Tu contraseña se restableció correctamente." }`.
 Valida la misma política de contraseña que `register/`. Al guardar limpia
 `must_change_password` y quema todos los `PasswordResetToken` pendientes del
-usuario, no solo el usado.
+usuario, no solo el usado. **Cierra todas las sesiones del usuario** (ver
+"Cambio de contraseña y sesiones"): la respuesta no trae tokens, se entra de
+nuevo con la contraseña nueva.
 
 #### POST `/confirm-email/`
 Verify email address using the 6-digit code from the confirmation email.
@@ -378,7 +397,8 @@ token quemado) responden `400` con el mismo mensaje.
 #### POST `/google/`
 Authenticate with Google access token.
 
-**Body:** `{ "access_token": "<google_access_token>" }`
+**Body:** `{ "access_token": "<google_access_token>", "accept_terms": true }`
+(`accept_terms` es opcional, ver abajo)
 
 El token se valida contra `oauth2.googleapis.com/tokeninfo`: su `aud` debe
 estar en `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` (un token emitido para otra app
@@ -389,6 +409,7 @@ el endpoint rechaza todo, no pasa de largo.
 ```json
 {
   "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true,
+  "terms_acceptance_required": false,
   "profile": {
     "name": "José Ángel Muñoz", "given_name": "José Ángel", "family_name": "Muñoz",
     "phone": "+57 3001234567", "picture": "https://...", "locale": "es-419",
@@ -402,6 +423,19 @@ usuario admin activo de una vez, sin paso de confirmación. El `full_name` del
 usuario nuevo es el nombre real de Google (sin el email como nombre salvo que
 Google no lo dé); el tenant nace con el nombre provisional "Mi finca", que el
 onboarding reemplaza con `farm_name` (`PATCH /users/me/`).
+
+**Crear la cuenta exige `accept_terms: true`.** Si el correo de Google no tiene
+cuenta y la petición no lo trae (o trae `false`), no se crea nada y la respuesta
+es `400 {"detail": "Debes aceptar los Términos y la Política de privacidad.", "code": "terms_required"}`.
+El cliente muestra la casilla y repite la petición con el mismo `access_token` y
+`accept_terms: true`: el token de Google no es de un solo uso, sirve mientras no
+venza (alrededor de una hora). Si venció entre las dos peticiones, la segunda es
+el `400` de siempre de un token inválido (`"Token de Google inválido."`, sin
+`code`) y tampoco crea nada: la persona vuelve a elegir su cuenta de Google.
+Entrar a una cuenta que ya existe no cambia y no necesita `accept_terms` (si
+llega, se ignora: la aceptación de una cuenta existente se registra con
+`users/me/accept-terms/`). Un valor que no es booleano es `400` en
+`errors.accept_terms`.
 
 `profile` es lo que Google expone del dueño del token y solo se devuelve tras
 validar `aud` y `email_verified`; cada campo es `null` si Google no lo da.
@@ -489,7 +523,8 @@ Return authenticated user profile. **Requires auth.**
   "trial_status": "string", "subscription_status": "string",
   "trial_start_date": "ISO 8601|null", "trial_end_date": "ISO 8601|null",
   "is_trial_expired": false, "days_remaining": 0,
-  "must_change_password": false, "has_usable_password": true
+  "must_change_password": false, "has_usable_password": true,
+  "terms_acceptance_required": false
 }
 ```
 
@@ -501,6 +536,10 @@ extra). Un usuario que nunca entró sigue en `null`; los valores existentes se c
 
 `has_usable_password` es solo lectura: `false` en una cuenta creada con Google que
 aún no define contraseña (ver `change-password/`).
+
+`terms_acceptance_required` es solo lectura: `true` cuando a la cuenta le falta
+aceptar los Términos (ver "Aceptación de los Términos"). Se apaga con
+`POST users/me/accept-terms/`, no con `PATCH`.
 
 No incluye el plan: vive solo en `Tenant.plan` y se lee en `GET /billing/status/`.
 
@@ -544,7 +583,21 @@ registro con Google) define la primera con solo `new_password`: no se le pide
 `current_password`; la política sigue aplicando. Con contraseña usable,
 `current_password` es obligatoria. El backend solo
 define `POST`; un `PUT` a esta ruta responde `405`. Respuesta:
-`{"detail": "Contraseña actualizada correctamente."}`.
+`{"detail": "Contraseña actualizada correctamente.", "access": "<jwt>", "refresh": "<jwt>"}`.
+**Cierra todas las sesiones del usuario, también la de la petición** (ver "Cambio
+de contraseña y sesiones"): el cliente tiene que guardar el par de la respuesta
+para seguir dentro; el access y el refresh que tenía dejan de servir. Un cambio
+rechazado (`400`) no cierra nada ni trae tokens.
+
+#### POST `/users/me/accept-terms/`
+Deja constancia de que el usuario autenticado aceptó los Términos y la Política
+de privacidad. Body: `{"accept_terms": true}`; cualquier otra cosa es `400` con
+`errors.accept_terms`. Respuesta:
+`{"detail": "Registramos tu aceptación.", "terms_acceptance_required": false, "terms_accepted_at": "ISO 8601"}`.
+Idempotente: aceptar dos veces responde `200` y conserva la primera constancia
+(fecha y versiones). Responde también en una cuenta de solo lectura (prueba
+vencida, mora) y en una inactiva, que a las demás escrituras les contestan
+`403`: aceptar es de la persona, no del tenant.
 
 #### GET, POST `/companies/`
 Datos legales del tenant (`nit`, `nombre_legal`, `direction`,
@@ -561,7 +614,7 @@ en **todo** endpoint, salvo el allowlist que necesita para entender qué pasa y
 reactivarse: las rutas públicas (`login`, `register`, `refresh`,
 `confirm-email`, `resend-confirmation`, `google`, `forgot-password`,
 `reset-password`, `waitlist`, `health-check`, `billing/webhook/`), las de la
-propia cuenta (`logout`, `users/me/change-password/`), `billing/activate/` (lo
+propia cuenta (`logout`, `users/me/change-password/`, `users/me/accept-terms/`), `billing/activate/` (lo
 que vuelve a poner `active=True`) y, de solo lectura, `GET billing/status/` y
 `GET users/me/`.
 
@@ -579,6 +632,84 @@ Todos los tokens que emite la API llevan el claim (`login`, `register`,
 `confirm-email`, `google`, y `refresh` lo copia). Un usuario staff sin tenant no
 obtiene un JWT utilizable: abre `/api/v1/schema/`, `/docs/` y `/redoc/` con la
 sesión de `/lw-console/`, que no usa JWT.
+
+#### Cambio de contraseña y sesiones
+
+Cambiar la contraseña cierra las sesiones abiertas del usuario. La sesión
+deslizante de 180 días no cambia; lo que cambia es que deja de sobrevivir a un
+cambio de contraseña.
+
+| Qué pasa | Sesiones que se cierran | Tokens en la respuesta |
+|---|---|---|
+| `POST reset-password/` (enlace de recuperación o de invitación) | Todas las del usuario | No |
+| `POST users/me/change-password/` | Todas las del usuario; el dispositivo que hizo el cambio sigue con el par nuevo | `access` y `refresh` |
+| `POST users/{id}/reset-password/` (un admin envía el enlace) | Ninguna, hasta que el enlace se usa | No |
+
+**Mecanismo.** `User.session_version` (entero, `0` al crear) sube en uno en el
+mismo `UPDATE` que guarda la contraseña (`accounts.services.set_new_password`).
+Cada JWT lleva el valor que había al emitirlo en el claim `session_version`:
+lo ponen `login`, `confirm-email`, `google` y `change-password`, la rotación de
+`refresh/` lo conserva y el access lo copia del refresh. Un token solo sirve
+mientras su valor coincide con el del usuario
+(`accounts.services.session_is_current`), y eso se comprueba en tres sitios:
+`TenantMiddleware`, `JWTAuthenticationWithUser` (toda la API REST y `/sync/`) y
+`refresh/`. No hay consulta adicional por petición: se compara con el usuario
+que la autenticación ya cargó. Es un contador y no una fecha contra `iat`
+porque `iat` va en segundos enteros y no distinguiría un token emitido en el
+mismo segundo que el cambio del par nuevo.
+
+**Respuesta de una sesión cerrada.** Access:
+`401 {"detail": "Tu sesión no es válida. Inicia sesión de nuevo.", "code": "token_not_valid"}`
+en todo endpoint que no sea público (también en una cuenta inactiva o de solo
+lectura, que a una sesión abierta le responderían `403`). Refresh: `401` con el
+mismo `code` (ver `refresh/`). Los otros usuarios del tenant no se ven afectados.
+
+**Sesiones anteriores a este cambio.** Sus tokens no traen el claim y cuentan
+como `0`: siguen sirviendo tras el despliegue y se cierran, como las demás, con
+el primer cambio de contraseña del usuario.
+
+**Fuera de alcance.** Una contraseña cambiada desde `/lw-console/` (admin de
+Django) o con `manage.py changepassword` no pasa por `set_new_password` y no
+cierra las sesiones JWT del usuario.
+
+#### Aceptación de los Términos
+
+Cada cuenta guarda la constancia de que la persona aceptó los textos legales:
+`User.terms_accepted_at` (hora del servidor) y `User.terms_versions` (la versión
+de cada documento que nombra la casilla del cliente, "Acepto los Términos y la
+Política de privacidad").
+
+| Documento | Página pública | Versión vigente | Se guarda con la aceptación |
+|---|---|---|---|
+| Términos (`terminos`) | `/terminos/` | `2026-07-18` | Sí |
+| Política de privacidad (`privacidad`) | `/privacidad/` | `2026-09-24` | Sí |
+| Habeas Data (`habeas_data`) | `/habeas-data/` | `2026-05-06` | No: la casilla no lo nombra |
+
+La versión es la fecha de "Última actualización" de la página. Viven en un solo
+lugar, `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS` y
+`TERMS_ACCEPTANCE_DOCUMENTS`): **cuando cambie un texto público hay que subir ahí
+su fecha en el mismo despliegue**. **Un cambio de versión no vuelve a pedir la
+aceptación**: lo único que se le exige a una cuenta es tener una, cualquiera que
+sea su versión (`accounts.services.terms_acceptance_required`).
+
+| Cómo llega la cuenta | Cuándo acepta |
+|---|---|
+| `POST register/` | En el alta: `accept_terms: true` es obligatorio |
+| `POST google/` con un correo sin cuenta | En el alta: sin `accept_terms: true` responde `terms_required` y no crea nada |
+| Invitada por un admin (`POST users/`) | Al entrar por primera vez, con contraseña o con Google |
+| Anterior a este cambio | La próxima vez que entre |
+
+A las dos últimas `GET users/me/` (y las respuestas de `login/` y `google/`) les
+dicen `terms_acceptance_required: true`, y `POST users/me/accept-terms/` la
+registra. **El resto de la API no se bloquea** por eso: quien frena es el
+cliente, igual que con `must_change_password`. El personal interno (`is_staff`)
+queda fuera: para ellos el valor es siempre `false`, y `/lw-console/` y
+`/console/` no lo miran.
+
+**Clientes anteriores.** Un frontend en caché de antes de este cambio no manda
+`accept_terms`: su registro con correo recibe el `400` de campo y su alta con
+Google el `terms_required`, hasta que se actualice. Entrar a una cuenta que ya
+existe le sigue funcionando.
 
 ---
 
