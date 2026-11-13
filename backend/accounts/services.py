@@ -254,11 +254,14 @@ def generate_tokens_for_user(user) -> dict:
         raise
 
 
-# Aceptación de los textos legales. La casilla del cliente nombra los Términos y la
-# Política de privacidad; aquí queda la constancia (cuándo y qué versiones) y la
-# regla de a quién le falta. Las versiones viven en `accounts.constants`.
+# Aceptación de los textos legales. La casilla del cliente nombra los Términos, la
+# Política de privacidad y la Política de Habeas Data; aquí queda la constancia
+# (cuándo y qué versiones) y la regla de a quién le falta. Las versiones viven en
+# `accounts.constants`.
 TERMS_REQUIRED_CODE = "terms_required"
-TERMS_REQUIRED_MSG = "Debes aceptar los Términos y la Política de privacidad."
+TERMS_REQUIRED_MSG = (
+    "Debes aceptar los Términos, la Política de privacidad y la Política de Habeas Data."
+)
 
 
 class TermsAcceptanceRequired(Exception):

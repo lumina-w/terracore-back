@@ -31,6 +31,23 @@ MAX_XLSX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_IMPORT_ROWS = 5000
 MAX_IMPORT_COLUMNS = 50
 
+
+def import_limits() -> dict:
+    """Los topes de un importe desde Excel, tal como se publican al cliente.
+
+    Estas cuatro constantes son la única fuente. El cliente las lee de
+    `GET /billing/status/` (`import_limits`) y aplica las mismas antes de subir
+    nada; sus propias cifras quedan solo como respaldo para un estado guardado
+    que todavía no las trae. Un tope nuevo se añade aquí y viaja solo.
+    """
+    return {
+        "max_file_bytes": MAX_XLSX_BYTES,
+        "max_unpacked_bytes": MAX_XLSX_UNPACKED_BYTES,
+        "max_rows": MAX_IMPORT_ROWS,
+        "max_columns": MAX_IMPORT_COLUMNS,
+    }
+
+
 XLSX_MIME_HINT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 _ZIP_MAGIC = b"PK\x03\x04"

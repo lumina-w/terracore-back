@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db.models import Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -136,8 +137,14 @@ def _enrich_metadata(notification):
                     str(obj.treatment_cost) if obj.treatment_cost is not None else None
                 ),
             }
-    except Exception:
+    except ObjectDoesNotExist, ValidationError, ValueError:
+        # El registro ya no existe (o su id no es válido): la notificación se
+        # muestra con la metadata que guardó. Es lo esperado, no un error.
         pass
+    except Exception:
+        # Cualquier otra cosa sí es un fallo: la notificación se sigue mostrando
+        # con lo que tiene, pero el error queda en el log en vez de perderse.
+        logger.exception("No se pudo completar la metadata de la notificación %s", notification.id)
 
     return meta
 

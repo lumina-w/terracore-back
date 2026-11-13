@@ -202,8 +202,8 @@ excepción, así que ninguna vista los repite:
 | `400` | El cuerpo no se puede leer (JSON mal formado) | `"No pudimos leer los datos que enviaste. Revisa el formato e intenta de nuevo."` |
 | `401` | Sin credenciales | `"Debes iniciar sesión para acceder a este recurso."` |
 | `401` | Token vencido, inválido o en blacklist (con `"code": "token_not_valid"`) | `"Tu sesión expiró. Inicia sesión de nuevo."` |
-| `401` | El token es de una sesión que cerró un cambio de contraseña (con `"code": "token_not_valid"`) | `"La sesión fue cerrada. Inicia sesión de nuevo."` |
-| `401` | El token es de un usuario que ya no puede entrar | `"Tu sesión no es válida. Inicia sesión de nuevo."` |
+| `401` | El refresh es de una sesión que cerró un cambio de contraseña (con `"code": "token_not_valid"`) | `"La sesión fue cerrada. Inicia sesión de nuevo."` |
+| `401` | El token de acceso es de un usuario que ya no puede entrar, o de una sesión que cerró un cambio de contraseña (con `"code": "token_not_valid"`) | `"Tu sesión no es válida. Inicia sesión de nuevo."` |
 | `403` | Sin permiso por rol | `"No tienes permiso para realizar esta acción."` |
 | `404` | El recurso no existe o no es de tu tenant | `"El recurso solicitado no existe."` |
 | `405` | Método no permitido | `"El método PUT no está permitido en este endpoint."` |
@@ -298,9 +298,9 @@ confirmar el email). Envía el código de confirmación por email.
 nada (ni tenant ni usuario).
 
 `accept_terms` es obligatorio y solo vale `true`: es la casilla "Acepto los
-Términos y la Política de privacidad" del formulario. Ausente, `false`, `null` o
-cualquier otro valor es `400` con
-`errors.accept_terms: ["Debes aceptar los Términos y la Política de privacidad."]`
+Términos, la Política de privacidad y la Política de Habeas Data" del formulario.
+Ausente, `false`, `null` o cualquier otro valor es `400` con
+`errors.accept_terms: ["Debes aceptar los Términos, la Política de privacidad y la Política de Habeas Data."]`
 y no se crea nada. La cuenta nace con la constancia (ver "Aceptación de los
 Términos").
 
@@ -478,7 +478,7 @@ onboarding reemplaza con `farm_name` (`PATCH /users/me/`).
 
 **Crear la cuenta exige `accept_terms: true`.** Si el correo de Google no tiene
 cuenta y la petición no lo trae (o trae `false`), no se crea nada y la respuesta
-es `400 {"detail": "Debes aceptar los Términos y la Política de privacidad.", "code": "terms_required"}`.
+es `400 {"detail": "Debes aceptar los Términos, la Política de privacidad y la Política de Habeas Data.", "code": "terms_required"}`.
 El cliente muestra la casilla y repite la petición con el mismo `access_token` y
 `accept_terms: true`: el token de Google no es de un solo uso, sirve mientras no
 venza (alrededor de una hora). Si venció entre las dos peticiones, la segunda es
@@ -728,14 +728,17 @@ cierra las sesiones JWT del usuario.
 
 Cada cuenta guarda la constancia de que la persona aceptó los textos legales:
 `User.terms_accepted_at` (hora del servidor) y `User.terms_versions` (la versión
-de cada documento que nombra la casilla del cliente, "Acepto los Términos y la
-Política de privacidad").
+de cada documento que nombra la casilla del cliente, "Acepto los Términos, la
+Política de privacidad y la Política de Habeas Data").
 
 | Documento | Página pública | Versión vigente | Se guarda con la aceptación |
 |---|---|---|---|
 | Términos (`terminos`) | `/terminos/` | `2026-07-18` | Sí |
 | Política de privacidad (`privacidad`) | `/privacidad/` | `2026-09-24` | Sí |
-| Habeas Data (`habeas_data`) | `/habeas-data/` | `2026-05-06` | No: la casilla no lo nombra |
+| Política de Habeas Data (`habeas_data`) | `/habeas-data/` | `2026-05-06` | Sí, desde el 2026-11-13 |
+
+Habeas Data entró a la casilla y a la constancia el 2026-11-13. Una aceptación
+anterior a esa fecha solo guarda `terminos` y `privacidad`, y no se vuelve a pedir.
 
 La versión es la fecha de "Última actualización" de la página. Viven en un solo
 lugar, `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS` y
@@ -795,6 +798,11 @@ Límites y rechazos (todos `400 {"detail": ...}`, nunca se crea nada):
 | `.xlsm` (con `vbaProject.bin`) | Rechazado: no se admiten macros |
 | Tamaño | Máximo 5 MB subido y 50 MB ya descomprimido (bomba zip) |
 | Filas / columnas | Máximo 5000 filas de datos y 50 columnas |
+
+Los cuatro topes (tamaño subido, tamaño descomprimido, filas y columnas) viven solo en
+`core/spreadsheet.py` y se publican en `GET /billing/status/` como `import_limits`
+(`max_file_bytes`, `max_unpacked_bytes`, `max_rows`, `max_columns`, para todo rol), para
+que el cliente aplique los mismos antes de subir en vez de repetirlos a mano.
 | Fórmulas | Nunca se evalúan: se lee el valor que Excel guardó (`openpyxl` con `read_only` y `data_only`) |
 
 La autorización, el tope de plan y el aislamiento por tenant son los del endpoint
@@ -2645,7 +2653,7 @@ la cuenta es otra función, que no existe todavía.
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`; `last_four`, `card_brand` y `recent_payments` solo para Admin, ver "Tarjeta en `status/`"), `referral_code` y `referral_editable` |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, `import_limits` (topes de un importe desde Excel), trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`; `last_four`, `card_brand` y `recent_payments` solo para Admin, ver "Tarjeta en `status/`"), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |

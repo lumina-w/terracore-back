@@ -8,7 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core import plan_limits
+from core import plan_limits, spreadsheet
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
@@ -77,6 +77,9 @@ class TenantStatusView(APIView):
                 "limits": plan_limits.plan_limits(tenant),
                 # El módulo Herramientas solo existe en profesional y enterprise.
                 "tools_enabled": plan_limits.tools_enabled(tenant.plan),
+                # Topes de un importe desde Excel (tamaño, filas, columnas): el
+                # cliente los aplica antes de subir, sin repetirlos a mano.
+                "import_limits": spreadsheet.import_limits(),
                 "is_trial": is_trial,
                 "trial_ends_at": trial_ends,
                 "trial_expired": expired,

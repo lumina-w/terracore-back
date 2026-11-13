@@ -68,7 +68,8 @@ class SessionTokenRefreshSerializer(TokenRefreshSerializer):
 
 
 class AcceptTermsField(serializers.BooleanField):
-    """`accept_terms`: la aceptación de los Términos y la Política de privacidad.
+    """`accept_terms`: la aceptación de los Términos, la Política de privacidad y la
+    Política de Habeas Data.
 
     Solo vale `true`. Ausente, `false`, `null` o cualquier otra cosa es el mismo
     error de campo, en español.
@@ -113,7 +114,8 @@ class RegisterSerializer(serializers.Serializer):
     referral_code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, write_only=True, default=None
     )
-    # La casilla "Acepto los Términos y la Política de privacidad" del formulario.
+    # La casilla "Acepto los Términos, la Política de privacidad y la Política de
+    # Habeas Data" del formulario.
     accept_terms = AcceptTermsField()
     phone = serializers.CharField(
         required=False, allow_blank=True, default="", validators=[validate_phone_with_dial_code]

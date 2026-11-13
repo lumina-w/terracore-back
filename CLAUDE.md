@@ -179,6 +179,9 @@ siempre: nada de validación de negocio en el parser. El encabezado usa los camp
 El tipo se decide por contenido (solo ZIP OOXML; `.xls` y `.xlsm` se rechazan), con topes de
 tamaño, descomprimido, filas y columnas, y `openpyxl` en `read_only` + `data_only` (no evalúa
 fórmulas). Un endpoint de import nuevo llama a `import_records`, no lee `request.data` a mano.
+Los cuatro topes son constantes de ese módulo y se publican en `GET /billing/status/`
+(`import_limits`, `spreadsheet.import_limits()`): el cliente los lee de ahí, así que un tope
+se cambia en un solo sitio.
 Detalle en `docs/API.md § Importación desde Excel`.
 
 ## WhatsApp (Cloud API de Meta)
@@ -420,7 +423,9 @@ Detalle en `docs/API.md § Cambio de contraseña y sesiones`.
 Cada cuenta guarda cuándo aceptó los textos legales y qué versión (`User.terms_accepted_at`, hora del servidor, y
 `User.terms_versions`). Las versiones vigentes viven solo en `accounts/constants.py` (`LEGAL_DOCUMENT_VERSIONS`: la
 fecha de "Última actualización" de `/terminos/`, `/privacidad/` y `/habeas-data/`; `TERMS_ACCEPTANCE_DOCUMENTS`: los
-que nombra la casilla del cliente, Términos y Política de privacidad): súbelas ahí cuando cambie un texto público.
+que nombra la casilla del cliente, que son los tres: Términos, Política de privacidad y Política de Habeas Data
+(esta última desde el 2026-11-13; una constancia anterior solo trae las dos primeras)): súbelas ahí cuando cambie un
+texto público.
 Un cambio de versión no vuelve a pedir la aceptación: la regla (`accounts.services.terms_acceptance_required`) solo
 mira si existe una, y deja fuera a `is_staff`. `register/` exige `accept_terms: true` (`400` en
 `errors.accept_terms`); `google/` lo exige solo para crear la cuenta y, sin él, no crea nada y responde `400` con

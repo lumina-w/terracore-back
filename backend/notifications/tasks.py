@@ -16,8 +16,9 @@ logger = logging.getLogger(__name__)
 def send_whatsapp_notification(self, notification_id):
     """Envía una notificación por WhatsApp, con reintentos y backoff exponencial.
 
-    Reintenta solo los fallos transitorios (red, 429, 5xx): 1 min, 2, 4, 8 y 16
-    como máximo. Un 4xx (token, plantilla, número sin WhatsApp) no se reintenta.
+    Reintenta solo los fallos transitorios (red, 429, 5xx) hasta 5 veces, con
+    esperas de 1, 2, 4, 8 y 15 minutos (el tope es 900 s). Un 4xx (token,
+    plantilla, número sin WhatsApp) no se reintenta.
     Los logs llevan el id de la notificación, nunca el teléfono ni el token.
     """
     try:

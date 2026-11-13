@@ -5,7 +5,7 @@ Jobs:
   22:00   vacuna_hoy        (próxima dosis de mañana, sin aplicar; una vez por registro y fecha)
   00:01   vacuna_vencida    (próxima dosis vencida y sin aplicar; cada día mientras siga así)
   08:00 — stock_critico     (insumos bajo stock mínimo)
-  03:00 — limpieza          (notificaciones > 30 días)
+  03:00   limpieza          (notificaciones > 90 días)
 
 Uso:
   python manage.py runscheduler
@@ -59,7 +59,7 @@ def job_stock_critico():
 
 
 def job_limpieza():
-    """03:00 — eliminar notificaciones > 30 días."""
+    """03:00: eliminar notificaciones > 90 días."""
     try:
         _limpiar_notificaciones_antiguas()
         logger.info("[scheduler] limpieza ejecutada OK")
@@ -104,7 +104,7 @@ class Command(BaseCommand):
             job_limpieza,
             trigger=CronTrigger(hour=3, minute=0),
             id="limpieza_notificaciones",
-            name="Eliminar notificaciones antiguas (>30 días)",
+            name="Eliminar notificaciones antiguas (>90 días)",
             replace_existing=True,
         )
         scheduler.add_job(

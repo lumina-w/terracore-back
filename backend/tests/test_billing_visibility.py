@@ -31,6 +31,7 @@ GATING_FIELDS = [
     "operation_type",
     "limits",
     "tools_enabled",
+    "import_limits",
     "is_trial",
     "trial_ends_at",
     "trial_expired",

@@ -629,3 +629,72 @@ class TestEnrichMetadataModels:
         # Objeto borrado: devuelve la metadata escasa sin romper.
         assert resp.status_code == 200
         assert resp.data["metadata"]["model"] == "animal"
+
+    def test_enrich_missing_object_is_not_logged_as_an_error(self, farm, caplog):
+        import uuid
+
+        tenant, admin, operator = farm
+        n = Notification.objects.create(
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.ANIMAL_CREATED,
+            message="gone",
+            metadata={"model": "animal", "id": str(uuid.uuid4())},
+        )
+        with caplog.at_level("ERROR", logger="notifications.views"):
+            resp = _client(admin).get(_detail_url(n.id))
+
+        assert resp.status_code == 200
+        assert caplog.records == []
+
+    def test_enrich_malformed_id_falls_back_without_an_error(self, farm, caplog):
+        tenant, admin, operator = farm
+        n = Notification.objects.create(
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.ANIMAL_CREATED,
+            message="old",
+            metadata={"model": "animal", "id": "no-es-un-uuid"},
+        )
+        with caplog.at_level("ERROR", logger="notifications.views"):
+            resp = _client(admin).get(_detail_url(n.id))
+
+        assert resp.status_code == 200
+        assert resp.data["metadata"]["model"] == "animal"
+        assert caplog.records == []
+
+    def test_enrich_unexpected_error_is_logged_and_still_answers(self, farm, caplog, monkeypatch):
+        from animals.models import Animal
+
+        tenant, admin, operator = farm
+        animal = Animal.objects.create(
+            tenant=tenant,
+            name="Lola",
+            code="BOV-900",
+            type="bovino",
+            breed="Brahman",
+            weight_kg=400,
+            birth_date="2023-01-01",
+            purchase_price=0,
+        )
+        n = Notification.objects.create(
+            tenant=tenant,
+            recipient=admin,
+            type=Notification.Type.ANIMAL_CREATED,
+            message="x",
+            metadata={"model": "animal", "id": str(animal.id)},
+        )
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("fallo inesperado")
+
+        monkeypatch.setattr(Animal.objects, "get", boom)
+        with caplog.at_level("ERROR", logger="notifications.views"):
+            resp = _client(admin).get(_detail_url(n.id))
+
+        # Antes se tragaba con `except Exception: pass`: ni rastro en el log.
+        assert resp.status_code == 200
+        assert resp.data["metadata"]["model"] == "animal"
+        assert len(caplog.records) == 1
+        assert caplog.records[0].exc_info is not None
+        assert str(n.id) in caplog.records[0].getMessage()

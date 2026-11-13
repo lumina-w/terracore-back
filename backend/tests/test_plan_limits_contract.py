@@ -64,6 +64,22 @@ class TestStatusLimits:
         assert data["limits"]["users"]["next_plan"] == "enterprise"
         assert data["tools_enabled"] is True
 
+    def test_import_limits_are_the_ones_the_parser_enforces(self, monkeypatch):
+        # El cliente aplica estos topes antes de subir un Excel. Salen de las
+        # mismas constantes que usa `core/spreadsheet.py`, no de una copia.
+        from core import spreadsheet
+
+        _, admin = _tenant("semilla")
+        assert _client(admin).get(STATUS_URL).data["import_limits"] == {
+            "max_file_bytes": spreadsheet.MAX_XLSX_BYTES,
+            "max_unpacked_bytes": spreadsheet.MAX_XLSX_UNPACKED_BYTES,
+            "max_rows": spreadsheet.MAX_IMPORT_ROWS,
+            "max_columns": spreadsheet.MAX_IMPORT_COLUMNS,
+        }
+
+        monkeypatch.setattr(spreadsheet, "MAX_IMPORT_ROWS", 10)
+        assert _client(admin).get(STATUS_URL).data["import_limits"]["max_rows"] == 10
+
     def test_enterprise_has_no_cap(self):
         _, admin = _tenant("enterprise", users=2)
         data = _client(admin).get(STATUS_URL).data

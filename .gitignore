@@ -93,3 +93,6 @@ CHANGES-*.md
 .claude/hooks/guard_protected_commit.sh
 .claude/hooks/guard_branch_scoped_git.sh
 .claude/hooks/guard_merge_confirmation.sh
+
+# Archivos de paso (un `tmp/pr-check.txt` llegó a quedar versionado)
+/tmp/

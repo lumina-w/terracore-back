@@ -1,4 +1,5 @@
-"""Queda constancia de que cada cuenta aceptó los Términos y la Política de privacidad.
+"""Queda constancia de que cada cuenta aceptó los Términos, la Política de privacidad
+y la Política de Habeas Data.
 
 Antes la casilla del registro solo se comprobaba en el navegador: `register/` no
 recibía nada, crear una cuenta con Google no preguntaba y `User` no guardaba nada.
@@ -40,8 +41,8 @@ USERS_URL = "/api/v1/auth/users/"
 RESET_URL = "/api/v1/auth/reset-password/"
 OUR_CLIENT = "terracore.apps.googleusercontent.com"
 
-TERMS_MSG = "Debes aceptar los Términos y la Política de privacidad."
-CURRENT = {"terminos": "2026-07-18", "privacidad": "2026-09-24"}
+TERMS_MSG = "Debes aceptar los Términos, la Política de privacidad y la Política de Habeas Data."
+CURRENT = {"terminos": "2026-07-18", "privacidad": "2026-09-24", "habeas_data": "2026-05-06"}
 
 
 def _pw(*parts):
@@ -101,8 +102,8 @@ def test_the_versions_live_in_one_place_with_the_dates_of_the_public_pages():
         "privacidad": "2026-09-24",
         "habeas_data": "2026-05-06",
     }
-    # La casilla nombra los Términos y la Política de privacidad, no Habeas Data.
-    assert TERMS_ACCEPTANCE_DOCUMENTS == ("terminos", "privacidad")
+    # La casilla nombra los tres documentos, y de los tres queda la versión.
+    assert TERMS_ACCEPTANCE_DOCUMENTS == ("terminos", "privacidad", "habeas_data")
 
 
 # ── Registro con correo ──────────────────────────────────────────────────────
@@ -139,7 +140,7 @@ def test_the_stored_versions_are_the_ones_in_force_when_accepting(monkeypatch):
     assert _register(accept_terms=True).status_code == 201
 
     user = User.objects.get(email="nueva@finca.com")
-    assert user.terms_versions == {"terminos": "2027-01-15", "privacidad": "2026-09-24"}
+    assert user.terms_versions == {**CURRENT, "terminos": "2027-01-15"}
 
 
 # ── Google ───────────────────────────────────────────────────────────────────

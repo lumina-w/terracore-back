@@ -17,6 +17,8 @@ LEGAL_DOCUMENT_VERSIONS = {
     "habeas_data": "2026-05-06",  # https://terracoreapp.co/habeas-data/
 }
 
-# Los documentos que nombra la casilla del cliente ("Acepto los Términos y la
-# Política de privacidad"): con cada aceptación se guarda la versión de estos.
-TERMS_ACCEPTANCE_DOCUMENTS = ("terminos", "privacidad")
+# Los documentos que nombra la casilla del cliente ("Acepto los Términos, la
+# Política de privacidad y la Política de Habeas Data"): con cada aceptación se
+# guarda la versión de estos. Habeas Data entró el 2026-11-13 (decisión de la
+# dueña): una constancia anterior solo trae los dos primeros y no se vuelve a pedir.
+TERMS_ACCEPTANCE_DOCUMENTS = ("terminos", "privacidad", "habeas_data")
