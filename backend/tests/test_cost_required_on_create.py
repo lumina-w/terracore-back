@@ -48,6 +48,7 @@ def _animal(w, **extra):
         "name": "Lola",
         "type": "bovino",
         "breed": "Holstein",
+        "sex": "hembra",
         "birth_date": "2024-01-10",
         "weight_kg": "300",
         "location": "Potrero 1",
@@ -84,6 +85,7 @@ def _supply(w, **extra):
         "unit_cost": "1500",
         "min_quantity": "1",
         "supplier": "Agro",
+        "location": "Bodega",
         "last_purchase": "2026-01-01",
         **extra,
     }

@@ -39,6 +39,8 @@ class Supply(SyncFieldsMixin, models.Model):
     min_quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     unit = models.CharField(max_length=50)
     supplier = models.CharField(max_length=255, blank=True)
+    # Lugar dentro de la sede (bodega, estante). Obligatorio al crear (serializer).
+    location = models.CharField(max_length=255, blank=True, default="")
     last_purchase = models.DateField(null=True, blank=True)
     unit_cost = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True, help_text="Costo por unidad (COP)"

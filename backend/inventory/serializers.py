@@ -37,6 +37,7 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "min_quantity",
             "unit",
             "supplier",
+            "location",
             "last_purchase",
             "unit_cost",
             "nota",

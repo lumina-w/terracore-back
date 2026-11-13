@@ -29,7 +29,17 @@ from core.mixins import SyncFieldsMixin, VersionedUpdateMixin
 from core.models import Tenant
 from crops.models import Crop
 from facilities.models import Facility
-from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+from finance.models import (
+    Expense,
+    LossRecord,
+    Payment,
+    Purchase,
+    PurchaseItem,
+    Sale,
+    Supplier,
+    Worker,
+    WorkLog,
+)
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
@@ -290,6 +300,11 @@ def test_every_routed_update_of_a_synced_model_bumps_version():
         Supplier,
         Purchase,
         LossRecord,
+        Worker,
+        Expense,
+        WorkLog,
+        Sale,
+        Payment,
     }
 
 

@@ -957,14 +957,14 @@ lectura, ver [`version` y conflictos](#version-y-conflictos)).
 
 **`unit_cost` es obligatorio al crear** (`0` = sin costo; ver
 [Costos obligatorios al crear](#costos-obligatorios-al-crear)); un insumo anterior lo puede tener en
-`null`. Con él, lo que pagas cuando entra stock es un **gasto de insumos**: el stock inicial (cantidad
-x `unit_cost` al crear, movimiento "Inventario inicial") y cada entrada posterior (`adjust-stock`
-`tipo=entrada`, o un ajuste hecho sin conexión) se valoran al `unit_cost` de ese momento y cuentan en
-el mes en que se registraron. Consumir el insumo (lote, vacuna, `decrease-stock`, salida) **no** es un
-gasto nuevo. Cada `StockMovement` expone `unit_cost` (solo lectura): el costo por unidad pagado en ese
-movimiento, o `null` si no mueve dinero (consumos, salidas, ajustes de conteo, movimientos anteriores,
-que por eso no cuentan). Invertir (`reverse`) una entrada con costo crea una salida con el mismo
-`unit_cost`, que resta ese gasto; borrar el movimiento de entrada lo quita del todo.
+`null`. Comprar o cargar stock **no** es un gasto en Finanzas: el insumo es inventario (patrimonio)
+y lo pagado sale de caja con cada pago de su compra. Es gasto lo que se **consume**: una salida sin
+costo propio (`adjust-stock` `tipo=salida`, `decrease-stock`, un ajuste sin conexión) cuenta como
+"insumos consumidos" al `unit_cost` actual del insumo, en el mes del movimiento; lo que consume un
+lote va a su costo (`reason` "Producción registrada") y lo de una vacuna o tratamiento a salud
+("Vacuna registrada"). Cada `StockMovement` expone `unit_cost` (solo lectura): el costo por unidad
+pagado en una entrada, o `null` en el resto. Invertir (`reverse`) una entrada crea una salida con el
+mismo `unit_cost`, que no es consumo.
 
 **Stock bajo** es `quantity < min_quantity`, estricto: un insumo justo en su
 mínimo no está bajo. Es el mismo criterio en `is_low_stock`, en los filtros
@@ -1207,8 +1207,8 @@ descontado en ese momento (lo que dejó la última edición), con una entrada
 mismo lote es `404` y no devuelve otra vez.
 
 Los movimientos de devolución no llevan `unit_cost`, como el consumo: no son
-gasto ni ingreso en Finanzas (el gasto en insumos es lo pagado al entrar el
-stock). El insumo sube `updated_at`, así que el pull de `/sync/` entrega el
+gasto ni ingreso en Finanzas (lo que el lote consume es su costo, que llega al
+resultado al venderse). El insumo sube `updated_at`, así que el pull de `/sync/` entrega el
 stock nuevo, y no sube `version`, igual que con el consumo del alta. El costo
 del lote (`/finance/batch-costs/`) se recalcula al guardar y sigue a los
 insumos editados.
@@ -1926,7 +1926,8 @@ Módulo de Finanzas, vendido en los 3 planes con profundidad creciente. El gatin
 depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
-`summary/`, `batch-costs/`, `purchases/` y `losses/` aceptan `?facility=<uuid>`.
+`summary/`, `summary/detail/`, `batch-costs/`, `purchases/`, `losses/`, `workers/`, `expenses/`,
+`work-logs/`, `sales/` y `payments/` aceptan `?facility=<uuid>`.
 `statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
 proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
@@ -1951,17 +1952,28 @@ Niveles de plan usados abajo:
 
 | Method | Path | Auth | Plan | Description |
 |--------|------|:----:|------|-------------|
-| `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso, calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
+| `GET` | `/finance/summary/` | Yes | Semilla+ | P&L del mes en curso o de `?start=&end=` (máx. 366 días), calculado on-demand (no persiste). El payload escala por plan (ver abajo) |
+| `GET` | `/finance/summary/detail/?figure=` | Yes | Semilla+ | Los registros detrás de una cifra del resumen (ver abajo). Mismo período y alcance que `summary/` |
 | `GET` | `/finance/statements/` | Yes | Semilla+ | Histórico de P&L (`FinancialStatement`). Al listar genera/actualiza el statement del mes en curso. Campos expuestos según plan |
 | `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
 | `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/` (ver abajo) |
 | `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
-| `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc). Backfill perezoso de lotes sin costo calculado |
-| `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
-| `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
-| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
-| `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems) |
-| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de compra |
+| `GET` | `/finance/batch-costs/` | Yes | Semilla+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc), con `quantity` y `unit_cost` (costo total por unidad producida) |
+| `GET` | `/finance/batch-costs/{id}/` | Yes | Semilla+ | Detalle de costo/margen de un lote |
+| `GET/POST` | `/finance/suppliers/` | Yes | Semilla+ | CRUD de proveedores |
+| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de proveedor |
+| `GET/POST` | `/finance/purchases/` | Yes | Semilla+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems; `paid_amount` y `outstanding` de sus pagos) |
+| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de compra |
+| `GET/POST` | `/finance/workers/` | Yes | Semilla+ | Trabajadores (con o sin cuenta: `user` opcional; `pay_type` salario/jornal/contratista) |
+| `GET/PATCH/DELETE` | `/finance/workers/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de trabajador |
+| `GET/POST` | `/finance/expenses/` | Yes | Semilla+ | Gastos por categoría, con `paid_amount` y `outstanding` (ver abajo) |
+| `GET/PATCH/DELETE` | `/finance/expenses/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de gasto |
+| `GET/POST` | `/finance/work-logs/` | Yes | Semilla+ | Horas de un trabajador en una actividad (solo registro, no suman costo) |
+| `GET/PATCH/DELETE` | `/finance/work-logs/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de horas |
+| `GET/POST` | `/finance/sales/` | Yes | Semilla+ | Ventas a precio real; `total` = `quantity x unit_price`; `paid_amount` y `outstanding` |
+| `GET/PATCH/DELETE` | `/finance/sales/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de venta |
+| `GET/POST` | `/finance/payments/` | Yes | Semilla+ | Cobros y pagos, parciales o totales. `?sale=`, `?expense=` o `?purchase=` listan los de un registro |
+| `GET/PATCH/DELETE` | `/finance/payments/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de pago |
 | `GET/POST` | `/finance/losses/` | Yes | Enterprise | CRUD de registro de pérdidas |
 | `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Enterprise | Detalle/edición/soft-delete de pérdida |
 
@@ -1987,24 +1999,34 @@ libre y se puede reutilizar, igual que el de una sede eliminada.
 (`America/Bogota`), no con la de UTC: entre las 19:00 y la medianoche de Bogotá
 sigue siendo el mes anterior.
 
-**Payload de `/finance/summary/` por plan** (todas las cifras son del mes en curso, en COP):
+**Payload de `/finance/summary/` por plan** (cifras del mes en curso, o del período de
+`?start=&end=`, en COP):
 - **Todos los planes (Semilla incluido):** `ingresos_mes` (= `ingresos_produccion` +
-  `ingresos_animales`), `ingresos_produccion` (cantidad x precio de los lotes del mes),
-  `ingresos_animales` (valor de venta de los animales con `exited_at` en el mes),
-  `ingresos_detalle` (por producto; suma la clave `animales` si hubo ventas), `gastos_salud_mes`,
-  `utilidad_estimada` (= `ingresos_mes` - `gastos.total`), `valor_inventario`, `valor_herramientas`,
-  `valor_hato`, `patrimonio_estimado` y el bloque `gastos`:
-  `{"animales", "insumos", "salud", "cultivos", "produccion", "total"}`.
-  - `animales`: `purchase_price` de los animales con `acquired_at` en el mes ("Compra de animales").
-  - `insumos`: en Semilla, lo pagado al entrar stock en el mes (ver Inventory).
-  - `salud`: `treatment_cost` de las vacunas aplicadas en el mes.
+  `ingresos_animales`), `ingresos_produccion` (las `Sale` del período, a su precio real; el
+  `sale_price` de un lote es un estimado y no cuenta), `ingresos_animales` (valor de venta de los
+  animales con `exited_at` en el período), `ingresos_detalle` (por producto de cada venta; suma la
+  clave `animales`), `gastos_salud_mes`, `utilidad_estimada` (resultado = `ingresos_mes` -
+  `gastos.total`), `valor_inventario`, `valor_herramientas`, `valor_hato`, `patrimonio_estimado`,
+  el bloque `gastos`: `{"animales", "insumos", "salud", "cultivos", "produccion", "personal",
+  "otros", "total"}`, `caja`: `{"cobros", "pagos", "neto"}` y `saldos`: `{"por_cobrar",
+  "por_pagar"}`.
+  - `animales`: `purchase_price` de los animales con `acquired_at` en el período.
+  - `insumos`: insumos consumidos fuera de un lote o de un evento de salud, al costo unitario (ver
+    Inventory). Comprar no es gasto.
+  - `salud`: `total_cost` de los eventos de salud aplicados en el período (insumo consumido +
+    `treatment_cost`).
   - `cultivos`: `planting_cost` + `maintenance_cost` de los cultivos con `planting_date` en el
-    mes, completos en ese mes.
-  - `produccion`: `cost` de los lotes con `date` en el mes.
+    período, completos en ese mes.
+  - `produccion`: costo de lo vendido, las unidades de cada venta de un lote x el costo por unidad
+    del lote (insumos + `cost` + gastos ligados).
+  - `personal` / `otros`: `Expense` sin lote con `date` en el período, de personal (salario,
+    jornal, contratista) o del resto de categorías.
+  - `caja.cobros`: `Payment` `cobro` del período + venta de animales; `caja.pagos`: `Payment`
+    `pago` del período. No forman parte del resultado.
+  - `saldos`: lo que falta cobrar de las ventas y pagar de los gastos y compras no canceladas, al
+    último día del período.
 - **Profesional:** el mismo bloque `gastos` + la clave `herramientas` (mantenimiento de
-  herramientas cuyo último mantenimiento fue en el mes). En Profesional y Enterprise `insumos` son
-  las compras (`Purchase`) del período, no las entradas de stock, para no contar dos veces lo
-  mismo; las categorías `animales`, `cultivos` y `produccion` son las mismas que en Semilla.
+  herramientas cuyo último mantenimiento fue en el mes).
 - **Enterprise:** lo anterior + `costos_fijos`, `costos_variables`, `perdidas` (suma de
   `LossRecord` del período; también entra en `gastos.total`). `costos_fijos`/`costos_variables`
   quedan en `0` (sin fuente de datos aún, editables a futuro).
@@ -2015,9 +2037,34 @@ sigue siendo el mes anterior.
 movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como gasto.
 
 **`GET /finance/statements/`.** Las filas persistidas añaden `animal_expenses`, `crop_expenses` y
-`animal_sales` (Semilla+; `animal_sales` está incluido en `revenue_total`), y `supply_expenses` y
-`production_costs` pasan a verse también en Semilla. Una fila de un mes anterior generada antes de
-esta regla trae esas cifras en 0.
+`animal_sales` (Semilla+; `animal_sales` está incluido en `revenue_total`), `supply_expenses` y
+`production_costs` (costo de lo vendido) en todos los planes, y `personnel_expenses`,
+`other_expenses`, `cash_in`, `cash_out`, `receivable` y `payable`. Una fila de un mes anterior
+generada antes de esta regla trae esas cifras en 0.
+
+**`GET /finance/summary/detail/?figure=<cifra>`** (Semilla+, solo lectura): `figure` es `ventas`,
+`costo_ventas`, `personal`, `otros_gastos`, `salud`, `cobros`, `pagos`, `por_cobrar` o
+`por_pagar` (otra responde `400`). Acepta `?start=&end=` y `?facility=` como `summary/`. Respuesta:
+`{figure, period_start, period_end, count, total, results: [{model, id, date, label, amount}]}`;
+`model` es `sale`, `expense`, `purchase`, `payment`, `animal` o `health_event`, y un `payment` trae
+`parent_model` y `parent_id` del registro que salda.
+
+**Ventas, gastos y pagos** (`sales/`, `expenses/`, `payments/`, Semilla+, sincronizados por
+`/sync/`). Una `Sale` con `batch` no puede pasar de lo que el lote tiene disponible (su cantidad menos
+sus ventas vivas: `400` en `errors.quantity`). Un `Expense` lleva `category` (`salario`, `jornal`,
+`contratista`, `veterinario`, `diagnostico`, `transporte`, `hospitalizacion`, `general`),
+`description`, `date`, `amount` (mayor que 0), el período que paga (`period_start`/`period_end`,
+opcional) y vínculos opcionales a `worker`, `supplier`, `batch` y `health_events` (varios: el gasto
+de una jornada se reparte entre sus eventos). Ligado a un lote, entra en su costo y no cuenta como
+gasto del mes. Un `Payment` manda uno solo de `sale`, `expense` o `purchase` (`400` si no); su
+`direction` (`cobro` en una venta, `pago` en lo demás) y su `facility` salen de ese registro, y
+`amount` no puede pasar del saldo pendiente (`400` en `errors.amount`). Una compra cancelada no
+admite pagos.
+
+**Compras y su entrada de inventario.** Guardar una compra `recibida` o `pagada` deja una entrada de
+stock por línea con `supply` (a su `unit_cost`, que pasa a ser el costo del insumo) y las líneas ya
+no se pueden cambiar (`400` en `errors.items`; reenviar las mismas líneas, como hace `/sync/`, sí
+se admite). Marcarla `pagada` registra el `Payment` de lo que faltaba, con fecha de hoy.
 
 **`GET /finance/statements/range/?start=YYYY-MM-DD&end=YYYY-MM-DD`** (Semilla+, solo lectura): el P&L de
 cualquier rango (semana, 3 o 6 meses, personalizado) con el mismo cálculo de `build_statement_data`;
@@ -2056,11 +2103,11 @@ sale en `errors.end`). `/finance/crop-profitability/` no recibe rango: es de tod
 }
 ```
 
-`ingresos` = `quantity x sale_price` de los lotes vigentes que apuntan al cultivo (`crop`), de toda su
+`ingresos` = las ventas registradas de los lotes vigentes que apuntan al cultivo (`crop`), de toda su
 vida; `costos_total` = siembra + mantenimiento + insumos consumidos en esos lotes
 (`supplies_used` x `unit_cost`, un costo asignado, no un gasto nuevo); `utilidad` = ingresos -
 costos; `margen_pct` es `null` sin ingresos. Un costo `null` cuenta como 0. El `cost` de los lotes
-no entra (es del lote). La rentabilidad por lote sigue en `/finance/batch-costs/` (Profesional+).
+no entra (es del lote). La rentabilidad por lote sigue en `/finance/batch-costs/` (Semilla+).
 
 **Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
 supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una

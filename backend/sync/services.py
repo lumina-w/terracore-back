@@ -34,7 +34,7 @@ from facilities.services import (
     permitted_facility_ids,
     scope_to_permitted_facilities,
 )
-from finance.models import LossRecord, Purchase, Supplier
+from finance.models import Expense, LossRecord, Payment, Purchase, Sale, Supplier, Worker, WorkLog
 from health.models import VaccineRecord
 from health.services import discount_vaccine_supply, return_vaccine_supply
 from inventory.models import StockMovement, Supply, Tool
@@ -54,14 +54,20 @@ from .serializers import (
     AnimalSyncWriteSerializer,
     CropSyncSerializer,
     CropSyncWriteSerializer,
+    ExpenseSyncSerializer,
+    ExpenseSyncWriteSerializer,
     FacilitySyncSerializer,
     FacilitySyncWriteSerializer,
     LossRecordSyncSerializer,
     LossRecordSyncWriteSerializer,
+    PaymentSyncSerializer,
+    PaymentSyncWriteSerializer,
     ProductionBatchSyncSerializer,
     ProductionBatchSyncWriteSerializer,
     PurchaseSyncSerializer,
     PurchaseSyncWriteSerializer,
+    SaleSyncSerializer,
+    SaleSyncWriteSerializer,
     SupplierSyncSerializer,
     SupplierSyncWriteSerializer,
     SupplySyncSerializer,
@@ -70,6 +76,10 @@ from .serializers import (
     ToolSyncWriteSerializer,
     VaccineRecordSyncSerializer,
     VaccineRecordSyncWriteSerializer,
+    WorkerSyncSerializer,
+    WorkerSyncWriteSerializer,
+    WorkLogSyncSerializer,
+    WorkLogSyncWriteSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,8 +94,7 @@ _DELETE_ROLES = frozenset({"admin"})
 # Sedes: `IsAdminRole | IsSafeMethodOnly` en `FacilityViewSet`, solo admin escribe.
 _ADMIN_ONLY = frozenset({"admin"})
 
-# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`
-# y `PurchaseViewSet`.
+# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`.
 _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE})
 # Mismo corte que `IsEnterprise` en `LossRecordViewSet`.
 _ENTERPRISE_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
@@ -489,7 +498,6 @@ SYNC_MODELS = (
         audit_name="Supplier",
         duplicate_error={"name": ["Ya existe un proveedor con este nombre."]},
         facility_field=None,
-        allowed_plans=_PROFESSIONAL_PLANS,
     ),
     SyncModel(
         key="production_batches",
@@ -523,9 +531,54 @@ SYNC_MODELS = (
         write_serializer=PurchaseSyncWriteSerializer,
         audit_name="Purchase",
         duplicate_error={"detail": ["No se pudo guardar esta compra."]},
-        allowed_plans=_PROFESSIONAL_PLANS,
         creator_field="created_by",
         prefetch=("items",),
+    ),
+    # Semilla money records. A worker goes before what names it, and a payment
+    # after the sale, expense or purchase it settles.
+    SyncModel(
+        key="workers",
+        model=Worker,
+        read_serializer=WorkerSyncSerializer,
+        write_serializer=WorkerSyncWriteSerializer,
+        audit_name="Worker",
+        duplicate_error={"detail": ["No se pudo guardar este trabajador."]},
+    ),
+    SyncModel(
+        key="sales",
+        model=Sale,
+        read_serializer=SaleSyncSerializer,
+        write_serializer=SaleSyncWriteSerializer,
+        audit_name="Sale",
+        duplicate_error={"detail": ["No se pudo guardar esta venta."]},
+        creator_field="created_by",
+    ),
+    SyncModel(
+        key="expenses",
+        model=Expense,
+        read_serializer=ExpenseSyncSerializer,
+        write_serializer=ExpenseSyncWriteSerializer,
+        audit_name="Expense",
+        duplicate_error={"detail": ["No se pudo guardar este gasto."]},
+        creator_field="created_by",
+        prefetch=("health_events",),
+    ),
+    SyncModel(
+        key="work_logs",
+        model=WorkLog,
+        read_serializer=WorkLogSyncSerializer,
+        write_serializer=WorkLogSyncWriteSerializer,
+        audit_name="WorkLog",
+        duplicate_error={"detail": ["No se pudo guardar este registro de horas."]},
+    ),
+    SyncModel(
+        key="payments",
+        model=Payment,
+        read_serializer=PaymentSyncSerializer,
+        write_serializer=PaymentSyncWriteSerializer,
+        audit_name="Payment",
+        duplicate_error={"detail": ["No se pudo guardar este pago."]},
+        creator_field="created_by",
     ),
     SyncModel(
         key="losses",

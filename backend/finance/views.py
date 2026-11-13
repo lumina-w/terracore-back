@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
@@ -16,7 +16,6 @@ from core.permissions import (
     IsAdminRole,
     IsEnterprise,
     IsOperatorOrAbove,
-    IsProfessionalOrEnterprise,
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
@@ -26,13 +25,30 @@ from facilities.services import (
     scope_to_permitted_facilities,
 )
 
-from .models import FinancialStatement, LossRecord, LoteCost, Purchase, Supplier
+from .ledger import DETAIL_FIGURES, detail_rows
+from .models import (
+    Expense,
+    FinancialStatement,
+    LossRecord,
+    LoteCost,
+    Payment,
+    Purchase,
+    Sale,
+    Supplier,
+    Worker,
+    WorkLog,
+)
 from .serializers import (
+    ExpenseSerializer,
     FinancialStatementSerializer,
     LossRecordSerializer,
     LoteCostSerializer,
+    PaymentSerializer,
     PurchaseSerializer,
+    SaleSerializer,
     SupplierSerializer,
+    WorkerSerializer,
+    WorkLogSerializer,
 )
 from .services import (
     crop_profitability,
@@ -87,7 +103,7 @@ class FinanceSummaryView(APIView):
             raise PermissionDenied("Tenant no identificado.")
 
         today = timezone.localdate()
-        period_start, period_end = current_month_bounds(today)
+        period_start, period_end = _summary_period(request.query_params, today)
         level = tenant_plan_level(tenant)
         facility = resolve_facility(tenant, request.query_params)
         stmt = generate_statement(
@@ -101,7 +117,7 @@ class FinanceSummaryView(APIView):
         )
 
         payload = {
-            "mes": month_label(today),
+            "mes": month_label(period_start),
             "period_start": period_start.isoformat(),
             "period_end": period_end.isoformat(),
             "plan_level": level,
@@ -129,6 +145,8 @@ class FinanceSummaryView(APIView):
             "salud": _f(stmt.health_expenses),
             "cultivos": _f(stmt.crop_expenses),
             "produccion": _f(stmt.production_costs),
+            "personal": _f(stmt.personnel_expenses),
+            "otros": _f(stmt.other_expenses),
         }
         if level in (
             FinancialStatement.PlanLevel.PROFESIONAL,
@@ -143,10 +161,86 @@ class FinanceSummaryView(APIView):
             payload["costos_variables"] = _f(stmt.variable_costs)
             payload["perdidas"] = _f(stmt.loss_total)
 
+        # Three figures that never mix: the result above, the cash movement and
+        # the balances still owed at the end of the period.
+        payload["caja"] = {
+            "cobros": _f(stmt.cash_in),
+            "pagos": _f(stmt.cash_out),
+            "neto": _f(stmt.cash_in - stmt.cash_out),
+        }
+        payload["saldos"] = {
+            "por_cobrar": _f(stmt.receivable),
+            "por_pagar": _f(stmt.payable),
+        }
+
         # Cómo se obtiene cada valor que este plan muestra.
         payload["calculo"] = summary_methodology(level)
 
         return Response(payload)
+
+
+def _summary_period(params, today):
+    """`?start=&end=` when both are given (same limits as the range view), else
+    the current month."""
+    if not params.get("start") and not params.get("end"):
+        return current_month_bounds(today)
+    start = _parse_range_date(params, "start")
+    end = _parse_range_date(params, "end")
+    if end < start:
+        raise ValidationError({"end": "La fecha final no puede ser anterior a la inicial."})
+    if (end - start).days + 1 > MAX_RANGE_DAYS:
+        raise ValidationError({"end": f"El rango no puede pasar de {MAX_RANGE_DAYS} días."})
+    return start, end
+
+
+class SummaryDetailView(APIView):
+    """The records behind one figure of the summary (`?figure=`), with the same
+    period (`?start=&end=`, the current month by default) and facility scope.
+    Each row names its model and id so the client can open the source record."""
+
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove]
+
+    @extend_schema(tags=["Finance"])
+    def get(self, request):
+        tenant = request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        figure = request.query_params.get("figure")
+        if figure not in DETAIL_FIGURES:
+            raise ValidationError({"figure": f"Usa una de: {', '.join(DETAIL_FIGURES)}."})
+        period_start, period_end = _summary_period(request.query_params, timezone.localdate())
+        facility = resolve_facility(tenant, request.query_params)
+        user = request.user
+
+        def scoped(qs, field="facility"):
+            qs = qs.filter(tenant=tenant)
+            if field == "animal__facility":
+                if facility is not None:
+                    qs = qs.filter(
+                        Q(facility=facility) | Q(facility__isnull=True, animal__facility=facility)
+                    )
+                allowed = permitted_facility_ids(user)
+                if allowed is not None:
+                    qs = qs.filter(
+                        Q(facility_id__in=allowed)
+                        | Q(facility__isnull=True, animal__facility_id__in=allowed)
+                    )
+                return qs
+            if facility is not None:
+                qs = qs.filter(**{field: facility})
+            return scope_to_permitted_facilities(qs, user, field)
+
+        rows = detail_rows(figure, scoped, period_start, period_end)
+        return Response(
+            {
+                "figure": figure,
+                "period_start": period_start.isoformat(),
+                "period_end": period_end.isoformat(),
+                "count": len(rows),
+                "total": round(sum(r["amount"] for r in rows), 2),
+                "results": rows,
+            }
+        )
 
 
 class CropProfitabilityView(APIView):
@@ -191,7 +285,7 @@ class CropProfitabilityView(APIView):
                 "count": len(results),
                 "results": results,
                 "calculo": (
-                    "Ingresos: cantidad x precio de venta de los lotes de producción ligados "
+                    "Ingresos: las ventas registradas de los lotes de producción ligados "
                     "al cultivo. Costos: siembra + mantenimiento + insumos consumidos en esos "
                     "lotes. Utilidad: ingresos menos costos."
                 ),
@@ -328,7 +422,7 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
 )
 class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    Ranking de rentabilidad por lote (Profesional+), ordenado por margen.
+    Ranking de rentabilidad por lote (desde Semilla), ordenado por margen.
     Solo lectura: el LoteCost de cada lote lo genera la señal post_save de
     ProductionBatch. El backfill de lotes previos a esa señal es puntual y vive
     en el command `backfill_lote_costs`, no en este GET (una lectura no debe
@@ -336,7 +430,7 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
     """
 
     serializer_class = LoteCostSerializer
-    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove]
     queryset = LoteCost.objects.none()
 
     def _tenant(self):
@@ -392,7 +486,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
     """
 
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove, _WRITE_PERMS]
     queryset = Supplier.objects.none()
 
     def get_queryset(self):
@@ -428,7 +522,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
 )
 class PurchaseViewSet(_TenantSoftDeleteViewSet):
     serializer_class = PurchaseSerializer
-    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove, _WRITE_PERMS]
     queryset = Purchase.objects.none()
 
     def get_queryset(self):
@@ -437,7 +531,7 @@ class PurchaseViewSet(_TenantSoftDeleteViewSet):
             Purchase.objects.for_tenant(tenant)
             .filter(deleted_at__isnull=True)
             .select_related("supplier")
-            .prefetch_related("items")
+            .prefetch_related("items", "payments")
         )
         qs = scope_to_permitted_facilities(qs, self.request.user)
         facility = resolve_facility(tenant, self.request.query_params)
@@ -480,3 +574,102 @@ class LossRecordViewSet(_TenantSoftDeleteViewSet):
     def perform_create(self, serializer):
         instance = serializer.save(tenant=self._tenant(), recorded_by=self.request.user)
         log_action(self.request.user, "CREATE", "LossRecord", instance.pk)
+
+
+_CRUD_SCHEMA = extend_schema_view(
+    list=extend_schema(tags=["Finance"]),
+    create=extend_schema(tags=["Finance"]),
+    retrieve=extend_schema(tags=["Finance"]),
+    update=extend_schema(tags=["Finance"]),
+    partial_update=extend_schema(tags=["Finance"]),
+    destroy=extend_schema(tags=["Finance"]),
+)
+
+
+class _ScopedRecordViewSet(_TenantSoftDeleteViewSet):
+    """Semilla money records: live rows of the tenant, cut to the user's
+    facilities and to `?facility=`. `creator_field` is set from the request."""
+
+    permission_classes = [IsAuthenticated, IsSemillaOrAbove, _WRITE_PERMS]
+    model = None
+    audit_name = ""
+    creator_field = "created_by"
+    select = ()
+    prefetch = ()
+
+    def get_queryset(self):
+        tenant = self._tenant()
+        qs = self.model.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+        if self.select:
+            qs = qs.select_related(*self.select)
+        if self.prefetch:
+            qs = qs.prefetch_related(*self.prefetch)
+        qs = scope_to_permitted_facilities(qs, self.request.user)
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
+        return qs
+
+    def perform_create(self, serializer):
+        extra = {"tenant": self._tenant()}
+        if self.creator_field:
+            extra[self.creator_field] = self.request.user
+        instance = serializer.save(**extra)
+        log_action(self.request.user, "CREATE", self.audit_name, instance.pk)
+
+
+@_CRUD_SCHEMA
+class WorkerViewSet(_ScopedRecordViewSet):
+    serializer_class = WorkerSerializer
+    queryset = Worker.objects.none()
+    model = Worker
+    audit_name = "Worker"
+    creator_field = None
+
+
+@_CRUD_SCHEMA
+class ExpenseViewSet(_ScopedRecordViewSet):
+    serializer_class = ExpenseSerializer
+    queryset = Expense.objects.none()
+    model = Expense
+    audit_name = "Expense"
+    select = ("worker",)
+    prefetch = ("payments", "health_events")
+
+
+@_CRUD_SCHEMA
+class WorkLogViewSet(_ScopedRecordViewSet):
+    serializer_class = WorkLogSerializer
+    queryset = WorkLog.objects.none()
+    model = WorkLog
+    audit_name = "WorkLog"
+    creator_field = None
+    select = ("worker",)
+
+
+@_CRUD_SCHEMA
+class SaleViewSet(_ScopedRecordViewSet):
+    serializer_class = SaleSerializer
+    queryset = Sale.objects.none()
+    model = Sale
+    audit_name = "Sale"
+    select = ("batch",)
+    prefetch = ("payments",)
+
+
+@_CRUD_SCHEMA
+class PaymentViewSet(_ScopedRecordViewSet):
+    """`?sale=`, `?expense=` or `?purchase=` list the payments of one record."""
+
+    serializer_class = PaymentSerializer
+    queryset = Payment.objects.none()
+    model = Payment
+    audit_name = "Payment"
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        for name in ("sale", "expense", "purchase"):
+            value = self.request.query_params.get(name)
+            if value:
+                qs = qs.filter(**{name: value})
+        return qs

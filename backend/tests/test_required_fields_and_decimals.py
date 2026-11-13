@@ -462,4 +462,5 @@ class TestDecimalQuantities:
         self._supply_id(world, "0.5")  # 0.5 x 1500
         data = world["client"].get("/api/v1/finance/summary/").data
         assert data["valor_inventario"] == 750.0
-        assert data["gastos"]["insumos"] == 750.0
+        # The initial stock is an asset: buying it is not an expense.
+        assert data["gastos"]["insumos"] == 0.0

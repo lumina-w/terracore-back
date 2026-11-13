@@ -703,32 +703,16 @@ def test_supplier_crear_editar_borrar_offline():
 
 
 @pytest.mark.django_db
-def test_supplier_semilla_no_entra_ni_sale():
-    tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
-    existing = _supplier(tenant)
-    sid = str(uuid.uuid4())
-    data = _push(admin, {"suppliers": [{"id": sid, "name": "Nuevo"}]})
-    rej = _rejected(data)
-    assert rej["detail"] == "Este módulo no está disponible en tu plan." and rej["record"] is None
-    assert not Supplier.objects.filter(pk=sid).exists()
-    data = _push(admin, {"suppliers": [{"id": str(existing.pk), "name": "X", "version": 1}]})
-    assert _rejected(data)["record"] is None
-    rest = _client(admin).get("/api/v1/finance/suppliers/")
-    assert rest.status_code == 403
-    pulled = _pull(admin)
-    assert pulled["suppliers"] == [] and "suppliers_has_more" not in pulled
-
-
-@pytest.mark.django_db
-def test_supplier_subir_de_plan_re_entrega():
+def test_supplier_entra_y_sale_desde_semilla():
+    """Compras y Proveedores son de Semilla: una compra de insumos queda ligada a
+    su entrada de inventario desde el plan base."""
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     _supplier(tenant)
-    first = _pull(admin, models="suppliers")
-    assert first["suppliers"] == []
-    tenant.plan = Tenant.Plan.PROFESIONAL
-    tenant.save()
-    again = _pull(admin, models="suppliers", last_sync=first["server_timestamp"])
-    assert len(again["suppliers"]) == 1
+    sid = str(uuid.uuid4())
+    data = _push(admin, {"suppliers": [{"id": sid, "name": "Nuevo"}]})
+    assert data["accepted"] == [sid]
+    assert _client(admin).get("/api/v1/finance/suppliers/").status_code == 200
+    assert len(_pull(admin, models="suppliers")["suppliers"]) == 2
 
 
 @pytest.mark.django_db
@@ -981,9 +965,9 @@ def test_purchase_borrar_conflicto_y_estado_del_borrado():
 def test_purchase_plan_y_roles():
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     sup = _supplier(tenant)
-    data = _push(admin, {"purchases": [_purchase_record(sup)]})
-    assert _rejected(data)["detail"] == "Este módulo no está disponible en tu plan."
-    assert _pull(admin, models="purchases")["purchases"] == []
+    rec = _purchase_record(sup)
+    assert _push(admin, {"purchases": [rec]})["accepted"] == [rec["id"]]
+    assert len(_pull(admin, models="purchases")["purchases"]) == 1
 
     pro, _ = _world(plan=Tenant.Plan.PROFESIONAL)
     op = _user(pro, User.Role.OPERATOR)

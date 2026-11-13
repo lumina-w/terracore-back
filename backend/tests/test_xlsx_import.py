@@ -88,8 +88,8 @@ def _post(user, url, upload):
     return _client(user).post(url, {"file": upload}, format="multipart")
 
 
-ANIMAL_HEADER = ["code", "name", "type", "breed", "birth_date", "weight_kg", "health_status"]
-ANIMAL_ROW = ["XL-1", "Lola", "bovino", "Holstein", date(2021, 3, 10), 450.5, "sano"]
+ANIMAL_HEADER = ["code", "name", "type", "breed", "birth_date", "weight_kg", "health_status", "sex"]
+ANIMAL_ROW = ["XL-1", "Lola", "bovino", "Holstein", date(2021, 3, 10), 450.5, "sano", "hembra"]
 
 
 # ── Contrato: igual que JSON ──────────────────────────────────────────────────
@@ -101,7 +101,18 @@ def test_xlsx_creates_animals_like_the_json_import(tenant_admin):
         [
             [*ANIMAL_HEADER, "location", "purchase_price"],
             [*ANIMAL_ROW, "Establo", 1500000],
-            ["XL-2", "Pepa", "porcino", "Duroc", date(2022, 1, 5), 120, "sano", "Corral", 800000],
+            [
+                "XL-2",
+                "Pepa",
+                "porcino",
+                "Duroc",
+                date(2022, 1, 5),
+                120,
+                "sano",
+                "macho",
+                "Corral",
+                800000,
+            ],
         ]
     )
 
@@ -121,7 +132,18 @@ def test_xlsx_row_errors_use_the_same_validation_response(tenant_admin):
         [
             [*ANIMAL_HEADER, "location", "purchase_price"],
             [*ANIMAL_ROW, "Establo", 1500000],
-            ["XL-2", "Pepa", "perro", "Duroc", date(2022, 1, 5), 120, "sano", "Corral", 1000],
+            [
+                "XL-2",
+                "Pepa",
+                "perro",
+                "Duroc",
+                date(2022, 1, 5),
+                120,
+                "sano",
+                "macho",
+                "Corral",
+                1000,
+            ],
         ]
     )
 

@@ -58,3 +58,16 @@ def recalc_lote_cost_on_batch_save(sender, instance, **kwargs):
             referencia_id=instance.id,
             facility_id=instance.facility_id,
         )
+
+
+@receiver(post_save, sender="finance.Sale")
+@receiver(post_save, sender="finance.Expense")
+def recalc_lote_cost_on_money_record(sender, instance, **kwargs):
+    """A sale changes a batch's revenue and a linked expense its cost: refresh
+    the batch's `LoteCost`. Moving the record to another batch leaves the old
+    batch's figures stale until that batch is saved again."""
+    if instance.batch_id is None:
+        return
+    batch = ProductionBatch.objects.filter(pk=instance.batch_id).first()
+    if batch is not None and batch.deleted_at is None:
+        generate_lote_cost(batch)

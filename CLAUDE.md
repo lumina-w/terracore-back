@@ -282,26 +282,46 @@ dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applie
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
 aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
 
-## Finanzas de Semilla (ingresos, gastos por categoría, utilidad)
+## Finanzas de Semilla (resultado, caja y saldos)
 
-`finance/services.py::build_statement_data` calcula, en todos los planes, ingresos (producción +
-venta de animales: `Animal.sale_value` en el mes de `exited_at`) y gastos por categoría: `animales`
-(`purchase_price` en el mes de `acquired_at`), `insumos`, `salud`, `cultivos` (`planting_cost` +
-`maintenance_cost` completos en el mes de `planting_date`) y `produccion` (`ProductionBatch.cost`
-por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas que no se rompen:
+`finance/services.py::build_statement_data` calcula, en todos los planes, tres cifras que no se
+mezclan (`finance/ledger.py` tiene las reglas):
 
-- **Insumos = lo pagado cuando entra stock**, no el consumo. `StockMovement.unit_cost` es el costo por
-  unidad pagado en ese movimiento (entradas: inventario inicial, `adjust-stock` entrada, ajuste
-  offline; la inversión de una entrada con costo lleva el mismo valor en la salida y resta). Los
-  consumos (lote, vacuna) y sus devoluciones (editar o borrar el lote, borrar la vacuna) quedan en
-  `null`: no son un gasto nuevo ni lo deshacen. En Profesional+ el gasto de insumos
-  son las `Purchase`, no las entradas de stock (para no contar dos veces). Un movimiento que mueva
-  dinero nuevo debe fijar `unit_cost`.
+- **Resultado**: ingresos = solo las ventas registradas (`Sale.total` en el mes de `date`) + venta
+  de animales (`Animal.sale_value` en el mes de `exited_at`). El `sale_price` de un lote es un
+  estimado y nunca es ingreso. Gastos por categoría: `animales` (`purchase_price` en el mes de
+  `acquired_at`), `insumos` (consumo fuera de un lote o de un evento de salud, al `unit_cost` del
+  insumo), `salud` (`VaccineRecord.total_cost`: insumo consumido + costo extra), `cultivos`
+  (`planting_cost` + `maintenance_cost` en el mes de `planting_date`), `produccion` = **costo de lo
+  vendido** (unidades vendidas x costo por unidad del lote), `personal` y `otros` (`Expense` sin
+  lote, por categoría). Profesional+ suma `herramientas` (y Enterprise `perdidas`).
+- **Caja**: cobros (`Payment` `cobro` + venta de animales) menos pagos (`Payment` `pago`) del mes.
+- **Saldos** al último día del período: por cobrar (ventas) y por pagar (gastos y compras no
+  canceladas), nunca negativos por registro.
+
+Reglas que no se rompen:
+
+- **Comprar no es gasto, es pago.** Una `Purchase` recibida o pagada deja una entrada de stock por
+  línea con insumo (`PurchaseItem.stock_movement`, `ledger.receive_purchase`) y sus líneas ya no
+  cambian; marcarla pagada registra el `Payment` de lo que falte. Lo que un lote consume y los
+  `Expense` ligados a él son su costo, que llega al resultado al venderse. El consumo de un lote o
+  de una vacuna (`reason` "Producción registrada" / "Vacuna registrada") no es gasto de insumos.
+- **Venta de un lote**: no puede pasar de `ledger.available_quantity` (cantidad del lote menos sus
+  ventas vivas). Un `Payment` va ligado a una sola venta, gasto o compra; su `direction` y `facility`
+  salen de ese registro y no pasa del saldo pendiente.
+- **Personal**: `Worker` (con o sin cuenta, `user` opcional) es quien cuesta dinero; `responsible`
+  es quien hizo o anotó la actividad. `WorkLog` solo registra horas: el pago cuenta una vez, como
+  `Expense` de personal. Un `Expense` ligado a varios eventos de salud se reparte entre ellos para su
+  costo directo (`ledger.health_event_costs`).
+- **Detalle de cada total**: `GET /finance/summary/detail/?figure=` lista los registros detrás de una
+  cifra (`ledger.detail_rows`), con el mismo período y alcance que `/summary/`.
 - **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`
   (`animals/serializers.py`); `DELETE` es solo para registros cargados por error y quita la venta de
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
-- **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
-  consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
+- **Costo por lote** (`compute_lote_cost`, Semilla+): `supplies_cost` = insumos consumidos,
+  `labor_cost` = `Expense` de personal ligados al lote, `other_cost` = `batch.cost` + los demás
+  `Expense` ligados; `revenue` = sus ventas (o `quantity x sale_price` mientras no tenga). Una
+  `Sale` o un `Expense` con lote recalculan su `LoteCost` (`finance/signals.py`).
 - **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
   `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
   (consolidado, sin `?facility=`, usuario acotado denegado); máx. 366 días y `end <= hoy`. Patrimonio
@@ -330,12 +350,12 @@ backend/
   production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
   health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
-  finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
+  finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem, Worker, Expense, WorkLog, Sale, Payment (ledger.py: resultado, caja y saldos); CRUD por plan
   facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
   notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
-  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
+  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
 

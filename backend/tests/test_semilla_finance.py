@@ -15,7 +15,7 @@ from core.models import Tenant
 from facilities.models import Facility
 from finance.models import LoteCost
 from finance.services import current_month_bounds
-from inventory.models import StockMovement, Supply
+from inventory.models import StockMovement
 
 SUMMARY = "/api/v1/finance/summary/"
 CROP_PROFIT = "/api/v1/finance/crop-profitability/"
@@ -159,6 +159,20 @@ def farm(db):
         format="json",
     )
     assert batch.status_code == 201, batch.data
+    # Revenue is the registered sale of the whole batch: 100 L x 2000 = 200.000.
+    sale = client.post(
+        "/api/v1/finance/sales/",
+        {
+            "date": TODAY.isoformat(),
+            "facility": fid,
+            "batch": batch.data["id"],
+            "product": "leche",
+            "quantity": "100",
+            "unit_price": "2000",
+        },
+        format="json",
+    )
+    assert sale.status_code == 201, sale.data
     return {
         "tenant": tenant,
         "facility": facility,
@@ -179,15 +193,22 @@ class TestSemillaSummary:
         assert data["ingresos_animales"] == 700_000.0
         assert data["ingresos_mes"] == 900_000.0
         assert data["ingresos_detalle"]["animales"] == 700_000.0
+        # Buying the supply is not an expense; the batch's cost (1 kg of salt at
+        # 1500 + 30.000) reaches the result as the cost of its 100 units sold.
         assert data["gastos"] == {
             "animales": 1_000_000.0,
-            "insumos": 15_000.0,
+            "insumos": 0.0,
             "salud": 25_000.0,
             "cultivos": 700_000.0,
-            "produccion": 30_000.0,
-            "total": 1_770_000.0,
+            "produccion": 31_500.0,
+            "personal": 0.0,
+            "otros": 0.0,
+            "total": 1_756_500.0,
         }
-        assert data["utilidad_estimada"] == 900_000.0 - 1_770_000.0
+        assert data["utilidad_estimada"] == 900_000.0 - 1_756_500.0
+        # The batch sale was not collected: cash only has the animal sold on exit.
+        assert data["caja"] == {"cobros": 700_000.0, "pagos": 0.0, "neto": 700_000.0}
+        assert data["saldos"] == {"por_cobrar": 200_000.0, "por_pagar": 0.0}
         assert data["gastos_salud_mes"] == 25_000.0
         # Patrimonio: el stock que queda (9 kg x 1500) + solo el animal que sigue en el hato.
         assert data["valor_inventario"] == 13_500.0
@@ -195,31 +216,29 @@ class TestSemillaSummary:
         assert data["patrimonio_estimado"] == 1_013_500.0
         assert data["herramientas_aplica"] is False
 
-    def test_consuming_stock_is_not_an_expense(self, farm):
+    def test_batch_consumption_is_cost_not_a_supply_expense(self, farm):
         movements = StockMovement.objects.filter(supply_id=farm["supply"])
         consumption = movements.get(reason=StockMovement.StockReason.PRODUCCION_REGISTRADA)
         assert consumption.unit_cost is None
         data = farm["client"].get(SUMMARY).data
-        assert data["gastos"]["insumos"] == 15_000.0
+        assert data["gastos"]["insumos"] == 0.0
 
-    def test_stock_entries_and_their_reversal(self, farm):
+    def test_stock_entries_are_not_expenses_and_general_consumption_is(self, farm):
         client = farm["client"]
         url = f"/api/v1/inventory/supplies/{farm['supply']}/adjust-stock/"
         entry = client.post(url, {"tipo": "entrada", "cantidad": "4"}, format="json")
         assert entry.status_code == 200
         assert entry.data["movement"]["unit_cost"] == "1500.00"
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 21_000.0
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 0.0
+        # Consuming 2 kg outside a batch or a health event is an expense.
         client.post(url, {"tipo": "salida", "cantidad": "2"}, format="json")
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 21_000.0
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 3_000.0
         rev = client.post(
             f"/api/v1/inventory/movements/{entry.data['movement']['id']}/reverse/", format="json"
         )
         assert rev.status_code == 201, rev.data
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 15_000.0
-
-    def test_later_cost_change_does_not_rewrite_past_entries(self, farm):
-        Supply.objects.filter(pk=farm["supply"]).update(unit_cost=Decimal("9999"))
-        assert farm["client"].get(SUMMARY).data["gastos"]["insumos"] == 15_000.0
+        # Reversing an entry (an exit with its own cost) is not consumption.
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 3_000.0
 
     def test_deleting_an_animal_removes_its_sale_and_purchase(self, farm):
         sold = farm["animals"][1]
@@ -239,10 +258,10 @@ class TestSemillaSummary:
             "utilidad_estimada",
         ):
             assert calculo[key]["formula"], key
-        assert "entró stock" in calculo["gastos.insumos"]["formula"]
+        assert "Comprarlos no es un gasto" in calculo["gastos.insumos"]["formula"]
         assert "gastos.herramientas" not in calculo
 
-    def test_profesional_keeps_purchases_as_supply_expense(self, db):
+    def test_profesional_counts_supplies_like_semilla(self, db):
         tenant, facility, client = _client("profesional")
         client.post(
             "/api/v1/inventory/supplies/",
@@ -263,12 +282,13 @@ class TestSemillaSummary:
             "salud",
             "cultivos",
             "produccion",
+            "personal",
+            "otros",
             "herramientas",
             "total",
         }
-        # Sin compras: las entradas de stock no se suman para no contar dos veces.
+        # The initial stock is an asset, not an expense.
         assert data["gastos"]["insumos"] == 0.0
-        assert "compras" in data["calculo"]["gastos.insumos"]["formula"]
 
     def test_statement_persists_new_categories(self, farm):
         client = farm["client"]
@@ -278,9 +298,11 @@ class TestSemillaSummary:
         assert float(row["animal_expenses"]) == 1_000_000.0
         assert float(row["crop_expenses"]) == 700_000.0
         assert float(row["animal_sales"]) == 700_000.0
-        assert float(row["supply_expenses"]) == 15_000.0
-        assert float(row["production_costs"]) == 30_000.0
-        assert float(row["expenses_total"]) == 1_770_000.0
+        assert float(row["supply_expenses"]) == 0.0
+        assert float(row["production_costs"]) == 31_500.0
+        assert float(row["receivable"]) == 200_000.0
+        assert float(row["cash_in"]) == 700_000.0
+        assert float(row["expenses_total"]) == 1_756_500.0
 
 
 @pytest.mark.django_db
@@ -436,6 +458,19 @@ class TestLoteCostAndCropProfitability:
             format="json",
         )
         assert resp.status_code == 201, resp.data
+        sold = c.post(
+            "/api/v1/finance/sales/",
+            {
+                "date": TODAY.isoformat(),
+                "facility": str(farm["facility"].id),
+                "batch": resp.data["id"],
+                "product": "Maíz",
+                "quantity": "100",
+                "unit_price": "20000",
+            },
+            format="json",
+        )
+        assert sold.status_code == 201, sold.data
         data = c.get(CROP_PROFIT).data
         row = next(r for r in data["results"] if r["code"] == "C1")
         assert row["ingresos"] == 2_000_000.0

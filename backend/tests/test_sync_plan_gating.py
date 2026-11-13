@@ -133,6 +133,11 @@ def test_pull_semilla_no_cambia_el_resto_de_los_modelos():
         "production_batches",
         "vaccine_records",
         "purchases",
+        "workers",
+        "sales",
+        "expenses",
+        "work_logs",
+        "payments",
         "losses",
     }
     assert [row["id"] for row in data["animals"]] == [str(animal.pk)]

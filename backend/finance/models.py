@@ -59,11 +59,22 @@ class FinancialStatement(models.Model):
     animal_sales = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
     # ── Desglose Profesional ──
-    # `supply_expenses` cuenta desde Semilla (entradas de stock); en Profesional y
-    # Enterprise son las compras del período.
+    # `supply_expenses`: supplies consumed outside a batch or a health event, at
+    # their unit cost (buying them is a payment, not an expense).
+    # `production_costs`: cost of sales, the batch cost of the units sold.
     supply_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     production_costs = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     tool_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    # Personnel (salaries, day wages, contractors) and every other expense not
+    # linked to a batch, both in `expenses_total`. The cash movement and the
+    # balances still owed are separate figures, never part of the result.
+    personnel_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    other_expenses = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cash_in = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cash_out = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    receivable = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    payable = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
     # ── Detalle Enterprise ──
     fixed_costs = models.DecimalField(max_digits=14, decimal_places=2, default=0)
@@ -220,7 +231,8 @@ class Supplier(SyncFieldsMixin, models.Model):
 
 
 class Purchase(SyncFieldsMixin, models.Model):
-    """Compra a proveedor (Profesional). Alimenta supply_expenses del período."""
+    """Compra a proveedor. Al recibirse, cada línea con insumo deja su entrada de
+    stock; lo pagado vive en `Payment` y el resto queda por pagar."""
 
     class Status(models.TextChoices):
         PENDIENTE = "pendiente", "Pendiente"
@@ -278,6 +290,15 @@ class PurchaseItem(models.Model):
     quantity = models.DecimalField(max_digits=12, decimal_places=3)
     unit_cost = models.DecimalField(max_digits=14, decimal_places=2)
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    # The stock entry this line left when the purchase was received: the link
+    # between what was bought and what came into the inventory.
+    stock_movement = models.OneToOneField(
+        "inventory.StockMovement",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="purchase_item",
+    )
 
     objects = TenantManager()
 
@@ -287,3 +308,277 @@ class PurchaseItem(models.Model):
 
     def __str__(self):
         return f"{self.description or self.supply_id} x{self.quantity}"
+
+
+# ── Semilla money records: personnel, expenses, sales and their payments ──
+#
+# What keeps the report balanced: a purchase or expense leaves cash when it is
+# paid (`Payment`), the supplies a batch consumes become part of its cost, and
+# that cost reaches the result only when the batch's units are sold (cost of
+# sales). Every movement lands in the one figure it belongs to.
+
+
+class Worker(SyncFieldsMixin, models.Model):
+    """Someone whose work costs money. Not the same as a `responsible` user: a day
+    labourer can work on the farm without a TerraCore account (`user` is empty)."""
+
+    class PayType(models.TextChoices):
+        SALARIO = "salario", "Salario"
+        JORNAL = "jornal", "Jornal"
+        CONTRATISTA = "contratista", "Contratista"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="workers")
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True, related_name="workers"
+    )
+    name = models.CharField(max_length=255)
+    document = models.CharField(max_length=50, blank=True, default="")
+    phone = models.CharField(max_length=50, blank=True, default="")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="worker_profiles",
+    )
+    pay_type = models.CharField(max_length=20, choices=PayType.choices, default=PayType.JORNAL)
+    # Agreed pay per period or per day. Informative: what counts is each expense.
+    rate = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "workers"
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Expense(SyncFieldsMixin, models.Model):
+    """A farm expense: personnel (salary, day wage, contractor), veterinary
+    services, diagnosis, transport or general. What was paid lives in its
+    `Payment` rows; the rest is still owed.
+
+    An expense linked to a `batch` is part of that batch's cost and reaches the
+    result as cost of sales; any other one counts in the month of its `date`.
+    Linking it to health events (a vaccination day that covered several
+    animals) records it once and splits it among them for their direct cost.
+    """
+
+    class Category(models.TextChoices):
+        SALARIO = "salario", "Salario"
+        JORNAL = "jornal", "Jornal"
+        CONTRATISTA = "contratista", "Pago a contratista"
+        VETERINARIO = "veterinario", "Servicio veterinario"
+        DIAGNOSTICO = "diagnostico", "Diagnóstico y laboratorio"
+        TRANSPORTE = "transporte", "Transporte"
+        HOSPITALIZACION = "hospitalizacion", "Hospitalización"
+        GENERAL = "general", "Gasto general"
+
+    PERSONNEL = (Category.SALARIO, Category.JORNAL, Category.CONTRATISTA)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="expenses")
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True, related_name="expenses"
+    )
+    category = models.CharField(max_length=20, choices=Category.choices)
+    description = models.CharField(max_length=255)
+    date = models.DateField()
+    # The period a salary or wage pays for; empty for a one-off expense.
+    period_start = models.DateField(null=True, blank=True)
+    period_end = models.DateField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    worker = models.ForeignKey(
+        Worker, on_delete=models.SET_NULL, null=True, blank=True, related_name="expenses"
+    )
+    supplier = models.ForeignKey(
+        Supplier, on_delete=models.SET_NULL, null=True, blank=True, related_name="expenses"
+    )
+    batch = models.ForeignKey(
+        ProductionBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="expenses",
+    )
+    health_events = models.ManyToManyField(
+        "health.VaccineRecord", blank=True, related_name="expenses"
+    )
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="expenses",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "expenses"
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"Gasto {self.description} ({self.amount})"
+
+
+class WorkLog(SyncFieldsMixin, models.Model):
+    """Hours a worker spent on an activity. In Semilla they are only recorded:
+    the worker's pay already counts as a personnel expense, once."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="work_logs")
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True, related_name="work_logs"
+    )
+    worker = models.ForeignKey(Worker, on_delete=models.CASCADE, related_name="work_logs")
+    date = models.DateField()
+    hours = models.DecimalField(max_digits=6, decimal_places=2)
+    activity = models.CharField(max_length=255)
+    batch = models.ForeignKey(
+        ProductionBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="work_logs",
+    )
+    health_event = models.ForeignKey(
+        "health.VaccineRecord",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="work_logs",
+    )
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "work_logs"
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"{self.worker.name}: {self.hours} h"
+
+
+class Sale(SyncFieldsMixin, models.Model):
+    """A sale at its real price. A sale from a production batch takes its
+    quantity out of what the batch still has to sell, and brings the cost of
+    those units into the result. Collections live in `Payment`."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="sales")
+    facility = models.ForeignKey(
+        Facility, on_delete=models.PROTECT, null=True, blank=True, related_name="sales"
+    )
+    date = models.DateField()
+    customer = models.CharField(max_length=255, blank=True, default="")
+    batch = models.ForeignKey(
+        ProductionBatch,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="sales",
+    )
+    product = models.CharField(max_length=255)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    unit = models.CharField(max_length=50, blank=True, default="")
+    unit_price = models.DecimalField(max_digits=14, decimal_places=2)
+    total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sales",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "sales"
+        ordering = ["-date"]
+
+    def __str__(self):
+        return f"Venta {self.product} ({self.total})"
+
+
+class Payment(SyncFieldsMixin, models.Model):
+    """Money in (a collection on a sale) or out (a payment of an expense or a
+    purchase), partial or full. It belongs to exactly one of the three, and its
+    `direction` and `facility` follow from it."""
+
+    class Direction(models.TextChoices):
+        COBRO = "cobro", "Cobro"
+        PAGO = "pago", "Pago"
+
+    class Method(models.TextChoices):
+        EFECTIVO = "efectivo", "Efectivo"
+        TRANSFERENCIA = "transferencia", "Transferencia"
+        OTRO = "otro", "Otro"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="finance_payments")
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="finance_payments",
+    )
+    direction = models.CharField(max_length=10, choices=Direction.choices)
+    sale = models.ForeignKey(
+        Sale, on_delete=models.CASCADE, null=True, blank=True, related_name="payments"
+    )
+    expense = models.ForeignKey(
+        Expense, on_delete=models.CASCADE, null=True, blank=True, related_name="payments"
+    )
+    purchase = models.ForeignKey(
+        Purchase, on_delete=models.CASCADE, null=True, blank=True, related_name="payments"
+    )
+    date = models.DateField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    method = models.CharField(max_length=20, choices=Method.choices, default=Method.EFECTIVO)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="finance_payments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "finance_payments"
+        ordering = ["-date"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(sale__isnull=False, expense__isnull=True, purchase__isnull=True)
+                    | models.Q(sale__isnull=True, expense__isnull=False, purchase__isnull=True)
+                    | models.Q(sale__isnull=True, expense__isnull=True, purchase__isnull=False)
+                ),
+                name="payment_exactly_one_parent",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_direction_display()} {self.amount}"
+
+    @property
+    def parent(self):
+        return self.sale or self.expense or self.purchase

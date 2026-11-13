@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from core.fields import (
     PermittedFacilityField,
+    RequiredFieldsOnCreateMixin,
     RequiredOnCreateCostField,
     RequiredOnCreateDateField,
 )
@@ -23,10 +24,10 @@ EXIT_NOTE_REQUIRED = "Describe el motivo de la salida cuando eliges Otro."
 DEATH_ONLY_BY_EXIT = "Para registrar una muerte usa Dar de baja con el motivo Muerte."
 
 
-class AnimalSerializer(serializers.ModelSerializer):
+class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     """Animal del hato.
 
-    **Obligatorios al crear** (como la sede): `purchase_price` (costo de
+    **Obligatorios al crear** (como la sede): `sex` (`macho` / `hembra`), `purchase_price` (costo de
     adquisición, 0 = sin costo) y `acquired_at` (la fecha de adquisición, el mes
     en que el precio cuenta como gasto "Compra de animales"). Los animales
     anteriores sin `acquired_at` se leen y se editan sin mandarla.
@@ -42,6 +43,7 @@ class AnimalSerializer(serializers.ModelSerializer):
     cargado por error y quita al animal de todas las cifras, también de la venta.
     """
 
+    required_on_create = {"sex": "El sexo"}
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     facility = PermittedFacilityField()
     purchase_price = RequiredOnCreateCostField(label="El precio de compra")
@@ -65,6 +67,7 @@ class AnimalSerializer(serializers.ModelSerializer):
             "name",
             "type",
             "breed",
+            "sex",
             "birth_date",
             "weight_kg",
             "health_status",

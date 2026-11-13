@@ -250,7 +250,8 @@ class TestSummaryByPlan:
         _this_month_batch(tenant)
         resp = _api(user).get(SUMMARY_URL)
         assert resp.status_code == 200
-        assert resp.data["ingresos_mes"] == 200000.0
+        # A batch's sale price is an estimate: revenue comes only from sales.
+        assert resp.data["ingresos_mes"] == 0.0
         assert resp.data["plan_level"] == "semilla"
         assert set(resp.data["gastos"]) == {
             "animales",
@@ -258,8 +259,12 @@ class TestSummaryByPlan:
             "salud",
             "cultivos",
             "produccion",
+            "personal",
+            "otros",
             "total",
         }
+        assert set(resp.data["caja"]) == {"cobros", "pagos", "neto"}
+        assert set(resp.data["saldos"]) == {"por_cobrar", "por_pagar"}
         assert "costos_fijos" not in resp.data
 
     def test_profesional_payload_has_expense_breakdown(self):
@@ -274,6 +279,8 @@ class TestSummaryByPlan:
             "salud",
             "cultivos",
             "produccion",
+            "personal",
+            "otros",
             "herramientas",
             "total",
         }
@@ -459,9 +466,9 @@ class TestLoteCostService:
 
 @pytest.mark.django_db
 class TestLoteCostEndpoint:
-    def test_semilla_blocked(self):
+    def test_semilla_allowed(self):
         _, user = _user(Tenant.Plan.SEMILLA)
-        assert _api(user).get(LOTE_COSTS_URL).status_code == 403
+        assert _api(user).get(LOTE_COSTS_URL).status_code == 200
 
     def test_profesional_ranking(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
@@ -654,9 +661,9 @@ LOSSES_URL = "/api/v1/finance/losses/"
 
 @pytest.mark.django_db
 class TestSupplierEndpoint:
-    def test_semilla_blocked(self):
+    def test_semilla_allowed(self):
         _, user = _user(Tenant.Plan.SEMILLA)
-        assert _api(user).get(SUPPLIERS_URL).status_code == 403
+        assert _api(user).get(SUPPLIERS_URL).status_code == 200
 
     def test_profesional_crud(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
@@ -803,12 +810,13 @@ class TestPurchaseEndpoint:
         resp = _api(user_b).post(PURCHASES_URL, self._payload(supplier_a.id), format="json")
         assert resp.status_code == 400
 
-    def test_purchase_feeds_supply_expenses(self):
+    def test_purchase_is_payable_not_an_expense(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         _api(user).post(PURCHASES_URL, self._payload(supplier.id), format="json")
         summary = _api(user).get(SUMMARY_URL)
-        assert summary.data["gastos"]["insumos"] == 15000.0
+        assert summary.data["gastos"]["insumos"] == 0.0
+        assert summary.data["saldos"]["por_pagar"] == 15000.0
 
     def test_invalid_item_errors_are_keyed_by_index(self):
         # DRF >= 3.18 devuelve los errores de un serializer `many=True` como un

@@ -25,6 +25,10 @@ class Animal(SyncFieldsMixin, models.Model):
         CUARENTENA = "cuarentena", "Cuarentena"
         FALLECIDO = "fallecido", "Fallecido"
 
+    class Sex(models.TextChoices):
+        MACHO = "macho", "Macho"
+        HEMBRA = "hembra", "Hembra"
+
     class ExitReason(models.TextChoices):
         VENTA = "venta", "Venta"
         MUERTE = "muerte", "Muerte"
@@ -36,6 +40,8 @@ class Animal(SyncFieldsMixin, models.Model):
     name = models.CharField(max_length=255)
     type = models.CharField(max_length=20, choices=Type.choices)
     breed = models.CharField(max_length=100)
+    # Obligatorio al crear (serializer); vacío en la base para los animales anteriores.
+    sex = models.CharField(max_length=10, choices=Sex.choices, blank=True, default="")
     birth_date = models.DateField()
     weight_kg = models.DecimalField(max_digits=7, decimal_places=2)
     health_status = models.CharField(

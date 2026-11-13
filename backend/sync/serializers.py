@@ -22,12 +22,27 @@ from crops.models import Crop
 from crops.serializers import CropSerializer
 from facilities.models import Facility
 from facilities.serializers import FacilitySerializer
-from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+from finance.models import (
+    Expense,
+    LossRecord,
+    Payment,
+    Purchase,
+    PurchaseItem,
+    Sale,
+    Supplier,
+    Worker,
+    WorkLog,
+)
 from finance.serializers import (
+    ExpenseSerializer,
     LossRecordSerializer,
+    PaymentSerializer,
     PurchaseItemSerializer,
     PurchaseSerializer,
+    SaleSerializer,
     SupplierSerializer,
+    WorkerSerializer,
+    WorkLogSerializer,
 )
 from health.models import VaccineRecord
 from health.serializers import VaccineRecordSerializer
@@ -115,6 +130,41 @@ class SupplierSyncSerializer(serializers.ModelSerializer):
 class LossRecordSyncSerializer(serializers.ModelSerializer):
     class Meta(_SyncMeta):
         model = LossRecord
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class WorkerSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Worker
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class ExpenseSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Expense
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class WorkLogSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = WorkLog
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class SaleSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Sale
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class PaymentSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Payment
         fields = "__all__"
         read_only_fields = ("tenant",)
 
@@ -213,3 +263,23 @@ class PurchaseSyncWriteSerializer(PurchaseSerializer):
         if taken.exists():
             raise serializers.ValidationError("Uno de los ítems no se pudo guardar.")
         return value
+
+
+class WorkerSyncWriteSerializer(WorkerSerializer):
+    pass
+
+
+class ExpenseSyncWriteSerializer(ExpenseSerializer):
+    pass
+
+
+class WorkLogSyncWriteSerializer(WorkLogSerializer):
+    pass
+
+
+class SaleSyncWriteSerializer(SaleSerializer):
+    pass
+
+
+class PaymentSyncWriteSerializer(PaymentSerializer):
+    pass
