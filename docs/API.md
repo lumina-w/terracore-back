@@ -158,20 +158,27 @@ Detalle de la regla en [Sede obligatoria](#sede-obligatoria).
 
 #### Caso 4 — Restricción de plan (módulo no disponible)
 
+`403`, con el motivo en `detail` y el contexto al mismo nivel, como en el Caso 3:
+
 ```json
 {
-  "detail": {
-    "message": "Este módulo no está disponible en tu plan actual.",
-    "current_plan": "semilla",
-    "required_plan": "profesional",
-    "upgrade_url": "https://terracoreapp.co/#precios"
-  }
+  "detail": "Módulo no disponible en tu plan",
+  "code": "module_not_available",
+  "current_plan": "semilla",
+  "required_plan": "profesional",
+  "upgrade_url": "https://terracoreapp.co/#precios"
 }
 ```
 
-En este caso `detail` es un objeto (no un string). Aplica exclusivamente a endpoints bloqueados por plan.
+Aplica exclusivamente a endpoints bloqueados por plan (`PlanBasedPermission`); `code` es la clave
+estable para distinguirlo de un `403` de rol, que solo trae `detail`.
 `current_plan` es `Tenant.plan`, la única fuente del plan: no existe un plan `trial`, un tenant en
 prueba se gatea por el plan que está probando.
+
+**Cambio de contrato:** antes este `403` llegaba con el `detail` genérico del Caso 2 ("Hay errores
+en los campos enviados...") y el motivo y el contexto dentro de `errors`, cada uno como lista
+(`errors.message`, `errors.current_plan`, `errors.required_plan`, `errors.upgrade_url`). Ya no trae
+`errors`. Un cliente que lea ambas formas busca el mensaje primero en `errors` y después en `detail`.
 
 #### Caso 5 — Trial expirado (middleware)
 
@@ -183,14 +190,59 @@ prueba se gatea por el plan que está probando.
 }
 ```
 
+#### Caso 6: errores que no escribe una vista
+
+Los errores que arma el framework y no una vista (sin sesión, sin permiso, recurso que no existe,
+método no permitido, cuerpo ilegible, límite de peticiones) responden con el Caso 1 y con estos
+textos, siempre en español con "tú". Los decide `core/exception_handler.py` por la clase de la
+excepción, así que ninguna vista los repite:
+
+| HTTP | Cuándo | `detail` |
+|------|--------|----------|
+| `400` | El cuerpo no se puede leer (JSON mal formado) | `"No pudimos leer los datos que enviaste. Revisa el formato e intenta de nuevo."` |
+| `401` | Sin credenciales | `"Debes iniciar sesión para acceder a este recurso."` |
+| `401` | Token vencido, inválido o en blacklist (con `"code": "token_not_valid"`) | `"Tu sesión expiró. Inicia sesión de nuevo."` |
+| `401` | El token es de una sesión que cerró un cambio de contraseña (con `"code": "token_not_valid"`) | `"La sesión fue cerrada. Inicia sesión de nuevo."` |
+| `401` | El token es de un usuario que ya no puede entrar | `"Tu sesión no es válida. Inicia sesión de nuevo."` |
+| `403` | Sin permiso por rol | `"No tienes permiso para realizar esta acción."` |
+| `404` | El recurso no existe o no es de tu tenant | `"El recurso solicitado no existe."` |
+| `405` | Método no permitido | `"El método PUT no está permitido en este endpoint."` |
+| `406` | Ningún formato de `Accept` está disponible | `"El formato de respuesta que pides no está disponible en este endpoint."` |
+| `415` | `Content-Type` no admitido | `"El tipo de contenido que enviaste no es compatible con este endpoint."` |
+| `429` | Límite de peticiones (ver [Rate limiting](#rate-limiting)) | `"Demasiados intentos. Espera un momento e intenta de nuevo."` |
+| `500` | Error interno | `"Ocurrió un error interno. Por favor intenta de nuevo más tarde."` |
+
+Solo cambia el cuerpo: el código HTTP y las cabeceras (`Retry-After` en el `429`,
+`WWW-Authenticate` en el `401`, `Allow` en el `405`) son los de siempre. Un mensaje que escribe
+una vista (por ejemplo `404 "El lote no existe o ya fue eliminado."`) se respeta tal cual.
+
+**Cambio de contrato:** antes estos textos eran los de Django REST Framework, simplejwt y Django:
+en inglés (`"No Animal matches the given query."`, con el nombre del modelo; `"Token is invalid"`)
+o en el español de sus catálogos (`"Solicitud fue regulada (throttled). Se espera que esté
+disponible en 59 segundos."`, `"Usted no tiene permiso para realizar esta acción."`,
+`"Las credenciales de autenticación no se proveyeron."`). El `401` de un token rechazado ya no
+trae la lista `messages` de simplejwt; conserva `code`.
+
+**Rutas que no existen y errores fuera de una vista.** Bajo `/api/`, una ruta que no existe
+responde `404 {"detail": "El recurso solicitado no existe."}` y un error que salta fuera de una
+vista de DRF (un middleware, una vista de Django) responde
+`500 {"detail": "Ocurrió un error interno. Por favor intenta de nuevo más tarde."}`, los dos como
+`application/json`, sin la ruta pedida, sin traza y sin nombres internos (`handler404` y
+`handler500` en `config/urls.py`). Antes respondían con la página HTML de Django. Fuera de `/api/`
+no cambia nada: el admin (`/lw-console/`) y el panel interno (`/console/`) son sitios HTML y
+conservan sus páginas de error. Una ruta real pedida sin la barra final sigue respondiendo `301`
+a la ruta con barra (`APPEND_SLASH`), y `/health/` conserva su propio cuerpo (`{"status": ...}`).
+Django solo usa estos handlers con `DEBUG = False`, que es lo que fijan `production.py` y
+`staging.py`; con `DEBUG = True` (solo en local) muestra sus páginas técnicas.
+
 #### Resumen para el frontend
 
 ```js
 // Cómo consumir cualquier error de la API:
 const err = await res.json();
 
-// Siempre hay un mensaje legible:
-showToast(typeof err.detail === 'string' ? err.detail : err.detail.message);
+// Siempre hay un mensaje legible, y `detail` siempre es un string:
+showToast(err.detail);
 
 // Si hay errores de campo:
 if (err.errors) {
@@ -1705,8 +1757,8 @@ si la notificación existe para otro usuario.
 `tool_updated`, `tool_deleted`, o cualquier notificación cuya `metadata.model`
 sea `tool`) completa la `metadata` leyendo la herramienta viva, así que exige el
 mismo plan que el módulo: en Semilla responde `403` con el cuerpo de
-`module_not_available` (`errors.current_plan`, `errors.required_plan`,
-`errors.upgrade_url`), igual que `/inventory/tools/`. El `404` de una
+`module_not_available` (`code`, `current_plan`, `required_plan`,
+`upgrade_url`; ver Caso 4), igual que `/inventory/tools/`. El `404` de una
 notificación ajena va antes. Las notificaciones de los demás módulos no dependen
 del plan. `PATCH` y `DELETE` siguen abiertos en cualquier plan, para poder marcar
 como leída o quitar una notificación de herramienta que quedó de un plan
@@ -2559,20 +2611,48 @@ creación.
 Módulos válidos: `animales`, `cultivos`, `insumos`, `herramientas`, `produccion`,
 `salud`.
 
+#### Exportar en solo lectura
+
+Una cuenta morosa (`past_due`) o cancelada (`cancelled`) está en solo lectura (ver Billing), pero
+conserva el flujo de exportación para poder llevarse sus datos: `TrialExpiredMiddleware` deja
+pasar estas cuatro escrituras, cada una con su método, y ninguna otra:
+`POST /exports/request/`, `PATCH /exports/{id}/approve/`, `PATCH /exports/{id}/reject/` y
+`POST /exports/{id}/consume/`. Las reglas de la tabla de arriba no cambian: plan Profesional o
+Enterprise (Semilla no exporta en ningún estado), el rol de cada paso y una solicitud aprobada
+por un administrador antes de consumir. El backend no genera el archivo: el cliente lo arma con
+los datos que ya puede leer, y estos endpoints son el registro de quién pidió y quién aprobó.
+
+| Estado de la cuenta | Flujo de exportación | Resto de escrituras |
+|---|---|---|
+| `active`, o `trial` con la prueba vigente | Sí | Sí |
+| `active` con cancelación programada (los 30 días de aviso) | Sí | Sí |
+| `past_due` (morosa), con o sin cancelación programada | Sí | `403` de solo lectura |
+| `cancelled` (la cancelación ya se aplicó) | Sí | `403` de solo lectura |
+| `trial` con la prueba vencida y sin tarjeta | `403` de solo lectura | `403` de solo lectura |
+| Tenant inactivo (`active=false`) | `403 tenant_inactive`, también `check/` | `403 tenant_inactive` |
+
+"Sí" es siempre con el plan y el rol de la tabla de endpoints. La prueba vencida sin tarjeta
+queda fuera porque nunca hubo una suscripción (y una prueba corre en Semilla, que no exporta); el
+tenant inactivo, porque no es solo lectura: no puede leer nada (ver "Tenant inactivo").
+`POST /notifications/log-csv/`, con el que el cliente anota la exportación en la actividad, no
+está en la excepción: en solo lectura responde `403` y esa exportación no queda en el historial
+de actividad (sí en las solicitudes de exportación). La descarga completa de los datos al cerrar
+la cuenta es otra función, que no existe todavía.
+
 ---
 
 ### Billing — `/api/v1/billing/`
 
 | Method | Path | Auth | Description |
 |--------|------|:----:|-------------|
-| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`, `last_four`, `card_brand`), `referral_code` y `referral_editable` |
+| `GET` | `/billing/status/` | Yes | Plan, tipo de operación, `limits` (topes y uso de usuarios y sedes), `tools_enabled`, trial, estado de facturación, cancelación programada y tarjeta (`has_payment_method`, `payment_method_needs_update`; `last_four`, `card_brand` y `recent_payments` solo para Admin, ver "Tarjeta en `status/`"), `referral_code` y `referral_editable` |
 | `PATCH` | `/billing/status/` | Admin | Cambiar el tipo de operación del tenant |
 | `POST` | `/billing/activate/` | Admin | Activa un código de licencia (ver abajo) |
 | `POST` | `/billing/referral/` | Admin | Fija el código de referido del tenant, una sola vez (ver abajo) |
-| `GET` | `/billing/payment-method/` | Yes | Tarjeta registrada |
+| `GET` | `/billing/payment-method/` | Admin | Tarjeta registrada (marca y últimos 4 dígitos) |
 | `POST` | `/billing/payment-method/` | Admin | Registrar o reemplazar tarjeta: crea la fuente de pago en Wompi y solo guarda si queda `AVAILABLE` (ver "Registrar la tarjeta") |
 | `DELETE` | `/billing/payment-method/` | Admin | Quitar tarjeta y anular su fuente de pago en Wompi. Un tenant `active` pasa a `past_due`, salvo que tenga cancelación programada o una licencia activa (ver abajo) |
-| `GET` | `/billing/payments/` | Yes | Histórico de pagos (paginado) |
+| `GET` | `/billing/payments/` | Admin | Histórico de pagos (paginado) |
 | `POST` | `/billing/cancel/` | Admin | Programar cancelación con 30 días de aviso |
 | `DELETE` | `/billing/cancel/` | Admin | Revocar una cancelación aún no efectiva (`400` si ya surtió efecto) |
 | `POST` | `/billing/webhook/` | No | Webhook de Wompi (firmado, no requiere JWT; ver "Webhook de Wompi") |
@@ -2669,9 +2749,18 @@ qué se muestra, y el gate de acceso sigue siendo el plan y el rol.
 #### Tarjeta en `status/`
 
 `GET /billing/status/` incluye `last_four` y `card_brand` de la tarjeta
-registrada (`null` para ambos si no hay ninguna), para cualquier rol: la
-pantalla de Suscripción pinta la tarjeta con esta misma respuesta, sin pedir
+registrada (`null` para ambos si no hay ninguna): la pantalla de Suscripción
+pinta la tarjeta con esta misma respuesta, sin pedir
 `GET /billing/payment-method/` aparte.
+
+**Solo para el Admin.** La tarjeta y los pagos son del administrador del tenant:
+`GET /billing/payment-method/` y `GET /billing/payments/` responden `403` a
+cualquier otro rol (**cambio de contrato:** antes los leía cualquier usuario del
+tenant). `GET /billing/status/` lo sigue leyendo todo rol, porque de ahí salen
+el plan, los topes y los módulos, pero a quien no es Admin le llega con
+`last_four: null`, `card_brand: null` y `recent_payments: []` (las claves siguen
+presentes) y con el resto de campos igual, incluidos `has_payment_method` y
+`payment_method_needs_update`, que dicen si hay una tarjeta cobrable y no cuál.
 
 `has_payment_method` es `true` solo si la tarjeta **se puede cobrar**, es decir,
 si tiene fuente de pago de Wompi. **Cambio de contrato:** antes era `true` con
@@ -2801,11 +2890,11 @@ pone `billing_status = "cancelled"`. **No se borra ningún dato**: el tenant que
 en solo lectura (`active` sigue en `True`), de modo que el cliente puede seguir
 consultando su información: las lecturas responden normal.
 
-Hoy no puede exportarla: los pasos del flujo de exportación
-(`POST /exports/request/`, `PATCH /exports/{id}/approve/` y
-`POST /exports/{id}/consume/`) son escrituras, que `TrialExpiredMiddleware`
-bloquea con `403` para una cuenta `cancelled` en cualquier plan, y el plan
-Semilla no incluye exportación en ningún estado.
+También puede exportarla si su plan incluye exportación: las cuatro escrituras
+del flujo de exportación son la única excepción al solo lectura de una cuenta
+`cancelled` o `past_due` (ver Exports, "Exportar en solo lectura"). El plan
+Semilla no incluye exportación en ningún estado. **Cambio de contrato:** antes
+`TrialExpiredMiddleware` las bloqueaba con `403` como cualquier otra escritura.
 
 #### Webhook de Wompi
 
@@ -2933,7 +3022,7 @@ cancelación con `DELETE /billing/cancel/` si quiere seguir.
 | `403` | Sin permiso por rol o plan | `"No tienes permiso para realizar esta acción."` |
 | `404` | Recurso no existe o no pertenece al tenant | `"El recurso solicitado no existe."` |
 | `429` | Rate limit excedido (reenvío de emails, etc.) | `"Demasiados intentos. Espera un momento..."` |
-| `500` | Error interno inesperado | `"Error interno. Intenta de nuevo."` |
+| `500` | Error interno inesperado | `"Ocurrió un error interno. Por favor intenta de nuevo más tarde."` |
 | `502` | Servicio externo caído (Brevo, Google) | `"Error al contactar el servicio externo."` |
 | `503` | Base de datos no disponible | `{"status": "db_error"}` (solo en `/health/`) |
 
@@ -2959,10 +3048,12 @@ excepción es el alta de tarjeta, que llama a Wompi con la llave del comercio.
 | `POST /billing/payment-method/` | 10/hora por usuario | DRF |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
-Al excederlos la respuesta es `429`. Si lo corta nginx, el cuerpo es
-`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`
-(`application/json`; antes nginx contestaba un `503` sin JSON que el cliente
-mostraba como error del servidor). Detrás de nginx la IP se toma de la
+Al excederlos la respuesta es `429` con el cuerpo
+`{"detail": "Demasiados intentos. Espera un momento e intenta de nuevo."}`,
+el mismo lo corte DRF (que añade la cabecera `Retry-After`, en segundos) o
+nginx (`application/json`; antes nginx contestaba un `503` sin JSON que el
+cliente mostraba como error del servidor, y DRF contestaba "Solicitud fue
+regulada (throttled)..."). Detrás de nginx la IP se toma de la
 última entrada de `X-Forwarded-For` (`NUM_PROXIES = 1`), que es la que añade
 el proxy y el cliente no puede falsificar. nginx recibe el tráfico a través de
 Cloudflare: restaura la IP real desde `CF-Connecting-IP` solo cuando la conexión

@@ -16,6 +16,11 @@ from health.views import HealthCheckView
 
 from .api_router import router
 
+# Bajo /api/ responden con el contrato de errores (`{"detail": ...}`); el admin y
+# el panel interno conservan las páginas HTML de Django. Ver core/exception_handler.py.
+handler404 = "core.exception_handler.not_found"
+handler500 = "core.exception_handler.server_error"
+
 admin.site.site_header = "Lúmina W — Consola Interna"
 admin.site.site_title = "TerraCore Admin"
 admin.site.index_title = "Panel de administración"

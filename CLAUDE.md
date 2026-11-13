@@ -91,6 +91,23 @@ y qué le pasa al tenant, en `billing/services.py`.
 
 Detalle en `docs/API.md § Billing` y `docs/DEPLOYMENT.md § Wompi payments`.
 
+## Datos de pago y solo lectura
+
+- **La tarjeta y los pagos son del admin.** `GET /billing/payment-method/` y
+  `GET /billing/payments/` exigen `IsAdminRole`. `GET /billing/status/` lo lee todo rol (plan,
+  topes y módulos salen de ahí), así que `TenantStatusView` le quita a quien no es admin solo
+  `last_four`, `card_brand` y `recent_payments` (`null`, `null`, `[]`, con las claves presentes).
+  Un campo nuevo de `status/` con datos de la tarjeta o de un pago sigue esa regla; uno que el
+  cliente use para decidir menú, rutas o avisos va para todos los roles.
+- **Solo lectura.** `TrialExpiredMiddleware` (`core/middleware.py`) rechaza las escrituras de una
+  cuenta `past_due`, `cancelled` o con la prueba vencida sin tarjeta, salvo `EXEMPT_PATHS`. Una
+  cuenta `past_due` o `cancelled` conserva además el flujo de exportación (`EXPORT_FLOW_ROUTES`:
+  las cuatro escrituras de `exports/`, cada una con su método), para poder llevarse sus datos; la
+  prueba vencida y el tenant inactivo no. La excepción solo salta el middleware: el plan (Semilla
+  no exporta), el rol y la aprobación los siguen decidiendo las vistas de `exports/`. No la
+  amplíes a otra ruta ni a otro estado sin decisión de producto. Tabla por estado en
+  `docs/API.md § Exportar en solo lectura`.
+
 ## Código de referido
 
 `Tenant.referral_code` identifica al vendedor que trajo al cliente (catálogo
@@ -650,6 +667,23 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 - ❌ "tenés", "debés", "iniciá", "revisá"
 
 **`logger.exception` obligatorio** en todo `except` que no re-lance la excepción.
+
+**Restricción de plan**: `ModuleNotAvailableError` (`core/permissions.py`) sale como `403` con el
+motivo en `detail` y, al mismo nivel, `code: "module_not_available"`, `current_plan`,
+`required_plan` y `upgrade_url` (`docs/API.md § Caso 4`). No le pases un `detail` de tipo dict a
+una excepción de DRF: el handler lo lee como errores de campo.
+
+**Textos de la librería**: el handler reemplaza por clase de excepción los mensajes por defecto de
+DRF, simplejwt y Django (404 de `get_object_or_404`, 401, 403, 405, 406, 415, 429, cuerpo
+ilegible), que llegaban en inglés o en el español de sus catálogos (`_LIBRARY_MESSAGES`,
+`_DEFAULT_MESSAGES`); conserva el código HTTP y cabeceras como `Retry-After`. Un mensaje propio
+(`raise NotFound("El lote no existe o ya fue eliminado.")`) se respeta. No traduzcas esos textos
+vista por vista: una clase nueva de DRF se añade a esas tablas (`docs/API.md § Caso 6`).
+
+**Fuera de DRF**: `handler404` y `handler500` (`config/urls.py` → `core.exception_handler`)
+responden con el contrato bajo `/api/` (ruta que no existe, error en un middleware o en una vista
+de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. Solo actúan con
+`DEBUG = False` (`production.py`, `staging.py`).
 
 ## Seguridad — Reglas Críticas
 

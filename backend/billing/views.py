@@ -46,6 +46,13 @@ class TenantStatusView(APIView):
         # La marca y los últimos 4 viajan aquí porque la pantalla de
         # Suscripción ya pinta la tarjeta con esta respuesta; sin ellos tenía
         # que pedir `payment-method/` aparte o mostrar "•••• undefined".
+        #
+        # Solo para el admin, igual que `payment-method/` y `payments/`: este
+        # endpoint lo lee todo rol (plan, topes y módulos salen de aquí), así
+        # que a los demás les llega la respuesta completa menos los datos de
+        # la tarjeta y los pagos (`null`, `null` y lista vacía, con las mismas
+        # claves, para que un cliente anterior no se rompa).
+        sees_payment_details = IsAdminRole().has_permission(request, self)
         payment_method = PaymentMethod.objects.filter(tenant=tenant).first()
         # Solo cuenta como método de pago la tarjeta que se puede cobrar. Una
         # guardada antes de las fuentes de pago de Wompi no se puede: para el
@@ -54,7 +61,12 @@ class TenantStatusView(APIView):
         # pida ingresarla de nuevo. La marca y los últimos 4 siguen viajando
         # para poder nombrarla.
         chargeable = payment_method is not None and payment_method.is_chargeable
-        recent = Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
+        card = payment_method if sees_payment_details else None
+        recent = (
+            Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
+            if sees_payment_details
+            else []
+        )
 
         return Response(
             {
@@ -74,8 +86,8 @@ class TenantStatusView(APIView):
                 "next_billing_date": tenant.next_billing_date,
                 "has_payment_method": chargeable,
                 "payment_method_needs_update": payment_method is not None and not chargeable,
-                "last_four": payment_method.last_four if payment_method else None,
-                "card_brand": payment_method.card_brand if payment_method else None,
+                "last_four": card.last_four if card else None,
+                "card_brand": card.card_brand if card else None,
                 "cancellation_requested_at": tenant.cancellation_requested_at,
                 "cancellation_effective_at": tenant.cancellation_effective_at,
                 # Solo el código: el nombre del vendedor no se expone al cliente.
@@ -192,12 +204,10 @@ def _text(value) -> str:
 
 @extend_schema(tags=["Billing"])
 class PaymentMethodView(APIView):
+    # También la lectura: la marca y los últimos 4 de la tarjeta son del
+    # administrador, no de cualquier rol del tenant.
+    permission_classes = [IsAuthenticated, IsAdminRole]
     throttle_scope = "billing_payment_method"
-
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsAdminRole()]
 
     def get_throttles(self):
         # Solo el alta tiene cupo: cada POST crea una fuente de pago en Wompi
@@ -339,7 +349,7 @@ class _PaymentPagination(PageNumberPagination):
 
 @extend_schema(tags=["Billing"])
 class PaymentListView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAdminRole]
 
     def get(self, request):
         qs = Payment.objects.filter(tenant=request.tenant).order_by("-created_at")

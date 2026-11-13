@@ -1,4 +1,5 @@
 import logging
+import re
 import uuid
 
 from django.http import JsonResponse
@@ -159,8 +160,17 @@ class TenantMiddleware:
         return self.get_response(request)
 
 
+# Un id de `exports/urls.py` (`<uuid:pk>`), con la misma forma que acepta Django.
+_EXPORT_ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
 class TrialExpiredMiddleware:
-    """Blocks write requests when billing_status is past_due/cancelled or trial has expired."""
+    """Blocks write requests when billing_status is past_due/cancelled or trial has expired.
+
+    Una cuenta morosa o cancelada conserva además el flujo de exportación
+    (`EXPORT_FLOW_ROUTES`): está en solo lectura para que deje de usar el
+    servicio sin pagar, no para retenerle los datos.
+    """
 
     WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
     EXEMPT_PATHS = frozenset(
@@ -188,9 +198,30 @@ class TrialExpiredMiddleware:
             "/api/v1/waitlist/",
         }
     )
+    # Las cuatro escrituras del flujo de exportación (`exports/urls.py`), cada
+    # una con su método: pedir, aprobar, rechazar y consumir. Son el registro de
+    # quién pidió y quién aprobó, no escriben datos de la operación: el CSV lo
+    # arma el cliente con lo que ya puede leer. Pasar este middleware no abre
+    # nada más: cada vista sigue exigiendo el plan (Semilla no exporta) y el
+    # rol, y consumir sigue exigiendo una solicitud aprobada por un admin.
+    EXPORT_FLOW_ROUTES = (
+        ("POST", re.compile(r"/api/v1/exports/request/")),
+        ("PATCH", re.compile(rf"/api/v1/exports/{_EXPORT_ID}/(?:approve|reject)/")),
+        ("POST", re.compile(rf"/api/v1/exports/{_EXPORT_ID}/consume/")),
+    )
+    # Estados de solo lectura que conservan ese flujo: una suscripción que
+    # dejó de pagarse o que ya se canceló. Una prueba vencida sin tarjeta no:
+    # nunca hubo suscripción (docs/API.md, "Exportar en solo lectura").
+    EXPORT_FLOW_STATUSES = frozenset({"past_due", "cancelled"})
 
     def __init__(self, get_response):
         self.get_response = get_response
+
+    def _is_export_flow(self, request):
+        return any(
+            request.method == method and pattern.fullmatch(request.path)
+            for method, pattern in self.EXPORT_FLOW_ROUTES
+        )
 
     def __call__(self, request):
         if request.method in self.WRITE_METHODS and request.path not in self.EXEMPT_PATHS:
@@ -210,6 +241,13 @@ class TrialExpiredMiddleware:
                     and tz.now() > trial_ends_at
                 ):
                     blocked = True
+
+                if (
+                    blocked
+                    and billing_status in self.EXPORT_FLOW_STATUSES
+                    and self._is_export_flow(request)
+                ):
+                    blocked = False
 
                 if blocked:
                     return JsonResponse(
