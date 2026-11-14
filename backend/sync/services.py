@@ -635,6 +635,8 @@ SYNC_MODELS = (
         duplicate_error={"code": ["Ya existe un registro con este código."]},
         # La vacuna no guarda sede: la hereda del animal.
         facility_field="animal__facility",
+        # `is_expired` / `is_due_soon` leen el animal (`animal_in_herd`).
+        prefetch=("animal",),
         has_responsible=True,
         after_create=_discount_vaccine_stock,
         after_delete=_return_vaccine_stock,

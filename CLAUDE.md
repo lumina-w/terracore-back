@@ -349,7 +349,9 @@ anteriores (`huevo`, `miel`...) se aceptan al escribir (`LEGACY_TYPES`).
 `VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
 de Bogotá; `result` = `exitoso`/`reaccion`, `pendiente` solo legible en registros anteriores) y la **próxima
 dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applied`). `is_expired` =
-`not next_dose_applied and expires_at < hoy`; `is_due_soon` = `not next_dose_applied` y hoy..hoy+30.
+`not next_dose_applied and expires_at < hoy`; `is_due_soon` = `not next_dose_applied` y hoy..hoy+30;
+ninguna de las dos cuenta para un animal fuera del hato (dado de baja, `fallecido` o borrado:
+`VaccineRecord.animal_in_herd` / `in_herd_q`).
 `result` ya no decide nada sobre la próxima dosis. La regla vive una sola vez (propiedades del modelo y
 `health.services.get_filtered_vaccine_records`, que usa también el Panel); una vista nueva que cuente
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
