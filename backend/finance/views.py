@@ -16,6 +16,7 @@ from core.permissions import (
     IsAdminRole,
     IsEnterprise,
     IsOperatorOrAbove,
+    IsProfessionalOrEnterprise,
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
@@ -425,7 +426,7 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
 )
 class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    Ranking de rentabilidad por lote (desde Semilla), ordenado por margen.
+    Ranking de rentabilidad por lote (Profesional+), ordenado por margen.
     Solo lectura: el LoteCost de cada lote lo genera la señal post_save de
     ProductionBatch. El backfill de lotes previos a esa señal es puntual y vive
     en el command `backfill_lote_costs`, no en este GET (una lectura no debe
@@ -433,7 +434,7 @@ class LoteCostViewSet(viewsets.ReadOnlyModelViewSet):
     """
 
     serializer_class = LoteCostSerializer
-    permission_classes = [IsAuthenticated, IsSemillaOrAbove]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
     queryset = LoteCost.objects.none()
 
     def _tenant(self):
@@ -489,7 +490,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
     """
 
     serializer_class = SupplierSerializer
-    permission_classes = [IsAuthenticated, IsSemillaOrAbove, _WRITE_PERMS]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
     queryset = Supplier.objects.none()
 
     def get_queryset(self):
@@ -525,7 +526,7 @@ class SupplierViewSet(_TenantSoftDeleteViewSet):
 )
 class PurchaseViewSet(_TenantSoftDeleteViewSet):
     serializer_class = PurchaseSerializer
-    permission_classes = [IsAuthenticated, IsSemillaOrAbove, _WRITE_PERMS]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
     queryset = Purchase.objects.none()
 
     def get_queryset(self):

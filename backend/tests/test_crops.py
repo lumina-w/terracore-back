@@ -115,7 +115,7 @@ def test_put_to_a_duplicate_code_is_a_400(tenant_admin):
     assert "code" in response.data["errors"]
 
 
-def test_update_to_the_code_of_a_soft_deleted_crop_is_a_400(tenant_admin):
+def test_update_to_the_code_of_a_soft_deleted_crop_reuses_it(tenant_admin):
     tenant, admin = tenant_admin
     deleted = _make_crop(tenant, "CUL-001")
     deleted.soft_delete()
@@ -123,8 +123,9 @@ def test_update_to_the_code_of_a_soft_deleted_crop_is_a_400(tenant_admin):
 
     response = _client(admin).patch(f"{CROPS_URL}{crop.id}/", {"code": "CUL-001"}, format="json")
 
-    assert response.status_code == 400
-    assert "code" in response.data["errors"]
+    assert response.status_code == 200
+    crop.refresh_from_db()
+    assert crop.code == "CUL-001"
 
 
 def test_update_keeping_its_own_code_still_works(tenant_admin):
@@ -645,3 +646,37 @@ def test_import_rejects_an_unknown_type_with_the_category_labels(tenant_admin):
     message = response.data["errors"][0]["fields"]["type"][0]
     assert message.startswith("'Quinoa' no es válido para 'Tipo'")
     assert "Raíces y tubérculos" in message
+
+
+# ── A deleted crop frees its code ─────────────────────────────────────────────
+
+
+def test_create_reuses_the_code_of_a_soft_deleted_crop(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001").soft_delete()
+
+    response = _client(admin).post(CROPS_URL, _payload("CUL-001"), format="json")
+
+    assert response.status_code == 201
+    assert Crop.objects.filter(tenant=tenant, code="CUL-001", deleted_at__isnull=True).count() == 1
+
+
+def test_import_reuses_the_code_of_a_soft_deleted_crop(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001").soft_delete()
+
+    response = _client(admin).post(IMPORT_URL, {"records": [_payload("CUL-001")]}, format="json")
+
+    assert response.status_code == 201
+    assert response.data["created"] == 1
+
+
+def test_two_live_crops_still_cannot_share_a_code(tenant_admin):
+    tenant, admin = tenant_admin
+    _make_crop(tenant, "CUL-001").soft_delete()
+    _make_crop(tenant, "CUL-001")
+
+    response = _client(admin).post(CROPS_URL, _payload("CUL-001"), format="json")
+
+    assert response.status_code == 400
+    assert "code" in response.data["errors"]

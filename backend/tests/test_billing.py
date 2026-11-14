@@ -265,14 +265,24 @@ class TestWompiWebhookDeclined:
         assert tenant.billing_status == "past_due"
 
     def test_declined_does_not_advance_billing_date(self, settings):
+        """A declined monthly charge keeps its due date, so the dispatcher retries it.
+
+        A declined trial charge schedules the retry instead (see
+        `TestFailedTrialChargeIsRetried`).
+        """
         settings.WOMPI_EVENTS_SECRET = WOMPI_TEST_SECRET
         tenant, _ = _make_tenant_admin()
+        due = timezone.localdate()
+        tenant.billing_status = "active"
+        tenant.trial_ends_at = None
+        tenant.next_billing_date = due
+        tenant.save(update_fields=["billing_status", "trial_ends_at", "next_billing_date"])
         payment = _pending_payment(tenant)
 
         _signed_post(_tx_event(payment.wompi_reference, "DECLINED"))
 
         tenant.refresh_from_db()
-        assert tenant.next_billing_date is None
+        assert tenant.next_billing_date == due
 
 
 @pytest.mark.django_db

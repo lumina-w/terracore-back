@@ -248,3 +248,33 @@ def test_empty_payload_is_a_400(tenant_admin):
     _, admin = tenant_admin
 
     assert _client(admin).post(IMPORT_URL, {"records": []}, format="json").status_code == 400
+
+
+def test_import_stores_the_responsible_vet(tenant_admin, animal):
+    tenant, admin = tenant_admin
+    vet = User.objects.create_user(
+        email="vet@salud.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
+    )
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_row(responsible=str(vet.pk))]}, format="json"
+    )
+
+    assert response.status_code == 201
+    assert VaccineRecord.objects.get(tenant=tenant).responsible_id == vet.pk
+
+
+def test_responsible_of_another_tenant_fails_the_file(tenant_admin, animal):
+    _, admin = tenant_admin
+    other = Tenant.objects.create(name="OtraFinca")
+    stranger = User.objects.create_user(
+        email="vet@otra.com", password="pass1234", tenant=other, role=User.Role.OPERATOR
+    )
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_row(responsible=str(stranger.pk))]}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "responsible" in response.data["errors"][0]["fields"]
+    assert not VaccineRecord.objects.filter(animal=animal).exists()

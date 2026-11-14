@@ -141,8 +141,16 @@ class Crop(SyncFieldsMixin, models.Model):
 
     class Meta:
         db_table = "crops"
-        unique_together = [("tenant", "code")]
         ordering = ["-created_at"]
+        constraints = [
+            # Solo los cultivos vigentes reservan su código: el de uno borrado
+            # (borrado suave, `deleted_at`) se puede volver a usar.
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="crop_tenant_code_live_uniq",
+            ),
+        ]
         indexes = [
             # Mismo criterio que Animal: todo queryset filtra por tenant antes de
             # ordenar, así que el índice útil es el compuesto, no created_at solo.

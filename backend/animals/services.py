@@ -30,6 +30,8 @@ ALLOWED_ORDERING = {
     "-species",
     "mother__code",
     "-mother__code",
+    "mother__name",
+    "-mother__name",
 }
 
 

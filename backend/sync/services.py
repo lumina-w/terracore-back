@@ -98,7 +98,8 @@ _DELETE_ROLES = frozenset({"admin"})
 # Sedes: `IsAdminRole | IsSafeMethodOnly` en `FacilityViewSet`, solo admin escribe.
 _ADMIN_ONLY = frozenset({"admin"})
 
-# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`.
+# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`
+# y `PurchaseViewSet`.
 _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE})
 # Mismo corte que `IsEnterprise` en `LossRecordViewSet`.
 _ENTERPRISE_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
@@ -203,11 +204,10 @@ def _return_batch_supplies(ctx, batch):
 
 
 def _rename_location_everywhere(ctx, location, validated):
-    """Renaming a place offline renames its text in every record, as REST does."""
-    from facilities.services import rename_location
+    """Renaming or moving a place offline renames or moves its records, as REST does."""
+    from facilities.services import apply_location_change
 
-    if validated.get("name") and validated["name"].strip() != location.name:
-        rename_location(location, validated["name"])
+    apply_location_change(location, validated.get("name"), validated.get("facility"))
 
 
 def _check_batch_movement(ctx, movement):
@@ -551,6 +551,7 @@ SYNC_MODELS = (
         audit_name="Supplier",
         duplicate_error={"name": ["Ya existe un proveedor con este nombre."]},
         facility_field=None,
+        allowed_plans=_PROFESSIONAL_PLANS,
     ),
     SyncModel(
         key="production_batches",
@@ -599,6 +600,7 @@ SYNC_MODELS = (
         duplicate_error={"detail": ["No se pudo guardar esta compra."]},
         creator_field="created_by",
         prefetch=("items",),
+        allowed_plans=_PROFESSIONAL_PLANS,
     ),
     # Semilla money records. A worker goes before what names it, and a payment
     # after the sale, expense or purchase it settles.

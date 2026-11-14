@@ -70,6 +70,7 @@ class HealthCheckView(APIView):
 # UUID: es el único identificador que quien llena la plantilla tiene a la vista.
 # `event_type` vacío es una vacunación. `facility`/`location` vacías se deducen
 # del historial de ubicaciones del animal en `applied_at`.
+# `responsible` is the user id; the web client resolves it from the vet's name.
 IMPORT_COLUMNS = [
     "animal_code",
     "event_type",
@@ -80,13 +81,14 @@ IMPORT_COLUMNS = [
     "expires_at",
     "dose",
     "unit",
-    "batch_lot",
     "result",
-    "treatment_cost",
     "next_dose_applied",
+    "responsible",
+    "treatment_cost",
+    "notes",
+    "batch_lot",
     "findings",
     "health_status_after",
-    "notes",
 ]
 
 IMPORT_EXAMPLE_ROW = [
@@ -99,13 +101,14 @@ IMPORT_EXAMPLE_ROW = [
     "2026-03-14",
     "2",
     "ml",
-    "L-2025-03",
     "exitoso",
-    "25000",
     "No",
     "",
-    "",
+    "25000",
     "Sin novedad",
+    "L-2025-03",
+    "",
+    "",
 ]
 
 _FIELD_LABELS = {
@@ -125,6 +128,7 @@ _FIELD_LABELS = {
     "batch_lot": "Lote",
     "findings": "Hallazgos",
     "health_status_after": "Estado nuevo",
+    "responsible": "Veterinario",
 }
 
 _EVENT_TYPE_ALIASES = {

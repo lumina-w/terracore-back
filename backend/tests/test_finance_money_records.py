@@ -74,6 +74,12 @@ def farm(db):
     return _client()
 
 
+@pytest.fixture
+def pro_farm(db):
+    # Purchases, suppliers and batch costs start at Profesional.
+    return _client("profesional")
+
+
 def test_revenue_comes_only_from_registered_sales(farm):
     tenant, facility, client = farm
     _batch(tenant, facility)  # its sale_price is an estimate, never revenue
@@ -226,8 +232,8 @@ def test_payment_takes_direction_and_facility_from_its_record(farm):
     assert both.status_code == 400
 
 
-def test_received_purchase_leaves_linked_stock_entry_and_is_cash_when_paid(farm):
-    tenant, facility, client = farm
+def test_received_purchase_leaves_linked_stock_entry_and_is_cash_when_paid(pro_farm):
+    tenant, facility, client = pro_farm
     supply = _supply(tenant, facility, quantity="5", unit_cost="900")
     supplier = Supplier.objects.create(tenant=tenant, name="Agro")
     purchase = _post(
@@ -368,8 +374,8 @@ def test_other_tenant_records_are_rejected(farm):
     assert resp.status_code == 400
 
 
-def test_batch_cost_lists_its_unit_cost(farm):
-    tenant, facility, client = farm
+def test_batch_cost_lists_its_unit_cost(pro_farm):
+    tenant, facility, client = pro_farm
     batch = _batch(tenant, facility, quantity="40", cost="10000")
     rows = client.get(f"{BASE}/batch-costs/").data
     rows = rows["results"] if isinstance(rows, dict) else rows

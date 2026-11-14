@@ -531,14 +531,25 @@ def test_crop_codigo_repetido_se_reasigna_y_se_informa():
 
 
 @pytest.mark.django_db
-def test_crop_codigo_toma_el_siguiente_al_mas_alto_y_cuenta_borrados():
+def test_crop_codigo_toma_el_siguiente_al_mas_alto_vigente():
     tenant, admin = _world()
     _crop(tenant, "CUL-001")
     _crop(tenant, "CUL-007")
     gone = _crop(tenant, "CUL-008")
     gone.soft_delete()
     data = _push(admin, {"crops": [_crop_record(code="CUL-001")]})
-    assert data["reconciled"][0]["changes"]["code"]["final"] == "CUL-009"
+    # El borrado libera CUL-008: el siguiente al más alto vigente (CUL-007).
+    assert data["reconciled"][0]["changes"]["code"]["final"] == "CUL-008"
+
+
+@pytest.mark.django_db
+def test_crop_con_el_codigo_de_uno_borrado_entra_sin_reconciliar():
+    tenant, admin = _world()
+    _crop(tenant, "CUL-001").soft_delete()
+    rec = _crop_record(code="CUL-001")
+    data = _push(admin, {"crops": [rec]})
+    assert data["accepted"] == [rec["id"]] and data["reconciled"] == []
+    assert Crop.objects.get(pk=rec["id"]).code == "CUL-001"
 
 
 @pytest.mark.django_db
@@ -715,16 +726,15 @@ def test_supplier_crear_editar_borrar_offline():
 
 
 @pytest.mark.django_db
-def test_supplier_entra_y_sale_desde_semilla():
-    """Compras y Proveedores son de Semilla: una compra de insumos queda ligada a
-    su entrada de inventario desde el plan base."""
+def test_supplier_cerrado_en_semilla():
+    """Compras y Proveedores son de Profesional: Semilla no los empuja ni los recibe."""
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     _supplier(tenant)
     sid = str(uuid.uuid4())
     data = _push(admin, {"suppliers": [{"id": sid, "name": "Nuevo"}]})
-    assert data["accepted"] == [sid]
-    assert _client(admin).get("/api/v1/finance/suppliers/").status_code == 200
-    assert len(_pull(admin, models="suppliers")["suppliers"]) == 2
+    assert "plan" in _rejected(data, "suppliers")["detail"]
+    assert _client(admin).get("/api/v1/finance/suppliers/").status_code == 403
+    assert _pull(admin, models="suppliers")["suppliers"] == []
 
 
 @pytest.mark.django_db
@@ -978,8 +988,9 @@ def test_purchase_plan_y_roles():
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     sup = _supplier(tenant)
     rec = _purchase_record(sup)
-    assert _push(admin, {"purchases": [rec]})["accepted"] == [rec["id"]]
-    assert len(_pull(admin, models="purchases")["purchases"]) == 1
+    assert "plan" in _rejected(_push(admin, {"purchases": [rec]}), "purchases")["detail"]
+    assert not Purchase.objects.filter(pk=rec["id"]).exists()
+    assert _pull(admin, models="purchases")["purchases"] == []
 
     pro, _ = _world(plan=Tenant.Plan.PROFESIONAL)
     op = _user(pro, User.Role.OPERATOR)

@@ -466,9 +466,9 @@ class TestLoteCostService:
 
 @pytest.mark.django_db
 class TestLoteCostEndpoint:
-    def test_semilla_allowed(self):
+    def test_semilla_denied(self):
         _, user = _user(Tenant.Plan.SEMILLA)
-        assert _api(user).get(LOTE_COSTS_URL).status_code == 200
+        assert _api(user).get(LOTE_COSTS_URL).status_code == 403
 
     def test_profesional_ranking(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
@@ -661,9 +661,9 @@ LOSSES_URL = "/api/v1/finance/losses/"
 
 @pytest.mark.django_db
 class TestSupplierEndpoint:
-    def test_semilla_allowed(self):
+    def test_semilla_denied(self):
         _, user = _user(Tenant.Plan.SEMILLA)
-        assert _api(user).get(SUPPLIERS_URL).status_code == 200
+        assert _api(user).get(SUPPLIERS_URL).status_code == 403
 
     def test_profesional_crud(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)

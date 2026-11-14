@@ -3,7 +3,10 @@
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+
+from core.mixins import next_version
 
 from .models import Facility, UserFacilityPermission
 
@@ -237,15 +240,56 @@ def rename_location(location, new_name):
     return location
 
 
+def move_location(location, new_facility):
+    """Move a catalog place to another facility of the tenant, and with it every
+    live record of the old facility written with that place (case-insensitive):
+    animals, crops, supplies and production batches. Animals are saved one by one
+    so `Animal.save()` logs the move in their location history from today; past
+    history entries and health events keep the facility they had on their date."""
+    from animals.models import Animal
+    from crops.models import Crop
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    if new_facility.pk == location.facility_id:
+        return location
+    scope = {
+        "tenant_id": location.tenant_id,
+        "facility_id": location.facility_id,
+        "location__iexact": location.name,
+        "deleted_at__isnull": True,
+    }
+    # `.update()` skips `auto_now`: `updated_at` is set by hand so the next
+    # `/sync/` pull brings the moved records to every device.
+    stamp = {"facility": new_facility, "version": next_version(), "updated_at": timezone.now()}
+    with transaction.atomic():
+        for animal in Animal.objects.filter(**scope):
+            animal.facility = new_facility
+            animal.version += 1
+            animal.save()
+        for model in (Crop, Supply, ProductionBatch):
+            model.objects.filter(**scope).update(**stamp)
+        location.facility = new_facility
+    return location
+
+
+def apply_location_change(location, name=None, facility=None):
+    """Rename first (in the facility the records are in), then move."""
+    if name and name.strip() != location.name:
+        rename_location(location, name)
+    if facility is not None and facility.pk != location.facility_id:
+        move_location(location, facility)
+
+
 def save_location(serializer, **extra):
-    """Create or rename a place of the catalog. A name already used by another
-    live place of the same facility (any case) is a field error, not a 500."""
+    """Create, rename or move a place of the catalog. A name already used by
+    another live place of the target facility (any case) is a field error, not a 500."""
     instance = serializer.instance
-    new_name = serializer.validated_data.get("name")
+    data = serializer.validated_data
     try:
         with transaction.atomic():
-            if instance is not None and new_name and new_name.strip() != instance.name:
-                rename_location(instance, new_name)
+            if instance is not None:
+                apply_location_change(instance, data.get("name"), data.get("facility"))
             return serializer.save(**extra)
     except IntegrityError:
         raise ValidationError(

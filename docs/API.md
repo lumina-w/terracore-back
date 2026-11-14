@@ -774,7 +774,7 @@ All endpoints require auth. All results scoped to tenant. El listado acepta
 | `GET` | `/animals/{id}/` | Animal detail |
 | `PUT`, `PATCH` | `/animals/{id}/` | Update animal |
 | `DELETE` | `/animals/{id}/` | Soft-delete animal |
-| `POST` | `/animals/import/` | Bulk import desde `records` (CSV leído por el cliente) o `file` `.xlsx` (admin only), mismo contrato que `/crops/import/` |
+| `POST` | `/animals/import/` | Bulk import desde `records` (CSV leído por el cliente) o `file` `.xlsx` (admin only), mismo contrato que `/crops/import/`. La madre puede ir por código en `mother_code`: un animal ya registrado o una fila anterior del archivo (hembra, mismo tipo, nacida antes) |
 | `POST` | `/animals/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas del usuario (Admin) |
 | `GET` | `/animals/{id}/health/` | Historial de vacunación del animal (ver abajo) |
 | `GET` | `/animals/{id}/location-at/?date=YYYY-MM-DD` | Sede y ubicación del animal en esa fecha (hoy si falta): `{date, facility, location}` |
@@ -831,7 +831,9 @@ venta se registra como salida, no borrando. Los tres campos viajan también en e
 `created_at` es de solo lectura (aditivo: ningún cliente lo mandaba antes).
 `version` también (ver [`version` y conflictos](#version-y-conflictos)).
 Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
-(`{"code": "Ya existe un animal con este código en esta finca."}`), no `500`.
+(`{"code": "Ya existe un animal con este código en esta finca."}`), no `500`. El código es único
+entre los animales vigentes del tenant: uno borrado (`DELETE`, borrado suave) libera su código, que
+se puede volver a usar al crear, editar o importar.
 
 **Filtros del listado:** `search` (código, nombre, raza, ubicación), `type`
 (multivalor), `health_status` (multivalor), `location`, `breed`, `weight_min`,
@@ -892,7 +894,8 @@ Registro de cultivos, con la misma forma que Animals: alcance por tenant, códig
 | `POST` | `/crops/import/` | Bulk import desde `records` o `file` `.xlsx` (admin only) |
 
 Un `code` duplicado en `POST`/`PUT`/`PATCH` responde `400`
-(`{"code": "Ya existe un cultivo con este código en esta finca."}`), no `500`.
+(`{"code": "Ya existe un cultivo con este código en esta finca."}`), no `500`. Como en Animales,
+solo los cultivos vigentes reservan su código: uno borrado lo libera.
 
 **Crop fields:**
 ```json
@@ -1494,13 +1497,14 @@ push de `/sync/` todavía no devuelve el stock.
 esperada y una fila de ejemplo:
 
 ```
-animal_code,event_type,vaccine_name,applied_at,facility_name,location,expires_at,dose,unit,batch_lot,result,treatment_cost,next_dose_applied,findings,health_status_after,notes
-ANI-001,vacunacion,Aftosa,2025-03-14,,,2026-03-14,2,ml,L-2025-03,exitoso,25000,No,,,Sin novedad
+animal_code,event_type,vaccine_name,applied_at,facility_name,location,expires_at,dose,unit,result,next_dose_applied,responsible,treatment_cost,notes,batch_lot,findings,health_status_after
+ANI-001,vacunacion,Aftosa,2025-03-14,,,2026-03-14,2,ml,exitoso,No,,25000,Sin novedad,L-2025-03,,
 ```
 
 `event_type` vacío es `vacunacion` (también acepta `vacuna`, `vacunación`, `revisión`, `cambio de estado`).
 `facility_name` (nombre de la sede) y `location` vacías se deducen del historial del animal; informadas,
-se validan contra él.
+se validan contra él. `responsible` (opcional) es el id del usuario veterinario, del mismo tenant; el
+cliente web lo resuelve desde el nombre que trae la columna Veterinario de su plantilla.
 
 `POST /health/vaccines/import/` recibe `{"records": [...]}` con esas columnas;
 `treatment_cost` (Costo) es obligatorio en cada fila, `0` = sin costo. El
@@ -2055,10 +2059,10 @@ mueve con `adjust-stock`/movimientos). El pull devuelve `items` en cada compra,
 con `id`, `supply`, `description`, `quantity`, `unit_cost` y `subtotal`. Un proveedor
 creado sin conexión puede ir en el mismo push que su compra.
 
-**Códigos de cultivo (`reconciled`).** El `code` de un cultivo es único por tenant
-(también contra los borrados). Dos dispositivos que crean cultivos sin conexión
+**Códigos de cultivo (`reconciled`).** El `code` de un cultivo es único entre los
+cultivos vigentes del tenant (uno borrado libera el suyo). Dos dispositivos que crean cultivos sin conexión
 eligen el mismo `CUL-001`: el servidor **no rechaza el alta**, asigna el siguiente
-código libre con el mismo prefijo y ancho (el siguiente al más alto que exista;
+código libre con el mismo prefijo y ancho (el siguiente al más alto vigente;
 `LOTE` sin número pasa a `LOTE-2`), acepta el registro y lo informa en `reconciled`
 con `changes.code.{sent, final}` y la copia del servidor. El cliente reemplaza su
 fila local por `record`. Solo ocurre al crear: una edición que deja el código
@@ -2107,12 +2111,12 @@ Niveles de plan usados abajo:
 | `GET` | `/finance/statements/{id}/` | Yes | Semilla+ | Detalle de un statement. `403` para un usuario acotado por sede y `400` si se le pasa `?facility=`, igual que el listado |
 | `GET` | `/finance/statements/range/?start=&end=` | Yes | Semilla+ | P&L de un rango de fechas, al vuelo (nunca persiste). Mismas reglas que `/statements/` (ver abajo) |
 | `GET` | `/finance/crop-profitability/` | Yes | Semilla+ | Rentabilidad por cultivo (ver abajo). Acepta `?facility=` |
-| `GET` | `/finance/batch-costs/` | Yes | Semilla+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc), con `quantity` y `unit_cost` (costo total por unidad producida) |
-| `GET` | `/finance/batch-costs/{id}/` | Yes | Semilla+ | Detalle de costo/margen de un lote |
-| `GET/POST` | `/finance/suppliers/` | Yes | Semilla+ | CRUD de proveedores |
-| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de proveedor |
-| `GET/POST` | `/finance/purchases/` | Yes | Semilla+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems; `paid_amount` y `outstanding` de sus pagos) |
-| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de compra |
+| `GET` | `/finance/batch-costs/` | Yes | Profesional+ | Ranking de rentabilidad por lote (ordenado por `margin_pct` desc), con `quantity` y `unit_cost` (costo total por unidad producida) |
+| `GET` | `/finance/batch-costs/{id}/` | Yes | Profesional+ | Detalle de costo/margen de un lote |
+| `GET/POST` | `/finance/suppliers/` | Yes | Profesional+ | CRUD de proveedores |
+| `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
+| `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems; `paid_amount` y `outstanding` de sus pagos) |
+| `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de compra |
 | `GET/POST` | `/finance/workers/` | Yes | Semilla+ | Trabajadores (con o sin cuenta: `user` opcional; `pay_type` salario/jornal/contratista) |
 | `GET/PATCH/DELETE` | `/finance/workers/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de trabajador |
 | `GET/POST` | `/finance/expenses/` | Yes | Semilla+ | Gastos por categoría, con `paid_amount` y `outstanding` (ver abajo) |
@@ -2474,8 +2478,13 @@ el catálogo es la lista que ofrecen los formularios. CRUD para Operario y Admin
 sin distinguir mayúsculas. Renombrar (`PATCH name`) renombra el mismo texto, sin
 mayúsculas y en la misma sede, en animales y su historial de ubicaciones, cultivos,
 insumos, lotes y eventos de salud (`facilities.services.rename_location`, con `.update()`:
-no cuenta como traslado). Borrar solo la quita del catálogo. Viaja por `/sync/`
-(`locations`).
+no cuenta como traslado). Cambiar de sede (`PATCH facility`) mueve con ella los animales,
+cultivos, insumos y lotes vivos de la sede de origen con esa ubicación
+(`facilities.services.move_location`); cada animal se guarda con `.save()`, así que su
+historial registra el traslado desde hoy, y el historial pasado y los eventos de salud
+conservan su sede. La sede de destino debe estar activa (`400 errors.facility`) y no tener
+ya ese nombre (`400 errors.name`). Borrar solo la quita del catálogo. Viaja por `/sync/`
+(`locations`), que renombra y mueve igual que REST.
 
 ### Exports (`/api/v1/exports/`)
 
@@ -2685,6 +2694,12 @@ tarjeta: el alta fija `trial_ends_at`, que `GET /billing/status/` devuelve con
 después no la reinicia ni la alarga. Un registro con licencia no tiene prueba
 (`trial_ends_at=null`). Antes `trial_ends_at` quedaba en `null` hasta la
 primera tarjeta, así que sin tarjeta la prueba no vencía nunca.
+
+Toda cuenta con `billing_status="trial"` tiene `trial_ends_at`, así que
+`/billing/status/` lo envía siempre en prueba: `Tenant.save` abre los 14 días a
+cualquier alta que no pase por el registro (admin, scripts) y la restricción
+`tenant_trial_has_end_date` rechaza en la base una prueba sin fecha. La
+migración `core.0014` dio 14 días desde el despliegue a las que no la tenían.
 
 Cuando vence (`trial_expired=true`):
 

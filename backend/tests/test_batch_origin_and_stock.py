@@ -484,3 +484,4 @@ class TestAnimalListFilters:
         assert codes("purpose=carne&purpose=reproduccion") == {"AVI-100", "AVI-101"}
         assert codes("mother=AVI-100") == {chick.code}
         assert c.get("/api/v1/animals/?ordering=-mother__code").status_code == 200
+        assert c.get("/api/v1/animals/?ordering=-mother__name").status_code == 200

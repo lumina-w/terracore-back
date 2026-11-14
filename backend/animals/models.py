@@ -131,8 +131,17 @@ class Animal(SyncFieldsMixin, models.Model):
 
     class Meta:
         db_table = "animals"
-        unique_together = [("tenant", "code")]
         ordering = ["-created_at"]
+        constraints = [
+            # Solo los animales vigentes reservan su código: el de uno borrado
+            # (borrado suave, `deleted_at`) se puede volver a usar, para cargar
+            # bien un animal que se eliminó por haberlo cargado mal.
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="animal_tenant_code_live_uniq",
+            ),
+        ]
         indexes = [
             # Every queryset filters by tenant first, so a bare created_at
             # index would be too unselective to help the default ordering.

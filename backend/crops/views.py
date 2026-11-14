@@ -40,8 +40,8 @@ _FIELD_LABELS = {
     "partial_losses": "Pérdidas parciales",
 }
 
-# Mismo mensaje en create y update: el código es único por tenant, y la fila
-# borrada con borrado suave también lo ocupa (unique_together no mira deleted_at).
+# Mismo mensaje en create y update: el código es único entre los cultivos
+# vigentes del tenant (uno borrado con borrado suave lo libera).
 _DUPLICATE_CODE_MSG = "Ya existe un cultivo con este código en esta finca."
 
 _TYPE_DISPLAY = [label for _, label in Crop.Type.choices]
@@ -216,7 +216,9 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
 
         existing_codes = set(
-            Crop.objects.filter(tenant=tenant, code__in=csv_codes).values_list("code", flat=True)
+            Crop.objects.filter(
+                tenant=tenant, code__in=csv_codes, deleted_at__isnull=True
+            ).values_list("code", flat=True)
         )
 
         # Fase 1: validar todas las filas sin crear nada

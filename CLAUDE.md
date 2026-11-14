@@ -53,7 +53,9 @@ Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit
 `tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
 
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
-que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
+que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`. Toda prueba tiene fecha
+de fin: `Tenant.save` la abre (`core.models.TRIAL_DAYS`) y la restricción
+`tenant_trial_has_end_date` rechaza `billing_status="trial"` con `trial_ends_at` nulo.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
 
@@ -351,7 +353,7 @@ Reglas que no se rompen:
 - **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`
   (`animals/serializers.py`); `DELETE` es solo para registros cargados por error y quita la venta de
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
-- **Costo por lote** (`compute_lote_cost`, Semilla+): `supplies_cost` = insumos consumidos,
+- **Costo por lote** (`compute_lote_cost`; el ranking `/finance/batch-costs/` es Profesional+, igual que Compras y Proveedores): `supplies_cost` = insumos consumidos,
   `labor_cost` = `Expense` de personal ligados al lote, `other_cost` = `batch.cost` + los demás
   `Expense` ligados; `revenue` = sus ventas (o `quantity x sale_price` mientras no tenga). Una
   `Sale` o un `Expense` con lote recalculan su `LoteCost` (`finance/signals.py`).
@@ -379,7 +381,7 @@ backend/
   core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
   accounts/      # User, PasswordResetToken, EmailConfirmationToken; auth + user management
   animals/       # Animal
-  crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
+  crops/         # Crop; mismo patrón que animals/ (código único entre los vigentes del tenant, borrado suave, import CSV)
   inventory/     # Supply, Tool
   production/    # ProductionBatch (rama, origen en animales o un ciclo de Crop, existencias) y BatchMovement (salidas y ajustes); catalog.py: tipos y compatibilidad
   health/        # VaccineRecord = evento de salud tipado (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)

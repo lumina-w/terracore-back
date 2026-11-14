@@ -132,6 +132,11 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
         if mother is not None:
             if self.instance is not None and mother.pk == self.instance.pk:
                 raise serializers.ValidationError({"mother": "Un animal no es su propia madre."})
+            calf_type = self._merged(attrs, "type")
+            if calf_type and mother.type != calf_type:
+                raise serializers.ValidationError(
+                    {"mother": f"{mother.code} no es del mismo tipo que la cría."}
+                )
             if mother.sex and mother.sex != Animal.Sex.HEMBRA:
                 raise serializers.ValidationError({"mother": f"{mother.code} no es hembra."})
             if birth_date and mother.birth_date and mother.birth_date >= birth_date:

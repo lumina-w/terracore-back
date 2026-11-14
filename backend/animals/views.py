@@ -24,7 +24,7 @@ from .serializers import AnimalSerializer
 from .services import get_filtered_animals
 
 # Reused by perform_create and perform_update: both hit the same
-# unique_together=("tenant", "code") constraint on IntegrityError.
+# `animal_tenant_code_live_uniq` constraint (live animals only) on IntegrityError.
 DUPLICATE_CODE_ERROR = {"code": "Ya existe un animal con este código en esta finca."}
 
 _FIELD_LABELS = {
@@ -42,10 +42,41 @@ _FIELD_LABELS = {
     "exit_reason": "Motivo de salida",
     "sale_value": "Valor de venta",
     "exited_at": "Fecha de salida",
+    "mother": "Madre",
 }
 
 _TYPE_DISPLAY = [label for _, label in Animal.Type.choices]
 _HEALTH_DISPLAY = [label for _, label in Animal.HealthStatus.choices]
+
+
+def _earlier(code, index, validated):
+    """The validated data of the first row before `index` with that code, or None."""
+    for data in validated[:index]:
+        if data is not None and data.get("code") == code:
+            return data
+    return None
+
+
+def _file_mother_error(code, index, validated):
+    """Why a mother that is not registered cannot come from the file, or None."""
+    mother = _earlier(code, index, validated)
+    if mother is None:
+        return f"{code} no está registrada en Animales ni en una fila anterior del archivo."
+    if mother.get("sex") != Animal.Sex.HEMBRA:
+        return f"{code} no es hembra."
+    return None
+
+
+def _calf_error(code, calf, mother):
+    """The rules the serializer applies to a registered mother, for one in the file."""
+    if mother is None:
+        return None
+    if mother.get("type") != calf.get("type"):
+        return f"{code} no es del mismo tipo que la cría."
+    birth, mother_birth = calf.get("birth_date"), mother.get("birth_date")
+    if birth and mother_birth and mother_birth >= birth:
+        return f"{code} no puede haber nacido después de su cría."
+    return None
 
 
 def _format_import_errors(serializer_errors, record):
@@ -78,6 +109,9 @@ def _format_import_errors(serializer_errors, record):
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es un número decimal válido"
+                elif field == "mother":
+                    # The rules of `AnimalSerializer.validate` (female, same type, older).
+                    detail = f"Campo '{label}': {error}"
                 else:
                     detail = f"Campo '{label}': tipo de dato incorrecto"
             else:
@@ -197,7 +231,7 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = import_records(request, self.get_serializer())
+        records = import_records(request, self.get_serializer(), extra_columns=("mother_code",))
         records = apply_import_facility(records, request.data.get("facility"))
 
         tenant = request.tenant
@@ -209,10 +243,27 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         code_counts = Counter(csv_codes)
         csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
 
-        # Pre-compute codes already in DB for this tenant
+        # Pre-compute codes already taken by a live animal of this tenant: a
+        # deleted one frees its code.
         existing_codes = set(
-            Animal.objects.filter(tenant=tenant, code__in=csv_codes).values_list("code", flat=True)
+            Animal.objects.filter(
+                tenant=tenant, code__in=csv_codes, deleted_at__isnull=True
+            ).values_list("code", flat=True)
         )
+
+        # The mother by code (`mother_code`): a live animal of the tenant, or a row
+        # earlier in the file, which only gets its id when phase 3 creates it.
+        mother_codes = {
+            r["mother_code"] for r in records if isinstance(r, dict) and r.get("mother_code")
+        }
+        db_mothers = {
+            a.code: a
+            for a in Animal.objects.filter(
+                tenant=tenant, code__in=mother_codes, deleted_at__isnull=True
+            )
+        }
+        file_mothers = {}  # row index -> code of a mother earlier in the file
+        validated = []
 
         # Phase 1: validate ALL rows without creating anything
         errors = []
@@ -220,9 +271,31 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             row = i + 1
             row_fields = {}
 
+            mother_code, mother_error = "", None
+            if isinstance(record, dict):
+                record = {k: v for k, v in record.items() if k != "mother_code"}
+                mother_code = (records[i].get("mother_code") or "").strip()
+                if mother_code in db_mothers:
+                    record["mother"] = str(db_mothers[mother_code].pk)
+                elif mother_code:
+                    record.pop("mother", None)
+                    mother_error = _file_mother_error(mother_code, i, validated)
+                    if mother_error is None:
+                        file_mothers[i] = mother_code
+                records[i] = record
+
             serializer = self.get_serializer(data=record)
             if not serializer.is_valid():
                 row_fields = _format_import_errors(serializer.errors, record)
+            validated.append(serializer.validated_data if not row_fields else None)
+            if mother_error is None and i in file_mothers and validated[i] is not None:
+                mother_error = _calf_error(
+                    mother_code, validated[i], _earlier(mother_code, i, validated)
+                )
+                if mother_error:
+                    file_mothers.pop(i)
+            if mother_error and "mother" not in row_fields:
+                row_fields["mother"] = [mother_error]
 
             code = record.get("code", "")
             if "code" not in row_fields:
@@ -254,10 +327,15 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         # Phase 3: all rows valid — create everything atomically
         with activity_batch(import_module="animales"), transaction.atomic():
             created = []
-            for record in records:
+            by_code = {}
+            for i, record in enumerate(records):
+                if i in file_mothers:
+                    record = {**record, "mother": str(by_code[file_mothers[i]].pk)}
                 serializer = self.get_serializer(data=record)
                 serializer.is_valid(raise_exception=True)
-                created.append(serializer.save(tenant=tenant))
+                animal = serializer.save(tenant=tenant)
+                created.append(animal)
+                by_code.setdefault(animal.code, animal)
 
         return Response(
             {

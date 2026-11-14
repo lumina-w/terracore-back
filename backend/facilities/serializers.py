@@ -69,6 +69,9 @@ class LocationSerializer(serializers.ModelSerializer):
         return value
 
     def validate_facility(self, value):
-        if self.instance is not None and value != self.instance.facility:
-            raise serializers.ValidationError("Una ubicación no se cambia de sede.")
+        # Moving a place takes its records along, so the target must take edits.
+        if self.instance is not None and value != self.instance.facility and not value.is_active:
+            raise serializers.ValidationError(
+                "La sede de destino está inactiva: actívala antes de mover la ubicación."
+            )
         return value
