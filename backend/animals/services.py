@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
@@ -32,6 +35,10 @@ ALLOWED_ORDERING = {
     "-mother__code",
     "mother__name",
     "-mother__name",
+    "sale_value",
+    "-sale_value",
+    "exit_reason",
+    "-exit_reason",
 }
 
 
@@ -163,6 +170,38 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             raise ValidationError(
                 {"detail": "birth_date_max debe tener formato YYYY-MM-DD."}
             ) from None
+
+    # ── acquired_at, exited_at, sale_value, exit_reason (columnas de la tabla) ──
+    for param, lookup in (
+        ("acquired_at_min", "acquired_at__gte"),
+        ("acquired_at_max", "acquired_at__lte"),
+        ("exited_at_min", "exited_at__gte"),
+        ("exited_at_max", "exited_at__lte"),
+    ):
+        value = params.get(param)
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise ValidationError(
+                    {"detail": f"{param} debe tener formato YYYY-MM-DD."}
+                ) from None
+            qs = qs.filter(**{lookup: value})
+
+    for param, lookup in (
+        ("sale_value_min", "sale_value__gte"),
+        ("sale_value_max", "sale_value__lte"),
+    ):
+        value = params.get(param)
+        if value:
+            try:
+                qs = qs.filter(**{lookup: Decimal(value)})
+            except InvalidOperation:
+                raise ValidationError({"detail": f"{param} debe ser un número válido."}) from None
+
+    reasons = params.getlist("exit_reason")
+    if reasons:
+        qs = qs.filter(exit_reason__in=reasons)
 
     # ── created_month (YYYY-MM) ───────────────────────────────────────────────
     created_month = params.get("created_month")
