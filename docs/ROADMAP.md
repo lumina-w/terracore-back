@@ -62,3 +62,6 @@ The product-wide roadmap, with the full description of each item, lives in
   `core/spreadsheet.py` and in `terracore-front` `src/lib/importFile.ts`. Change both together.
 - **Stale docstring in `notifications/tasks.py`.** It still says the last WhatsApp retry waits 16 minutes;
   the code backs off 1, 2, 4, 8 and 15 minutes (capped at 900 s). Fix the text with the next change to that file.
+- **Supply name unique per facility.** `terracore-front` refuses an Insumos name already used in the same
+  facility (form and CSV), because Producción and Salud animal link a supply by name. `Supply` has no such
+  constraint, so the API and `/sync/` still accept a repeat. Add it (live rows only) when the rule is confirmed.
