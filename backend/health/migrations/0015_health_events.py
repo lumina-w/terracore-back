@@ -48,11 +48,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name='vaccinerecord',
-            name='dose_supply',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='dose_health_events', to='inventory.supply'),
-        ),
-        migrations.AddField(
-            model_name='vaccinerecord',
             name='dose_supply_unit',
             field=models.CharField(blank=True, default='', max_length=50),
         ),

@@ -49,6 +49,28 @@ def get_filtered_vaccine_records(tenant, params, user=None) -> object:
     return qs
 
 
+def match_dose_supply(tenant, record, user):
+    """Return the live matching vaccine supply, preferring the animal's facility."""
+    name = (record.vaccine_name or "").strip()
+    if not name:
+        return None
+    qs = Supply.objects.for_tenant(tenant).filter(
+        deleted_at__isnull=True,
+        category=Supply.Category.VACUNA,
+        name__iexact=name,
+    )
+    candidates = list(scope_to_permitted_facilities(qs, user))
+    if not candidates:
+        return None
+    animal_facility_id = record.animal.facility_id
+    candidates.sort(key=lambda supply: (
+        supply.facility_id != animal_facility_id,
+        supply.code,
+        str(supply.pk),
+    ))
+    return candidates[0]
+
+
 def _take_stock(tenant, supply, quantity, user, field, nota=""):
     """Discount `quantity` of a live `supply` with its "Vacuna registrada" exit
     movement. Raises `ValidationError` on `field` without stock. Returns the
@@ -121,6 +143,8 @@ def discount_dose_supply(tenant, record, user):
     Must run inside the transaction that creates the record. Returns the
     `dose_decreased` summary, or `None` when the event has no product supply.
     """
+    if getattr(record, "skip_dose_discount", False):
+        return None
     if record.dose_supply_id is None or not record.dose:
         return None
     supply = record.dose_supply

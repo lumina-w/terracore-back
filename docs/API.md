@@ -2437,9 +2437,8 @@ depende del endpoint. La escritura (POST/PUT/PATCH) exige rol Operario o Admin
 (`IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly`); Readonly solo lee.
 
 `summary/`, `summary/detail/`, `batch-costs/`, `purchases/`, `losses/`, `workers/`, `expenses/`,
-`work-logs/`, `sales/` y `payments/` aceptan `?facility=<uuid>`.
-`statements/` no, porque el histórico es consolidado, y `suppliers/` tampoco, porque un
-proveedor es de la empresa y no de una sede (ver
+`work-logs/`, `sales/`, `payments/` y `statements/` aceptan `?facility=<uuid>`.
+`suppliers/` no, porque un proveedor es de la empresa y no de una sede (ver
 [Filtro `?facility=`](#filtro-facilityuuid)).
 
 **`facility` al escribir compras y pérdidas.** `POST`, `PUT` y `PATCH` de `purchases/` y

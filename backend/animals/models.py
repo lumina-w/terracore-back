@@ -2,6 +2,7 @@ import uuid
 from datetime import date
 
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 from core.mixins import SyncFieldsMixin
@@ -150,6 +151,13 @@ class Animal(SyncFieldsMixin, models.Model):
 
     def __str__(self):
         return f"{self.code} — {self.name}"
+
+    @classmethod
+    def in_herd_q(cls, prefix=""):
+        """Filter animals that have not left the herd and are not deceased."""
+        return Q(**{f"{prefix}exited_at__isnull": True}) & ~Q(
+            **{f"{prefix}health_status": cls.HealthStatus.FALLECIDO}
+        )
 
     def save(self, *args, **kwargs):
         if self.type:
