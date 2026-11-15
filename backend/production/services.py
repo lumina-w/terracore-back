@@ -722,13 +722,27 @@ def void_batch(tenant, user, batch, reason):
 def resolve_import_origin(tenant, record):
     """An import row names its origin by code (the producer types `BOV-001,
     BOV-002` and `CER-003`, never an id): turn those codes into ids. A code that
-    does not exist is left as it is, so the serializer reports the row."""
+    does not exist is left as it is, so the serializer reports the row.
+
+    Import rows are historical records and do not move supply stock: any
+    `supply_id` (or `unit_cost`) on `supplies_used` lines is dropped so
+    editing, voiding or deleting the batch later never returns stock that never
+    left the inventory.
+    """
     from animals.models import Animal
     from crops.models import Crop
 
     if not isinstance(record, dict):
         return record
     out = dict(record)
+    supplies_used = out.get("supplies_used")
+    if isinstance(supplies_used, list):
+        out["supplies_used"] = [
+            {k: v for k, v in item.items() if k not in ("supply_id", "unit_cost")}
+            if isinstance(item, dict)
+            else item
+            for item in supplies_used
+        ]
     animals = out.get("animals")
     if isinstance(animals, str):
         codes = [c.strip() for c in animals.replace(";", ",").split(",") if c.strip()]

@@ -86,6 +86,71 @@ class TestCreateSupply:
         )
         assert resp.status_code == 400
 
+    def test_supply_name_is_unique_per_facility_among_live_rows(self, tenant_admin):
+        from facilities.models import Facility
+
+        tenant, user = tenant_admin
+        f1 = Facility.objects.create(tenant=tenant, name="Sede Norte")
+        f2 = Facility.objects.create(tenant=tenant, name="Sede Sur")
+        c = _client(user)
+
+        r1 = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "10",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert r1.status_code == 201
+
+        # Case- and accent-insensitive repeat in the same facility is refused.
+        dup = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "  sal   mineralízada ",
+                "category": "suplementos",
+                "quantity": "5",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert dup.status_code == 400
+        assert "name" in dup.data["errors"]
+
+        # Same name in another facility of the tenant is allowed.
+        other_fac = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "5",
+                "unit": "kg",
+                "facility": str(f2.pk),
+            },
+            format="json",
+        )
+        assert other_fac.status_code == 201
+
+        # After soft-deleting the row in f1, its name can be reused in f1.
+        assert c.delete(f"{SUPPLIES_URL}{r1.data['id']}/").status_code == 204
+        reused = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "8",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert reused.status_code == 201
+
 
 # ── Filters ───────────────────────────────────────────────────────────────────
 

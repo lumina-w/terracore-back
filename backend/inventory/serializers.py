@@ -1,3 +1,5 @@
+import unicodedata
+
 from rest_framework import serializers
 
 from core.fields import (
@@ -8,6 +10,15 @@ from core.fields import (
 from core.validators import validate_not_future
 
 from .models import StockMovement, Supply, Tool
+
+DUPLICATE_SUPPLY_NAME_MSG = "Ya existe un insumo con ese nombre en esta sede."
+
+
+def _supply_name_key(value):
+    text = " ".join((value or "").strip().lower().split())
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn"
+    )
 
 
 class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
@@ -85,6 +96,27 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             raise serializers.ValidationError(
                 {field: "El contenido por unidad y su unidad van juntos."}
             )
+        request = self.context.get("request")
+        tenant = getattr(request, "tenant", None) or getattr(self.instance, "tenant", None)
+        name = data.get("name", getattr(self.instance, "name", ""))
+        facility = data.get("facility", getattr(self.instance, "facility", None))
+        if (
+            tenant is not None
+            and name
+            and facility is not None
+            and ("name" in data or "facility" in data or self.instance is None)
+        ):
+            target_key = _supply_name_key(name)
+            siblings = Supply.objects.filter(
+                tenant=tenant, facility=facility, deleted_at__isnull=True
+            )
+            if self.instance is not None:
+                siblings = siblings.exclude(pk=self.instance.pk)
+            if any(
+                _supply_name_key(existing) == target_key
+                for existing in siblings.values_list("name", flat=True)
+            ):
+                raise serializers.ValidationError({"name": DUPLICATE_SUPPLY_NAME_MSG})
         return data
 
 

@@ -204,6 +204,8 @@ def test_send_only_when_opted_in(farm):
         assert post.call_count == 1
     n.refresh_from_db()
     assert n.whatsapp_sent_at is not None
+    assert n.whatsapp_message_id == "wamid.1"
+    assert n.whatsapp_status == Notification.WhatsAppStatus.SENT
 
 
 @override_settings(**WA)
@@ -295,3 +297,124 @@ def test_author_copy_is_unread_but_never_goes_to_whatsapp(farm):
     with patch("notifications.whatsapp.requests.post", return_value=_resp()) as post:
         assert services.send_whatsapp_for(own.pk) == "skipped"
         post.assert_not_called()
+
+
+WEBHOOK_URL = "/api/v1/notifications/whatsapp/webhook/"
+
+
+def _sign_webhook(secret, body_bytes):
+    import hashlib
+    import hmac
+
+    digest = hmac.new(secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+    return f"sha256={digest}"
+
+
+@override_settings(WHATSAPP_WEBHOOK_VERIFY_TOKEN="verify-secret-xyz")
+def test_webhook_challenge_get(db):
+    c = APIClient()
+    ok = c.get(
+        WEBHOOK_URL,
+        {
+            "hub.mode": "subscribe",
+            "hub.verify_token": "verify-secret-xyz",
+            "hub.challenge": "123456789",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.content.decode() == "123456789"
+
+    bad = c.get(
+        WEBHOOK_URL,
+        {
+            "hub.mode": "subscribe",
+            "hub.verify_token": "wrong",
+            "hub.challenge": "123456789",
+        },
+    )
+    assert bad.status_code == 403
+
+    with override_settings(WHATSAPP_WEBHOOK_VERIFY_TOKEN=""):
+        unset = c.get(
+            WEBHOOK_URL,
+            {
+                "hub.mode": "subscribe",
+                "hub.verify_token": "verify-secret-xyz",
+                "hub.challenge": "123456789",
+            },
+        )
+        assert unset.status_code == 403
+
+
+@override_settings(**WA, WHATSAPP_APP_SECRET="app-secret-abc")
+def test_webhook_delivery_statuses_and_monotonic_order(farm):
+    import json
+
+    tenant, admin, *_ = farm
+    _opt_in(admin)
+    n1 = _note(tenant, admin)
+    n2 = _note(tenant, admin)
+    with patch(
+        "notifications.whatsapp.requests.post",
+        side_effect=[
+            _resp(body={"messages": [{"id": "wamid.ok"}]}),
+            _resp(body={"messages": [{"id": "wamid.fail"}]}),
+        ],
+    ):
+        assert services.send_whatsapp_for(n1.pk) == "sent"
+        assert services.send_whatsapp_for(n2.pk) == "sent"
+
+    c = APIClient()
+
+    def post_statuses(statuses, secret="app-secret-abc"):
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{"changes": [{"value": {"statuses": statuses}}]}],
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        sig = _sign_webhook(secret, raw) if secret else "sha256=deadbeef"
+        return c.generic(
+            "POST",
+            WEBHOOK_URL,
+            raw,
+            content_type="application/json",
+            HTTP_X_HUB_SIGNATURE_256=sig,
+        )
+
+    # Firma inválida -> 403
+    assert post_statuses([{"id": "wamid.ok", "status": "delivered"}], secret="wrong").status_code == 403
+
+    # Avanza a delivered y luego a read; un evento atrasado `sent` o `delivered` no retrocede.
+    r1 = post_statuses([{"id": "wamid.ok", "status": "delivered"}])
+    assert r1.status_code == 200 and r1.json()["updated"] == 1
+    n1.refresh_from_db()
+    assert n1.whatsapp_status == Notification.WhatsAppStatus.DELIVERED
+    assert n1.whatsapp_delivered_at is not None
+    assert n1.whatsapp_read_at is None
+
+    r2 = post_statuses([{"id": "wamid.ok", "status": "read"}])
+    assert r2.status_code == 200 and r2.json()["updated"] == 1
+    n1.refresh_from_db()
+    assert n1.whatsapp_status == Notification.WhatsAppStatus.READ
+    assert n1.whatsapp_read_at is not None
+
+    # No retrocede ante un evento atrasado `delivered` o `failed` cuando ya fue leído.
+    r_late = post_statuses(
+        [
+            {"id": "wamid.ok", "status": "delivered"},
+            {"id": "wamid.ok", "status": "failed", "errors": [{"code": 131026}]},
+        ]
+    )
+    assert r_late.status_code == 200 and r_late.json()["updated"] == 0
+    n1.refresh_from_db()
+    assert n1.whatsapp_status == Notification.WhatsAppStatus.READ
+    assert n1.whatsapp_error_code == ""
+
+    # n2 falla antes de entregarse -> guarda failed y el código de error de Meta.
+    r_fail = post_statuses(
+        [{"id": "wamid.fail", "status": "failed", "errors": [{"code": 131026}]}]
+    )
+    assert r_fail.status_code == 200 and r_fail.json()["updated"] == 1
+    n2.refresh_from_db()
+    assert n2.whatsapp_status == Notification.WhatsAppStatus.FAILED
+    assert n2.whatsapp_error_code == "131026"

@@ -2,6 +2,7 @@ import uuid
 
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower
 
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
@@ -65,6 +66,14 @@ class Supply(SyncFieldsMixin, models.Model):
     class Meta:
         db_table = "supplies"
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "facility",
+                condition=models.Q(deleted_at__isnull=True),
+                name="supply_facility_name_live_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.name

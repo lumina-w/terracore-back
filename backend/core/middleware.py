@@ -44,6 +44,7 @@ class TenantMiddleware:
             "/api/v1/auth/forgot-password/",
             "/api/v1/auth/reset-password/",
             "/api/v1/billing/webhook/",
+            "/api/v1/notifications/whatsapp/webhook/",
             "/api/v1/health/",
             "/api/v1/waitlist/",
             # Se autentica con el propio refresh token, no con el access.
@@ -172,6 +173,7 @@ class TrialExpiredMiddleware:
             # revocar esa cancelación si se pone al día.
             "/api/v1/billing/cancel/",
             "/api/v1/billing/webhook/",
+            "/api/v1/notifications/whatsapp/webhook/",
             "/api/v1/health/",
             "/api/v1/waitlist/",
         }

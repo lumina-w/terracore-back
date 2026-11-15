@@ -424,6 +424,41 @@ class TestBatchSupplyDecrease:
         assert float(s1.quantity) == 40.0
         assert len(resp.data["insumos_descuentos"]) == 1
 
+    def test_import_drops_supply_id_so_deleting_never_returns_unconsumed_stock(self, tenant_user):
+        tenant, user = tenant_user
+        supply = _make_supply(tenant, "Concentrado", 50)
+        c = _client(user)
+        resp = c.post(
+            f"{BATCHES_URL}import/",
+            {
+                "records": [
+                    _batch_payload(
+                        supplies_used=[
+                            {
+                                "name": "Concentrado",
+                                "quantity": 12,
+                                "unit": "kg",
+                                "supply_id": str(supply.id),
+                            }
+                        ]
+                    )
+                ]
+            },
+            format="json",
+        )
+        assert resp.status_code == 201
+        assert resp.data["created"] == 1
+        batch = ProductionBatch.objects.get(tenant=tenant)
+        assert batch.supplies_used == [{"name": "Concentrado", "quantity": 12, "unit": "kg"}]
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 50.0
+
+        # Deleting or editing the imported batch later must not return stock that never left.
+        del_resp = c.delete(f"{BATCHES_URL}{batch.id}/")
+        assert del_resp.status_code == 204
+        supply.refresh_from_db()
+        assert float(supply.quantity) == 50.0
+
 
 # ── Bulk Delete ────────────────────────────────────────────────────────────────
 

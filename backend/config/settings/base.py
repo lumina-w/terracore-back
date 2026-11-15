@@ -276,6 +276,15 @@ WHATSAPP_TEMPLATES = {
     category: config(f"WHATSAPP_TEMPLATE_{category.upper()}", default=WHATSAPP_TEMPLATE_DEFAULT)
     for category in ("stock", "vaccines", "animal_health", "finance", "billing", "verification")
 }
+WHATSAPP_WEBHOOK_VERIFY_TOKEN = config("WHATSAPP_WEBHOOK_VERIFY_TOKEN", default="")
+WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
+
+# Web Push (PWA instalada, RFC 8030 / 8291 / 8292). Sin `WEBPUSH_ENABLED` y las
+# llaves VAPID, no se envía nada (falla cerrado).
+WEBPUSH_ENABLED = config("WEBPUSH_ENABLED", cast=bool, default=False)
+WEBPUSH_VAPID_PUBLIC_KEY = config("WEBPUSH_VAPID_PUBLIC_KEY", default="")
+WEBPUSH_VAPID_PRIVATE_KEY = config("WEBPUSH_VAPID_PRIVATE_KEY", default="")
+WEBPUSH_VAPID_SUBJECT = config("WEBPUSH_VAPID_SUBJECT", default="mailto:noreply@terracoreapp.co")
 
 # Celery
 from celery.schedules import crontab  # noqa: E402

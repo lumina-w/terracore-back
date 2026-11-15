@@ -367,3 +367,89 @@ def test_formulas_are_not_evaluated():
     # openpyxl in data_only mode returns the cached value; a file that was never
     # calculated has none, so the cell comes back empty and never as a result.
     assert records == []
+
+
+def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
+    from facilities.models import Facility
+
+    tenant, admin = tenant_admin
+    sede = Facility.objects.create(tenant=tenant, name="Sede Norte", type="finca")
+
+    animals_upload = _xlsx(
+        [
+            [
+                "ID",
+                "Nombre",
+                "Tipo",
+                "Raza",
+                "Sexo",
+                "Peso",
+                "Ubicación",
+                "Sede",
+                "Salud",
+                "Nacimiento",
+                "Precio adq.",
+                "Fecha adq.",
+                "Notas",
+            ],
+            [
+                "BOV-010",
+                "Canela",
+                "Bovino",
+                "Jersey",
+                "Hembra",
+                420,
+                "Potrero 1",
+                "Sede Norte",
+                "Saludable",
+                date(2022, 5, 10),
+                1800000,
+                date(2023, 6, 1),
+                "Lote principal",
+            ],
+        ]
+    )
+    res_animals = _post(admin, ANIMALS_URL, animals_upload)
+    assert res_animals.status_code == 201, res_animals.data
+    animal = Animal.objects.get(tenant=tenant, code="BOV-010")
+    assert animal.facility_id == sede.pk
+    assert animal.health_status == "sano"
+    assert animal.sex == "hembra"
+
+    supplies_upload = _xlsx(
+        [
+            [
+                "ID",
+                "Nombre",
+                "Tipo",
+                "Proveedor",
+                "Cantidad",
+                "Unidad",
+                "Mínimo",
+                "Ubicación",
+                "Sede",
+                "Última compra",
+                "Costo unit.",
+                "Notas",
+            ],
+            [
+                "ALI-010",
+                "Sal Mineralizada",
+                "Alimento",
+                "AgroInsumos",
+                25,
+                "kg",
+                5,
+                "Bodega 1",
+                "Sede Norte",
+                date(2026, 2, 1),
+                12000,
+                "Sin humedad",
+            ],
+        ]
+    )
+    res_supplies = _post(admin, SUPPLIES_URL, supplies_upload)
+    assert res_supplies.status_code == 201, res_supplies.data
+    supply = Supply.objects.get(tenant=tenant, name="Sal Mineralizada")
+    assert supply.facility_id == sede.pk
+    assert supply.category == "alimento"

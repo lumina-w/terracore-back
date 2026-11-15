@@ -743,6 +743,8 @@ backoff 1, 2, 4, 8 and 15 min (60 s doubling, capped at 900 s) on network errors
 | `WHATSAPP_TEMPLATE_LANGUAGE` | `es` | Template language code |
 | `WHATSAPP_TEMPLATE_DEFAULT` | `terracore_alerta` | Template name used by every category |
 | `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING`, `_VERIFICATION` | the default | Optional per-category template names |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | empty | Shared token that validates Meta's `GET /api/v1/notifications/whatsapp/webhook/` subscription challenge (fails closed when empty) |
+| `WHATSAPP_APP_SECRET` | empty | Meta App Secret used to verify the `X-Hub-Signature-256` HMAC-SHA256 header on `POST /api/v1/notifications/whatsapp/webhook/` (fails closed when empty) |
 
 Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the detail.
 
@@ -757,11 +759,14 @@ Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the
 5. Create and get approved a Utility template in Spanish (`es`) named `terracore_alerta`, body for
    example `TerraCore: {{1}}. {{2}}` (two variables, no line breaks inside them). Add one template
    per category only if you want different wording.
-6. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
+6. In Meta for Developers → WhatsApp → Configuration → Webhook, point the Callback URL to
+   `https://<domain>/api/v1/notifications/whatsapp/webhook/`, set the Verify Token to match
+   `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, set `WHATSAPP_APP_SECRET` from App Settings → Basic, and
+   subscribe to the `messages` webhook field (delivery statuses `sent`, `delivered`, `read`, `failed`).
+7. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
    (`docker compose up -d`), enable WhatsApp from a test account and trigger an alert.
-7. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
-8. Not built yet: Meta delivery-status webhooks (delivered, read, failed) and a payment method on
-   the WhatsApp Business account for conversations outside the free tier.
+8. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
+9. Add a payment method on the WhatsApp Business account for conversations outside the free tier.
 
 ### Shared cache (throttle counters)
 

@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
@@ -10,12 +11,16 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 
+from . import whatsapp
 from .labels import MODULE_LABELS
 from .models import TENANT_WIDE, Notification, notify_admins
 from .serializers import NotificationSerializer
 from .services import (
+    apply_whatsapp_statuses,
     ensure_notification_plan_access,
     serialize_preferences,
+    subscribe_webpush,
+    unsubscribe_webpush,
     update_preferences,
 )
 
@@ -384,3 +389,54 @@ class NotificationPreferencesView(APIView):
 
     def patch(self, request):
         return Response(update_preferences(request.user, request.data))
+
+
+@extend_schema(tags=["Notifications"])
+class WebPushSubscribeView(APIView):
+    """Registra la suscripción Web Push del navegador/PWA del usuario."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user_agent = request.headers.get("User-Agent", "")
+        return Response(
+            subscribe_webpush(request.user, request.data, user_agent=user_agent),
+            status=201,
+        )
+
+
+@extend_schema(tags=["Notifications"])
+class WebPushUnsubscribeView(APIView):
+    """Elimina la suscripción Web Push del navegador/PWA del usuario."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        return Response(unsubscribe_webpush(request.user, request.data), status=200)
+
+
+@extend_schema(tags=["Notifications"])
+class WhatsAppWebhookView(APIView):
+    """Webhook de Meta para verificación de suscripción (`GET`) y estados de entrega (`POST`)."""
+
+    authentication_classes = []
+    permission_classes = []
+
+    def get(self, request):
+        challenge = whatsapp.verify_webhook_challenge(
+            request.query_params.get("hub.mode"),
+            request.query_params.get("hub.verify_token"),
+            request.query_params.get("hub.challenge"),
+        )
+        if challenge is None:
+            logger.warning("WhatsApp webhook: invalid challenge verification")
+            return Response({"detail": "Verificación inválida."}, status=403)
+        return HttpResponse(challenge, content_type="text/plain", status=200)
+
+    def post(self, request):
+        signature = request.headers.get("X-Hub-Signature-256", "")
+        if not whatsapp.verify_webhook_signature(signature, request.body):
+            logger.warning("WhatsApp webhook: invalid signature")
+            return Response({"detail": "Firma inválida."}, status=403)
+        updated = apply_whatsapp_statuses(request.data)
+        return Response({"detail": "OK.", "updated": updated}, status=200)

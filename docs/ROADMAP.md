@@ -1,6 +1,6 @@
 # Roadmap (terracore-back)
 
-Last updated: 2026-11-12
+Last updated: 2026-11-15
 
 Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
@@ -43,25 +43,34 @@ The product-wide roadmap, with the full description of each item, lives in
   backend still adjusts by hand and counts that edit twice. See `docs/API.md § Editar y borrar: el stock
   sigue al lote`.
 
+## Done (2026-11-15)
+
+- **`POST /production/batches/import/` strips `supply_id` from imported lines.** `resolve_import_origin` in
+  `production/services.py` removes `supply_id` and `unit_cost` from `supplies_used` items on imported historical
+  batches so deleting, voiding or editing an imported batch later never returns stock that never left inventory.
+- **Supply name unique per facility (`supply_facility_name_live_uniq`).** `Supply` now enforces uniqueness per
+  `(tenant, facility)` across live rows (`inventory` migration `0018_supply_facility_name_live_uniq`), and
+  `SupplySerializer.validate` rejects case-, accent- and whitespace-insensitive duplicates on REST, `/import/` and
+  `/sync/`.
+- **Meta WhatsApp delivery-status webhook.** `GET/POST /api/v1/notifications/whatsapp/webhook/` verifies Meta's
+  subscription challenge (`WHATSAPP_WEBHOOK_VERIFY_TOKEN`) and `X-Hub-Signature-256` HMAC-SHA256 signature
+  (`WHATSAPP_APP_SECRET`, failing closed when unset), and advances `Notification.whatsapp_status` (`sent`,
+  `delivered`, `read`, `failed`) monotonically by `whatsapp_message_id` (`notifications` migration `0009`).
+- **Docstring in `notifications/tasks.py` updated** to reflect the 1, 2, 4, 8 and 15 min (900 s cap) retry backoff.
+- **Direct `.xlsx` upload accepts Spanish template headers.** `core/spreadsheet.py` maps the Spanish column headers
+  of the frontend templates (and Spanish choice labels / facility names) to API field names, alongside direct API
+  field names.
+- **Spreadsheet size and row limits cross-referenced** between `core/spreadsheet.py` and `terracore-front`
+  `src/lib/importFile.ts`.
+- **Device (Web Push) notifications of the installed PWA.** Implemented in `notifications/webpush.py` (RFC 8291
+  `aes128gcm` payload encryption and RFC 8292 VAPID `ES256` signing using `cryptography` and `PyJWT`), model
+  `WebPushSubscription` (`notifications` migration `0010_webpush_notifications`), endpoints
+  `POST /api/v1/notifications/webpush/subscribe/` and `POST /api/v1/notifications/webpush/unsubscribe/`, and Celery
+  task `notifications.tasks.send_webpush_notification` (prunes `404`/`410` subscriptions and retries `429`/`5xx`).
+
 ## Pending
 
-- **Meta WhatsApp setup by the owner.** Business verification, phone number, System User token and the
-  approved `terracore_alerta` template; checklist in `docs/DEPLOYMENT.md § WhatsApp notifications`.
-  Until it is done and `WHATSAPP_ENABLED=True`, nothing is sent.
-- **Device (Web Push) notifications of the installed PWA.** Do not exist yet (no `push` handler in the
-  front's service worker, no backend support). Separate task, about 3 to 5 days.
-- **Meta delivery-status webhook** (delivered, read, failed). Not built.
-- **`POST /production/batches/import/` does not consume supplies.** Its rows are saved as they come. The
-  client only sends free-text lines there, which move no stock, but a row sent with a `supply_id` is
-  stored as if it had been consumed: deleting or editing that batch later would return stock that never
-  left. Either consume on import or drop `supply_id` from imported lines.
-- **Excel header formats differ between front and back.** The backend's direct `.xlsx` upload reads API
-  field names as headers, while the front converts the sheet to the CSV columns of its own templates and
-  sends `records`. Align them before the direct upload is used by a client.
-- **Size and row limits are duplicated by hand** (5 MB, 50 MB unzipped, 5000 rows, 50 columns) in
-  `core/spreadsheet.py` and in `terracore-front` `src/lib/importFile.ts`. Change both together.
-- **Stale docstring in `notifications/tasks.py`.** It still says the last WhatsApp retry waits 16 minutes;
-  the code backs off 1, 2, 4, 8 and 15 minutes (capped at 900 s). Fix the text with the next change to that file.
-- **Supply name unique per facility.** `terracore-front` refuses an Insumos name already used in the same
-  facility (form and CSV), because Producción and Salud animal link a supply by name. `Supply` has no such
-  constraint, so the API and `/sync/` still accept a repeat. Add it (live rows only) when the rule is confirmed.
+- **Meta WhatsApp & Web Push VAPID setup by the owner.** Business verification, phone number, System User token,
+  webhook subscription, approved `terracore_alerta` template and VAPID keypair (`WEBPUSH_*`); checklist in
+  `docs/DEPLOYMENT.md § WhatsApp notifications`. Until it is done and `WHATSAPP_ENABLED=True` / `WEBPUSH_ENABLED=True`,
+  nothing is sent.

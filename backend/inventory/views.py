@@ -96,8 +96,18 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         try:
             instance = create_supply(serializer, tenant, self.request.user)
         except IntegrityError:
-            raise ValidationError({"code": "Ya existe un insumo con este código."}) from None
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
+
+    def perform_update(self, serializer):
+        try:
+            super().perform_update(serializer)
+        except IntegrityError:
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
@@ -127,7 +137,10 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         created += 1
                     except IntegrityError:
                         errors.append(
-                            {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
+                            {
+                                "row": i + 1,
+                                "detail": "Ya existe un insumo con ese nombre en esta sede.",
+                            }
                         )
                     except Exception:
                         logger.exception("Supply bulk import error at row %d", i + 1)
