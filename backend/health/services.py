@@ -13,7 +13,7 @@ from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
 from inventory.units import dose_to_stock
 
-from .models import VaccineRecord
+from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 
 
 def get_filtered_vaccine_records(tenant, params, user=None) -> object:
@@ -373,3 +373,31 @@ def delete_vaccine_record(tenant, record, user):
         log_action(user, "DELETE", "VaccineRecord", locked.pk)
         locked.soft_delete()
     return returned
+
+
+def get_filtered_registros_vacunacion(tenant, params):
+    qs = RegistroVacunacion.objects.for_tenant(tenant).select_related("animal", "vacuna")
+    if params.get("animal_id"):
+        try:
+            uuid.UUID(params["animal_id"])
+        except ValueError:
+            raise ValidationError({"animal_id": "UUID inválido."}) from None
+        qs = qs.filter(animal_id=params["animal_id"])
+    return qs
+
+
+def get_filtered_dosis_vacunacion(tenant, params):
+    qs = DosisVacunacion.objects.for_tenant(tenant).select_related("animal", "vacuna")
+    if params.get("fecha_desde"):
+        qs = qs.filter(fecha_programada__gte=params["fecha_desde"])
+    if params.get("fecha_hasta"):
+        qs = qs.filter(fecha_programada__lte=params["fecha_hasta"])
+    if params.get("animal_id"):
+        try:
+            uuid.UUID(params["animal_id"])
+        except ValueError:
+            raise ValidationError({"animal_id": "UUID inválido."}) from None
+        qs = qs.filter(animal_id=params["animal_id"])
+    if params.get("estado"):
+        qs = qs.filter(estado=params["estado"])
+    return qs

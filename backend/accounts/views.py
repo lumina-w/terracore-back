@@ -49,6 +49,9 @@ from .services import (
     password_policy_errors,
     replace_avatar,
     record_login_location,
+    record_terms_acceptance,
+    set_new_password,
+    terms_acceptance_required,
     touch_last_login_from_refresh,
     update_tenant_company,
 )
@@ -547,6 +550,25 @@ class MeView(APIView):
                 nombre_legal=company_fields.get("nombre_legal"),
             )
         return Response(MeSerializer(request.user).data)
+
+
+@extend_schema(tags=["Users"])
+class AcceptTermsView(APIView):
+    """Records an authenticated user's acceptance of the legal documents."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = AcceptTermsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        record_terms_acceptance(request.user)
+        return Response(
+            {
+                "detail": "Registramos tu aceptación.",
+                "terms_acceptance_required": terms_acceptance_required(request.user),
+                "terms_accepted_at": request.user.terms_accepted_at,
+            }
+        )
 
 
 class MeAvatarView(APIView):
