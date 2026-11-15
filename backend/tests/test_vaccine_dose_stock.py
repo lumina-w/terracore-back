@@ -331,7 +331,14 @@ class TestMatch:
         assert _stock(second) == Decimal("10")
 
     def test_two_in_the_same_facility_resolve_by_code_then_id(self, world):
-        supplies = [_supply(world, code="IN-5") for _ in range(3)]
+        from facilities.models import Facility
+
+        world["c"] = Facility.objects.create(tenant=world["tenant"], name="Sede C")
+        supplies = [
+            _supply(world, facility="b", code="IN-5"),
+            _supply(world, facility=None, code="IN-5"),
+            _supply(world, facility="c", code="IN-5"),
+        ]
         lowest = min(supplies, key=lambda s: str(s.pk))
         record = VaccineRecord(
             tenant=world["tenant"], animal=world["animal"], vaccine_name="Aftosa"

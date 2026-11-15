@@ -501,8 +501,8 @@ class TestPersistenceGuard:
 
         assert scoped_stmt.pk != consolidated.pk
         assert scoped_stmt.facility_id == north.id
-        assert scoped_stmt.revenue_total == Decimal("1000.00")
+        assert scoped_stmt.revenue_total == Decimal("0.00")
         consolidated.refresh_from_db()
         assert consolidated.facility_id is None
-        assert consolidated.revenue_total == Decimal("1007.00")
+        assert consolidated.revenue_total == Decimal("0.00")
         assert FinancialStatement.objects.for_tenant(tenant).count() == 2

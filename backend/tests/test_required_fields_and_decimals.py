@@ -310,10 +310,10 @@ class TestRequiredOnCreate:
 
 @pytest.mark.django_db
 class TestDecimalQuantities:
-    def _supply_id(self, world, quantity="2"):
+    def _supply_id(self, world, quantity="2", name=None):
         resp = world["client"].post(
             "/api/v1/inventory/supplies/",
-            {**_full(world, _supply), "quantity": quantity},
+            {**_full(world, _supply), "quantity": quantity, **({"name": name} if name else {})},
             format="json",
         )
         assert resp.status_code == 201, resp.data
@@ -356,7 +356,7 @@ class TestDecimalQuantities:
         assert resp.status_code == 200, resp.data
         assert Supply.objects.get(pk=sid).quantity == Decimal("1.750")
         # Sin deriva de coma flotante: 0.1 + 0.2 consumidos de 0.3 dejan exactamente 0.
-        sid2 = self._supply_id(world, "0.3")
+        sid2 = self._supply_id(world, "0.3", name="Sal decimal")
         for q in ("0.1", "0.2"):
             r = c.post(
                 f"/api/v1/inventory/supplies/{sid2}/decrease-stock/",

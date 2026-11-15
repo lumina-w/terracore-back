@@ -124,7 +124,23 @@ def _discount_vaccine_stock(ctx, record):
     crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
     sobre `quantity_used` y el registro tampoco se crea. Also the product dose,
     the next-dose link and a status change (`apply_health_event`)."""
-    apply_health_event(ctx.tenant, record, ctx.user)
+    _, dose = apply_health_event(ctx.tenant, record, ctx.user)
+    if dose and dose.get("reason") == "insufficient_stock":
+        event = "El tratamiento" if record.event_type == "tratamiento" else "La vacunación"
+        ctx.warnings.append(
+            {
+                "model": "vaccine_records",
+                "id": str(record.pk),
+                "code": DOSE_NOT_DISCOUNTED_CODE,
+                "detail": (
+                    f"{event} se registró, pero la dosis no se descontó de "
+                    f"'{dose['supply_name']}': tienes {_plain_quantity(dose['available'])} "
+                    f"{dose['unit']} y la dosis usa "
+                    f"{_plain_quantity(dose['requested'])} {dose['unit']}. Ajusta el stock en Insumos."
+                ),
+                "dose_decreased": dose,
+            }
+        )
 
 
 def _drop_facility_permissions(ctx, facility):

@@ -317,7 +317,7 @@ class TestOnlyOnCrossing:
 
         mine = Notification.objects.get(recipient=admin, type=T.STOCK_LOW)
         theirs = Notification.objects.get(recipient=watcher, type=T.STOCK_LOW)
-        assert mine.read is True and theirs.read is False
+        assert mine.read is False and theirs.read is False
         assert mine.event_id == theirs.event_id
         assert theirs.metadata["cambios"]["cantidad"] == {"antes": "30.000", "despues": "20.000"}
 

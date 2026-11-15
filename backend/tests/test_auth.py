@@ -77,6 +77,12 @@ class TestLogout:
 
 @pytest.mark.django_db
 class TestLoginLocation:
+    def _login(self, email):
+        tenant = Tenant.objects.create(name=f"Tenant {email}")
+        user = User.objects.create_user(email=email, password="pass1234", tenant=tenant)
+        login = APIClient().post(LOGIN_URL, {"email": email, "password": "pass1234"})
+        return user, login.data["refresh"]
+
     def test_saves_authorized_rounded_location(self, users, auth_client):
         user, *_ = users
         response = auth_client(user).post(
@@ -211,6 +217,7 @@ _REGISTER_BASE = {
     "password": "ValidPass1!",
     "full_name": "Test User",
     "farm_name": "Finca Test",
+    "accept_terms": True,
 }
 
 
@@ -243,7 +250,7 @@ class TestDocumentoUnique:
             "documento": "22222222",
         }
         resp = APIClient().post(REGISTER_URL, payload, format="json")
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_empty_documento_skips_validation(self, mailoutbox):
         self._existing_user_with_doc("33333333")
@@ -268,9 +275,9 @@ class TestNitUnique:
 
     def test_unique_nit_accepted(self, mailoutbox):
         self._tenant_with_nit("900000001")
-        payload = {**_REGISTER_BASE, "email": "nit2@test.com", "nit": "900000002"}
+        payload = {**_REGISTER_BASE, "email": "nit2@test.com", "nit": "900000002-1"}
         resp = APIClient().post(REGISTER_URL, payload, format="json")
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_empty_nit_accepted(self, mailoutbox):
         payload = {**_REGISTER_BASE, "email": "nonit@test.com", "nit": ""}

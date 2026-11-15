@@ -27,6 +27,16 @@ SESSION_ENGINE = "django.contrib.sessions.backends.db"
 # ci.py la hereda.
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
+# Los tests nunca deben conectarse a Redis ni heredar credenciales locales de
+# WhatsApp desde `.env`.
+CELERY_BROKER_URL = "memory://"
+CELERY_RESULT_BACKEND = "cache+memory://"
+CELERY_TASK_ALWAYS_EAGER = True
+CELERY_TASK_EAGER_PROPAGATES = True
+WHATSAPP_ENABLED = False
+WHATSAPP_ACCESS_TOKEN = ""
+WHATSAPP_PHONE_NUMBER_ID = ""
+
 MIDDLEWARE = MIDDLEWARE + [
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",

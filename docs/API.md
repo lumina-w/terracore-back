@@ -1684,10 +1684,12 @@ La respuesta del `POST` lo dice en `supply_decreased` (`supply_id`,
 #### Descuento de la dosis
 
 Además del descuento explícito (`supply_used` por `quantity_used`), crear un
-registro descuenta la **dosis aplicada** (`dose`) del insumo de categoría
-`Vacuna` que se llama como la vacuna. Lo hace el servidor, en la misma
+registro descuenta la **dosis aplicada** (`dose`) del producto que corresponde.
+En una vacunación se busca en el servidor un insumo de categoría `vacuna` cuyo
+nombre sea el de la vacuna; en un tratamiento se usa el medicamento indicado o
+se busca uno de categoría `medicamento` con el mismo nombre. Lo hace el servidor, en la misma
 transacción del alta, por REST y por el push de `/sync/`
-(`health.services.discount_vaccine_stock`). Antes lo hacía el navegador con un
+(`health.services.apply_health_event`). Antes lo hacía el navegador con un
 `decrease-stock` aparte: no era atómico con el registro, se aplicaba aunque
 `/sync/` rechazara el registro y nunca se devolvía al borrarlo. **El cliente ya
 no ajusta ningún insumo por una vacunación.**
@@ -1705,16 +1707,23 @@ no ajusta ningún insumo por una vacunación.**
   dosis, el registro se guarda (`201`), no se descuenta nada por ella (nunca un
   descuento parcial) y la respuesta lo dice. `supply_used` sigue bloqueando con
   `400`, y entonces tampoco se descuenta la dosis.
-- **Cantidad y unidad.** Se descuenta `dose` tal cual, en `Decimal` de 3
-  decimales, sin convertir entre la `unit` del registro y la del insumo.
+- **Cantidad y unidad.** La dosis se convierte a la unidad del stock con
+  `inventory.units.dose_to_stock`: usa la dosis tal cual si las unidades
+  coinciden y `content_per_unit` cuando la presentación del insumo es distinta.
+  Sin equivalencia válida, se rechaza el alta con `400` en `errors.dose`.
 - **Movimiento.** Salida "Vacuna registrada" (la razón que dejaba el navegador),
   `unit_cost` en `null` (un consumo no es un gasto nuevo en Finanzas) y nota
   `Dosis del registro de vacuna <código> (<uuid>)`. Como el consumo de
   `supply_used`, mueve `updated_at` del insumo y no su `version`.
-- **Lo descontado queda en el registro:** `dose_supply` y `dose_quantity_used`,
-  de solo lectura para el cliente (se ignoran si llegan) y `null` cuando no se
-  descontó nada. Los registros anteriores al cambio los tienen en `null`: su
-  dosis la descontó el navegador sin dejar constancia.
+- **Selección del producto.** La vacunación resuelve el insumo en el servidor e
+  ignora cualquier `dose_supply` enviado por el cliente. El tratamiento puede
+  indicar un medicamento del mismo tenant y sede permitida, con el mismo nombre
+  que el producto del evento. Una revisión o cambio de estado rechaza `dose_supply`.
+- **Lo descontado queda en el registro:** `dose_supply`, `dose_quantity`,
+  `dose_supply_unit`, `dose_unit_cost` y `dose_movement`, de solo lectura para
+  para cambios posteriores del cliente y `null` cuando no se descontó nada. `dose_quantity_used` se
+  conserva como dato compatible con registros y clientes anteriores. Los
+  registros anteriores al cambio pueden tener esos campos en `null`.
 - **Editar no mueve el stock.** Como `supply_used`/`quantity_used`, el descuento
   de la dosis se fija al crear: cambiar después `vaccine_name` o `dose` no
   descuenta ni devuelve nada, y `dose_supply`/`dose_quantity_used` siguen

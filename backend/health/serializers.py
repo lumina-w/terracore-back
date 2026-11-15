@@ -178,6 +178,7 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "supply_used",
             "quantity_used",
             "dose_supply",
+            "dose_quantity_used",
             "dose_quantity",
             "dose_supply_unit",
             "dose_unit_cost",
@@ -198,6 +199,7 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "next_dose_applied_at",
             "next_dose_record",
             "dose_quantity",
+            "dose_quantity_used",
             "dose_supply_unit",
             "dose_unit_cost",
             "dose_movement",
@@ -339,6 +341,15 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
                 {"dose_supply": "Solo una vacunación o un tratamiento descuentan producto."}
             )
         dose_supply = data.get("dose_supply")
+        if dose_supply is not None and event_type == VaccineRecord.EventType.TRATAMIENTO:
+            if dose_supply.category != Supply.Category.MEDICAMENTO:
+                raise serializers.ValidationError(
+                    {"dose_supply": "El tratamiento debe descontar un insumo de medicamento."}
+                )
+            if dose_supply.name != (data.get("vaccine_name") or "").strip():
+                raise serializers.ValidationError(
+                    {"dose_supply": "El medicamento debe coincidir con el nombre del tratamiento."}
+                )
         if dose_supply is not None and data.get("dose"):
             # Same conversion the create applies, so a dose that cannot be
             # discounted is a 400 on the form, not a failure after saving.
