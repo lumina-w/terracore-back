@@ -124,6 +124,7 @@ def test_pull_semilla_no_cambia_el_resto_de_los_modelos():
 
     assert set(data) == {
         "server_timestamp",
+        "facility_scope",
         "facilities",
         "locations",
         "animals",
@@ -152,7 +153,7 @@ def test_pull_semilla_pidiendo_solo_tools_responde_200_vacio():
 
     data = _pull(admin, models="tools")
 
-    assert set(data) == {"server_timestamp", "tools"}
+    assert set(data) == {"server_timestamp", "facility_scope", "tools"}
     assert data["tools"] == []
 
 

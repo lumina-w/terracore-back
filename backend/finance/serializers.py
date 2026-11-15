@@ -44,12 +44,15 @@ class FinancialStatementSerializer(serializers.ModelSerializer):
       Se omite, igual que se omite para un plan que no la incluye.
     - El plan actual manda porque es el gate: tras un downgrade, las filas
       viejas no le devuelven al tenant el detalle que ya no tiene contratado.
+
+    `facility` es el id de la sede de la fila, o `null` si es el consolidado.
     """
 
     class Meta:
         model = FinancialStatement
         fields = [
             "id",
+            "facility",
             "period_start",
             "period_end",
             "period_type",

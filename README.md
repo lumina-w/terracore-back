@@ -266,8 +266,9 @@ Vaccines: `GET/POST /vaccines/`, `GET/PATCH/DELETE /vaccines/{id}/`
 
 This is the only vaccination API. A parallel subsystem (`Vacuna`,
 `RegistroVacunacion`, `DosisVacunacion`) used to answer under
-`/api/v1/salud-animal/`, but nothing consumed it and its routes were
-unregistered. The models and their tables are untouched.
+`/api/v1/salud-animal/`, but nothing consumed it: its routes, viewsets,
+serializers, signal receivers and tests were removed. Only the models, their
+tables and their migrations remain, untouched.
 
 ### Facilities: `/api/v1/facilities/`
 
@@ -421,8 +422,8 @@ Django system check and the pending-migration check are blocking.
 
 ### Test breakdown
 
-2,031 tests collected across 90 files in `backend/tests/`: 1,999 pass and 32 are
-skipped (the deprecated `salud-animal` subsystem and a few supplies cases). The full suite
+2,585 tests collected across 109 files in `backend/tests/` (2026-11-12). None is
+skipped unconditionally any more: the tests of the removed `salud-animal` subsystem went with it. The full suite
 needs Python 3.14. The largest files, by number of `test_` functions (parametrized cases
 make the total larger):
 

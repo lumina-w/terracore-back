@@ -109,6 +109,16 @@ _FIELD_ERROR_SUMMARY = (
 )
 
 
+# Aviso del push cuando la dosis de una vacunación no se descontó por falta de
+# stock. El registro se acepta igual; el cliente lo muestra con este `code`.
+DOSE_NOT_DISCOUNTED_CODE = "dose_not_discounted"
+
+
+def _plain_quantity(value):
+    """Una cantidad como la lee una persona: `1.0` es "1" y `0.125`, "0.125"."""
+    return format(Decimal(str(value)).normalize(), "f")
+
+
 def _discount_vaccine_stock(ctx, record):
     """Lo mismo que el create REST de vacunas: el insumo aplicado se descuenta al
     crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
@@ -125,11 +135,12 @@ def _drop_facility_permissions(ctx, facility):
 
 def _return_vaccine_stock(ctx, record):
     """Lo mismo que el DELETE REST de vacunas (`delete_vaccine_record`): lo que
-    la creación descontó vuelve al insumo, con su movimiento de entrada, en la
-    misma transacción que el borrado. `return_vaccine_supply` decide qué se
-    devuelve: nada si el registro no descontó (sin `supply_used` o sin
-    `quantity_used`) ni si el insumo ya fue borrado. Como por REST, sube
-    `version` y `updated_at` del insumo.
+    la creación descontó vuelve a cada insumo, con su movimiento de entrada, en
+    la misma transacción que el borrado. `return_vaccine_stock` decide qué se
+    devuelve: el descuento explícito (`quantity_used` de `supply_used`) y el de
+    la dosis (`dose_quantity_used` de `dose_supply`); nada de lo que el registro
+    no descontó, ni a un insumo ya borrado. Como por REST, sube `version` y
+    `updated_at` del insumo.
 
     `_apply_record` la llama con el registro bloqueado y todavía vivo: un
     segundo borrado del mismo registro lo encuentra ya borrado y se acepta sin
@@ -722,6 +733,17 @@ def _requested_specs(raw_models):
     return tuple(spec for spec in SYNC_MODELS if spec.key in wanted)
 
 
+def facility_scope(user):
+    """El alcance por sede del usuario como viaja en el pull: `None` si no está
+    acotado (el admin nunca lo está) o la lista ordenada de los ids de sus
+    sedes, vacía si está acotado y no le queda ninguna. Es
+    `permitted_facility_ids` en JSON: nunca se compara con `if not ...`."""
+    permitted = permitted_facility_ids(user)
+    if permitted is None:
+        return None
+    return sorted(str(pk) for pk in permitted)
+
+
 def build_pull(tenant, user, params):
     """Filas cambiadas desde `last_sync`, a lo sumo `PAGE_SIZE` por modelo.
 
@@ -735,9 +757,23 @@ def build_pull(tenant, user, params):
     es de un dispositivo que sincroniza todos los modelos y no debe fallar por
     uno. Al subir de plan, `redeliver_unlocked_models` deja esas filas por
     delante de cualquier `last_sync` para que el pull siguiente las entregue.
+
+    `facility_scope` dice con qué alcance por sede se recortaron las filas
+    (`facility_scope()`). Un cambio de ese alcance no toca ninguna fila, así
+    que el pull incremental no lo delata: cuando a un usuario le retiran una
+    sede sus filas simplemente dejan de venir, y las de una sede que gana
+    quedan detrás de su `last_sync`. El cliente guarda el alcance de su último
+    pull y, si el que llega es otro, pide todo de nuevo y quita lo que ya no
+    le corresponde. Se lee antes que las filas: si el alcance cambia a mitad
+    de la respuesta, lo anunciado es el anterior y el pull siguiente lo nota.
+    Solo informa: lo que el usuario puede leer lo sigue decidiendo
+    `scope_to_permitted_facilities`, modelo por modelo.
     """
     last_sync = parse_sync_timestamp(params.get("last_sync"))
-    payload = {"server_timestamp": timezone.now().isoformat()}
+    payload = {
+        "server_timestamp": timezone.now().isoformat(),
+        "facility_scope": facility_scope(user),
+    }
 
     for spec in _requested_specs(params.get("models")):
         if not plan_allows(tenant, spec):
@@ -799,6 +835,9 @@ class _Ctx:
     user: object
     role: str | None
     permitted: set | None
+    # Avisos de registros que sí se aceptaron (`warnings` de la respuesta): lo
+    # que un `after_create` no pudo hacer sin que eso rechace el registro.
+    warnings: list = field(default_factory=list)
 
 
 @dataclass
@@ -921,6 +960,7 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     lote, y deshace lo que ya se hubiera escrito de él."""
     batch = current_batch()
     mark = batch.mark() if batch is not None else 0
+    warned = len(ctx.warnings)
     try:
         with transaction.atomic():
             if not created and spec.before_update:
@@ -932,10 +972,12 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
                 spec.after_update(ctx, obj, record or {})
     except IntegrityError:
         _discard_activity(batch, mark)
+        del ctx.warnings[warned:]
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
     except ValidationError as exc:
         _discard_activity(batch, mark)
+        del ctx.warnings[warned:]
         logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
         return None, _validation_rejection(exc.detail)
     return obj, None
@@ -1139,7 +1181,9 @@ def apply_push(request, tenant, data):
     `SyncModel.outdated_fields`) y `rejected` (`{model, id, detail, errors?,
     record}` por cada registro que no pasó rol, plan, sede o validación).
     Un registro que falla por un error inesperado no aparece en ninguna lista:
-    el cliente lo conserva y lo reintenta.
+    el cliente lo conserva y lo reintenta. `warnings` (`{model, id, code,
+    detail, ...}`) son avisos de registros que sí están en `accepted`: hoy, la
+    dosis de una vacunación que no se descontó por falta de stock.
     """
     if not isinstance(data, dict):
         raise ValidationError({"detail": "El cuerpo debe ser un objeto con una lista por modelo."})
@@ -1166,6 +1210,7 @@ def apply_push(request, tenant, data):
         "accepted": outcome.accepted,
         "rejected": outcome.rejected,
         "reconciled": outcome.reconciled,
+        "warnings": ctx.warnings,
     }
 
 
@@ -1193,9 +1238,11 @@ def _apply_all(ctx, data, outcome):
                 continue
             batch = current_batch()
             mark = batch.mark() if batch is not None else 0
+            warned = len(ctx.warnings)
             try:
                 with transaction.atomic():
                     _apply_record(ctx, spec, record, record_id, outcome)
             except Exception:
                 _discard_activity(batch, mark)
+                del ctx.warnings[warned:]
                 logger.exception("Sync push error for %s %s", spec.key, record_id)

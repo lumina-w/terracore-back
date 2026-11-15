@@ -13,6 +13,7 @@ from core.validators import (
 
 from .avatar import avatar_url
 from .models import User
+from .services import terms_acceptance_required
 
 
 class ProfileFieldsMixin:
@@ -191,6 +192,11 @@ class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializ
     is_trial_expired = serializers.BooleanField(read_only=True)
     days_remaining = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
+    terms_acceptance_required = serializers.SerializerMethodField()
+
+    def get_terms_acceptance_required(self, obj):
+        # Solo lectura: le falta aceptar los Términos (`POST users/me/accept-terms/`).
+        return terms_acceptance_required(obj)
 
     def validate_email(self, value):
         # El correo se puede cambiar desde el perfil. Se normaliza igual que en el alta y
@@ -265,6 +271,7 @@ class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializ
             "days_remaining",
             "must_change_password",
             "has_usable_password",
+            "terms_acceptance_required",
         ]
         read_only_fields = [
             "id",

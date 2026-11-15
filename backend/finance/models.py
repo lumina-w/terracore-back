@@ -17,6 +17,11 @@ class FinancialStatement(models.Model):
     P&L por período (snapshot derivado). No usa SyncFieldsMixin: se regenera
     desde los datos operativos, no se sincroniza offline ni se edita a mano.
     El nivel de detalle poblado depende de `plan_level`.
+
+    `facility` dice de quién es la fila: `null` es el consolidado de la empresa
+    (todas las filas anteriores a la columna lo son) y una sede, el P&L de esa
+    sede sola. Son dos historiales que no se mezclan: cada uno tiene su propia
+    unicidad por período (ver `Meta.constraints`).
     """
 
     class PeriodType(models.TextChoices):
@@ -33,6 +38,15 @@ class FinancialStatement(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="financial_statements"
+    )
+    # PROTECT, como el resto de modelos que apuntan a una sede: una sede se
+    # elimina con borrado suave, que no lo dispara y conserva su histórico.
+    facility = models.ForeignKey(
+        Facility,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="financial_statements",
     )
     period_start = models.DateField()
     period_end = models.DateField()
@@ -91,7 +105,21 @@ class FinancialStatement(models.Model):
     class Meta:
         db_table = "financial_statements"
         ordering = ["-period_start"]
-        unique_together = [("tenant", "period_start", "period_end", "period_type")]
+        constraints = [
+            # Dos índices únicos parciales en vez de uno: en un índice único los
+            # NULL son distintos entre sí, así que uno solo sobre
+            # (tenant, facility, período) dejaría repetir el consolidado.
+            models.UniqueConstraint(
+                fields=["tenant", "period_start", "period_end", "period_type"],
+                condition=models.Q(facility__isnull=True),
+                name="statement_consolidated_period_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant", "facility", "period_start", "period_end", "period_type"],
+                condition=models.Q(facility__isnull=False),
+                name="statement_facility_period_uniq",
+            ),
+        ]
 
     def __str__(self):
         return f"P&L {self.period_start}–{self.period_end} ({self.plan_level})"

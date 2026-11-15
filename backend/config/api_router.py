@@ -17,13 +17,14 @@ router.register("production/movements", BatchMovementViewSet, basename="batch-mo
 router.register("health/vaccines", VaccineRecordViewSet, basename="vaccine-record")
 
 # `salud-animal/vacunas`, `salud-animal/vacunaciones` and `salud-animal/dosis`
-# (VacunaViewSet / RegistroVacunacionViewSet / DosisVacunacionViewSet) used to be
-# registered here. Vaccination in the product runs entirely on VaccineRecord
-# (`health/vaccines`); no frontend screen ever called these three, so they were
-# public API that nothing consumed. Unregistering them is reversible and touches
-# no data: the models and their tables are untouched.
+# used to be registered here. Vaccination in the product runs entirely on
+# VaccineRecord (`health/vaccines`); no frontend screen ever called those three.
+# Their viewsets, serializers, service filters, signal receivers and the two
+# scheduled jobs that read them are gone: nothing in the code reads or writes
+# that subsystem any more.
 #
-# TODO: dropping the Vacuna / RegistroVacunacion / DosisVacunacion models and
-# their tables is a separate decision that cannot be made from this repo. It
-# needs a row count from production (`SELECT count(*)` on the VPS) to tell an
-# unused subsystem apart from one that already holds customer data.
+# TODO: only the Vacuna / RegistroVacunacion / DosisVacunacion models
+# (`health/models.py`), their tables and their migrations remain, untouched.
+# Dropping them is the owner's decision and cannot be made from this repo: it
+# needs a row count from production (`SELECT count(*)` on the three tables, on
+# the VPS) to tell an unused subsystem apart from one that holds customer data.

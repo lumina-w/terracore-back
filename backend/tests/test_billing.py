@@ -496,9 +496,10 @@ class TestBillingStatus:
         assert resp.data["card_brand"] == "VISA"
         assert "wompi_token" not in resp.data
 
-    def test_status_card_fields_visible_to_non_admin(self):
-        # `payment-method/` GET ya se los muestra a cualquier rol del tenant;
-        # `status/` no debe ser más restrictivo ni más abierto que eso.
+    def test_status_card_fields_hidden_from_non_admin(self):
+        # `payment-method/` GET solo se los muestra al admin; `status/` no debe
+        # ser más restrictivo ni más abierto que eso. El resto de roles y los
+        # campos que conservan: test_billing_visibility.py.
         tenant, _ = _make_tenant_admin()
         operator = User.objects.create_user(
             email="billing_operator@test.co",
@@ -517,8 +518,9 @@ class TestBillingStatus:
         resp = _auth_client(operator).get(STATUS_URL)
 
         assert resp.status_code == 200
-        assert resp.data["last_four"] == "1111"
-        assert resp.data["card_brand"] == "MASTERCARD"
+        assert resp.data["has_payment_method"] is True
+        assert resp.data["last_four"] is None
+        assert resp.data["card_brand"] is None
 
     def test_status_card_fields_never_leak_another_tenant(self):
         _, user = _make_tenant_admin()

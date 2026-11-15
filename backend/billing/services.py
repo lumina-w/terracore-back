@@ -336,10 +336,11 @@ def apply_cancellation(tenant) -> None:
     TrialExpiredMiddleware, de modo que el cliente todavía puede consultar sus
     datos (las lecturas pasan). No se borra nada.
 
-    Exportar no: los pasos del flujo de exportación (`request`, `approve`,
-    `consume`) son escrituras, que TrialExpiredMiddleware bloquea para un
-    tenant `cancelled`, y el plan Semilla no incluye exportación en ningún
-    estado.
+    Exportar también: TrialExpiredMiddleware deja pasar las escrituras del
+    flujo de exportación (`request`, `approve`, `reject`, `consume`) de un
+    tenant `cancelled` o `past_due`, y nada más. Las reglas del flujo no
+    cambian: el plan Semilla no incluye exportación en ningún estado, y siguen
+    valiendo el rol y la aprobación de un administrador.
     """
     tenant.billing_status = "cancelled"
     tenant.next_billing_date = None

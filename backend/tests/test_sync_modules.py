@@ -189,7 +189,7 @@ def test_pull_trae_las_claves_nuevas_y_models_las_filtra():
     assert len(data["facilities"]) == len(data["crops"]) == len(data["suppliers"]) == 1
 
     only = _pull(admin, models="crops,losses")
-    assert set(only) == {"server_timestamp", "crops", "losses"}
+    assert set(only) == {"server_timestamp", "facility_scope", "crops", "losses"}
 
 
 @pytest.mark.django_db

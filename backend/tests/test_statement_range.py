@@ -210,13 +210,15 @@ class TestValidation:
         assert resp.status_code == 400
         assert resp.data["errors"]["end"] == ["El rango no puede pasar de 366 días."]
 
-    def test_facility_param_is_refused(self):
+    def test_facility_param_is_accepted(self):
+        """El rango también existe por sede (detalle en `test_statement_facility_history`)."""
         fac = Facility.objects.filter(tenant=self.tenant).first()
         resp = _client(self.admin).get(
             URL, {"start": TODAY.isoformat(), "end": TODAY.isoformat(), "facility": str(fac.id)}
         )
-        assert resp.status_code == 400
-        assert "consolidado" in resp.data["detail"]
+        assert resp.status_code == 200
+        assert resp.data["facility"] == fac.id
+        assert FinancialStatement.objects.count() == 0
 
     def test_user_restricted_to_facilities_is_denied(self):
         fac = Facility.objects.filter(tenant=self.tenant).first()

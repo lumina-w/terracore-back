@@ -381,33 +381,34 @@ class TestFinanceScope:
         assert scoped_resp.data["ingresos_mes"] == 0.0
         assert _api(user).get(SUMMARY_URL).data["ingresos_mes"] == 200000.0
 
-    def test_statements_history_rejects_the_facility_param(self, scoped):
+    def test_statements_history_takes_the_facility_param(self, scoped):
+        """El histórico también se guarda por sede: `?facility=` ya no es un 400 y
+        lista solo las filas de esa sede."""
         _, user, north, _ = scoped
         resp = _api(user).get(STATEMENTS_URL, {"facility": str(north.id)})
-        assert resp.status_code == 400
-        assert "consolidado" in str(resp.data["detail"]).lower()
+        assert resp.status_code == 200
+        assert [row["facility"] for row in _rows(resp.data)] == [north.id]
 
     def test_statements_history_still_works_without_it(self, scoped):
         _, user, _, _ = scoped
         assert _api(user).get(STATEMENTS_URL).status_code == 200
 
-    def test_statement_detail_rejects_the_facility_param_like_the_list(self, scoped):
-        """El detalle sirve la misma fila consolidada que el listado: con
-        `?facility=` responde el mismo 400 y el mismo mensaje."""
+    def test_statement_detail_with_the_param_only_serves_rows_of_that_facility(self, scoped):
+        """Con `?facility=` el detalle busca entre las filas de esa sede: la
+        fila consolidada no sale bajo el nombre de una sede (404)."""
         _, user, north, _ = scoped
         api = _api(user)
-        statement_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
-        detail_url = f"{STATEMENTS_URL}{statement_id}/"
+        consolidated_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
+        north_id = _rows(api.get(STATEMENTS_URL, {"facility": str(north.id)}).data)[0]["id"]
 
-        listed = api.get(STATEMENTS_URL, {"facility": str(north.id)})
-        resp = api.get(detail_url, {"facility": str(north.id)})
+        wrong = api.get(f"{STATEMENTS_URL}{consolidated_id}/", {"facility": str(north.id)})
+        assert wrong.status_code == 404
+        right = api.get(f"{STATEMENTS_URL}{north_id}/", {"facility": str(north.id)})
+        assert right.status_code == 200
+        assert right.data["facility"] == north.id
 
-        assert resp.status_code == 400
-        assert resp.data["detail"] == listed.data["detail"]
-        assert "consolidado" in str(resp.data["detail"]).lower()
-
-    def test_statement_detail_rejects_any_facility_value_like_the_list(self, scoped):
-        # Se rechaza el parámetro, no la sede: un uuid ajeno o mal formado da lo mismo.
+    def test_statement_detail_rejects_a_bad_facility_value_like_the_list(self, scoped):
+        # La sede se valida igual que en el listado: un uuid ajeno o mal formado es 400.
         _, user, _, _ = scoped
         api = _api(user)
         statement_id = _rows(api.get(STATEMENTS_URL).data)[0]["id"]
@@ -482,10 +483,26 @@ class TestFinanceCrudScope:
 
 @pytest.mark.django_db
 class TestPersistenceGuard:
-    def test_a_scoped_statement_is_never_persisted(self, scoped):
+    def test_a_facility_statement_is_persisted_in_its_own_row(self, scoped):
+        """Antes un statement por sede no se podía guardar (pisaba el consolidado).
+        Ahora tiene su fila, y guardarla no toca la consolidada."""
+        from finance.models import FinancialStatement
         from finance.services import current_month_bounds, generate_statement
 
         tenant, _, north, _ = scoped
         start, end = current_month_bounds()
-        with pytest.raises(ValueError):
-            generate_statement(tenant, start, end, "enterprise", persist=True, facility=north)
+        _batch(tenant, facility=north, quantity="10.00", sale_price="100.00")
+        _batch(tenant, facility=None, quantity="1.00", sale_price="7.00")
+        consolidated = generate_statement(tenant, start, end, "enterprise", persist=True)
+
+        scoped_stmt = generate_statement(
+            tenant, start, end, "enterprise", persist=True, facility=north
+        )
+
+        assert scoped_stmt.pk != consolidated.pk
+        assert scoped_stmt.facility_id == north.id
+        assert scoped_stmt.revenue_total == Decimal("1000.00")
+        consolidated.refresh_from_db()
+        assert consolidated.facility_id is None
+        assert consolidated.revenue_total == Decimal("1007.00")
+        assert FinancialStatement.objects.for_tenant(tenant).count() == 2

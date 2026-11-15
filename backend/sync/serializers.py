@@ -211,9 +211,29 @@ class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):
 class VaccineRecordSyncWriteSerializer(VaccineRecordSerializer):
     """El serializer REST resuelve `animal` contra todos los animales y corta en
     `validate_animal`; aquí el campo ya nace acotado al tenant. Hereda el resto,
-    incluido que `supply_used`/`quantity_used` solo se escriben al crear."""
+    incluido que `supply_used`/`quantity_used` solo se escriben al crear.
+
+    `skip_dose_discount` es solo de escritura y solo cuenta al crear: lo manda
+    el importe de historiales hecho sin conexión, cuyas filas entran por
+    `/sync/` como altas. No es un campo del modelo: se saca antes de guardar y
+    viaja en la instancia hasta `_discount_vaccine_stock`, que entonces no
+    descuenta la dosis (el importe REST tampoco mueve el stock de hoy)."""
 
     animal = TenantScopedPrimaryKeyRelatedField(queryset=Animal.objects.all())
+    skip_dose_discount = serializers.BooleanField(required=False, write_only=True)
+
+    class Meta(VaccineRecordSerializer.Meta):
+        fields = [*VaccineRecordSerializer.Meta.fields, "skip_dose_discount"]
+
+    def create(self, validated_data):
+        skip = validated_data.pop("skip_dose_discount", False)
+        instance = super().create(validated_data)
+        instance.skip_dose_discount = skip
+        return instance
+
+    def update(self, instance, validated_data):
+        validated_data.pop("skip_dose_discount", None)
+        return super().update(instance, validated_data)
 
 
 class CropSyncWriteSerializer(CropSerializer):

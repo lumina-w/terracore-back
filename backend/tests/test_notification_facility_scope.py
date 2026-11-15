@@ -24,7 +24,7 @@ from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility, UserFacilityPermission
 from finance.models import LossRecord, Purchase, Supplier
-from health.models import DosisVacunacion, VaccineRecord, Vacuna
+from health.models import VaccineRecord
 from inventory.models import Supply
 from notifications import activity, services, signals, tasks
 from notifications.middleware import set_current_user
@@ -490,19 +490,18 @@ class TestDailyJobs:
         assert recipients == {"boss@dos.com", "owner@dos.com", "free@dos.com"}
         assert _notes(world["scoped"]) == []
 
-    def test_legacy_dose_jobs_follow_the_animal_facility(self, world):
+    def test_next_dose_jobs_follow_the_animal_facility(self, world):
         tenant = world["tenant"]
-        vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa")
         today = timezone.localdate()
         for tag in ("a", "b"):
             animal = _animal(tenant, f"AN-{tag}", world[tag])
             for when in (today + timedelta(days=1), today - timedelta(days=3)):
-                DosisVacunacion.objects.create(
+                VaccineRecord.objects.create(
                     tenant=tenant,
                     animal=animal,
-                    vacuna=vacuna,
-                    fecha_programada=when,
-                    estado=DosisVacunacion.Estado.PROGRAMADA,
+                    vaccine_name="Aftosa",
+                    applied_at=timezone.now() - timedelta(days=60),
+                    expires_at=when,
                 )
 
         services._notificar_dosis_proximas()
@@ -513,23 +512,6 @@ class TestDailyJobs:
         assert all("AN-a" in n.message for n in got)
         assert len(_notes(world["free"])) == 4
         assert len(_notes(world["boss"])) == 4
-
-    def test_legacy_dose_applied_follows_the_animal_facility(self, world, as_boss):
-        tenant = world["tenant"]
-        vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa")
-        for tag in ("a", "b"):
-            dosis = DosisVacunacion.objects.create(
-                tenant=tenant,
-                animal=_animal(tenant, f"AN-{tag}", world[tag]),
-                vacuna=vacuna,
-                fecha_programada=date(2026, 6, 1),
-            )
-            dosis.estado = DosisVacunacion.Estado.APLICADA
-            dosis.save()
-
-        got = _notes(world["scoped"], T.DOSIS_COMPLETADA)
-        assert len(got) == 1 and "AN-a" in got[0].message
-        assert len(_notes(world["free"], T.DOSIS_COMPLETADA)) == 2
 
 
 # ── Lo que no es de una sede no cambia ──────────────────────────────────────────

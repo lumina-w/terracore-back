@@ -7,9 +7,12 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
 from accounts.models import User
+from animals.models import Animal
+from core.models import Tenant
 from core.permissions import IsProfessionalOrEnterprise
 from facilities.services import permitted_facility_ids
-from health.models import DosisVacunacion
+from health.models import VaccineRecord
+from health.services import get_filtered_vaccine_records
 from inventory.models import Supply
 
 from . import webpush, whatsapp
@@ -144,72 +147,130 @@ def notify_verification_result(req):
     dispatch_webpush(created)
 
 
-def _notificar_dosis_proximas():
-    """22:00 — dosis programadas para mañana → vacuna_hoy."""
-    manana = timezone.localdate() + timedelta(days=1)
-    dosis_qs = DosisVacunacion.objects.filter(
-        fecha_programada=manana, estado=DosisVacunacion.Estado.PROGRAMADA
-    ).select_related("animal", "vacuna", "tenant")
-    for d in dosis_qs:
-        already = Notification.objects.filter(
-            tenant=d.tenant,
-            type=Notification.Type.VACUNA_HOY,
-            referencia_id=d.id,
-        ).exists()
-        if already:
-            continue
-        _notify_tenant_admins(
-            tenant=d.tenant,
-            ntype=Notification.Type.VACUNA_HOY,
-            titulo=f"Vacuna mañana: {d.vacuna.nombre}",
-            message=(
-                f"Vacuna programada para mañana ({manana}): "
-                f"{d.vacuna.nombre} — {d.animal.name} ({d.animal.code})"
-            ),
-            metadata={
-                "dosis_id": str(d.id),
-                "animal": d.animal.name,
-                "animal_code": d.animal.code,
-                "vacuna": d.vacuna.nombre,
-                "fecha_programada": str(d.fecha_programada),
-            },
-            referencia_id=d.id,
-            facility_id=d.animal.facility_id,
+# ── Avisos de próxima dosis (VaccineRecord) ─────────────────────────────────
+
+
+def _proximas_dosis(flag, **filters):
+    """Registros con la próxima dosis por vencer (`"due_soon"`) o vencida
+    (`"expired"`), de todos los tenants, que todavía piden un aviso. `filters`
+    acota más dentro de esa regla (el día exacto de la próxima dosis).
+
+    Qué es vencida o por vencer no se decide aquí: es el filtro del listado y del
+    Panel (`health.services.get_filtered_vaccine_records`), que ya deja fuera los
+    registros borrados y las próximas dosis marcadas como aplicadas. Los avisos
+    dejan fuera además lo que ya no se va a vacunar: el animal borrado y el que
+    salió del hato (`Animal.in_herd_q`, la regla del Panel y de Finanzas).
+    """
+    tenants = Tenant.objects.filter(pk__in=VaccineRecord.objects.values("tenant_id"))
+    for tenant in tenants:
+        yield from (
+            get_filtered_vaccine_records(tenant, {flag: "true"})
+            .filter(animal__deleted_at__isnull=True, **filters)
+            .filter(Animal.in_herd_q("animal__"))
+            .select_related("animal", "tenant")
         )
 
 
-def _notificar_vacunas_vencidas():
-    """00:01 — dosis programadas cuya fecha ya pasó sin aplicarse → vacuna_vencida."""
-    hoy = timezone.localdate()
-    vencidas_qs = DosisVacunacion.objects.filter(
-        fecha_programada__lt=hoy, estado=DosisVacunacion.Estado.PROGRAMADA
-    ).select_related("animal", "vacuna", "tenant")
-    for d in vencidas_qs:
+def _proxima_dosis_meta(record):
+    """Las mismas claves que la actividad de una vacunación (`signals.py`): el
+    detalle de la campana ya las sabe mostrar, y `model` + `id` apuntan al
+    registro. `fecha_vencimiento` es la fecha de la próxima dosis (`expires_at`)
+    por la que se avisa."""
+    return {
+        "model": "vaccine_record",
+        "id": str(record.id),
+        "vacuna": record.vaccine_name,
+        "codigo": record.code,
+        "animal": record.animal.name,
+        "animal_codigo": record.animal.code,
+        "fecha_vencimiento": str(record.expires_at),
+    }
+
+
+def _fecha(day):
+    return day.strftime("%d/%m/%Y")
+
+
+def _notificar_dosis_proximas():
+    """22:00. Próxima dosis de mañana, sin aplicar: `vacuna_hoy`.
+
+    Un aviso por registro y por fecha de próxima dosis: correr el job dos veces
+    no duplica, y una próxima dosis que se reprograma recibe su propio aviso
+    cuando la fecha nueva sea "mañana".
+    """
+    manana = timezone.localdate() + timedelta(days=1)
+    # "Mañana" es un día dentro de "por vencer" (hoy a 30 días, sin aplicar).
+    for record in _proximas_dosis("due_soon", expires_at=manana):
         already = Notification.objects.filter(
-            tenant=d.tenant,
-            type=Notification.Type.VACUNA_VENCIDA,
-            referencia_id=d.id,
-            created_at__date=hoy,
+            tenant_id=record.tenant_id,
+            type=Notification.Type.VACUNA_HOY,
+            referencia_id=record.id,
+            metadata__fecha_vencimiento=str(record.expires_at),
         ).exists()
         if already:
             continue
+        animal = record.animal
         _notify_tenant_admins(
-            tenant=d.tenant,
-            ntype=Notification.Type.VACUNA_VENCIDA,
-            titulo=f"Vacuna vencida: {d.vacuna.nombre}",
+            tenant=record.tenant,
+            ntype=Notification.Type.VACUNA_HOY,
+            titulo=f"Vacuna mañana: {record.vaccine_name}",
             message=(
-                f"Dosis no aplicada: {d.vacuna.nombre} — {d.animal.name} ({d.animal.code}), "
-                f"fecha programada: {d.fecha_programada}"
+                f"Mañana ({_fecha(manana)}) toca la próxima dosis de {record.vaccine_name} "
+                f"de {animal.name} ({animal.code})."
             ),
-            metadata={
-                "dosis_id": str(d.id),
-                "animal": d.animal.name,
-                "animal_code": d.animal.code,
-                "vacuna": d.vacuna.nombre,
-                "fecha_programada": str(d.fecha_programada),
-            },
-            referencia_id=d.id,
-            facility_id=d.animal.facility_id,
+            metadata=_proxima_dosis_meta(record),
+            referencia_id=record.id,
+            facility_id=animal.facility_id,
+        )
+
+
+def _vencidas_ya_avisadas(tenant_id, hoy):
+    """POLÍTICA del aviso de vacuna vencida. Vive solo aquí.
+
+    Decisión de la dueña del producto (2026-11-12): el aviso se repite TODOS
+    LOS DÍAS mientras la próxima dosis siga vencida y sin marcar como aplicada,
+    sin tope de antigüedad. Por eso la única deduplicación es "un aviso por
+    registro y por día": devuelve los registros del tenant que ya tienen su
+    `vacuna_vencida` de hoy, para que correr el job dos veces el mismo día no
+    duplique. Lo que detiene los avisos no está aquí sino en el dato: marcar la
+    próxima dosis como aplicada, reprogramarla, borrar el registro o dar de baja
+    al animal lo sacan de `_proximas_dosis` desde la corrida siguiente.
+
+    Para volver a "una sola vez por registro y fecha", quita el filtro por día
+    y compara `metadata__fecha_vencimiento`, como hace `_notificar_dosis_proximas`.
+    """
+    return set(
+        Notification.objects.filter(
+            tenant_id=tenant_id,
+            type=Notification.Type.VACUNA_VENCIDA,
+            created_at__date=hoy,
+        ).values_list("referencia_id", flat=True)
+    )
+
+
+def _notificar_vacunas_vencidas():
+    """00:01. Próxima dosis vencida y sin aplicar: `vacuna_vencida`, según la
+    política de `_vencidas_ya_avisadas` (una por registro y por día)."""
+    hoy = timezone.localdate()
+    avisadas = {}
+    for record in _proximas_dosis("expired"):
+        if record.tenant_id not in avisadas:
+            avisadas[record.tenant_id] = _vencidas_ya_avisadas(record.tenant_id, hoy)
+        if record.id in avisadas[record.tenant_id]:
+            continue
+        animal = record.animal
+        _notify_tenant_admins(
+            tenant=record.tenant,
+            ntype=Notification.Type.VACUNA_VENCIDA,
+            titulo=f"Vacuna vencida: {record.vaccine_name}",
+            message=(
+                f"La próxima dosis de {record.vaccine_name} de {animal.name} ({animal.code}) "
+                f"venció el {_fecha(record.expires_at)} y no está marcada como aplicada. "
+                "Aplícala o márcala como aplicada en Salud Animal."
+            ),
+            metadata=_proxima_dosis_meta(record),
+            referencia_id=record.id,
+            facility_id=animal.facility_id,
         )
 
 

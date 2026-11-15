@@ -133,7 +133,12 @@ class TestIsExpired:
         _, user = tenant_user
         c = _client(user)
         today = timezone.localdate()
-        payload = _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1)))
+        # La próxima dosis no puede ser anterior a la aplicación: se aplicó antes.
+        payload = _vaccine_payload(
+            animal.id,
+            applied_at=str(today - timedelta(days=30)),
+            expires_at=str(today - timedelta(days=1)),
+        )
         create = c.post(VACCINES_URL, payload, format="json")
         resp = c.get(f"{VACCINES_URL}{create.data['id']}/")
         assert resp.data["is_expired"] is True
@@ -283,7 +288,11 @@ class TestFilters:
         today = timezone.localdate()
         c.post(
             VACCINES_URL,
-            _vaccine_payload(animal.id, expires_at=str(today - timedelta(days=1))),
+            _vaccine_payload(
+                animal.id,
+                applied_at=str(today - timedelta(days=30)),
+                expires_at=str(today - timedelta(days=1)),
+            ),
             format="json",
         )
         c.post(

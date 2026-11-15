@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
@@ -12,7 +13,7 @@ from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
 from inventory.units import dose_to_stock
 
-from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
+from .models import VaccineRecord
 
 
 def get_filtered_vaccine_records(tenant, params, user=None) -> object:
@@ -281,8 +282,8 @@ def return_vaccine_supply(tenant, record, user):
     """Devuelve al insumo lo que `discount_vaccine_supply` descontó al crear
     `record`, con un `StockMovement` de entrada que nombra el registro.
 
-    Lo devuelto es `quantity_used` de `supply_used`, lo único que el servidor
-    descontó; el registro lo guarda al crear y no cambia después. El movimiento
+    Lo devuelto es `quantity_used` de `supply_used`, el descuento explícito; el
+    registro lo guarda al crear y no cambia después. El movimiento
     lleva la razón "Vacuna registrada", la misma de la salida: filtrar el
     historial por esa razón da el consumo neto de vacunas. La nota identifica el
     registro (código, si tiene, y uuid).
@@ -301,53 +302,63 @@ def return_vaccine_supply(tenant, record, user):
     """
     if record.supply_used_id is None or not record.quantity_used:
         return None
-
-    locked = (
-        Supply.objects.select_for_update()
-        .filter(pk=record.supply_used_id, tenant=tenant, deleted_at__isnull=True)
-        .first()
+    return _return_to_supply(
+        tenant,
+        record,
+        user,
+        record.supply_used_id,
+        record.quantity_used,
+        f"Devolución por borrado del registro de vacuna {_record_ident(record)}",
     )
-    if locked is None:
+
+
+def return_vaccine_dose(tenant, record, user):
+    """Devuelve al insumo de la dosis lo que `discount_vaccine_dose` descontó al
+    crear `record` (`dose_quantity_used` de `dose_supply`), con las mismas
+    reglas que `return_vaccine_supply`.
+
+    Lo devuelto es lo que el registro guarda, no lo que diga hoy su `dose` ni su
+    `vaccine_name`: editarlos no mueve el stock. Nada que devolver si la dosis
+    no se descontó (ningún insumo coincidía, era el mismo `supply_used` o no
+    había stock) ni en un registro anterior al campo, cuya dosis descontó el
+    navegador sin dejar constancia en el registro.
+    """
+    if record.dose_supply_id is None or not record.dose_quantity_used:
         return None
-
-    cantidad = record.quantity_used
-    cantidad_anterior = locked.quantity
-    cantidad_nueva = cantidad_anterior + cantidad
-    locked.quantity = cantidad_nueva
-    locked.version = next_version()
-    locked.save(update_fields=["quantity", "version", "updated_at"])
-
-    ident = f"{record.code} ({record.pk})" if record.code else str(record.pk)
-    StockMovement.objects.create(
-        tenant=tenant,
-        supply=locked,
-        user=user,
-        tipo=StockMovement.Tipo.ENTRADA,
-        cantidad=cantidad,
-        cantidad_anterior=cantidad_anterior,
-        cantidad_nueva=cantidad_nueva,
-        reason=StockMovement.StockReason.VACUNA_REGISTRADA,
-        nota=f"Devolución por borrado del registro de vacuna {ident}",
+    return _return_to_supply(
+        tenant,
+        record,
+        user,
+        record.dose_supply_id,
+        record.dose_quantity_used,
+        f"Devolución de la dosis por borrado del registro de vacuna {_record_ident(record)}",
     )
-    log_action(user, "UPDATE", "Supply", locked.pk)
 
-    return {
-        "supply_id": str(locked.id),
-        "supply_name": locked.name,
-        "quantity_returned": float(cantidad),
-        "remaining": float(cantidad_nueva),
-    }
+
+def return_vaccine_stock(tenant, record, user):
+    """Todo lo que el borrado de `record` devuelve al inventario: el descuento
+    explícito y el de la dosis. `record` es la fila bloqueada y todavía viva, en
+    la transacción de su borrado: un segundo borrado la encuentra ya borrada y
+    no llega aquí, así que nada se devuelve dos veces. Devuelve
+    `(supply_returned, dose_returned)`.
+    """
+    _lock_supplies(tenant, [record.supply_used_id, record.dose_supply_id])
+    return (
+        return_vaccine_supply(tenant, record, user),
+        return_vaccine_dose(tenant, record, user),
+    )
 
 
 def delete_vaccine_record(tenant, record, user):
-    """Borrado suave de un registro de vacunación que devuelve al insumo lo que
-    su creación descontó (`return_vaccine_supply`), en una sola transacción: si
-    algo falla, ni el registro se borra ni el stock se mueve.
+    """Borrado suave de un registro de vacunación que devuelve a los insumos lo
+    que su creación descontó (`return_vaccine_stock`: `supply_used` y la dosis),
+    en una sola transacción: si algo falla, ni el registro se borra ni el stock
+    se mueve.
 
     La fila del registro se bloquea y se vuelve a leer: de dos DELETE
     simultáneos del mismo registro, el segundo lo encuentra ya borrado y
     responde `404`, igual que un registro inexistente, sin devolver el stock
-    otra vez.
+    otra vez. Devuelve lo devuelto a `supply_used`, o `None`.
     """
     with transaction.atomic():
         locked = (
@@ -362,31 +373,3 @@ def delete_vaccine_record(tenant, record, user):
         log_action(user, "DELETE", "VaccineRecord", locked.pk)
         locked.soft_delete()
     return returned
-
-
-def get_filtered_registros_vacunacion(tenant, params):
-    qs = RegistroVacunacion.objects.for_tenant(tenant).select_related("animal", "vacuna")
-    if params.get("animal_id"):
-        try:
-            uuid.UUID(params["animal_id"])
-        except ValueError:
-            raise ValidationError({"animal_id": "UUID inválido."}) from None
-        qs = qs.filter(animal_id=params["animal_id"])
-    return qs
-
-
-def get_filtered_dosis_vacunacion(tenant, params):
-    qs = DosisVacunacion.objects.for_tenant(tenant).select_related("animal", "vacuna")
-    if params.get("fecha_desde"):
-        qs = qs.filter(fecha_programada__gte=params["fecha_desde"])
-    if params.get("fecha_hasta"):
-        qs = qs.filter(fecha_programada__lte=params["fecha_hasta"])
-    if params.get("animal_id"):
-        try:
-            uuid.UUID(params["animal_id"])
-        except ValueError:
-            raise ValidationError({"animal_id": "UUID inválido."}) from None
-        qs = qs.filter(animal_id=params["animal_id"])
-    if params.get("estado"):
-        qs = qs.filter(estado=params["estado"])
-    return qs
