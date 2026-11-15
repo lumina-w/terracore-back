@@ -380,6 +380,20 @@ distinguir mayúsculas, así que las cuentas anteriores, guardadas con la parte 
 tal como se tecleó (`Ana@x.com`), siguen funcionando sin migración; si dos filas
 difieren solo en mayúsculas, gana la coincidencia exacta.
 
+#### POST `/login-locations/`
+Guarda una ubicación aproximada que la persona autorizó compartir al iniciar
+sesión. Requiere `Bearer` y solo acepta coordenadas ya redondeadas por el cliente;
+no obtiene ubicación por IP ni rastrea a la persona entre accesos.
+
+**Body:**
+```json
+{ "latitude": 6.25, "longitude": -75.57, "accuracy_meters": 850 }
+```
+
+`latitude` admite de -90 a 90, `longitude` de -180 a 180 y `accuracy_meters` es
+opcional, de 0 a 50000. Responde `201` sin cuerpo. La consola interna muestra los
+registros para análisis de uso.
+
 #### POST `/refresh/`
 Rota el refresh token (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`):
 el que llega queda invalidado y la respuesta trae uno nuevo.

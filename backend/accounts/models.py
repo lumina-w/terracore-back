@@ -171,6 +171,25 @@ class PasswordResetToken(models.Model):
         return (timezone.now() - self.created_at) <= timedelta(hours=1)
 
 
+class LoginLocation(models.Model):
+    """Posición aproximada que una persona autorizó al iniciar sesión."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="login_locations")
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="login_locations")
+    latitude = models.DecimalField(max_digits=4, decimal_places=2)
+    longitude = models.DecimalField(max_digits=5, decimal_places=2)
+    accuracy_meters = models.PositiveIntegerField(null=True, blank=True)
+    consented_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [models.Index(fields=["tenant", "-created_at"])]
+
+    def __str__(self):
+        return f"LoginLocation({self.user.email}, {self.created_at:%Y-%m-%d %H:%M})"
+
+
 class EmailConfirmationToken(models.Model):
     # El código es corto porque el usuario lo teclea. Lo que impide fuerza
     # bruta no es su longitud, sino que la confirmación exige también el email

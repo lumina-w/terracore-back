@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import User
+from .models import LoginLocation, User
 
 
 @admin.register(User)
@@ -28,3 +28,12 @@ class UserAdmin(BaseUserAdmin):
         ),
     )
     filter_horizontal = ()
+
+
+@admin.register(LoginLocation)
+class LoginLocationAdmin(admin.ModelAdmin):
+    list_display = ("user", "tenant", "latitude", "longitude", "accuracy_meters", "created_at")
+    list_filter = ("tenant",)
+    search_fields = ("user__email", "tenant__name")
+    readonly_fields = ("user", "tenant", "latitude", "longitude", "accuracy_meters", "consented_at", "created_at")
+    ordering = ("-created_at",)

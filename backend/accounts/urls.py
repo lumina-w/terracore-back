@@ -7,6 +7,7 @@ from .views import (
     ConfirmEmailView,
     ForgotPasswordView,
     GoogleOAuthView,
+    LoginLocationView,
     LoginView,
     LogoutView,
     MeView,
@@ -21,6 +22,7 @@ from .views import (
 
 urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
+    path("login-locations/", LoginLocationView.as_view(), name="auth-login-location"),
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),

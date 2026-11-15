@@ -236,6 +236,12 @@ def set_new_password(user, raw_password: str) -> None:
     # El valor que quedó guardado, para los tokens que se emitan con este objeto.
     user.refresh_from_db(fields=["session_version"])
 
+def record_login_location(user, **location):
+    """Persiste una ubicación que el usuario autorizó compartir en su acceso."""
+    from .models import LoginLocation
+
+    return LoginLocation.objects.create(user=user, tenant_id=user.tenant_id, **location)
+
 
 def generate_tokens_for_user(user) -> dict:
     # Todo camino que entrega tokens (Google, confirmación de correo) es un login.

@@ -8,6 +8,7 @@ from core.models import Tenant
 LOGIN_URL = "/api/v1/auth/login/"
 REFRESH_URL = "/api/v1/auth/refresh/"
 LOGOUT_URL = "/api/v1/auth/logout/"
+LOGIN_LOCATION_URL = "/api/v1/auth/login-locations/"
 
 
 @pytest.mark.django_db
@@ -72,6 +73,37 @@ class TestLogout:
         resp = APIClient().post(REFRESH_URL, {"refresh": refresh_token})
 
         assert resp.status_code == 401
+
+
+@pytest.mark.django_db
+class TestLoginLocation:
+    def test_saves_authorized_rounded_location(self, users, auth_client):
+        user, *_ = users
+        response = auth_client(user).post(
+            LOGIN_LOCATION_URL,
+            {"latitude": "6.25", "longitude": "-75.57", "accuracy_meters": 850},
+        )
+
+        assert response.status_code == 201
+        location = user.login_locations.get()
+        assert str(location.latitude) == "6.25"
+        assert str(location.longitude) == "-75.57"
+        assert location.accuracy_meters == 850
+        assert location.tenant_id == user.tenant_id
+
+    def test_rejects_out_of_range_coordinates(self, users, auth_client):
+        user, *_ = users
+        response = auth_client(user).post(
+            LOGIN_LOCATION_URL,
+            {"latitude": "91.00", "longitude": "-75.57"},
+        )
+
+        assert response.status_code == 400
+
+    def test_requires_a_session(self):
+        response = APIClient().post(LOGIN_LOCATION_URL, {"latitude": "6.25", "longitude": "-75.57"})
+
+        assert response.status_code == 401
 
     def test_logout_works_with_an_expired_access_token(self):
         """El cliente cierra sesión cuando el access ya venció: el refresh es la

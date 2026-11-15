@@ -23,6 +23,7 @@ from .serializers import (
     CustomTokenObtainPairSerializer,
     ForgotPasswordSerializer,
     GoogleOAuthSerializer,
+    LoginLocationSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
     SessionTokenRefreshSerializer,
@@ -47,6 +48,7 @@ from .services import (
     record_terms_acceptance,
     set_new_password,
     terms_acceptance_required,
+    record_login_location,
     touch_last_login_from_refresh,
     update_tenant_company,
 )
@@ -75,6 +77,22 @@ class RefreshView(TokenRefreshView):
             if token:
                 touch_last_login_from_refresh(token)
         return response
+
+
+@extend_schema(tags=["Auth"], request=LoginLocationSerializer, responses={201: None})
+class LoginLocationView(APIView):
+    """Guarda la ubicación aproximada autorizada durante el acceso actual."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = LoginLocationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        if user.tenant_id is None:
+            raise PermissionDenied()
+        record_login_location(user, **serializer.validated_data)
+        return Response(status=status.HTTP_201_CREATED)
 
 
 @extend_schema(
