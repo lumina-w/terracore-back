@@ -38,6 +38,12 @@ logger = logging.getLogger(__name__)
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
 
+class LoginLocationSerializer(serializers.Serializer):
+    latitude = serializers.DecimalField(max_digits=4, decimal_places=2, min_value=-90, max_value=90)
+    longitude = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=-180, max_value=180)
+    accuracy_meters = serializers.IntegerField(required=False, allow_null=True, min_value=0, max_value=50_000)
+
+
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
     @classmethod
     def get_token(cls, user):
