@@ -236,6 +236,10 @@ def _user_meta(instance):
         "rol": instance.role,
         "activo": instance.is_active,
         "cargo": instance.position,
+        "telefono": instance.phone,
+        "documento_tipo": instance.documento_tipo,
+        "documento": instance.documento,
+        "foto": instance.avatar.name if instance.avatar else "",
     }
 
 

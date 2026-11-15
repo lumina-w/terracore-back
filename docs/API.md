@@ -1825,13 +1825,16 @@ hizo (su copia nace sin leer, como las demás, hasta que la abre). Si el evento 
 pueden ver esa sede, con la misma regla de los listados (`UserFacilityPermission`, ver
 Facilities): los admin siempre, un operario sin sedes asignadas también, y un operario acotado
 solo si la sede es una de las suyas. Un registro sin sede es del consolidado y no le llega a un
-operario acotado. Quien hizo el cambio conserva su copia en cualquier caso.
+operario acotado. La copia del actor se conserva para el historial global. En su bandeja personal
+se ocultan sus cambios rutinarios de perfil, incluida la actualización de contraseña; las alertas
+importantes y los eventos del sistema siguen visibles.
 
 - **Con sede:** animales, cultivos, insumos, herramientas, lotes, compras y pérdidas (su
   `facility`); las vacunas (la sede del animal); una sede (ella misma); y las alertas
   `animal_enfermo`, `stock_low`, `stock_critico`, `lote_sobrecosto`, `vacuna_hoy` y
   `vacuna_vencida`, en la app y por WhatsApp.
-- **Del tenant (los reciben todos, como siempre):** usuarios, proveedores, accesos a sedes,
+- **Del tenant (los reciben todos, como siempre):** usuarios (incluida la actualización de
+  contraseña), proveedores, accesos a sedes,
   datos de la empresa, plan, tipo de operación, método de pago, pagos y los resúmenes de
   importación o exportación CSV (`csv_import_request`, `csv_export_completado`), que solo traen
   el módulo y el número de filas.

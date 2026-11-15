@@ -55,6 +55,7 @@ class Notification(models.Model):
         USER_CREATED = "user_created", "Usuario creado"
         USER_UPDATED = "user_updated", "Usuario actualizado"
         USER_DELETED = "user_deleted", "Usuario eliminado"
+        PASSWORD_CHANGED = "password_changed", "Contraseña actualizada"
         SUPPLIER_CREATED = "supplier_created", "Proveedor creado"
         SUPPLIER_UPDATED = "supplier_updated", "Proveedor actualizado"
         SUPPLIER_DELETED = "supplier_deleted", "Proveedor eliminado"

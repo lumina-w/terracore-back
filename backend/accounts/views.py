@@ -47,9 +47,9 @@ from .services import (
     changes_peer_admin_protected_fields,
     generate_tokens_for_user,
     password_policy_errors,
-    replace_avatar,
     record_login_location,
     record_terms_acceptance,
+    replace_avatar,
     set_new_password,
     terms_acceptance_required,
     touch_last_login_from_refresh,
@@ -677,4 +677,22 @@ class ChangePasswordView(APIView):
         with transaction.atomic():
             set_new_password(request.user, new_pw)
             tokens = generate_tokens_for_user(request.user)
+        if request.user.tenant_id:
+            from notifications.models import TENANT_WIDE, Notification, notify_admins
+
+            actor_name = request.user.full_name or request.user.email
+            notify_admins(
+                tenant=request.user.tenant,
+                actor=request.user,
+                ntype=Notification.Type.PASSWORD_CHANGED,
+                titulo="Contraseña actualizada",
+                message=f"{actor_name} actualizó su contraseña",
+                metadata={
+                    "model": "user",
+                    "id": str(request.user.id),
+                    "action": "password_changed",
+                },
+                referencia_id=request.user.id,
+                facility_id=TENANT_WIDE,
+            )
         return Response({"detail": "Contraseña actualizada correctamente.", **tokens})

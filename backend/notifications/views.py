@@ -147,6 +147,58 @@ def _enrich_metadata(notification):
     return meta
 
 
+# Notificaciones que el usuario sí ve en su bandeja personal aunque él mismo sea
+# el actor (alertas críticas, borrados, sistema, facturación y verificación). Las
+# ediciones rutinarias propias quedan en el historial global (`?global=true`).
+_IMPORTANT_SELF_TYPES = frozenset(
+    {
+        Notification.Type.ANIMAL_DELETED,
+        Notification.Type.ANIMAL_ENFERMO,
+        Notification.Type.SUPPLY_DELETED,
+        Notification.Type.STOCK_LOW,
+        Notification.Type.STOCK_CRITICO,
+        Notification.Type.TOOL_DELETED,
+        Notification.Type.BATCH_DELETED,
+        Notification.Type.LOTE_SOBRECOSTO,
+        Notification.Type.VACCINE_DELETED,
+        Notification.Type.VACUNA_HOY,
+        Notification.Type.VACUNA_VENCIDA,
+        Notification.Type.CROP_DELETED,
+        Notification.Type.FACILITY_DELETED,
+        Notification.Type.USER_DELETED,
+        Notification.Type.SUPPLIER_DELETED,
+        Notification.Type.PURCHASE_DELETED,
+        Notification.Type.LOSS_DELETED,
+        Notification.Type.TRIAL_10_DAYS,
+        Notification.Type.TRIAL_5_DAYS,
+        Notification.Type.TRIAL_EXPIRED,
+        Notification.Type.PLAN_RECOMMENDED,
+        Notification.Type.WELCOME,
+        Notification.Type.CSV_EXPORT_COMPLETADO,
+        Notification.Type.CSV_IMPORT_APPROVED,
+        Notification.Type.CSV_IMPORT_REJECTED,
+        Notification.Type.EXPORT_REQUEST_PENDING,
+        Notification.Type.EXPORT_REQUEST_APPROVED,
+        Notification.Type.EXPORT_REQUEST_REJECTED,
+        Notification.Type.PLAN_CHANGED,
+        Notification.Type.PAYMENT_METHOD_UPDATED,
+        Notification.Type.PAYMENT_APPROVED,
+        Notification.Type.PAYMENT_DECLINED,
+        Notification.Type.VERIFICATION_APPROVED,
+        Notification.Type.VERIFICATION_REJECTED,
+    }
+)
+
+
+def _user_notifications_qs(user, tenant):
+    return (
+        Notification.objects.filter(recipient=user, tenant=tenant)
+        .exclude(Q(actor=user) & ~Q(type__in=_IMPORTANT_SELF_TYPES))
+        .select_related("actor")
+        .order_by("read", "-created_at")
+    )
+
+
 @extend_schema(tags=["Notifications"])
 class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
@@ -175,14 +227,7 @@ class NotificationListView(APIView):
                 }
             )
 
-        qs = (
-            Notification.objects.filter(
-                recipient=request.user,
-                tenant=request.tenant,
-            )
-            .select_related("actor")
-            .order_by("read", "-created_at")
-        )
+        qs = _user_notifications_qs(request.user, request.tenant)
 
         unread_count = qs.filter(read=False).count()
 
@@ -199,14 +244,7 @@ class NotificationRecentView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = (
-            Notification.objects.filter(
-                recipient=request.user,
-                tenant=request.tenant,
-            )
-            .select_related("actor")
-            .order_by("read", "-created_at")
-        )
+        qs = _user_notifications_qs(request.user, request.tenant)
         unread_count = qs.filter(read=False).count()
         data = NotificationSerializer(qs[:10], many=True).data
         # `count` es el tamaño de `results` (máx. 10) y se conserva por compatibilidad;
