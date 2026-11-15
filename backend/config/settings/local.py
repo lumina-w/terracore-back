@@ -24,9 +24,10 @@ WEBPUSH_VAPID_PUBLIC_KEY = config(
 if not config("WEBPUSH_VAPID_PUBLIC_KEY", default="") or not config(
     "WEBPUSH_VAPID_PRIVATE_KEY", default=""
 ):
+    import base64 as _b64
+
     from cryptography.hazmat.primitives import serialization as _ser
     from cryptography.hazmat.primitives.asymmetric import ec as _ec
-    import base64 as _b64
 
     # Deterministic P-256 keypair for local development only (derived from fixed scalar = 42).
     _dev_priv = _ec.derive_private_key(42, _ec.SECP256R1())

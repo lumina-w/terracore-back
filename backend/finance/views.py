@@ -21,7 +21,11 @@ from core.permissions import (
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from facilities.services import resolve_facility, scope_to_permitted_facilities
+from facilities.services import (
+    permitted_facility_ids,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 
 from .ledger import DETAIL_FIGURES, detail_rows
 from .models import (

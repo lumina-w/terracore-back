@@ -30,8 +30,6 @@ from .services import (
     apply_health_event,
     apply_status_change,
     delete_vaccine_record,
-    get_filtered_dosis_vacunacion,
-    get_filtered_registros_vacunacion,
     get_filtered_vaccine_records,
     link_previous_dose,
 )

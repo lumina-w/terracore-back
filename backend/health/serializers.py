@@ -12,7 +12,6 @@ from core.fields import (
     RequiredOnCreateCostField,
     TenantScopedPrimaryKeyRelatedField,
 )
-from core.validators import validate_not_future
 from facilities.models import Facility
 from facilities.services import (
     ANIMAL_FACILITY_NOT_PERMITTED_MSG,

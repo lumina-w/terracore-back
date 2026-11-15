@@ -1,6 +1,5 @@
 import uuid
 from datetime import timedelta
-from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
@@ -19,6 +18,18 @@ from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 def _record_ident(record):
     """Identify an event in the stock movement history."""
     return f"{record.code} ({record.pk})" if record.code else str(record.pk)
+
+
+def _lock_supplies(tenant, supply_ids):
+    """Lock referenced supplies in a stable order before returning stock."""
+    ids = sorted({supply_id for supply_id in supply_ids if supply_id is not None}, key=str)
+    if not ids:
+        return []
+    return list(
+        Supply.objects.select_for_update()
+        .filter(tenant=tenant, pk__in=ids)
+        .order_by("pk")
+    )
 
 
 def get_filtered_vaccine_records(tenant, params, user=None) -> object:

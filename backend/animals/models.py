@@ -152,13 +152,6 @@ class Animal(SyncFieldsMixin, models.Model):
     def __str__(self):
         return f"{self.code} — {self.name}"
 
-    @classmethod
-    def in_herd_q(cls, prefix=""):
-        """Filter animals that have not left the herd and are not deceased."""
-        return Q(**{f"{prefix}exited_at__isnull": True}) & ~Q(
-            **{f"{prefix}health_status": cls.HealthStatus.FALLECIDO}
-        )
-
     def save(self, *args, **kwargs):
         if self.type:
             self.type = self.type.lower()
@@ -167,6 +160,13 @@ class Animal(SyncFieldsMixin, models.Model):
             previous = Animal.objects.filter(pk=self.pk).values("facility_id", "location").first()
         super().save(*args, **kwargs)
         self._record_location(previous)
+
+    @classmethod
+    def in_herd_q(cls, prefix=""):
+        """Filter animals that have not left the herd and are not deceased."""
+        return Q(**{f"{prefix}exited_at__isnull": True}) & ~Q(
+            **{f"{prefix}health_status": cls.HealthStatus.FALLECIDO}
+        )
 
     def _record_location(self, previous):
         """Keep `AnimalLocation` in step: one entry when the animal is created and
