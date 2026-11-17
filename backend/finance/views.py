@@ -62,6 +62,7 @@ from .services import (
     refresh_current_statement,
     statement_history_rows,
     statement_history_scope,
+    summary_extra_metrics,
     summary_methodology,
     tenant_plan_level,
     tools_apply,
@@ -107,6 +108,10 @@ class FinanceSummaryView(APIView):
             user=request.user,
         )
 
+        extra = summary_extra_metrics(
+            tenant, period_start, period_end, facility=facility, user=request.user
+        )
+
         payload = {
             "mes": month_label(period_start),
             "period_start": period_start.isoformat(),
@@ -125,7 +130,10 @@ class FinanceSummaryView(APIView):
             # false en Semilla: el plan no incluye Herramientas, el valor no aplica.
             "herramientas_aplica": tools_apply(level),
             "valor_hato": _f(stmt.livestock_value),
-            "patrimonio_estimado": _f(stmt.estimated_equity),
+            "valor_produccion": _f(extra["valor_produccion"]),
+            "patrimonio_estimado": _f(stmt.estimated_equity + extra["valor_produccion"]),
+            "horas_trabajadas": _f(extra["horas_trabajadas"]),
+            "entradas_inventario": _f(extra["entradas_inventario"]),
         }
 
         # Gastos del mes por categoría. Semilla: animales, insumos, salud, cultivos y

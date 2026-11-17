@@ -49,6 +49,7 @@ def _animal(w, **extra):
         "type": "bovino",
         "breed": "Holstein",
         "sex": "hembra",
+        "purposes": ["leche"],
         "birth_date": "2024-01-10",
         "weight_kg": "300",
         "location": "Potrero 1",

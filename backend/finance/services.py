@@ -162,7 +162,10 @@ _METHODOLOGY = (
         "caja.pagos",
         "semilla",
         "Pagos",
-        "Pagos de gastos y compras con fecha en el período, parciales o totales.",
+        {
+            "semilla": "Pagos de gastos con fecha en el período, parciales o totales.",
+            "profesional": "Pagos de gastos y compras con fecha en el período, parciales o totales.",
+        },
     ),
     (
         "caja.neto",
@@ -181,8 +184,13 @@ _METHODOLOGY = (
         "saldos.por_pagar",
         "semilla",
         "Por pagar",
-        "Lo que falta pagar de los gastos y de las compras no canceladas hasta el último "
-        "día del período.",
+        {
+            "semilla": "Lo que falta pagar de los gastos hasta el último día del período.",
+            "profesional": (
+                "Lo que falta pagar de los gastos y de las compras no canceladas hasta el último "
+                "día del período."
+            ),
+        },
     ),
     (
         "valor_inventario",
@@ -205,10 +213,34 @@ _METHODOLOGY = (
         "aplica en Profesional y Enterprise, que incluyen el módulo Herramientas.",
     ),
     (
+        "valor_produccion",
+        "semilla",
+        "Producción en stock",
+        "Costo de producción de las unidades disponibles hoy en lotes vigentes, "
+        "al costo por unidad de cada lote. Sin importar el mes.",
+    ),
+    (
         "patrimonio_estimado",
         "semilla",
         "Patrimonio estimado",
-        "Inventario + hato + herramientas (esta última solo si tu plan incluye " "Herramientas).",
+        {
+            "semilla": "Inventario + hato + producción en stock.",
+            "profesional": "Inventario + hato + producción en stock + herramientas.",
+        },
+    ),
+    (
+        "horas_trabajadas",
+        "semilla",
+        "Horas registradas",
+        "Suma de las horas trabajadas registradas en lotes de producción del período. "
+        "Es un dato informativo: no suma aparte en gastos.",
+    ),
+    (
+        "entradas_inventario",
+        "semilla",
+        "Entradas de inventario",
+        "Valor de las entradas de insumos al stock en el período. Es un dato "
+        "informativo: solo cuenta como gasto cuando el insumo se consume.",
     ),
     (
         "gastos.herramientas",
@@ -557,6 +589,44 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     data["expenses_total"] = expenses_total
     data["net_profit"] = revenue_total - expenses_total
     return data
+
+
+def summary_extra_metrics(tenant, period_start, period_end, facility=None, user=None):
+    """Métricas adicionales del Resumen para Semilla que no alteran el P&L persistido."""
+    batches = _scope(_live(ProductionBatch, tenant), facility, user)
+    production_stock_value = _ZERO
+    for batch in batches:
+        if (batch.quantity or 0) <= 0:
+            continue
+        avail = ledger.available_quantity(batch)
+        if avail > 0:
+            production_stock_value += avail * ledger.batch_unit_cost(batch)
+
+    hours_worked = _sum(
+        batches.filter(date__range=(period_start, period_end)),
+        "hours_worked",
+    )
+
+    inventory_entries = _sum(
+        _scope(
+            StockMovement.objects.for_tenant(tenant).filter(
+                tipo=StockMovement.Tipo.ENTRADA,
+                supply__deleted_at__isnull=True,
+                created_at__date__range=(period_start, period_end),
+            ),
+            facility,
+            user,
+            field="supply__facility",
+        ),
+        F("cantidad")
+        * Coalesce("unit_cost", "applied_unit_cost", "supply__unit_cost", _ZERO, output_field=_DEC),
+    )
+
+    return {
+        "valor_produccion": ledger.money(production_stock_value),
+        "horas_trabajadas": hours_worked,
+        "entradas_inventario": ledger.money(inventory_entries),
+    }
 
 
 def generate_statement(

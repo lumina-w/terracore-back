@@ -170,6 +170,7 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "next_dose_applied_at",
             "next_dose_record",
             "responsible",
+            "hours_worked",
             "applied_by",
             "batch_lot",
             "result",

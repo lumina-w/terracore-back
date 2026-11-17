@@ -350,3 +350,22 @@ class TestLocationAt:
             "facility": str(world["other"].id),
             "location": "Potrero 9",
         }
+
+
+def test_hours_worked_saved_and_returned(world):
+    res = world["client"].post(
+        URL,
+        {
+            "event_type": "revision",
+            "animal": str(world["animal"].id),
+            "applied_at": timezone.now().isoformat(),
+            "findings": "Revisión general",
+            "treatment_cost": "0",
+            "hours_worked": "2.50",
+        },
+        format="json",
+    )
+    assert res.status_code == 201, res.data
+    assert Decimal(res.data["hours_worked"]) == Decimal("2.50")
+    record = VaccineRecord.objects.get(id=res.data["id"])
+    assert record.hours_worked == Decimal("2.50")

@@ -28,10 +28,11 @@ DEATH_ONLY_BY_EXIT = "Para registrar una muerte usa Dar de baja con el motivo Mu
 class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     """Animal del hato.
 
-    **Obligatorios al crear** (como la sede): `sex` (`macho` / `hembra`), `purchase_price` (costo de
-    adquisición, 0 = sin costo) y `acquired_at` (la fecha de adquisición, el mes
-    en que el precio cuenta como gasto "Compra de animales"). Los animales
-    anteriores sin `acquired_at` se leen y se editan sin mandarla.
+    **Obligatorios al crear** (como la sede): `sex` (`macho` / `hembra`), `purposes` (al menos
+    una finalidad productiva), `purchase_price` (costo de adquisición, 0 = sin costo) y
+    `acquired_at` (la fecha de adquisición, el mes en que el precio cuenta como gasto
+    "Compra de animales"). Los animales anteriores sin esos campos se leen y se editan sin
+    mandarlos.
 
     **Salida del hato.** Un animal que se vende, muere o sale por otra razón no se
     borra: se edita (`PATCH`) con `exit_reason` (`venta` / `muerte` / `otro`),
@@ -44,7 +45,7 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
     cargado por error y quita al animal de todas las cifras, también de la venta.
     """
 
-    required_on_create = {"sex": "El sexo"}
+    required_on_create = {"sex": "El sexo", "purposes": "La finalidad productiva"}
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     facility = PermittedFacilityField()
     purposes = serializers.ListField(

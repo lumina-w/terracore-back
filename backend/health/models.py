@@ -168,6 +168,7 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="vaccine_records",
     )
+    hours_worked = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     code = models.CharField(max_length=20, blank=True, default="")
     dose = models.DecimalField(max_digits=7, decimal_places=3, null=True, blank=True)
     unit = models.CharField(max_length=20, blank=True)

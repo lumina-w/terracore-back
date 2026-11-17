@@ -153,6 +153,45 @@ class TestRequiredOnCreate:
         assert c.post("/api/v1/crops/", _full(world, _crop), format="json").status_code == 201
         assert c.post("/api/v1/animals/", _animal(world), format="json").status_code == 201
 
+    def test_animal_purposes_required_on_create_and_not_clearable(self, world):
+        c = world["client"]
+        # Missing or empty purposes on create is refused.
+        for body in (_drop(_animal(world), "purposes"), {**_animal(world), "purposes": []}):
+            resp = c.post("/api/v1/animals/", body, format="json")
+            assert resp.status_code == 400, resp.data
+            assert "purposes" in resp.data["errors"]
+            assert "obligatorio" in resp.data["errors"]["purposes"][0]
+
+        # A legacy animal saved without purposes can still be edited without sending them.
+        legacy = Animal.objects.create(
+            tenant=world["tenant"],
+            facility=world["facility"],
+            code="LEG-1",
+            name="Vieja",
+            type="bovino",
+            breed="Holstein",
+            sex="hembra",
+            purposes=[],
+            birth_date=date(2020, 1, 1),
+            weight_kg=Decimal("400"),
+            location="Potrero 1",
+            purchase_price=Decimal("0"),
+            acquired_at=date(2020, 1, 1),
+        )
+        assert (
+            c.patch(
+                f"/api/v1/animals/{legacy.id}/", {"weight_kg": "410"}, format="json"
+            ).status_code
+            == 200
+        )
+
+        # An animal that already has purposes cannot have them cleared.
+        created = c.post("/api/v1/animals/", _animal(world, code="A-2"), format="json")
+        assert created.status_code == 201, created.data
+        cleared = c.patch(f"/api/v1/animals/{created.data['id']}/", {"purposes": []}, format="json")
+        assert cleared.status_code == 400, cleared.data
+        assert "purposes" in cleared.data["errors"]
+
     def test_supplier_fields(self, world):
         c = world["client"]
         for field in ("nit", "contact_name", "phone", "email", "address"):

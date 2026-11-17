@@ -432,6 +432,59 @@ def detail_rows(figure, scoped, period_start, period_end):
             for e in events
             if e.total_cost
         ]
+    if figure == "animales_vendidos":
+        animals = scoped(
+            Animal.objects.filter(
+                deleted_at__isnull=True,
+                exit_reason=Animal.ExitReason.VENTA,
+                exited_at__range=(period_start, period_end),
+            )
+        )
+        return [
+            _row("animal", a, a.exited_at, f"Venta de animal {a.code}", a.sale_value)
+            for a in animals
+            if a.sale_value
+        ]
+    if figure == "compra_animales":
+        animals = scoped(
+            Animal.objects.filter(
+                deleted_at__isnull=True,
+                acquired_at__range=(period_start, period_end),
+            )
+        )
+        return [
+            _row("animal", a, a.acquired_at, f"Compra de animal {a.code}", a.purchase_price)
+            for a in animals
+            if a.purchase_price
+        ]
+    if figure == "cultivos":
+        from crops.models import Crop
+
+        crops = scoped(
+            Crop.objects.filter(
+                deleted_at__isnull=True,
+                planting_date__range=(period_start, period_end),
+            )
+        )
+        rows = []
+        for c in crops.order_by("-planting_date"):
+            cost = Decimal(str(c.planting_cost or 0)) + Decimal(str(c.maintenance_cost or 0))
+            if cost:
+                rows.append(_row("crop", c, c.planting_date, c.name, cost))
+        return rows
+    if figure == "insumos":
+        movements = consumption_movements(
+            scoped(
+                StockMovement.objects.filter(created_at__date__range=(period_start, period_end)),
+                "supply__facility",
+            )
+        ).select_related("supply")
+        rows = []
+        for m in movements.order_by("-created_at"):
+            cost = Decimal(str(m.cantidad or 0)) * Decimal(str(m.supply.unit_cost or 0))
+            if cost:
+                rows.append(_row("supply", m.supply, m.created_at.date(), m.supply.name, cost))
+        return rows
     raise ValueError(figure)
 
 
@@ -445,6 +498,10 @@ def _parent_label(obj, model):
 
 DETAIL_FIGURES = (
     "ventas",
+    "animales_vendidos",
+    "compra_animales",
+    "cultivos",
+    "insumos",
     "costo_ventas",
     "personal",
     "otros_gastos",

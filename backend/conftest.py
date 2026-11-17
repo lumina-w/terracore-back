@@ -204,7 +204,7 @@ def _cost_defaults():
 
     today = timezone.localdate().isoformat()
     return {
-        "animals": {"acquired_at": today, "sex": "hembra"},
+        "animals": {"acquired_at": today, "sex": "hembra", "purposes": ["reproduccion"]},
         "crops": {
             "planting_cost": "0",
             "maintenance_cost": "0",
