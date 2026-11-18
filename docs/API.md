@@ -1616,6 +1616,8 @@ es la "próxima dosis") y su estado `next_dose_applied` (bool, por defecto `fals
 - `is_due_soon` (**por vencer**) = `not next_dose_applied` y `hoy <= expires_at <= hoy + 30 días`.
   El subconjunto "próximos 5 días" lo calcula el cliente a partir de `expires_at` (hoy..hoy+5).
 - Una próxima dosis ya aplicada (`next_dose_applied: true`) se ignora, esté o no pasada su fecha.
+- Un animal fuera del hato (dado de baja con `exit_reason`, `fallecido` o borrado) no tiene próxima
+  dosis pendiente: sus registros nunca son vencidos ni por vencer (`VaccineRecord.animal_in_herd`).
 
 **Filtros del listado:** `facility`, `expired=true` (vencidas), `due_soon=true` (por vencer en los
 próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `animal_id`. El Panel
@@ -2065,7 +2067,7 @@ Read-only aggregated metrics for the authenticated tenant. Acepta
 
 `vaccines_expired` y `vaccines_due_soon` usan el mismo criterio que los filtros
 `expired=true` y `due_soon=true` de `GET /health/vaccines/`: una próxima dosis ya
-aplicada (`next_dose_applied`) no cuenta en ninguna de las dos (`result` no decide), así que el número del panel
+aplicada (`next_dose_applied`) ni la de un animal fuera del hato cuentan en ninguna de las dos (`result` no decide), así que el número del panel
 coincide con las filas del listado filtrado.
 
 ---

@@ -29,7 +29,12 @@ def _lock_supplies(tenant, supply_ids):
 
 
 def get_filtered_vaccine_records(tenant, params, user=None) -> object:
-    qs = VaccineRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+    # `select_related`: `is_expired` / `is_due_soon` leen el animal de cada fila.
+    qs = (
+        VaccineRecord.objects.for_tenant(tenant)
+        .filter(deleted_at__isnull=True)
+        .select_related("animal")
+    )
     qs = scope_to_permitted_facilities(qs, user, field="animal__facility")
     today = timezone.localdate()
 
@@ -41,11 +46,14 @@ def get_filtered_vaccine_records(tenant, params, user=None) -> object:
 
     if params.get("expired") == "true":
         # Vencida: la próxima dosis ya pasó y no se aplicó. `result` no cuenta.
-        qs = qs.filter(expires_at__lt=today, next_dose_applied=False)
+        # Un animal fuera del hato (borrado, dado de baja o fallecido) no tiene
+        # dosis pendientes: no cuenta ni en vencidas ni en por vencer.
+        qs = qs.filter(VaccineRecord.in_herd_q(), expires_at__lt=today, next_dose_applied=False)
 
     if params.get("due_soon") == "true":
         # Por vencer: la próxima dosis cae de hoy a 30 días y no se ha aplicado.
         qs = qs.filter(
+            VaccineRecord.in_herd_q(),
             expires_at__gte=today,
             expires_at__lte=today + timedelta(days=30),
             next_dose_applied=False,

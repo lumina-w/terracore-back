@@ -283,12 +283,28 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
     # `result` NO decide si una próxima dosis está vencida o por vencer. Una próxima
     # dosis ya aplicada se ignora aunque su fecha haya pasado.
     @property
+    def animal_in_herd(self):
+        """El animal sigue en el hato: no borrado, no dado de baja y no fallecido.
+
+        La próxima dosis de un animal que ya salió nunca se va a aplicar, así que
+        no vence ni está por vencer. Misma regla que `Animal.in_herd_q`, más el
+        borrado suave (`in_herd_q` de este modelo es su versión en consultas).
+        """
+        animal = self.animal
+        return (
+            animal.deleted_at is None
+            and animal.exit_reason is None
+            and animal.health_status != Animal.HealthStatus.FALLECIDO
+        )
+
+    @property
     def is_expired(self):
         """Vencida: la fecha de la próxima dosis ya pasó y no se aplicó."""
         return (
             self.expires_at is not None
             and not self.next_dose_applied
             and self.expires_at < timezone.localdate()
+            and self.animal_in_herd
         )
 
     @property
@@ -299,4 +315,10 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
             self.expires_at is not None
             and not self.next_dose_applied
             and today <= self.expires_at <= today + timedelta(days=30)
+            and self.animal_in_herd
         )
+
+    @staticmethod
+    def in_herd_q():
+        """Filtro de `animal_in_herd`: vacunas de animales que siguen en el hato."""
+        return models.Q(animal__deleted_at__isnull=True) & Animal.in_herd_q("animal__")
