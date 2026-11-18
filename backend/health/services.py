@@ -25,11 +25,7 @@ def _lock_supplies(tenant, supply_ids):
     ids = sorted({supply_id for supply_id in supply_ids if supply_id is not None}, key=str)
     if not ids:
         return []
-    return list(
-        Supply.objects.select_for_update()
-        .filter(tenant=tenant, pk__in=ids)
-        .order_by("pk")
-    )
+    return list(Supply.objects.select_for_update().filter(tenant=tenant, pk__in=ids).order_by("pk"))
 
 
 def get_filtered_vaccine_records(tenant, params, user=None) -> object:
@@ -84,11 +80,13 @@ def match_dose_supply(tenant, record, user):
     if not candidates:
         return None
     animal_facility_id = record.animal.facility_id
-    candidates.sort(key=lambda supply: (
-        supply.facility_id != animal_facility_id,
-        supply.code,
-        str(supply.pk),
-    ))
+    candidates.sort(
+        key=lambda supply: (
+            supply.facility_id != animal_facility_id,
+            supply.code,
+            str(supply.pk),
+        )
+    )
     return candidates[0]
 
 
@@ -166,12 +164,21 @@ def discount_dose_supply(tenant, record, user):
     """
     if getattr(record, "skip_dose_discount", False):
         return None
-    if record.event_type not in (
-        VaccineRecord.EventType.VACUNACION,
-        VaccineRecord.EventType.TRATAMIENTO,
-    ) or not record.dose:
+    if (
+        record.event_type
+        not in (
+            VaccineRecord.EventType.VACUNACION,
+            VaccineRecord.EventType.TRATAMIENTO,
+        )
+        or not record.dose
+    ):
         return None
-    if record.event_type == VaccineRecord.EventType.TRATAMIENTO and record.dose_supply_id:
+    if record.event_type == VaccineRecord.EventType.TRATAMIENTO:
+        # The form's "Sin descuento de insumo" sends no `dose_supply`: a
+        # treatment only discounts the medication the user picked, never one
+        # matched by name.
+        if not record.dose_supply_id:
+            return None
         supply = record.dose_supply
     else:
         # Vacunación: la dosis siempre se resuelve por nombre en el servidor;

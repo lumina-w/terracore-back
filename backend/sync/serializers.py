@@ -46,8 +46,8 @@ from finance.serializers import (
 )
 from health.models import VaccineRecord
 from health.serializers import VaccineRecordSerializer
-from inventory.models import Supply, Tool
-from inventory.serializers import SupplySerializer, ToolSerializer
+from inventory.models import Supply, Tool, ToolMaintenance
+from inventory.serializers import SupplySerializer, ToolMaintenanceSerializer, ToolSerializer
 from production.models import BatchMovement, ProductionBatch
 from production.serializers import BatchMovementSerializer, ProductionBatchSerializer
 
@@ -202,6 +202,17 @@ class SupplySyncWriteSerializer(SupplySerializer):
 class ToolSyncWriteSerializer(ToolSerializer):
     """Hereda de `ToolSerializer`, que ya expone `purchase_cost` y `maintenance_cost`
     (obligatorios al crear): el costo cargado sin conexión se guarda y no se pierde."""
+
+
+class ToolMaintenanceSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = ToolMaintenance
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class ToolMaintenanceSyncWriteSerializer(ToolMaintenanceSerializer):
+    pass
 
 
 class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):

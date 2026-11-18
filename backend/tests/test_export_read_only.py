@@ -330,6 +330,7 @@ class TestCancellationTimeline:
         services.apply_cancellation(tenant)
         after = client.post(REQUEST_URL, {"module": "animales", "row_count": 5}, format="json")
         assert after.status_code == 201
-        assert client.patch(APPROVE_URL.format(pk=after.data["id"])).status_code == 200
+        # An admin of Profesional exports without approval: the request is born approved.
+        assert after.data["approved"] is True
         assert client.post(CONSUME_URL.format(pk=after.data["id"])).status_code == 200
         assert _is_read_only_refusal(client.post(ANIMALS_URL, {}, format="json"), "cancelled")

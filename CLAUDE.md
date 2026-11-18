@@ -199,8 +199,12 @@ registra token ni número completo), la lógica en `notifications/services.py`
 transitorios). Todo se configura por entorno (`WHATSAPP_*`) y falla cerrado. Las preferencias
 son `NotificationPreference` (opt-in explícito, apagado por defecto, ligado al teléfono
 autorizado) y se exponen en `/notifications/preferences/`. Una notificación nueva con alerta
-debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
-`docs/DEPLOYMENT.md § WhatsApp notifications`.
+debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Los estados de entrega llegan por el
+webhook público `/notifications/whatsapp/webhook/` (reto con `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, firma
+`X-Hub-Signature-256` con `WHATSAPP_APP_SECRET`; sin ellos falla cerrado). Las mismas alertas salen
+también por Web Push a la PWA instalada (`notifications/webpush.py`, `WebPushSubscription`, tarea
+`send_webpush_notification`, `WEBPUSH_*`; `notify_admins` llama a `dispatch_webpush`). Detalle en
+`docs/API.md` y `docs/DEPLOYMENT.md § WhatsApp notifications`.
 
 **Destinatarios por sede.** `notify_admins`, `activity.emit` y `_notify_tenant_admins` exigen
 `facility_id` (sin valor por defecto): la sede del registro del que habla el evento (`None` si no
@@ -272,8 +276,9 @@ siguen nullable, no hay migración de datos y un registro anterior con `null` se
 animales `purchase_price` y `acquired_at`; insumos `unit_cost`; herramientas `purchase_cost` y
 `maintenance_cost`; salud `treatment_cost`; producción `cost` y `sale_price`. Un campo de costo nuevo
 usa esa clase. En los tests, `backend/conftest.py` añade `0` (o la fecha de hoy) a las altas, importes
-y registros nuevos de `/sync/` que no lo traen; un test de la propia regla lo apaga con
-`pytestmark = pytest.mark.no_default_costs`. Detalle en `docs/API.md § Costos obligatorios al crear`.
+y registros nuevos de `/sync/` que no lo traen (también los obligatorios de sedes, usuarios y eventos de
+salud; el usuario que publica un evento sin cargo queda como Veterinario y responsable); un test de la
+propia regla lo apaga con `pytestmark = pytest.mark.no_default_costs`. Detalle en `docs/API.md § Costos obligatorios al crear`.
 
 ## Campos obligatorios al crear y cantidades decimales
 
@@ -355,7 +360,10 @@ revisión, cambio de estado); el nombre del modelo y de la tabla es histórico. 
 lo que crear un evento hace además de guardar la fila (descontar el producto convertido a la unidad del
 stock con `inventory.units.dose_to_stock`, enlazar la próxima dosis pendiente, aplicar un cambio de
 estado) vive en `health.services.apply_health_event`, y lo que borrar deshace en `undo_health_event`:
-REST y `/sync/` llaman a las mismas. La sede y la ubicación del evento salen del historial
+REST y `/sync/` llaman a las mismas. El `responsible` de un evento es un usuario del tenant con cargo
+(`position`) "Veterinario", comparado sin espacios ni mayúsculas (`validate_responsible`, que cubre REST,
+importe y `/sync/`); un registro anterior con otro responsable se edita mientras no lo cambie. Un no-admin
+queda como responsable de lo que crea, así que sin ese cargo no puede registrar eventos. La sede y la ubicación del evento salen del historial
 `animals.AnimalLocation` en su fecha (`Animal.location_on`), que `Animal.save()` mantiene solo.
 
 ## Finanzas de Semilla (resultado, caja y saldos)
@@ -370,7 +378,10 @@ mezclan (`finance/ledger.py` tiene las reglas):
   insumo), `salud` (`VaccineRecord.total_cost`: insumo consumido + costo extra), `cultivos`
   (`planting_cost` + `maintenance_cost` en el mes de `planting_date`), `produccion` = **costo de lo
   vendido** (unidades vendidas x costo por unidad del lote), `personal` y `otros` (`Expense` sin
-  lote, por categoría). Profesional+ suma `herramientas` (y Enterprise `perdidas`).
+  lote, por categoría). Profesional+ suma `herramientas` (cada `ToolMaintenance` con fecha del mes,
+  no solo el último de cada herramienta) y Enterprise `perdidas`. Enterprise reparte el total en
+  `costos_fijos` (salarios + gastos generales + herramientas) y `costos_variables` (el resto, sin
+  pérdidas); no se suman otra vez.
 - **Caja**: cobros (`Payment` `cobro` + venta de animales) menos pagos (`Payment` `pago`) del mes.
 - **Saldos** al último día del período: por cobrar (ventas) y por pagar (gastos y compras no
   canceladas), nunca negativos por registro.
@@ -385,8 +396,11 @@ Reglas que no se rompen:
 - **Venta de un lote**: no puede pasar de `ledger.available_quantity` (cantidad del lote menos sus
   ventas vivas). Un `Payment` va ligado a una sola venta, gasto o compra; su `direction` y `facility`
   salen de ese registro y no pasa del saldo pendiente.
-- **Personal**: `Worker` (con o sin cuenta, `user` opcional) es quien cuesta dinero; `responsible`
-  es quien hizo o anotó la actividad. `WorkLog` solo registra horas: el pago cuenta una vez, como
+- **Personal**: `Worker` es quien cuesta dinero; `responsible` es quien hizo o anotó la actividad.
+  Al crearlo, `user` es obligatorio (usuario activo del tenant; la columna sigue nullable para los
+  anteriores). Un `WorkLog` o un `Expense` de personal exige un trabajador con cuenta activa y horas
+  (`hours_worked > 0`) de esa cuenta en Producción o Salud en la misma sede
+  (`finance/serializers.py::_validate_personnel_worker`, REST y `/sync/`). `WorkLog` solo registra horas: el pago cuenta una vez, como
   `Expense` de personal. Un `Expense` ligado a varios eventos de salud se reparte entre ellos para su
   costo directo (`ledger.health_event_costs`).
 - **Detalle de cada total**: `GET /finance/summary/detail/?figure=` lista los registros detrás de una
@@ -403,7 +417,7 @@ Reglas que no se rompen:
   (consolidado sin `?facility=`, que un usuario acotado no recibe; de una sede con `?facility=`, para
   quien puede verla); máx. 366 días y `end <= hoy`. Patrimonio
   siempre es de hoy (`equity_as_of`). No persiste jamás.
-- **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+); cada fila lleva `close_reason`, `closed_at` y `loss_cause`.
+- **Rentabilidad por cultivo y por animal** (`crop_profitability`, `GET /finance/crop-profitability/`; `GET /finance/animal-profitability/`): Profesional+, como el costo por lote; Semilla, también en prueba, recibe `403`. En la de cultivo cada fila lleva `close_reason`, `closed_at` y `loss_cause`.
 - **Cierre de ciclo de cultivos**: no se borran, se editan con `close_reason` / `closed_at` (`crops/serializers.py`); `status` es de solo lectura y lo deriva el cierre; `DELETE` es solo para registros cargados por error.
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
   cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
@@ -453,18 +467,18 @@ la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.
 ```
 backend/
   core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
-  accounts/      # User, PasswordResetToken, EmailConfirmationToken; auth + user management
-  animals/       # Animal
+  accounts/      # User, PasswordResetToken, EmailConfirmationToken, LoginLocation, VerificationRequest; auth + user management, foto de perfil (avatar.py), verificación (verification.py)
+  animals/       # Animal, AnimalLocation (historial de ubicaciones)
   crops/         # Crop; mismo patrón que animals/ (código único entre los vigentes del tenant, borrado suave, import CSV)
-  inventory/     # Supply, Tool
+  inventory/     # Supply, Tool, ToolMaintenance, StockMovement; units.py (conversión de dosis a la unidad del stock)
   production/    # ProductionBatch (rama, origen en animales o un ciclo de Crop, existencias) y BatchMovement (salidas y ajustes); catalog.py: tipos y compatibilidad
   health/        # VaccineRecord = evento de salud tipado (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
   finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem, Worker, Expense, WorkLog, Sale, Payment (ledger.py: resultado, caja y saldos); CRUD por plan
   facilities/    # Facility, Location (catálogo de ubicaciones por sede), UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
-  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
-  exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
+  notifications/ # NotificationPreference, WebPushSubscription (webpush.py), Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
+  exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan; el Admin de Profesional o Enterprise exporta sin aprobación (services.self_approved_export)
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, locations, animals, crops, supplies, tools, suppliers, production_batches, batch_movements, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
@@ -703,7 +717,7 @@ de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. So
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`, y `logout` (se autentica con el propio refresh token, que pone en blacklist).
+2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`, el webhook de WhatsApp (`notifications/whatsapp/webhook/`, validado por firma), y `logout` (se autentica con el propio refresh token, que pone en blacklist).
    `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
    `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
    de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.

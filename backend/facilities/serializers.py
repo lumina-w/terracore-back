@@ -14,10 +14,27 @@ NOT_IN_TENANT_MSG = "No pertenece a tu tenant."
 
 
 class FacilitySerializer(serializers.ModelSerializer):
+    def validate_name(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("El nombre de la sede es obligatorio.")
+        return value
+
+    def validate_address(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("La dirección de la sede es obligatoria.")
+        return value
+
     class Meta:
         model = Facility
         fields = ["id", "name", "type", "address", "is_active", "created_at", "version"]
         read_only_fields = ["id", "created_at", "version"]
+        extra_kwargs = {
+            "type": {"required": True},
+            "address": {"required": True},
+            "is_active": {"required": True},
+        }
 
 
 class UserFacilityPermissionSerializer(serializers.ModelSerializer):

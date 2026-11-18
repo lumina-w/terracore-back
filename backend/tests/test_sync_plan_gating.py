@@ -131,6 +131,7 @@ def test_pull_semilla_no_cambia_el_resto_de_los_modelos():
         "crops",
         "supplies",
         "tools",
+        "tool_maintenances",
         "suppliers",
         "production_batches",
         "batch_movements",

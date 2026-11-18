@@ -60,7 +60,12 @@ def farm(db):
 
     # Animales: A1 vivo comprado este mes; A2 comprado el mes pasado y vendido hoy;
     # A3 comprado el mes pasado y muerto hoy.
-    a1 = client.post("/api/v1/animals/", _animal(facility, "A1", 1_000_000, FIRST), format="json")
+    # A1 feeds the milk batch below, so it needs a dairy purpose.
+    a1 = client.post(
+        "/api/v1/animals/",
+        _animal(facility, "A1", 1_000_000, FIRST, purposes=["leche"]),
+        format="json",
+    )
     a2 = client.post(
         "/api/v1/animals/", _animal(facility, "A2", 400_000, LAST_MONTH), format="json"
     )
@@ -131,7 +136,10 @@ def farm(db):
         "/api/v1/health/vaccines/",
         {
             "animal": a1.data["id"],
+            "event_type": "vacunacion",
             "vaccine_name": "Aftosa",
+            "responsible": str(User.objects.get(tenant=tenant).id),
+            "hours_worked": "0",
             "applied_at": timezone.now().isoformat(),
             "expires_at": (TODAY + timedelta(days=300)).isoformat(),
             "treatment_cost": "25000",
@@ -474,6 +482,9 @@ class TestLoteCostAndCropProfitability:
             format="json",
         )
         assert sold.status_code == 201, sold.data
+        # Rentabilidad is not sold on Semilla: refused there, served from Profesional.
+        assert c.get(CROP_PROFIT).status_code == 403
+        Tenant.objects.filter(pk=farm["tenant"].pk).update(plan="profesional")
         data = c.get(CROP_PROFIT).data
         row = next(r for r in data["results"] if r["code"] == "C1")
         assert row["ingresos"] == 2_000_000.0

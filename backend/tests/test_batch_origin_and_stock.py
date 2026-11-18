@@ -340,6 +340,22 @@ class TestStock:
         )
         assert farm["client"].post(f"{BATCHES}{batch.pk}/void/", {}).status_code == 400
 
+    def test_only_an_admin_can_void_a_batch(self, farm):
+        batch = self._batch(farm)
+        operator = User.objects.create_user(
+            email="operario@rancho.co",
+            password="pass1234",
+            tenant=farm["tenant"],
+            role=User.Role.OPERATOR,
+        )
+        client = APIClient()
+        token = CustomTokenObtainPairSerializer.get_token(operator)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+        resp = client.post(f"{BATCHES}{batch.pk}/void/", {"reason": "Duplicado"})
+        assert resp.status_code == 403, resp.data
+        batch.refresh_from_db()
+        assert batch.voided_at is None
+
 
 class TestAppliedSupplyCost:
     def test_the_batch_keeps_the_cost_of_the_day_it_consumed(self, farm):

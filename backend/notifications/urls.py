@@ -17,7 +17,9 @@ urlpatterns = [
     path("recent/", NotificationRecentView.as_view(), name="notifications-recent"),
     path("read/", MarkReadView.as_view(), name="notifications-read"),
     path("preferences/", NotificationPreferencesView.as_view(), name="notifications-preferences"),
-    path("webpush/subscribe/", WebPushSubscribeView.as_view(), name="notifications-webpush-subscribe"),
+    path(
+        "webpush/subscribe/", WebPushSubscribeView.as_view(), name="notifications-webpush-subscribe"
+    ),
     path(
         "webpush/unsubscribe/",
         WebPushUnsubscribeView.as_view(),

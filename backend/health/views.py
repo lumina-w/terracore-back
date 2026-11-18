@@ -58,8 +58,8 @@ class HealthCheckView(APIView):
 
 # Columnas del CSV de historiales sanitarios. El animal viaja por código, no por
 # UUID: es el único identificador que quien llena la plantilla tiene a la vista.
-# `event_type` vacío es una vacunación. `facility`/`location` vacías se deducen
-# del historial de ubicaciones del animal en `applied_at`.
+# `facility`/`location` vacías se deducen del historial de ubicaciones del animal
+# en `applied_at`.
 # `responsible` is the user id; the web client resolves it from the vet's name.
 IMPORT_COLUMNS = [
     "animal_code",
@@ -74,6 +74,7 @@ IMPORT_COLUMNS = [
     "result",
     "next_dose_applied",
     "responsible",
+    "hours_worked",
     "treatment_cost",
     "notes",
     "batch_lot",
@@ -119,10 +120,10 @@ _FIELD_LABELS = {
     "findings": "Hallazgos",
     "health_status_after": "Estado nuevo",
     "responsible": "Veterinario",
+    "hours_worked": "Horas trabajadas",
 }
 
 _EVENT_TYPE_ALIASES = {
-    "": VaccineRecord.EventType.VACUNACION,
     "vacuna": VaccineRecord.EventType.VACUNACION,
     "vacunación": VaccineRecord.EventType.VACUNACION,
     "tratamiento": VaccineRecord.EventType.TRATAMIENTO,
@@ -221,7 +222,10 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        serializer = self.get_serializer(data=request.data)
+        payload = request.data.copy()
+        if request.user.role != "admin":
+            payload["responsible"] = str(request.user.pk)
+        serializer = self.get_serializer(data=payload)
         serializer.is_valid(raise_exception=True)
 
         save_kwargs = {"tenant": tenant}

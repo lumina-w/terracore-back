@@ -1,6 +1,6 @@
 # Production readiness
 
-Last updated: 2026-10-04
+Last updated: 2026-11-17
 
 Checklist to get production ready to open without opening it. Nothing here moves or
 restarts production. Opening it needs the founder's written confirmation and a
@@ -176,6 +176,11 @@ Status as of 2026-10-01 (the application items of § 4, § 6 and § 8 were updat
   (`deploy-stg.sh` runs `migrate`), before the same code reaches `main`. `crops 0002` only
   changes the allowed values of `Crop.type`; `notifications 0007` adds a nullable
   `whatsapp_sent_at` column and the `notification_preferences` table.
+- [ ] The data migrations of the app improvements are applied in staging before `main`:
+  `core 0014` gives every `trial` tenant without an end date 14 days from the deploy (then
+  read-only), `inventory 0020` renames duplicate live tool codes with a `-2`, `-3`... suffix,
+  and `animals 0017`, `crops 0005`/`0007`, `finance 0009`, `health 0015` and `production 0012`
+  backfill existing rows. The first deploy also creates the `private_media` volume (`web` only).
 - [ ] The 60 messages waiting in the `celery` queue: the move drops them with Redis
   (no volume). If the stack were ever restarted without the move, the new workers would
   run all of them; with `charge_single_tenant` among them, a card would be charged once

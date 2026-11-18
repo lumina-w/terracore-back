@@ -1,5 +1,6 @@
 import logging
 
+from django.conf import settings
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
@@ -77,6 +78,8 @@ class TenantStatusView(APIView):
                 "limits": plan_limits.plan_limits(tenant),
                 # El módulo Herramientas solo existe en profesional y enterprise.
                 "tools_enabled": plan_limits.tools_enabled(tenant.plan),
+                # Plans that can be activated today; the client hides the upgrade offers of the rest.
+                "sellable_plans": [p.strip().lower() for p in settings.SELLABLE_PLANS],
                 "is_trial": is_trial,
                 "trial_ends_at": trial_ends,
                 "trial_expired": expired,
@@ -107,7 +110,7 @@ class TenantStatusView(APIView):
         valid = Tenant.OperationType.values
         if operation_type not in valid:
             return Response(
-                {"detail": f'Tipo de operación inválido. Opciones: {", ".join(valid)}.'},
+                {"detail": f"Tipo de operación inválido. Opciones: {', '.join(valid)}."},
                 status=400,
             )
 
@@ -133,7 +136,10 @@ class ActivateLicenseView(APIView):
         if not code_str:
             return Response({"detail": "Código requerido."}, status=400)
 
-        license_code = services.redeem_license(request.tenant, code_str)
+        try:
+            license_code = services.redeem_license(request.tenant, code_str)
+        except services.PlanNotSellable as exc:
+            return Response({"detail": exc.detail, "code": "plan_not_available"}, status=400)
         if license_code is None:
             return Response({"detail": "Código inválido o ya utilizado."}, status=400)
 

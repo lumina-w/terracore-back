@@ -1,6 +1,6 @@
 # Roadmap (terracore-back)
 
-Last updated: 2026-11-15
+Last updated: 2026-11-17
 
 Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
@@ -29,8 +29,8 @@ The product-wide roadmap, with the full description of each item, lives in
   Profesional or Enterprise.
 - **Offline production batch.** Client-side change in `terracore-front`: the supplies are discounted on
   the device and confirmed by `/sync/`, which consumes them once on the server.
-- **Device (Web Push) notifications of the PWA verified: they do not exist.** Nothing to change in this
-  repo (see Pending).
+- **Device (Web Push) notifications of the PWA verified: they did not exist.** Built later (see Done
+  2026-11-15).
 
 ## Done (2026-11-12, in dev, pending promotion to stg/main)
 
@@ -93,3 +93,13 @@ The product-wide roadmap, with the full description of each item, lives in
   webhook subscription, approved `terracore_alerta` template and VAPID keypair (`WEBPUSH_*`); checklist in
   `docs/DEPLOYMENT.md § WhatsApp notifications`. Until it is done and `WHATSAPP_ENABLED=True` / `WEBPUSH_ENABLED=True`,
   nothing is sent.
+- **Drop the `Vacuna`, `RegistroVacunacion` and `DosisVacunacion` tables.** Only the models and their
+  migrations remain. Owner's decision: it needs a row count from production first (`SELECT count(*)` on
+  `vacunas`, `registros_vacunacion` and `dosis_vacunacion`). `Notification.Type.DOSIS_COMPLETADA` stays as
+  a choice for old rows; nothing emits it.
+- **Volume of the daily overdue reminder.** One `vacuna_vencida` per overdue record, per recipient, per
+  day, in the app and by WhatsApp for whoever opted in, with no age limit. A history import with past
+  next-dose dates left as "No" turns every row into a daily reminder. A daily digest per facility, or a
+  cap, is a product decision still open.
+- **The Alerts tab, the Panel and `?expired=true` still count records of deleted or exited animals.**
+  Only the reminders leave them out (`Animal.in_herd_q`). Aligning the listing is a visible change.

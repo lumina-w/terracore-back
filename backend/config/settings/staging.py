@@ -44,3 +44,5 @@ require_shared_cache(CACHES)
 CACHES = {"default": {**CACHES["default"], "KEY_PREFIX": "terracore-stg"}}
 
 # LOGGING es el de base.py: consola a stdout, que sale en `docker compose logs`.
+
+SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla,profesional,enterprise")

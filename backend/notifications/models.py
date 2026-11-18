@@ -199,9 +199,7 @@ class WebPushSubscription(models.Model):
     tenant = models.ForeignKey(
         Tenant, on_delete=models.CASCADE, related_name="webpush_subscriptions"
     )
-    user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="webpush_subscriptions"
-    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="webpush_subscriptions")
     endpoint = models.URLField(max_length=1024, unique=True)
     p256dh = models.CharField(max_length=255)
     auth = models.CharField(max_length=255)

@@ -145,7 +145,9 @@ def encrypt_payload(
 
     padded = plaintext + b"\x02"
     ciphertext = AESGCM(cek).encrypt(nonce, padded, None)
-    header = salt + struct.pack(">I", _RECORD_SIZE) + bytes([len(as_public_bytes)]) + as_public_bytes
+    header = (
+        salt + struct.pack(">I", _RECORD_SIZE) + bytes([len(as_public_bytes)]) + as_public_bytes
+    )
     return header + ciphertext
 
 
@@ -180,9 +182,7 @@ def send_webpush(endpoint: str, p256dh: str, auth: str, payload: dict, ttl: int 
         "TTL": str(ttl),
     }
     try:
-        response = requests.post(
-            endpoint, data=body, headers=headers, timeout=_TIMEOUT_SECONDS
-        )
+        response = requests.post(endpoint, data=body, headers=headers, timeout=_TIMEOUT_SECONDS)
     except requests.RequestException as exc:
         raise WebPushError(
             f"Error de red al enviar Web Push ({type(exc).__name__}).",

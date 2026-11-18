@@ -290,6 +290,7 @@ class Purchase(SyncFieldsMixin, models.Model):
         blank=True,
         related_name="purchases",
     )
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 

@@ -37,7 +37,8 @@ from facilities.services import (
 from finance.models import Expense, LossRecord, Payment, Purchase, Sale, Supplier, Worker, WorkLog
 from health.models import VaccineRecord
 from health.services import apply_health_event, return_vaccine_supply, undo_health_event
-from inventory.models import StockMovement, Supply, Tool
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.services import refresh_tool_summary
 from notifications.activity import activity_batch, current_batch
 from production.models import BatchMovement, ProductionBatch
 from production.services import (
@@ -76,6 +77,8 @@ from .serializers import (
     SupplierSyncWriteSerializer,
     SupplySyncSerializer,
     SupplySyncWriteSerializer,
+    ToolMaintenanceSyncSerializer,
+    ToolMaintenanceSyncWriteSerializer,
     ToolSyncSerializer,
     ToolSyncWriteSerializer,
     VaccineRecordSyncSerializer,
@@ -569,6 +572,24 @@ SYNC_MODELS = (
         audit_name="Tool",
         duplicate_error={"code": ["Ya existe una herramienta con este código."]},
         allowed_plans=_PROFESSIONAL_PLANS,
+    ),
+    # After its tool. Each change moves the tool's last maintenance and cost, the
+    # same as the REST endpoint does.
+    SyncModel(
+        key="tool_maintenances",
+        model=ToolMaintenance,
+        read_serializer=ToolMaintenanceSyncSerializer,
+        write_serializer=ToolMaintenanceSyncWriteSerializer,
+        audit_name="ToolMaintenance",
+        duplicate_error={"detail": ["No se pudo guardar este mantenimiento."]},
+        facility_field="tool__facility",
+        creator_field="created_by",
+        allowed_plans=_PROFESSIONAL_PLANS,
+        after_create=lambda ctx, maintenance: refresh_tool_summary(maintenance.tool),
+        after_update=lambda ctx, maintenance, record: refresh_tool_summary(maintenance.tool),
+        after_delete=lambda ctx, maintenance: transaction.on_commit(
+            lambda: refresh_tool_summary(maintenance.tool)
+        ),
     ),
     SyncModel(
         key="suppliers",

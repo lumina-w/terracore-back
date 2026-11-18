@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -25,6 +26,19 @@ EXIT_NOTE_REQUIRED = "Describe el motivo de la salida cuando eliges Otro."
 DEATH_ONLY_BY_EXIT = "Para registrar una muerte usa Dar de baja con el motivo Muerte."
 
 
+class PurposesField(serializers.ListField):
+    """A list of purposes that also takes one spreadsheet cell, "leche, carne".
+
+    The CSV and Excel imports read every cell as text, so a plain string is
+    split on commas or semicolons before each value is checked.
+    """
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            data = [part.strip().lower() for part in re.split(r"[,;]", data) if part.strip()]
+        return super().to_internal_value(data)
+
+
 class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     """Animal del hato.
 
@@ -48,7 +62,7 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
     required_on_create = {"sex": "El sexo", "purposes": "La finalidad productiva"}
     note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     facility = PermittedFacilityField()
-    purposes = serializers.ListField(
+    purposes = PurposesField(
         child=serializers.ChoiceField(choices=Animal.Purpose.choices),
         required=False,
         allow_empty=True,

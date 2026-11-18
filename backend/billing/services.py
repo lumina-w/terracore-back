@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
@@ -166,6 +167,16 @@ def referral_editable(tenant) -> bool:
     return not Payment.objects.filter(tenant=tenant, status=Payment.Status.APPROVED).exists()
 
 
+class PlanNotSellable(Exception):
+    """A license for a plan that is not open for sale yet (`SELLABLE_PLANS`)."""
+
+    detail = "Este plan todavía no está disponible. Por ahora solo se activa el plan Semilla."
+
+
+def plan_is_sellable(plan) -> bool:
+    return str(plan).lower() in {p.strip().lower() for p in settings.SELLABLE_PLANS}
+
+
 def redeem_license(tenant, code: str):
     """Canjea el código de licencia `code` para `tenant`.
 
@@ -182,6 +193,10 @@ def redeem_license(tenant, code: str):
             license_code = LicenseCode.objects.select_for_update().get(code=code, is_used=False)
         except LicenseCode.DoesNotExist:
             return None
+
+        # Checked before the code is used up, so it can be redeemed once the plan opens.
+        if not plan_is_sellable(license_code.plan):
+            raise PlanNotSellable()
 
         activate_license(tenant, license_code.plan)
 
@@ -209,6 +224,8 @@ def activate_license(tenant, plan) -> None:
     cancelar en su siguiente corrida, y con una fecha de cobro pendiente el
     dispatcher cobraba la tarjeta vieja y un rechazo lo devolvía a `past_due`.
     """
+    if not plan_is_sellable(plan):
+        raise PlanNotSellable()
     tenant.plan = plan
     tenant.trial_ends_at = None
     tenant.active = True
@@ -422,8 +439,7 @@ def register_payment_method(
                 "payment_source_rejected",
             ) from exc
         raise PaymentMethodError(
-            "No pudimos comunicarnos con la pasarela de pagos. "
-            "Inténtalo de nuevo en unos minutos.",
+            "No pudimos comunicarnos con la pasarela de pagos. Inténtalo de nuevo en unos minutos.",
             "payment_gateway_error",
             502,
         ) from exc

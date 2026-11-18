@@ -41,7 +41,7 @@ from finance.models import (
     WorkLog,
 )
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply, Tool
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 from production.models import BatchMovement, ProductionBatch
 
 pytestmark = pytest.mark.django_db
@@ -127,6 +127,12 @@ def _tool(tenant):
     return Tool.objects.create(tenant=tenant, name="Pala")
 
 
+def _tool_maintenance(tenant):
+    return ToolMaintenance.objects.create(
+        tenant=tenant, tool=_tool(tenant), date=date(2026, 1, 10), cost=Decimal("1000")
+    )
+
+
 def _batch(tenant):
     return ProductionBatch.objects.create(
         tenant=tenant,
@@ -179,6 +185,11 @@ CASES = {
     "facility": ("/api/v1/facilities/", _facility, {"address": "Vereda El Roble"}),
     "supply": (SUPPLIES_URL, _supply, {"nota": "Bodega 2"}),
     "tool": ("/api/v1/inventory/tools/", _tool, {"notes": "Mango nuevo"}),
+    "tool_maintenance": (
+        "/api/v1/inventory/tool-maintenances/",
+        _tool_maintenance,
+        {"notes": "Afilado"},
+    ),
     "batch": ("/api/v1/production/batches/", _batch, {"notes": "Ordeño de la mañana"}),
     "vaccine": ("/api/v1/health/vaccines/", _vaccine, {"result": "exitoso"}),
     "supplier": ("/api/v1/finance/suppliers/", _supplier, {"phone": "3001234567"}),
@@ -295,6 +306,7 @@ def test_every_routed_update_of_a_synced_model_bumps_version():
         Facility,
         Supply,
         Tool,
+        ToolMaintenance,
         ProductionBatch,
         VaccineRecord,
         Supplier,

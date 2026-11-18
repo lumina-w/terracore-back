@@ -49,3 +49,5 @@ MIDDLEWARE = MIDDLEWARE + [
 # red de `billing.wompi_service`.
 WOMPI_PRIVATE_KEY = "prv_test_fake"
 WOMPI_INTEGRITY_SECRET = "test_integrity_fake"
+
+SELLABLE_PLANS = ["semilla", "profesional", "enterprise"]

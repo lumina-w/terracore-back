@@ -79,9 +79,18 @@ class ProductionBatchSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSe
             "cost",
             "sale_price",
             "notes",
+            "created_at",
             "version",
         ]
-        read_only_fields = ["id", "batch_code", "version", "status", "voided_at", "void_reason"]
+        read_only_fields = [
+            "id",
+            "batch_code",
+            "created_at",
+            "version",
+            "status",
+            "voided_at",
+            "void_reason",
+        ]
         extra_kwargs = {
             "area_hectares": {
                 "min_value": Decimal("0"),

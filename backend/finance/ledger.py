@@ -24,9 +24,9 @@ from django.db.models.functions import Coalesce
 
 from core.audit import log_action
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply
+from inventory.models import StockMovement, Supply, ToolMaintenance
 
-from .models import Expense, Payment, Purchase, Sale
+from .models import Expense, LossRecord, Payment, Purchase, Sale
 
 _ZERO = Decimal("0")
 _CENT = Decimal("0.01")
@@ -342,6 +342,43 @@ def detail_rows(figure, scoped, period_start, period_end):
             _row("expense", e, e.date, e.description, e.amount, category=e.category)
             for e in qs.order_by("-date")
         ]
+    if figure == "herramientas":
+        qs = scoped(
+            ToolMaintenance.objects.filter(
+                deleted_at__isnull=True,
+                tool__deleted_at__isnull=True,
+                date__range=(period_start, period_end),
+            ),
+            "tool__facility",
+        ).select_related("tool")
+        return [
+            _row(
+                "tool",
+                m.tool,
+                m.date,
+                f"Mantenimiento: {m.tool.name}",
+                m.cost,
+                maintenance=str(m.pk),
+            )
+            for m in qs.order_by("-date")
+        ]
+    if figure == "perdidas":
+        qs = scoped(
+            LossRecord.objects.filter(
+                deleted_at__isnull=True, occurred_at__range=(period_start, period_end)
+            )
+        )
+        return [
+            _row(
+                "loss",
+                loss,
+                loss.occurred_at,
+                loss.description or loss.get_cause_display(),
+                loss.estimated_value,
+                cause=loss.cause,
+            )
+            for loss in qs.order_by("-occurred_at")
+        ]
     if figure in ("cobros", "pagos"):
         direction = Payment.Direction.COBRO if figure == "cobros" else Payment.Direction.PAGO
         qs = scoped(
@@ -510,4 +547,9 @@ DETAIL_FIGURES = (
     "pagos",
     "por_cobrar",
     "por_pagar",
+    "herramientas",
+    "perdidas",
 )
+
+# The figures that only exist from a plan up; the rest are on every plan.
+DETAIL_FIGURE_MIN_LEVEL = {"herramientas": "profesional", "perdidas": "enterprise"}

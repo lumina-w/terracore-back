@@ -54,7 +54,7 @@ _SPANISH_HEADER_ALIASES = {
     "especieaviar": ("avian_species",),
     "raza": ("breed",),
     "sexo": ("sex",),
-    "finalidad": ("purpose",),
+    "finalidad": ("purposes",),
     "peso": ("weight_kg",),
     "pesokg": ("weight_kg",),
     "ubicacion": ("location",),
@@ -160,6 +160,7 @@ def _header_key(text):
     decomposed = unicodedata.normalize("NFKD", str(text or "").strip())
     stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
     return re.sub(r"[.\s_-]+", "", stripped)
+
 
 XLSX_MIME_HINT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 

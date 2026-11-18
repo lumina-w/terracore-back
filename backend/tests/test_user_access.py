@@ -194,6 +194,10 @@ class TestCreateUser:
                 "full_name": "Nuevo Operario",
                 "email": "nuevo@equipo.com",
                 "role": "operator",
+                "phone": "+57 3001234567",
+                "position": "Operario",
+                "documento_tipo": "CC",
+                "documento": "1032000000",
                 "date_joined": "2026-01-15",
             },
             format="json",
@@ -202,6 +206,30 @@ class TestCreateUser:
         assert resp.status_code == 201
         assert resp.data["invitation_sent"] in (True, False)
         assert resp.data["user"]["date_joined"].startswith("2026-01-15")
+
+
+class TestUpdateUserRequiredFields:
+    @pytest.mark.parametrize(
+        "field", ["full_name", "phone", "position", "documento_tipo", "documento"]
+    )
+    def test_blanking_a_required_field_is_rejected(self, team, field):
+        _, admin, _, _, vet = team
+
+        resp = _client(admin).patch(f"{USERS_URL}{vet.id}/", {field: "  "}, format="json")
+
+        assert resp.status_code == 400
+        assert field in resp.data["errors"]
+
+    def test_legacy_user_with_empty_profile_can_still_be_deactivated(self, team):
+        _, admin, operator, *_ = team
+
+        resp = _client(admin).patch(
+            f"{USERS_URL}{operator.id}/", {"is_active": False}, format="json"
+        )
+
+        assert resp.status_code == 200
+        operator.refresh_from_db()
+        assert operator.is_active is False
 
 
 class TestColaboradorOnSemilla:
@@ -213,6 +241,8 @@ class TestColaboradorOnSemilla:
         )
         return tenant, admin
 
+    # Checks a field the test client would otherwise fill in.
+    @pytest.mark.no_default_costs
     def test_create_without_role_does_not_make_a_colaborador(self, semilla):
         _, admin = semilla
 

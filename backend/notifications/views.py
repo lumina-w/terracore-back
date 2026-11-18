@@ -459,6 +459,8 @@ class WhatsAppWebhookView(APIView):
 
     authentication_classes = []
     permission_classes = []
+    # Public endpoint: capped per IP. Generous, since Meta posts every delivery status.
+    throttle_scope = "whatsapp_webhook"
 
     def get(self, request):
         challenge = whatsapp.verify_webhook_challenge(

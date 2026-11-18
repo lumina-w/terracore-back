@@ -471,7 +471,6 @@ def _create_batch(client, **overrides):
 
 @pytest.mark.django_db
 class TestBulkDelete:
-
     # ── Auth ───────────────────────────────────────────────────────────────────
 
     def test_unauthenticated_returns_401(self):

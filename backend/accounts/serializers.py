@@ -40,8 +40,12 @@ _GENERIC_AUTH_ERROR = "Credenciales inválidas."
 
 class LoginLocationSerializer(serializers.Serializer):
     latitude = serializers.DecimalField(max_digits=4, decimal_places=2, min_value=-90, max_value=90)
-    longitude = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=-180, max_value=180)
-    accuracy_meters = serializers.IntegerField(required=False, allow_null=True, min_value=0, max_value=50_000)
+    longitude = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=-180, max_value=180
+    )
+    accuracy_meters = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=50_000
+    )
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -204,6 +208,7 @@ class RegisterSerializer(serializers.Serializer):
 
         from billing.services import (
             TRIAL_DAYS,
+            PlanNotSellable,
             apply_referral_code,
             redeem_license,
             start_trial,
@@ -229,7 +234,11 @@ class RegisterSerializer(serializers.Serializer):
                 # simultáneos con el mismo código lo leían libre los dos y
                 # creaban dos cuentas con una sola licencia. El rechazo sale
                 # dentro de la transacción del alta, así que no queda tenant.
-                if redeem_license(tenant, code_str) is None:
+                try:
+                    redeemed = redeem_license(tenant, code_str)
+                except PlanNotSellable as exc:
+                    raise serializers.ValidationError({"license_code": exc.detail}) from None
+                if redeemed is None:
                     raise serializers.ValidationError(
                         {"license_code": "Código de licencia inválido o ya utilizado."}
                     )

@@ -36,19 +36,25 @@ SYNC_URL = "/api/v1/sync/"
 def world(db):
     tenant = Tenant.objects.create(name="Finca Campos", plan="enterprise")
     facility = Facility.objects.create(tenant=tenant, name="Sede A")
+    # From Profesional a supply's supplier comes from the Finanzas catalog.
+    Supplier.objects.create(tenant=tenant, name="Agro")
     admin = User.objects.create_user(
-        email="a@campos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@campos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     client = APIClient()
     token = CustomTokenObtainPairSerializer.get_token(admin)
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
-    return {"tenant": tenant, "facility": facility, "client": client}
+    return {"tenant": tenant, "facility": facility, "client": client, "admin": admin}
 
 
 def _supplier(w, **extra):
     return {
         "name": "Agro S.A.",
-        "nit": "900123",
+        "nit": "900123456-8",
         "contact_name": "Ana",
         "phone": "3001234567",
         "email": "ana@agro.com",

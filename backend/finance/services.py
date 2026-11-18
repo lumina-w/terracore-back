@@ -24,7 +24,7 @@ from facilities.services import (
     scope_to_permitted_facilities,
 )
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply, Tool
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 from production.models import ProductionBatch
 
 from . import ledger
@@ -196,7 +196,7 @@ _METHODOLOGY = (
         "valor_inventario",
         "semilla",
         "Valor del inventario",
-        "Suma de cantidad x costo unitario de los insumos vigentes hoy, sin " "importar el mes.",
+        "Suma de cantidad x costo unitario de los insumos vigentes hoy, sin importar el mes.",
     ),
     (
         "valor_hato",
@@ -232,7 +232,7 @@ _METHODOLOGY = (
         "horas_trabajadas",
         "semilla",
         "Horas registradas",
-        "Suma de las horas trabajadas registradas en lotes de producción del período. "
+        "Suma de las horas trabajadas registradas en Producción y Salud Animal del período. "
         "Es un dato informativo: no suma aparte en gastos.",
     ),
     (
@@ -246,8 +246,7 @@ _METHODOLOGY = (
         "gastos.herramientas",
         "profesional",
         "Mantenimiento de herramientas",
-        "Suma del costo de mantenimiento de las herramientas cuyo último "
-        "mantenimiento fue en el mes.",
+        "Suma del costo de cada mantenimiento de herramientas registrado con fecha del mes.",
     ),
     (
         "perdidas",
@@ -259,13 +258,17 @@ _METHODOLOGY = (
         "costos_fijos",
         "enterprise",
         "Costos fijos",
-        "Todavía no hay una fuente de datos para costos fijos: se muestra en 0.",
+        "Lo que se paga aunque la producción cambie: salarios, gastos generales y "
+        "mantenimiento de herramientas del mes. Es una parte del total de gastos, "
+        "no se suma otra vez.",
     ),
     (
         "costos_variables",
         "enterprise",
         "Costos variables",
-        "Todavía no hay una fuente de datos para costos variables: se muestra en 0.",
+        "El resto de los gastos del mes, que suben o bajan con la producción "
+        "(animales, cultivos, salud, insumos, lotes, jornales y servicios), sin "
+        "las pérdidas. Es una parte del total de gastos, no se suma otra vez.",
     ),
 )
 
@@ -517,7 +520,12 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         ),
         "purchase_price",
     )
-    estimated_equity = inventory_value + tools_value + livestock_value
+    # Same definition as the summary's `patrimonio_estimado` (see `_METHODOLOGY`):
+    # the persisted row and `/finance/summary/` must report the same equity.
+    production_stock_value = _production_stock_value(
+        _scope(_live(ProductionBatch, tenant), facility, user)
+    )
+    estimated_equity = inventory_value + tools_value + livestock_value + production_stock_value
 
     data = {
         "period_start": period_start,
@@ -549,16 +557,18 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     }
 
     if is_pro:
+        # Every maintenance counts in the period it happened, not only a tool's last one.
         data["tool_expenses"] = _sum(
             _scope(
-                _live(Tool, tenant).filter(
-                    last_maintenance__range=(period_start, period_end),
-                    maintenance_cost__isnull=False,
+                _live(ToolMaintenance, tenant).filter(
+                    date__range=(period_start, period_end),
+                    tool__deleted_at__isnull=True,
                 ),
                 facility,
                 user,
+                field="tool__facility",
             ),
-            "maintenance_cost",
+            "cost",
         )
 
     if is_enterprise:
@@ -570,8 +580,15 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
             ),
             "estimated_value",
         )
-        # fixed_costs / variable_costs no tienen fuente de datos todavía
-        # (no hay modelo de estructura de costos). Quedan en 0, editables a futuro.
+        salaries = _sum(expenses.filter(category=Expense.Category.SALARIO), "amount")
+        general = _sum(expenses.filter(category=Expense.Category.GENERAL), "amount")
+        # Strings: it is stored in a JSONField, which does not take Decimal.
+        data["cost_structure"] = {
+            "salarios": str(salaries),
+            "gastos_generales": str(general),
+            "mantenimiento_herramientas": str(data["tool_expenses"]),
+        }
+        data["fixed_costs"] = salaries + general + data["tool_expenses"]
 
     expenses_total = (
         data["animal_expenses"]
@@ -582,30 +599,52 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         + data["personnel_expenses"]
         + data["other_expenses"]
         + data["tool_expenses"]
-        + data["fixed_costs"]
-        + data["variable_costs"]
         + data["loss_total"]
     )
     data["expenses_total"] = expenses_total
+    if is_enterprise:
+        # Fixed and variable split the expenses (losses apart); they are not added again.
+        data["variable_costs"] = expenses_total - data["fixed_costs"] - data["loss_total"]
     data["net_profit"] = revenue_total - expenses_total
     return data
 
 
-def summary_extra_metrics(tenant, period_start, period_end, facility=None, user=None):
-    """Métricas adicionales del Resumen para Semilla que no alteran el P&L persistido."""
-    batches = _scope(_live(ProductionBatch, tenant), facility, user)
-    production_stock_value = _ZERO
+def _production_stock_value(batches):
+    """Production cost of the units still available today in the given batches."""
+    value = _ZERO
     for batch in batches:
         if (batch.quantity or 0) <= 0:
             continue
         avail = ledger.available_quantity(batch)
         if avail > 0:
-            production_stock_value += avail * ledger.batch_unit_cost(batch)
+            value += avail * ledger.batch_unit_cost(batch)
+    return ledger.money(value)
 
-    hours_worked = _sum(
+
+def summary_extra_metrics(tenant, period_start, period_end, facility=None, user=None):
+    """Métricas adicionales del Resumen para Semilla que no alteran el P&L persistido."""
+    batches = _scope(_live(ProductionBatch, tenant), facility, user)
+    production_stock_value = _production_stock_value(batches)
+
+    production_hours = _sum(
         batches.filter(date__range=(period_start, period_end)),
         "hours_worked",
     )
+    health_events = _live(VaccineRecord, tenant).filter(
+        applied_at__date__range=(period_start, period_end)
+    )
+    if facility is not None:
+        health_events = health_events.filter(
+            Q(facility=facility) | Q(facility__isnull=True, animal__facility=facility)
+        )
+    allowed = permitted_facility_ids(user)
+    if allowed is not None:
+        health_events = health_events.filter(
+            Q(facility_id__in=allowed) | Q(facility__isnull=True, animal__facility_id__in=allowed)
+        )
+    # Both operational modules are the source of work: manual finance logs are
+    # reconciliation records and must not be added here a second time.
+    hours_worked = production_hours + _sum(health_events, "hours_worked")
 
     inventory_entries = _sum(
         _scope(
@@ -923,6 +962,55 @@ def crop_profitability(tenant, facility=None, user=None):
                 "total_cost": costs,
                 "profit": profit,
                 "margin_pct": margin_pct,
+            }
+        )
+    return rows
+
+
+# ── Rentabilidad por animal ───────────────────────────────────────────────
+
+
+def animal_profitability(tenant, facility=None, user=None):
+    """Una fila por animal vendido, con sus costos de compra y salud.
+
+    La producción del animal y su alimentación no entran: esos registros no se
+    vinculan a un animal individual. Es el mismo contrato que usa el cálculo
+    local para mantener disponibles las cifras fuera de línea.
+    """
+    animals = (
+        _scope(_live(Animal, tenant), facility, user)
+        .filter(exit_reason=Animal.ExitReason.VENTA)
+        .order_by("-exited_at", "code")
+    )
+    events = list(
+        _live(VaccineRecord, tenant).filter(animal_id__in=[animal.pk for animal in animals])
+    )
+    event_costs = ledger.health_event_costs(events)
+    health_by_animal = {}
+    for event in events:
+        health_by_animal[event.animal_id] = (
+            health_by_animal.get(event.animal_id, _ZERO) + event_costs[event.pk]["direct"]
+        )
+    rows = []
+    for animal in animals:
+        revenue = animal.sale_value or _ZERO
+        purchase = animal.purchase_price or _ZERO
+        health = health_by_animal.get(animal.pk, _ZERO)
+        total = purchase + health
+        profit = revenue - total
+        rows.append(
+            {
+                "animal": animal,
+                "revenue": revenue,
+                "purchase_cost": purchase,
+                "health_cost": health,
+                "total_cost": total,
+                "profit": profit,
+                "margin_pct": (
+                    (profit / revenue * Decimal("100")).quantize(Decimal("0.01"))
+                    if revenue > _ZERO
+                    else None
+                ),
             }
         )
     return rows

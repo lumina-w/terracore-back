@@ -37,7 +37,11 @@ def _client(user):
 def tenant_admin(db):
     tenant = Tenant.objects.create(name="FincaExcel", plan="profesional")
     admin = User.objects.create_user(
-        email="admin@excel.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="admin@excel.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     return tenant, admin
 
@@ -46,14 +50,14 @@ def tenant_admin(db):
 # añaden al final cuando el encabezado no las trae (se reconoce el módulo por una
 # columna propia).
 _DEFAULT_COLUMNS = {
-    "birth_date": {"acquired_at": date(2023, 1, 1)},
+    "birth_date": {"acquired_at": date(2023, 1, 1), "purposes": "reproduccion"},
     "planting_date": {"planting_cost": 0, "maintenance_cost": 0},
     "vaccine_name": {"treatment_cost": 0, "dose": 1, "unit": "ml", "result": "exitoso"},
     "category": {
         "unit_cost": 0,
         "quantity": 1,
         "min_quantity": 0,
-        "supplier": "Agro",
+        "supplier": "",
         "last_purchase": date(2026, 1, 1),
     },
 }
@@ -204,8 +208,30 @@ def test_xlsx_health_accepts_animal_code_column(tenant_admin):
     )
     upload = _xlsx(
         [
-            ["animal_code", "vaccine_name", "applied_at", "expires_at", "dose", "unit", "result"],
-            ["ANI-001", "Aftosa", date(2025, 3, 14), date(2026, 3, 14), 2, "ml", "exitoso"],
+            [
+                "animal_code",
+                "vaccine_name",
+                "applied_at",
+                "expires_at",
+                "dose",
+                "unit",
+                "result",
+                "event_type",
+                "responsible",
+                "hours_worked",
+            ],
+            [
+                "ANI-001",
+                "Aftosa",
+                date(2025, 3, 14),
+                date(2026, 3, 14),
+                2,
+                "ml",
+                "exitoso",
+                "vacunacion",
+                str(admin.id),
+                1,
+            ],
         ]
     )
 
@@ -374,6 +400,10 @@ def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
 
     tenant, admin = tenant_admin
     sede = Facility.objects.create(tenant=tenant, name="Sede Norte", type="finca")
+    # From Profesional the supply's Proveedor must be a supplier of Finanzas.
+    from finance.models import Supplier
+
+    Supplier.objects.create(tenant=tenant, name="AgroInsumos")
 
     animals_upload = _xlsx(
         [
@@ -390,6 +420,7 @@ def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
                 "Nacimiento",
                 "Precio adq.",
                 "Fecha adq.",
+                "Finalidad",
                 "Notas",
             ],
             [
@@ -405,6 +436,7 @@ def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
                 date(2022, 5, 10),
                 1800000,
                 date(2023, 6, 1),
+                "Leche, Reproduccion",
                 "Lote principal",
             ],
         ]
@@ -412,6 +444,8 @@ def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
     res_animals = _post(admin, ANIMALS_URL, animals_upload)
     assert res_animals.status_code == 201, res_animals.data
     animal = Animal.objects.get(tenant=tenant, code="BOV-010")
+    # One "Finalidad" cell carries several purposes, split on the comma.
+    assert animal.purposes == ["leche", "reproduccion"]
     assert animal.facility_id == sede.pk
     assert animal.health_status == "sano"
     assert animal.sex == "hembra"

@@ -116,6 +116,7 @@ class ProductionBatch(SyncFieldsMixin, models.Model):
         help_text="Precio de venta por unidad (COP)",
     )
     notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 

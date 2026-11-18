@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    AnimalProfitabilityView,
     CropProfitabilityView,
     ExpenseViewSet,
     FinanceSummaryView,
@@ -35,5 +36,6 @@ urlpatterns = [
     path("summary/", FinanceSummaryView.as_view(), name="finance-summary"),
     path("summary/detail/", SummaryDetailView.as_view(), name="finance-summary-detail"),
     path("crop-profitability/", CropProfitabilityView.as_view(), name="crop-profitability"),
+    path("animal-profitability/", AnimalProfitabilityView.as_view(), name="animal-profitability"),
     path("", include(router.urls)),
 ]

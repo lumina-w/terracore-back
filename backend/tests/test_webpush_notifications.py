@@ -188,12 +188,18 @@ def test_send_webpush_and_prune_gone_subscriptions(farm, django_capture_on_commi
     c = _client(admin)
     c.post(
         SUB_URL,
-        {"endpoint": "https://fcm.googleapis.com/fcm/send/live", "keys": {"p256dh": p256dh, "auth": auth}},
+        {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/live",
+            "keys": {"p256dh": p256dh, "auth": auth},
+        },
         format="json",
     )
     c.post(
         SUB_URL,
-        {"endpoint": "https://fcm.googleapis.com/fcm/send/gone", "keys": {"p256dh": p256dh, "auth": auth}},
+        {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/gone",
+            "keys": {"p256dh": p256dh, "auth": auth},
+        },
         format="json",
     )
     assert WebPushSubscription.objects.filter(user=admin).count() == 2
@@ -225,5 +231,7 @@ def test_send_webpush_and_prune_gone_subscriptions(farm, django_capture_on_commi
     note.refresh_from_db()
     assert note.webpush_sent_at is not None
     # La suscripción que respondió 410 fue eliminada automáticamente
-    remaining = list(WebPushSubscription.objects.filter(user=admin).values_list("endpoint", flat=True))
+    remaining = list(
+        WebPushSubscription.objects.filter(user=admin).values_list("endpoint", flat=True)
+    )
     assert remaining == ["https://fcm.googleapis.com/fcm/send/live"]

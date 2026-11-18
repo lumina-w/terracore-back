@@ -97,6 +97,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
     documento = models.CharField(max_length=50, blank=True, default="")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
     date_joined = models.DateTimeField(default=timezone.now)
     code = models.CharField(max_length=20, blank=True, default="")
     trial_start_date = models.DateTimeField(null=True, blank=True)

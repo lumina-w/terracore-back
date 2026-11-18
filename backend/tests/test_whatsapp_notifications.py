@@ -382,7 +382,10 @@ def test_webhook_delivery_statuses_and_monotonic_order(farm):
         )
 
     # Firma inválida -> 403
-    assert post_statuses([{"id": "wamid.ok", "status": "delivered"}], secret="wrong").status_code == 403
+    assert (
+        post_statuses([{"id": "wamid.ok", "status": "delivered"}], secret="wrong").status_code
+        == 403
+    )
 
     # Avanza a delivered y luego a read; un evento atrasado `sent` o `delivered` no retrocede.
     r1 = post_statuses([{"id": "wamid.ok", "status": "delivered"}])
@@ -411,9 +414,7 @@ def test_webhook_delivery_statuses_and_monotonic_order(farm):
     assert n1.whatsapp_error_code == ""
 
     # n2 falla antes de entregarse -> guarda failed y el código de error de Meta.
-    r_fail = post_statuses(
-        [{"id": "wamid.fail", "status": "failed", "errors": [{"code": 131026}]}]
-    )
+    r_fail = post_statuses([{"id": "wamid.fail", "status": "failed", "errors": [{"code": 131026}]}])
     assert r_fail.status_code == 200 and r_fail.json()["updated"] == 1
     n2.refresh_from_db()
     assert n2.whatsapp_status == Notification.WhatsAppStatus.FAILED

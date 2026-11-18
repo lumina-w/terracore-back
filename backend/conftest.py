@@ -216,7 +216,9 @@ def _cost_defaults():
             "unit_cost": "0",
             "quantity": "0",
             "min_quantity": "0",
-            "supplier": "Proveedor de pruebas",
+            # Empty: from Profesional a supplier must exist in Finanzas
+            # (`SupplySerializer.validate_supplier`), and most tests are not about that.
+            "supplier": "",
             "location": "Bodega de pruebas",
             "last_purchase": today,
         },
@@ -227,9 +229,11 @@ def _cost_defaults():
             "dose": "1",
             "unit": "ml",
             "result": "exitoso",
+            "event_type": "vacunacion",
+            "hours_worked": "0",
         },
         "suppliers": {
-            "nit": "900000000",
+            "nit": "900000000-5",
             "contact_name": "Contacto",
             "phone": "3000000000",
             "email": "proveedor@example.com",
@@ -237,6 +241,15 @@ def _cost_defaults():
         },
         "purchases": {"invoice_number": "F-0001"},
         "losses": {"quantity": "1"},
+        "facilities": {"type": "farm", "address": "Vereda de pruebas", "is_active": True},
+        "users": {
+            "full_name": "Usuario de pruebas",
+            "role": "operator",
+            "phone": "+57 3000000000",
+            "position": "Operario",
+            "documento_tipo": "CC",
+            "documento": "1000000000",
+        },
     }
 
 
@@ -250,6 +263,8 @@ _COST_CREATE_PATHS = {
     "/api/v1/finance/suppliers/": "suppliers",
     "/api/v1/finance/purchases/": "purchases",
     "/api/v1/finance/losses/": "losses",
+    "/api/v1/facilities/": "facilities",
+    "/api/v1/auth/users/": "users",
 }
 _COST_IMPORT_PATHS = {path + "import/": key for path, key in _COST_CREATE_PATHS.items()}
 
@@ -271,19 +286,56 @@ def _fill(record, defaults):
     return filled
 
 
-def _with_default_costs(path, data):
+def _actor_id_of(client):
+    forced = getattr(getattr(client, "handler", None), "_force_user", None)
+    if forced is not None:
+        return getattr(forced, "pk", None)
+    header = getattr(client, "_credentials", {}).get("HTTP_AUTHORIZATION", "")
+    if not header.startswith("Bearer "):
+        return None
+    try:
+        payload = header.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload)).get("user_id")
+    except IndexError, ValueError:
+        return None
+
+
+def _cost_defaults_for(client, wants_health):
+    # The responsible of a health event must have the job title Veterinario. A
+    # test that does not care about it posts as a user with no job title: that
+    # user becomes the vet and the default responsible, so no extra user shows up
+    # in counts or notifications. A user with another job title is left alone.
+    defaults = _cost_defaults()
+    actor_id = _actor_id_of(client) if wants_health else None
+    if actor_id:
+        User.objects.filter(pk=actor_id, position="").update(position="Veterinario")
+        defaults["vaccine_records"] = {
+            **defaults["vaccine_records"],
+            "responsible": str(actor_id),
+        }
+    return defaults
+
+
+def _with_default_costs(client, path, data):
     if not isinstance(data, dict):
         return data
     base = path.split("?")[0]
     if base in _COST_CREATE_PATHS:
-        return _fill(data, _cost_defaults()[_COST_CREATE_PATHS[base]])
+        return _fill(
+            data,
+            _cost_defaults_for(client, _COST_CREATE_PATHS[base] == "vaccine_records")[
+                _COST_CREATE_PATHS[base]
+            ],
+        )
     if base in _COST_IMPORT_PATHS and isinstance(data.get("records"), list):
-        defaults = _cost_defaults()[_COST_IMPORT_PATHS[base]]
+        key = _COST_IMPORT_PATHS[base]
+        defaults = _cost_defaults_for(client, key == "vaccine_records")[key]
         return {**data, "records": [_fill(r, defaults) for r in data["records"]]}
     if base == _SYNC_PATH:
         from sync.services import SYNC_MODELS
 
-        defaults_by_key = _cost_defaults()
+        defaults_by_key = _cost_defaults_for(client, bool(data.get("vaccine_records")))
         out = dict(data)
         for spec in SYNC_MODELS:
             if spec.key not in defaults_by_key or not isinstance(out.get(spec.key), list):
@@ -344,7 +396,7 @@ def _default_costs_on_creates(request, monkeypatch):
     original = APIClient.post
 
     def post(self, path, data=None, *args, **kwargs):
-        return original(self, path, _with_default_costs(path, data), *args, **kwargs)
+        return original(self, path, _with_default_costs(self, path, data), *args, **kwargs)
 
     monkeypatch.setattr(APIClient, "post", post)
 

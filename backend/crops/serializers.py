@@ -98,9 +98,10 @@ class CropSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
             "partial_losses",
             "facility",
             "note",
+            "created_at",
             "version",
         ]
-        read_only_fields = ["id", "status", "version"]
+        read_only_fields = ["id", "status", "created_at", "version"]
 
     def validate_planting_date(self, value):
         return validate_not_future(value, "La fecha de siembra")

@@ -283,8 +283,15 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             status=201 if created > 0 else 400,
         )
 
+    # Admin only, like deleting: the viewset's `IsOperatorOrAbove` lets an
+    # operator through because voiding is a POST, not a DELETE.
     @extend_schema(tags=["Production"])
-    @action(detail=True, methods=["post"], url_path="void")
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="void",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
     def void(self, request, pk=None):
         """Void a batch recorded by mistake (`production.services.void_batch`)."""
         batch = void_batch(

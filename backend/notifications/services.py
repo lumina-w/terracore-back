@@ -381,9 +381,7 @@ def serialize_preferences(user):
             list(pref.webpush_categories) if pref else list(WHATSAPP_CATEGORY_TYPES)
         ),
         "webpush_subscriptions_count": subs_count,
-        "webpush_active": bool(
-            webpush_enabled and subs_count > 0 and user.role in _WHATSAPP_ROLES
-        ),
+        "webpush_active": bool(webpush_enabled and subs_count > 0 and user.role in _WHATSAPP_ROLES),
         "categories": whatsapp_category_options(),
     }
 
@@ -423,9 +421,7 @@ def update_preferences(user, data):
         if not isinstance(webpush_categories, list) or any(
             c not in WHATSAPP_CATEGORY_TYPES for c in webpush_categories
         ):
-            raise ValidationError(
-                {"webpush_categories": "Elige solo categorías de aviso válidas."}
-            )
+            raise ValidationError({"webpush_categories": "Elige solo categorías de aviso válidas."})
         webpush_categories = list(dict.fromkeys(webpush_categories))
 
     pref, _ = NotificationPreference.objects.get_or_create(
@@ -738,11 +734,7 @@ def webpush_subscriptions_for(notification):
     if not user.is_active or user.role not in _WHATSAPP_ROLES:
         return []
     pref = preference_for(user)
-    if (
-        pref is None
-        or not pref.webpush_enabled
-        or category not in (pref.webpush_categories or [])
-    ):
+    if pref is None or not pref.webpush_enabled or category not in (pref.webpush_categories or []):
         return []
     return list(WebPushSubscription.objects.filter(user=user))
 

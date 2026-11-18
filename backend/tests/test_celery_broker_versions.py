@@ -18,9 +18,9 @@ def test_installed_redis_satisfies_kombu_redis_extra():
     assert redis_reqs, "kombu no longer declares a redis-py requirement"
     installed = version("redis")
     for req in redis_reqs:
-        assert req.specifier.contains(
-            installed, prereleases=True
-        ), f"redis=={installed} is outside kombu's {req.specifier}"
+        assert req.specifier.contains(installed, prereleases=True), (
+            f"redis=={installed} is outside kombu's {req.specifier}"
+        )
 
 
 def test_kombu_redis_transport_builds_a_client_class():

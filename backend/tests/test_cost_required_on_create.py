@@ -34,12 +34,16 @@ def world(db):
     tenant = Tenant.objects.create(name="Finca Costos", plan="profesional")
     facility = Facility.objects.create(tenant=tenant, name="Sede A")
     admin = User.objects.create_user(
-        email="a@costos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@costos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     client = APIClient()
     token = CustomTokenObtainPairSerializer.get_token(admin)
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
-    return {"tenant": tenant, "facility": facility, "client": client}
+    return {"tenant": tenant, "facility": facility, "client": client, "admin": admin}
 
 
 def _animal(w, **extra):
@@ -85,7 +89,7 @@ def _supply(w, **extra):
         "facility": str(w["facility"].id),
         "unit_cost": "1500",
         "min_quantity": "1",
-        "supplier": "Agro",
+        "supplier": "",
         "location": "Bodega",
         "last_purchase": "2026-01-01",
         **extra,
@@ -127,6 +131,9 @@ def _vaccine(w, animal, **extra):
         "dose": "2",
         "unit": "ml",
         "result": "exitoso",
+        "event_type": "vacunacion",
+        "responsible": str(w["admin"].id),
+        "hours_worked": "1",
         **extra,
     }
 
@@ -345,6 +352,9 @@ class TestImport:
             "result": "exitoso",
             "dose": "2",
             "unit": "ml",
+            "event_type": "vacunacion",
+            "responsible": str(world["admin"].id),
+            "hours_worked": "1",
         }
         url = "/api/v1/health/vaccines/import/"
         resp = world["client"].post(url, {"records": [row]}, format="json")

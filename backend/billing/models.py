@@ -26,7 +26,7 @@ class LicenseCode(models.Model):
         db_table = "license_codes"
 
     def __str__(self):
-        return f'{self.code} · {self.plan} · {"usado" if self.is_used else "disponible"}'
+        return f"{self.code} · {self.plan} · {'usado' if self.is_used else 'disponible'}"
 
     @classmethod
     # Self-reference: LicenseCode isn't bound yet while its own class body

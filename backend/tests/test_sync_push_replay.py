@@ -132,7 +132,7 @@ def _new_supply(facility, quantity="10", **overrides):
         "quantity": quantity,
         "min_quantity": "1",
         "unit": "kg",
-        "supplier": "Agro S.A.",
+        "supplier": "",
         "last_purchase": "2026-01-05",
         "unit_cost": "1000.00",
         "nota": "",
@@ -291,7 +291,7 @@ def test_replaying_a_whole_push_writes_nothing_twice(tenant, admin, facility):
     supplier = {
         "id": str(uuid.uuid4()),
         "name": "Agro S.A.",
-        "nit": "900123456",
+        "nit": "900123456-8",
         "contact_name": "Ana",
         "phone": "3001234567",
         "email": "ventas@agro.test",

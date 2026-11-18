@@ -249,6 +249,7 @@ class VaccineRecord(SyncFieldsMixin, models.Model):
     )
 
     notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 

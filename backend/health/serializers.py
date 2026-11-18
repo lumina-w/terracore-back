@@ -32,6 +32,12 @@ NEXT_DOSE_BEFORE_APPLIED_MSG = (
 )
 
 
+# The responsible of a health event is a user whose job title is "Veterinario"
+# (compared trimmed and case-insensitive), the same list the web client offers.
+RESPONSIBLE_POSITION = "veterinario"
+RESPONSIBLE_NOT_VET_MSG = "El responsable debe tener el cargo Veterinario."
+
+
 class YesNoBooleanField(serializers.BooleanField):
     """Booleano que también lee "Sí" / "No" (la forma de un CSV o un Excel hecho a
     mano), sin distinguir mayúsculas ni tildes. Una celda vacía es `False`."""
@@ -94,14 +100,17 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
 
     @property
     def required_on_create(self):
+        always_required = {
+            "event_type": "El tipo de evento",
+            "responsible": "El responsable",
+            "hours_worked": "Las horas trabajadas",
+        }
         if isinstance(self.instance, VaccineRecord):
             event_type = self.instance.event_type
         else:
             data = getattr(self, "initial_data", None) or {}
-            event_type = (data.get("event_type") if hasattr(data, "get") else None) or (
-                VaccineRecord.EventType.VACUNACION
-            )
-        return self.REQUIRED_BY_TYPE.get(event_type, {})
+            event_type = data.get("event_type") if hasattr(data, "get") else None
+        return {**always_required, **self.REQUIRED_BY_TYPE.get(event_type, {})}
 
     next_dose_applied = YesNoBooleanField(required=False)
     dose = serializers.DecimalField(
@@ -118,6 +127,13 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
         queryset=User.objects.all(),
         required=False,
         allow_null=True,
+    )
+    hours_worked = serializers.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=Decimal("0"),
     )
     supply_used = TenantScopedPrimaryKeyRelatedField(
         queryset=Supply.objects.all(),
@@ -191,10 +207,12 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             "notes",
             "is_expired",
             "is_due_soon",
+            "created_at",
             "version",
         ]
         read_only_fields = [
             "id",
+            "created_at",
             "version",
             "next_dose_applied_at",
             "next_dose_record",
@@ -251,12 +269,24 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
         )
         return animal
 
-    def validate_responsible(self, user):
+    def _validate_tenant_user(self, user):
         if user is None:
             return user
         tenant = self.context["request"].tenant
         if user.tenant_id != tenant.id:
             raise serializers.ValidationError("El usuario no pertenece al tenant autenticado.")
+        return user
+
+    def validate_responsible(self, user):
+        user = self._validate_tenant_user(user)
+        if user is None:
+            return user
+        # An older record whose responsible is not a vet still saves while the
+        # responsible stays the same; only a new or changed one must be a vet.
+        if self.instance is not None and self.instance.responsible_id == user.pk:
+            return user
+        if (user.position or "").strip().lower() != RESPONSIBLE_POSITION:
+            raise serializers.ValidationError(RESPONSIBLE_NOT_VET_MSG)
         return user
 
     def validate_supply_used(self, supply):
@@ -276,7 +306,7 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
         return supply
 
     def validate_applied_by(self, user):
-        return self.validate_responsible(user)
+        return self._validate_tenant_user(user)
 
     def validate_dose_supply(self, supply):
         if supply is None:

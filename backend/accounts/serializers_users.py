@@ -90,10 +90,11 @@ class UserListSerializer(AvatarUrlMixin, serializers.ModelSerializer):
             "company_direction",
             "avatar",
             "is_active",
+            "created_at",
             "date_joined",
             "last_login",
         ]
-        read_only_fields = ["id", "code", "last_login"]
+        read_only_fields = ["id", "code", "created_at", "last_login"]
 
     def validate_date_joined(self, value):
         return validate_not_future(value, "La fecha de ingreso")
@@ -136,7 +137,15 @@ class UserCreateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
             "documento",
             "date_joined",
         ]
-        extra_kwargs = {"date_joined": {"required": False}}
+        extra_kwargs = {
+            "full_name": {"required": True, "allow_blank": False},
+            "role": {"required": True},
+            "phone": {"required": True, "allow_blank": False},
+            "position": {"required": True, "allow_blank": False},
+            "documento_tipo": {"required": True, "allow_blank": False},
+            "documento": {"required": True, "allow_blank": False},
+            "date_joined": {"required": False},
+        }
 
     def validate_email(self, value):
         value = User.objects.normalize_email(value)
@@ -182,6 +191,20 @@ class UserUpdateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
         if self.instance is not None and value == self.instance.role:
             return value
         return _validate_role_for_plan(self, value)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        required = ("full_name", "role", "phone", "position", "documento_tipo", "documento")
+        # Only fields sent in this request: legacy users with empty profile data must stay
+        # editable (e.g. toggling is_active) without being forced to complete it first.
+        errors = {
+            field: "Este campo es obligatorio."
+            for field in required
+            if field in attrs and not str(attrs[field] or "").strip()
+        }
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializer):
@@ -258,6 +281,7 @@ class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializ
             "company_direction",
             "avatar",
             "is_active",
+            "created_at",
             "date_joined",
             "last_login",
             "tenant_name",
@@ -276,6 +300,7 @@ class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializ
         read_only_fields = [
             "id",
             "code",
+            "created_at",
             "role",
             "is_active",
             "date_joined",

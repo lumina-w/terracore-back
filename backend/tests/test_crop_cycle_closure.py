@@ -29,7 +29,7 @@ def _client(user):
 
 @pytest.fixture
 def admin(db):
-    tenant = Tenant.objects.create(name="FincaCiclos")
+    tenant = Tenant.objects.create(name="FincaCiclos", plan="profesional")
     return User.objects.create_user(
         email="admin@ciclos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
     )

@@ -6,12 +6,18 @@ from core.fields import (
     PermittedFacilityField,
     RequiredFieldsOnCreateMixin,
     RequiredOnCreateCostField,
+    TenantScopedPrimaryKeyRelatedField,
 )
+from core.models import Tenant
 from core.validators import validate_not_future
+from finance.models import Supplier
 
-from .models import StockMovement, Supply, Tool
+from .models import StockMovement, Supply, Tool, ToolMaintenance
 
 DUPLICATE_SUPPLY_NAME_MSG = "Ya existe un insumo con ese nombre en esta sede."
+UNKNOWN_SUPPLIER_MSG = "Elige un proveedor registrado en Finanzas."
+DUPLICATE_TOOL_CODE_MSG = "Ya existe una herramienta con este código."
+TOOL_NOTES_MAX = 500
 
 
 def _supply_name_key(value):
@@ -54,9 +60,10 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "content_per_unit",
             "content_unit",
             "is_low_stock",
+            "created_at",
             "version",
         ]
-        read_only_fields = ["id", "version"]
+        read_only_fields = ["id", "created_at", "version"]
 
     def get_fields(self):
         fields = super().get_fields()
@@ -71,6 +78,28 @@ class SupplySerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
 
     def validate_last_purchase(self, value):
         return validate_not_future(value, "La fecha de última compra")
+
+    def validate_supplier(self, value):
+        """From Profesional the supplier is one of Finanzas' active suppliers.
+
+        Semilla has no supplier catalog, so it keeps free text. A value that
+        did not change is accepted as is, so a supply saved before the catalog
+        existed can still be edited.
+        """
+        text = (value or "").strip()
+        if not text or (self.instance is not None and value == self.instance.supplier):
+            return value
+        request = self.context.get("request")
+        tenant = getattr(request, "tenant", None) or getattr(self.instance, "tenant", None)
+        if tenant is None or tenant.plan not in (Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE):
+            return value
+        key = _supply_name_key(text)
+        names = Supplier.objects.filter(
+            tenant=tenant, is_active=True, deleted_at__isnull=True
+        ).values_list("name", flat=True)
+        if not any(_supply_name_key(name) == key for name in names):
+            raise serializers.ValidationError(UNKNOWN_SUPPLIER_MSG)
+        return value
 
     def validate_quantity(self, value):
         if value is not None and value < 0:
@@ -175,6 +204,7 @@ class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     # Obligatorios al crear (0 = sin costo), también por importe y por /sync/.
     purchase_cost = RequiredOnCreateCostField(label="El costo de compra")
     maintenance_cost = RequiredOnCreateCostField(label="El costo de mantenimiento")
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=TOOL_NOTES_MAX)
 
     class Meta:
         model = Tool
@@ -188,6 +218,70 @@ class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
             "notes",
             "purchase_cost",
             "maintenance_cost",
+            "created_at",
             "version",
         ]
-        read_only_fields = ["id", "version"]
+        read_only_fields = ["id", "created_at", "version"]
+
+    def update(self, instance, validated_data):
+        from .services import record_tool_maintenance_from_tool
+
+        tool = super().update(instance, validated_data)
+        if "last_maintenance" in validated_data or "maintenance_cost" in validated_data:
+            tool.refresh_from_db(fields=["last_maintenance", "maintenance_cost"])
+            record_tool_maintenance_from_tool(tool)
+        return tool
+
+    def validate_code(self, value):
+        request = self.context.get("request")
+        tenant = getattr(request, "tenant", None) or getattr(self.instance, "tenant", None)
+        if value and tenant is not None:
+            taken = Tool.objects.filter(tenant=tenant, code=value, deleted_at__isnull=True)
+            if self.instance is not None:
+                taken = taken.exclude(pk=self.instance.pk)
+            if taken.exists():
+                raise serializers.ValidationError(DUPLICATE_TOOL_CODE_MSG)
+        return value
+
+
+class ToolMaintenanceSerializer(serializers.ModelSerializer):
+    tool = TenantScopedPrimaryKeyRelatedField(queryset=Tool.objects.filter(deleted_at__isnull=True))
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=TOOL_NOTES_MAX)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ToolMaintenance
+        fields = [
+            "id",
+            "tool",
+            "date",
+            "cost",
+            "notes",
+            "created_by_name",
+            "created_at",
+            "version",
+        ]
+        read_only_fields = ["id", "created_by_name", "created_at", "version"]
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        return (getattr(user, "full_name", None) or user.email) if user else None
+
+    def validate_tool(self, tool):
+        from facilities.services import scope_to_permitted_facilities
+
+        user = getattr(self.context.get("request"), "user", None)
+        if (
+            user is not None
+            and not scope_to_permitted_facilities(Tool.objects.filter(pk=tool.pk), user).exists()
+        ):
+            raise serializers.ValidationError("No tienes acceso a la sede de esta herramienta.")
+        return tool
+
+    def validate_date(self, value):
+        return validate_not_future(value, "La fecha del mantenimiento")
+
+    def validate_cost(self, value):
+        if value < 0:
+            raise serializers.ValidationError("El costo no puede ser negativo.")
+        return value

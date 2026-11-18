@@ -709,7 +709,7 @@ def test_supplier_crear_editar_borrar_offline():
     tenant, admin = _world(plan=Tenant.Plan.PROFESIONAL)
     sid = str(uuid.uuid4())
     data = _push(
-        admin, {"suppliers": [{"id": sid, "name": "Agro", "nit": "900", "email": "a@b.co"}]}
+        admin, {"suppliers": [{"id": sid, "name": "Agro", "nit": "900000000-5", "email": "a@b.co"}]}
     )
     assert data["accepted"] == [sid]
     sup = Supplier.objects.get(pk=sid)

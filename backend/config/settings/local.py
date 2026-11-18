@@ -35,9 +35,7 @@ if not config("WEBPUSH_VAPID_PUBLIC_KEY", default="") or not config(
         encoding=_ser.Encoding.X962,
         format=_ser.PublicFormat.UncompressedPoint,
     )
-    WEBPUSH_VAPID_PUBLIC_KEY = (
-        _b64.urlsafe_b64encode(_dev_pub_bytes).rstrip(b"=").decode("ascii")
-    )
+    WEBPUSH_VAPID_PUBLIC_KEY = _b64.urlsafe_b64encode(_dev_pub_bytes).rstrip(b"=").decode("ascii")
     WEBPUSH_VAPID_PRIVATE_KEY = (
         _b64.urlsafe_b64encode((42).to_bytes(32, "big")).rstrip(b"=").decode("ascii")
     )
@@ -52,3 +50,5 @@ LOGGING = {
         "level": "ERROR",
     },
 }
+
+SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla,profesional,enterprise")

@@ -4,6 +4,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from core.fields import PermittedFacilityField, RequiredFieldsOnCreateMixin
+from core.validators import validate_nit as validate_nit_value
 from facilities.services import ensure_facility_permitted
 
 from . import ledger
@@ -229,6 +230,13 @@ class SupplierSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerialize
         ]
         read_only_fields = ["id", "created_at", "version"]
 
+    def validate_nit(self, value):
+        """The NIT with its DIAN check digit, as on the account. A supplier saved
+        before the rule keeps its NIT while it is not edited."""
+        if self.instance is not None and value == self.instance.nit:
+            return value
+        return validate_nit_value(value)
+
 
 class PurchaseItemSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
     # `supply` es opcional (se puede comprar algo que no es un insumo del inventario),
@@ -292,9 +300,10 @@ class PurchaseSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerialize
             "notes",
             "created_by",
             "items",
+            "created_at",
             "version",
         ]
-        read_only_fields = ["id", "total_amount", "created_by", "version"]
+        read_only_fields = ["id", "total_amount", "created_by", "created_at", "version"]
 
     paid_amount = serializers.SerializerMethodField()
     outstanding = serializers.SerializerMethodField()
@@ -399,9 +408,11 @@ def _paid(obj, field):
 
 
 class WorkerSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
-    # Optional by design: `document`, `phone`, `user` (a day labourer may have no
-    # account), `rate` and `notes`.
+    # `document`, `phone`, `rate` and `notes` stay optional. Every worker is
+    # linked to an active TerraCore account so personnel can be reconciled with
+    # the hours reported from Producción and Salud Animal.
     facility = PermittedFacilityField()
+    required_on_create = {"user": "El usuario de TerraCore"}
 
     class Meta:
         model = Worker
@@ -422,12 +433,52 @@ class WorkerSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
         read_only_fields = ["id", "created_at", "version"]
 
     def validate_user(self, value):
-        if value is None:
-            return value
         tenant = getattr(self.context.get("request"), "tenant", None)
-        if tenant is None or value.tenant_id != tenant.id:
+        if value is None or tenant is None or value.tenant_id != tenant.id:
             raise serializers.ValidationError("No pertenece a tu tenant.")
+        if not value.is_active:
+            raise serializers.ValidationError("El usuario de TerraCore debe estar activo.")
         return value
+
+
+def _validate_personnel_worker(serializer, worker, facility):
+    """The worker must be a current TerraCore user with source-module hours.
+
+    Work hours originate in Producción or Salud Animal; finance only reconciles
+    them. Keeping this in the shared serializers applies the same rule to REST
+    and offline `/sync/` writes.
+    """
+    worker = _validate_tenant_fk(serializer, worker)
+    user = worker.user
+    if user is None or not user.is_active:
+        raise serializers.ValidationError(
+            "El trabajador debe estar vinculado a un usuario activo de TerraCore."
+        )
+
+    from health.models import VaccineRecord
+    from production.models import ProductionBatch
+
+    production = ProductionBatch.objects.filter(
+        tenant=worker.tenant,
+        responsible=user,
+        hours_worked__gt=0,
+        deleted_at__isnull=True,
+        voided_at__isnull=True,
+    )
+    health = VaccineRecord.objects.filter(
+        tenant=worker.tenant,
+        responsible=user,
+        hours_worked__gt=0,
+        deleted_at__isnull=True,
+    )
+    if facility is not None:
+        production = production.filter(facility=facility)
+        health = health.filter(facility=facility)
+    if not production.exists() and not health.exists():
+        raise serializers.ValidationError(
+            "El usuario debe tener horas trabajadas registradas en Producción o Salud Animal."
+        )
+    return worker
 
 
 class ExpenseSerializer(serializers.ModelSerializer):
@@ -489,6 +540,15 @@ class ExpenseSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        category = attrs.get("category", getattr(self.instance, "category", None))
+        worker = attrs.get("worker", getattr(self.instance, "worker", None))
+        facility = attrs.get("facility", getattr(self.instance, "facility", None))
+        if category in Expense.PERSONNEL:
+            if worker is None:
+                raise serializers.ValidationError(
+                    {"worker": "El trabajador es obligatorio para un gasto de personal."}
+                )
+            _validate_personnel_worker(self, worker, facility)
         start = attrs.get("period_start", getattr(self.instance, "period_start", None))
         end = attrs.get("period_end", getattr(self.instance, "period_end", None))
         if start and end and end < start:
@@ -526,7 +586,10 @@ class WorkLogSerializer(serializers.ModelSerializer):
         return value
 
     def validate_worker(self, value):
-        return _validate_tenant_fk(self, value)
+        facility = self.initial_data.get("facility") if hasattr(self, "initial_data") else None
+        if facility is None and self.instance is not None:
+            facility = self.instance.facility_id
+        return _validate_personnel_worker(self, value, facility)
 
     def validate_batch(self, value):
         return _validate_tenant_fk(self, value)

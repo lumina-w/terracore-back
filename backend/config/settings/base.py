@@ -146,6 +146,7 @@ REST_FRAMEWORK = {
         "billing_payment_method": "10/hour",
         "profile_avatar": "20/hour",
         "profile_verification": "10/hour",
+        "whatsapp_webhook": "300/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -388,6 +389,11 @@ CACHES = {
 }
 
 # Wompi
+# Plans a tenant can be moved to (license code at registration or in billing/activate/).
+# Production sells only Semilla until the owner opens the others; local, staging and
+# tests open all three by default. A tenant already on a plan keeps it.
+SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla")
+
 WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
 WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
 WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")

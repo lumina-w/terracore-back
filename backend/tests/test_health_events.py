@@ -34,7 +34,11 @@ def world(db):
     facility = Facility.objects.create(tenant=tenant, name="Norte")
     other = Facility.objects.create(tenant=tenant, name="Sur")
     admin = User.objects.create_user(
-        email="a@ev.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@ev.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     animal = Animal.objects.create(
         tenant=tenant,
@@ -65,6 +69,7 @@ def world(db):
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
     return {
         "tenant": tenant,
+        "admin": admin,
         "facility": facility,
         "other": other,
         "animal": animal,
@@ -76,12 +81,15 @@ def world(db):
 def _body(w, **extra):
     return {
         "animal": str(w["animal"].id),
+        "event_type": "vacunacion",
         "vaccine_name": "Aftosa",
         "applied_at": timezone.now().isoformat(),
         "result": "exitoso",
         "dose": "5",
         "unit": "ml",
         "treatment_cost": "0",
+        "responsible": str(w["admin"].id),
+        "hours_worked": "0",
         **extra,
     }
 
@@ -235,12 +243,22 @@ class TestNextDose:
 
 
 class TestEventTypes:
+    def test_event_type_responsible_and_hours_are_required(self, world):
+        body = _body(world)
+        for field in ("event_type", "responsible", "hours_worked"):
+            payload = {key: value for key, value in body.items() if key != field}
+            res = world["client"].post(URL, payload, format="json")
+            assert res.status_code == 400
+            assert field in res.data["errors"]
+
     def test_review_needs_findings_not_a_vaccine(self, world):
         body = {
             "animal": str(world["animal"].id),
             "event_type": "revision",
             "applied_at": timezone.now().isoformat(),
             "treatment_cost": "0",
+            "responsible": str(world["admin"].id),
+            "hours_worked": "0",
         }
         res = world["client"].post(URL, body, format="json")
         assert res.status_code == 400
@@ -259,6 +277,8 @@ class TestEventTypes:
                 "applied_at": timezone.now().isoformat(),
                 "health_status_after": "enfermo",
                 "treatment_cost": "0",
+                "responsible": str(world["admin"].id),
+                "hours_worked": "0",
             },
             format="json",
         )
@@ -279,6 +299,8 @@ class TestEventTypes:
                 "applied_at": timezone.now().isoformat(),
                 "health_status_after": "fallecido",
                 "treatment_cost": "0",
+                "responsible": str(world["admin"].id),
+                "hours_worked": "0",
             },
             format="json",
         )
@@ -305,6 +327,31 @@ class TestEventTypes:
         med.refresh_from_db()
         assert med.quantity == Decimal("90")
 
+    def test_treatment_without_a_picked_medication_moves_no_stock(self, world):
+        med = Supply.objects.create(
+            tenant=world["tenant"],
+            facility=world["facility"],
+            name="Ivermectina",
+            category="medicamento",
+            quantity=Decimal("100"),
+            unit="ml",
+            unit_cost=Decimal("500"),
+        )
+        res = _post(
+            world,
+            event_type="tratamiento",
+            vaccine_name="Ivermectina",
+            dose_supply=None,
+            dose="10",
+        )
+        assert res.status_code == 201, res.data
+        med.refresh_from_db()
+        assert med.quantity == Decimal("100")
+        assert not StockMovement.objects.filter(supply=med).exists()
+        record = VaccineRecord.objects.get(pk=res.data["id"])
+        assert record.dose_supply_id is None
+        assert record.dose_quantity_used is None
+
     def test_review_cannot_discount_a_product(self, world):
         res = world["client"].post(
             URL,
@@ -315,6 +362,8 @@ class TestEventTypes:
                 "findings": "Ok",
                 "dose_supply": str(world["vaccine"].id),
                 "treatment_cost": "0",
+                "responsible": str(world["admin"].id),
+                "hours_worked": "0",
             },
             format="json",
         )
@@ -361,6 +410,7 @@ def test_hours_worked_saved_and_returned(world):
             "applied_at": timezone.now().isoformat(),
             "findings": "Revisión general",
             "treatment_cost": "0",
+            "responsible": str(world["admin"].id),
             "hours_worked": "2.50",
         },
         format="json",
@@ -369,3 +419,89 @@ def test_hours_worked_saved_and_returned(world):
     assert Decimal(res.data["hours_worked"]) == Decimal("2.50")
     record = VaccineRecord.objects.get(id=res.data["id"])
     assert record.hours_worked == Decimal("2.50")
+
+
+class TestResponsibleMustBeAVet:
+    """The responsible of a health event has the job title Veterinario."""
+
+    def _user(self, w, position):
+        return User.objects.create_user(
+            email=f"{position or 'none'}-{VaccineRecord.objects.count()}@ev.com",
+            password="pass1234",
+            tenant=w["tenant"],
+            role=User.Role.OPERATOR,
+            position=position,
+        )
+
+    @pytest.mark.parametrize("position", ["", "Operario", "Veterinaria auxiliar"])
+    def test_a_responsible_who_is_not_a_vet_is_refused(self, world, position):
+        user = self._user(world, position)
+
+        res = _post(world, responsible=str(user.id))
+
+        assert res.status_code == 400
+        assert res.data["errors"]["responsible"] == [
+            "El responsable debe tener el cargo Veterinario."
+        ]
+        assert not VaccineRecord.objects.filter(responsible=user).exists()
+
+    def test_the_position_is_compared_trimmed_and_case_insensitive(self, world):
+        user = self._user(world, "  VETERINARIO ")
+
+        res = _post(world, responsible=str(user.id))
+
+        assert res.status_code == 201, res.data
+        assert VaccineRecord.objects.get(id=res.data["id"]).responsible == user
+
+    def test_an_old_record_with_a_non_vet_responsible_still_saves(self, world):
+        res = _post(world)
+        assert res.status_code == 201, res.data
+        record = VaccineRecord.objects.get(id=res.data["id"])
+        non_vet = self._user(world, "Operario")
+        VaccineRecord.objects.filter(pk=record.pk).update(responsible=non_vet)
+
+        edit = world["client"].patch(
+            f"{URL}{record.pk}/",
+            {"notes": "Revisado", "responsible": str(non_vet.id)},
+            format="json",
+        )
+
+        assert edit.status_code == 200, edit.data
+        record.refresh_from_db()
+        assert record.notes == "Revisado"
+        assert record.responsible == non_vet
+
+    def test_changing_the_responsible_to_a_non_vet_is_refused(self, world):
+        res = _post(world)
+        assert res.status_code == 201, res.data
+        non_vet = self._user(world, "Operario")
+
+        edit = world["client"].patch(
+            f"{URL}{res.data['id']}/", {"responsible": str(non_vet.id)}, format="json"
+        )
+
+        assert edit.status_code == 400
+        assert "responsible" in edit.data["errors"]
+
+    def test_the_import_refuses_a_non_vet_responsible(self, world):
+        non_vet = self._user(world, "Operario")
+        row = {**_body(world, responsible=str(non_vet.id)), "applied_at": "2026-01-10"}
+
+        res = world["client"].post(f"{URL}import/", {"records": [row]}, format="json")
+
+        assert res.status_code == 400
+        assert "responsible" in res.data["errors"][0]["fields"]
+        assert not VaccineRecord.objects.filter(responsible=non_vet).exists()
+
+    def test_the_sync_push_refuses_a_non_vet_responsible(self, world):
+        import uuid
+
+        non_vet = self._user(world, "Operario")
+        record_id = str(uuid.uuid4())
+        body = {**_body(world, responsible=str(non_vet.id)), "id": record_id}
+
+        res = world["client"].post("/api/v1/sync/", {"vaccine_records": [body]}, format="json")
+
+        assert res.status_code in (200, 207), res.data
+        assert record_id not in res.data["accepted"]
+        assert not VaccineRecord.objects.filter(pk=record_id).exists()

@@ -10,10 +10,12 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
+from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility
 from finance.models import LoteCost, Payment, PurchaseItem, Supplier
 from finance.services import current_month_bounds
+from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply
 from production.models import ProductionBatch
 
@@ -69,6 +71,27 @@ def _post(client, path, payload):
     return resp.data
 
 
+def _eligible_worker(tenant, facility, client, email="worker@farm.test", batch=None):
+    account = User.objects.create_user(
+        email=email, password="pass1234", tenant=tenant, role=User.Role.OPERATOR
+    )
+    worker = _post(
+        client,
+        "workers",
+        {
+            "name": "Trabajador",
+            "facility": str(facility.id),
+            "user": str(account.pk),
+            "pay_type": "jornal",
+        },
+    )
+    batch = batch or _batch(tenant, facility)
+    batch.responsible = account
+    batch.hours_worked = Decimal("2")
+    batch.save(update_fields=["responsible", "hours_worked"])
+    return worker
+
+
 @pytest.fixture
 def farm(db):
     return _client()
@@ -102,6 +125,36 @@ def test_revenue_comes_only_from_registered_sales(farm):
     assert summary["ingresos_detalle"] == {"Queso": 100000.0}
 
 
+def test_summary_worked_hours_combine_production_and_health(farm):
+    tenant, facility, client = farm
+    batch = _batch(tenant, facility)
+    batch.hours_worked = Decimal("2")
+    batch.save(update_fields=["hours_worked"])
+    animal = Animal.objects.create(
+        tenant=tenant,
+        facility=facility,
+        code="BOV-HOURS",
+        name="Niebla",
+        type=Animal.Type.BOVINO,
+        breed="Holstein",
+        sex=Animal.Sex.HEMBRA,
+        birth_date=TODAY,
+        weight_kg=Decimal("300"),
+        location="Potrero",
+        purchase_price=Decimal("0"),
+    )
+    VaccineRecord.objects.create(
+        tenant=tenant,
+        animal=animal,
+        facility=facility,
+        applied_at=timezone.now(),
+        hours_worked=Decimal("3"),
+    )
+
+    summary = client.get(f"{BASE}/summary/").data
+    assert summary["horas_trabajadas"] == 5.0
+
+
 def test_sale_from_batch_uses_its_available_quantity_and_brings_cost_of_sales(farm):
     tenant, facility, client = farm
     supply = _supply(tenant, facility, quantity="10", unit_cost="2000")
@@ -111,6 +164,7 @@ def test_sale_from_batch_uses_its_available_quantity_and_brings_cost_of_sales(fa
         facility,
         supplies_used=[{"supply_id": str(supply.pk), "quantity": "10"}],
     )
+    worker = _eligible_worker(tenant, facility, client, "ordeño@farm.test", batch)
     _post(
         client,
         "expenses",
@@ -120,6 +174,7 @@ def test_sale_from_batch_uses_its_available_quantity_and_brings_cost_of_sales(fa
             "date": TODAY.isoformat(),
             "facility": str(facility.id),
             "amount": "30000",
+            "worker": worker["id"],
             "batch": str(batch.pk),
         },
     )
@@ -164,6 +219,7 @@ def test_partial_collection_and_payment_drive_cash_and_balances(farm):
             "unit_price": "10000",
         },
     )
+    worker = _eligible_worker(tenant, facility, client, "mayordomo@farm.test")
     expense = _post(
         client,
         "expenses",
@@ -175,6 +231,7 @@ def test_partial_collection_and_payment_drive_cash_and_balances(farm):
             "period_end": TODAY.isoformat(),
             "facility": str(facility.id),
             "amount": "80000",
+            "worker": worker["id"],
         },
     )
     _post(client, "payments", {"sale": sale["id"], "date": TODAY.isoformat(), "amount": "30000"})
@@ -313,12 +370,43 @@ def test_general_consumption_is_an_expense_at_unit_cost(farm):
 
 def test_workers_and_hours_are_recorded_without_cost(farm):
     tenant, facility, client = farm
+    account = User.objects.create_user(
+        email="pedro@farm.test", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
+    )
+    missing_user = client.post(
+        f"{BASE}/workers/",
+        {"name": "Sin cuenta", "facility": str(facility.id), "pay_type": "jornal"},
+        format="json",
+    )
+    assert missing_user.status_code == 400
+    assert "user" in missing_user.data["errors"]
     worker = _post(
         client,
         "workers",
-        {"name": "Pedro", "facility": str(facility.id), "pay_type": "jornal"},
+        {
+            "name": "Pedro",
+            "facility": str(facility.id),
+            "user": str(account.pk),
+            "pay_type": "jornal",
+        },
     )
-    assert worker["user"] is None
+    assert str(worker["user"]) == str(account.pk)
+    no_hours = client.post(
+        f"{BASE}/work-logs/",
+        {
+            "worker": worker["id"],
+            "facility": str(facility.id),
+            "date": TODAY.isoformat(),
+            "hours": "2",
+            "activity": "Apoyo en jornada de vacunación",
+        },
+        format="json",
+    )
+    assert no_hours.status_code == 400
+    batch = _batch(tenant, facility)
+    batch.responsible = account
+    batch.hours_worked = Decimal("2")
+    batch.save(update_fields=["responsible", "hours_worked"])
     log = _post(
         client,
         "work-logs",
@@ -331,6 +419,19 @@ def test_workers_and_hours_are_recorded_without_cost(farm):
         },
     )
     assert log["worker_name"] == "Pedro"
+    no_worker_expense = client.post(
+        f"{BASE}/expenses/",
+        {
+            "category": "jornal",
+            "description": "Jornal",
+            "facility": str(facility.id),
+            "date": TODAY.isoformat(),
+            "amount": "20000",
+        },
+        format="json",
+    )
+    assert no_worker_expense.status_code == 400
+    assert "worker" in no_worker_expense.data["errors"]
     summary = client.get(f"{BASE}/summary/").data
     assert summary["gastos"]["total"] == 0.0
     bad = client.post(
@@ -381,3 +482,46 @@ def test_batch_cost_lists_its_unit_cost(pro_farm):
     rows = rows["results"] if isinstance(rows, dict) else rows
     row = next(r for r in rows if r["batch"] == batch.pk)
     assert row["unit_cost"] == "250.00"
+
+
+def test_animal_profitability_is_refused_on_semilla(farm):
+    _, _, client = farm
+    assert client.get(f"{BASE}/animal-profitability/").status_code == 403
+
+
+def test_animal_profitability_is_available_and_scoped_by_facility(pro_farm):
+    tenant, facility, client = pro_farm
+    animal = Animal.objects.create(
+        tenant=tenant,
+        facility=facility,
+        code="BOV-1",
+        name="Luna",
+        type=Animal.Type.BOVINO,
+        breed="Holstein",
+        sex=Animal.Sex.HEMBRA,
+        birth_date=TODAY,
+        weight_kg=Decimal("300"),
+        location="Potrero",
+        purchase_price=Decimal("100000"),
+        acquired_at=TODAY,
+        exit_reason=Animal.ExitReason.VENTA,
+        sale_value=Decimal("160000"),
+        exited_at=TODAY,
+    )
+    VaccineRecord.objects.create(
+        tenant=tenant,
+        animal=animal,
+        facility=facility,
+        vaccine_name="Vitaminas",
+        applied_at=timezone.now(),
+        dose_quantity=Decimal("2"),
+        dose_unit_cost=Decimal("5000"),
+        treatment_cost=Decimal("25000"),
+    )
+    response = client.get(f"{BASE}/animal-profitability/", {"facility": str(facility.id)})
+    assert response.status_code == 200
+    assert response.data["count"] == 1
+    row = response.data["results"][0]
+    assert str(row["animal"]) == str(animal.pk)
+    assert row["costo_salud"] == 35000.0
+    assert row["utilidad"] == 25000.0

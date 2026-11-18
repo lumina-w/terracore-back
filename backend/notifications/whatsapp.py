@@ -78,8 +78,7 @@ def send_template(to_e164, template_name, params, language=None):
         raise WhatsAppError("WhatsApp no está configurado.", retryable=False)
 
     url = (
-        f"{_GRAPH_URL}/{settings.WHATSAPP_API_VERSION}/"
-        f"{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        f"{_GRAPH_URL}/{settings.WHATSAPP_API_VERSION}/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
     )
     payload = {
         "messaging_product": "whatsapp",

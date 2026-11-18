@@ -34,7 +34,15 @@ def admin(db):
     )
 
 
-BODY = {"full_name": "Nuevo Usuario", "email": "nuevo@invita.com", "role": "operator"}
+BODY = {
+    "full_name": "Nuevo Usuario",
+    "email": "nuevo@invita.com",
+    "role": "operator",
+    "phone": "+57 3001234567",
+    "position": "Operario",
+    "documento_tipo": "CC",
+    "documento": "1032000000",
+}
 
 
 @pytest.mark.django_db

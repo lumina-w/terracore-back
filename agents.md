@@ -1,6 +1,6 @@
 # agents.md — Reglas de Comportamiento del Agente
 
-Última actualización: 2026-10-04
+Última actualización: 2026-11-17
 
 ## Workflow de Tareas
 
@@ -91,6 +91,8 @@ fix/accounts-user-tenant-leak
 - Las alertas de `notifications/` salen también por WhatsApp (Cloud API de Meta) solo a quien lo activó en `/notifications/preferences/` (opt-in explícito, apagado por defecto)
 - Una notificación nueva con alerta pasa por `notify_admins` o llama a `dispatch_whatsapp`; el envío es la tarea Celery `notifications.tasks.send_whatsapp_notification` (queue `celery`)
 - Variables `WHATSAPP_*` (todas opcionales, falla cerrado sin `WHATSAPP_ENABLED=True`); nunca registrar token ni teléfono completo
+- `/notifications/whatsapp/webhook/` (sin JWT) recibe los estados de entrega de Meta: siempre verificar el reto con `WHATSAPP_WEBHOOK_VERIFY_TOKEN` y la firma `X-Hub-Signature-256` con `WHATSAPP_APP_SECRET` antes de procesar (`403` si falla)
+- Las mismas alertas salen por Web Push a la PWA (`notifications/webpush.py`, tarea `send_webpush_notification`, variables `WEBPUSH_*`, falla cerrado sin `WEBPUSH_ENABLED=True` y llaves VAPID); `notify_admins` llama a `dispatch_whatsapp` y `dispatch_webpush`
 - Configuración de Meta pendiente de la dueña: `docs/DEPLOYMENT.md § WhatsApp notifications`
 
 ## Contexto de Wompi
