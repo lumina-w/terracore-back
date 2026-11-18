@@ -211,8 +211,8 @@ def _only_row(user, facility=None):
     return rows[0]
 
 
-# Ingresos de una sede con k=1: lote 100 x 5 + venta de animal 800.
-REVENUE_A = Decimal("1300.00")
+# El precio del lote es estimado y no cuenta como ingreso hasta registrar su venta.
+REVENUE_A = Decimal("800.00")
 REVENUE_B = REVENUE_A * 10
 REVENUE_ALL = REVENUE_A * 111
 
@@ -329,7 +329,7 @@ class TestFacilityHistory:
         second = _only_row(world["boss"], a)
 
         assert second["id"] == first["id"]
-        assert Decimal(second["revenue_total"]) == REVENUE_A + Decimal("77.00")
+        assert Decimal(second["revenue_total"]) == REVENUE_A
         assert FinancialStatement.objects.for_tenant(tenant).count() == 3
         # Ni la fila consolidada ni la de la otra sede se tocaron.
         untouched = FinancialStatement.objects.for_tenant(tenant).exclude(facility=a)
@@ -355,7 +355,7 @@ class TestFacilityHistory:
 
         consolidated = _only_row(world["boss"])
 
-        assert Decimal(consolidated["revenue_total"]) == REVENUE_ALL + Decimal("77.00")
+        assert Decimal(consolidated["revenue_total"]) == REVENUE_ALL
         fresh = FinancialStatement.objects.for_tenant(tenant).get(facility=a)
         assert fresh.updated_at == stored.updated_at
         assert fresh.revenue_total == REVENUE_A

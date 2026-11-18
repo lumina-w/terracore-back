@@ -54,6 +54,8 @@ services:
         condition: service_healthy
     volumes:
       - media_data:/app/media
+      # Identity documents waiting for review: web only, never nginx.
+      - private_media:/app/private_media
     restart: unless-stopped
     logging: *app-logging
     healthcheck:
@@ -168,6 +170,8 @@ volumes:
     name: terracore_prod_postgres_data
   media_data:
     name: terracore_prod_media_data
+  private_media:
+    name: terracore_prod_private_media
 
 # Every service without an explicit `networks:` joins `default`; naming it keeps
 # the network out of the generic backend_default and matches terracore_stg_net.

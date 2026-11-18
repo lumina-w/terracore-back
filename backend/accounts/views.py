@@ -7,6 +7,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,6 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from core import plan_limits
 from core.permissions import IsAdminRole
 
+from .avatar import process_avatar
 from .models import PasswordResetToken, User
 from .serializers import (
     AcceptTermsSerializer,
@@ -23,6 +25,7 @@ from .serializers import (
     CustomTokenObtainPairSerializer,
     ForgotPasswordSerializer,
     GoogleOAuthSerializer,
+    LoginLocationSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
     SessionTokenRefreshSerializer,
@@ -44,12 +47,15 @@ from .services import (
     changes_peer_admin_protected_fields,
     generate_tokens_for_user,
     password_policy_errors,
+    record_login_location,
     record_terms_acceptance,
+    replace_avatar,
     set_new_password,
     terms_acceptance_required,
     touch_last_login_from_refresh,
     update_tenant_company,
 )
+from .verification import submit_verification, verification_status
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +81,22 @@ class RefreshView(TokenRefreshView):
             if token:
                 touch_last_login_from_refresh(token)
         return response
+
+
+@extend_schema(tags=["Auth"], request=LoginLocationSerializer, responses={201: None})
+class LoginLocationView(APIView):
+    """Guarda la ubicación aproximada autorizada durante el acceso actual."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = LoginLocationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        if user.tenant_id is None:
+            raise PermissionDenied()
+        record_login_location(user, **serializer.validated_data)
+        return Response(status=status.HTTP_201_CREATED)
 
 
 @extend_schema(
@@ -512,7 +534,10 @@ class MeView(APIView):
         serializer.is_valid(raise_exception=True)
         company_fields = None
         if request.user.role == User.Role.ADMIN and request.user.tenant:
-            company = CompanyProfileSerializer(data=request.data)
+            first = request.user.tenant.companies.order_by("created_at").first()
+            company = CompanyProfileSerializer(
+                data=request.data, context={"current_nit": first.nit if first else None}
+            )
             company.is_valid(raise_exception=True)
             company_fields = company.validated_data
         serializer.save()
@@ -529,16 +554,13 @@ class MeView(APIView):
 
 @extend_schema(tags=["Users"])
 class AcceptTermsView(APIView):
-    """Deja constancia de que el usuario aceptó los Términos y la Política de
-    privacidad. Es lo que apaga `terms_acceptance_required` de `users/me/` para las
-    cuentas que no la tenían (anteriores al cambio o invitadas por un admin)."""
+    """Records an authenticated user's acceptance of the legal documents."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         serializer = AcceptTermsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        # Idempotente: aceptar dos veces conserva la primera constancia.
         record_terms_acceptance(request.user)
         return Response(
             {
@@ -547,6 +569,57 @@ class AcceptTermsView(APIView):
                 "terms_accepted_at": request.user.terms_accepted_at,
             }
         )
+
+
+class MeAvatarView(APIView):
+    """Foto de perfil propia: `POST` (multipart, campo `avatar`) la cambia, `DELETE` la quita.
+
+    Cualquier rol, solo la suya. La validación y el recodificado viven en
+    `accounts/avatar.py`; lo guardado es siempre un WEBP nuevo con nombre aleatorio.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_avatar"
+
+    def post(self, request):
+        content = process_avatar(request.FILES.get("avatar"))
+        replace_avatar(request.user, content)
+        return Response(MeSerializer(request.user).data)
+
+    def delete(self, request):
+        replace_avatar(request.user, None)
+        return Response(MeSerializer(request.user).data)
+
+
+class VerificationView(APIView):
+    """Optional identity and NIT verification of the tenant, reviewed by hand by staff.
+
+    `GET` returns the status; `POST` (multipart: `id_front`, `id_back`, optional `rut`,
+    `consent=true`) sends the documents. Admin only. Logic in `accounts/verification.py`.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_verification"
+
+    def get_throttles(self):
+        # Reading the status is not limited; only sending documents is.
+        return super().get_throttles() if self.request.method == "POST" else []
+
+    def get(self, request):
+        return Response(verification_status(request.tenant))
+
+    def post(self, request):
+        consent = str(request.data.get("consent", "")).lower() in ("true", "1", "on")
+        submit_verification(
+            request.user,
+            id_front=request.FILES.get("id_front"),
+            id_back=request.FILES.get("id_back"),
+            rut=request.FILES.get("rut"),
+            consent=consent,
+        )
+        return Response(verification_status(request.tenant), status=201)
 
 
 @extend_schema(tags=["Companies"])
@@ -604,4 +677,22 @@ class ChangePasswordView(APIView):
         with transaction.atomic():
             set_new_password(request.user, new_pw)
             tokens = generate_tokens_for_user(request.user)
+        if request.user.tenant_id:
+            from notifications.models import TENANT_WIDE, Notification, notify_admins
+
+            actor_name = request.user.full_name or request.user.email
+            notify_admins(
+                tenant=request.user.tenant,
+                actor=request.user,
+                ntype=Notification.Type.PASSWORD_CHANGED,
+                titulo="Contraseña actualizada",
+                message=f"{actor_name} actualizó su contraseña",
+                metadata={
+                    "model": "user",
+                    "id": str(request.user.id),
+                    "action": "password_changed",
+                },
+                referencia_id=request.user.id,
+                facility_id=TENANT_WIDE,
+            )
         return Response({"detail": "Contraseña actualizada correctamente.", **tokens})

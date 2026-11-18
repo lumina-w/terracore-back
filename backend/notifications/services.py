@@ -15,13 +15,14 @@ from health.models import VaccineRecord
 from health.services import get_filtered_vaccine_records
 from inventory.models import Supply
 
-from . import whatsapp
+from . import webpush, whatsapp
 from .models import (
     TENANT_WIDE,
     WHATSAPP_CATEGORY_LABELS,
     WHATSAPP_CATEGORY_TYPES,
     Notification,
     NotificationPreference,
+    WebPushSubscription,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,44 @@ def _notify_tenant_admins(
         ]
     )
     dispatch_whatsapp(created)
+    dispatch_webpush(created)
+
+
+def notify_verification_result(req):
+    """Tells the tenant's active admins how the review of their documents ended."""
+    approved = req.status == "approved"
+    if approved:
+        titulo = "Verificación aprobada"
+        what = "tu identidad y el NIT" if req.includes_company else "tu identidad"
+        message = f"Revisamos tus documentos y verificamos {what}."
+    else:
+        titulo = "Verificación rechazada"
+        message = (
+            f"No pudimos verificar tus documentos: {req.rejection_reason} "
+            "Puedes enviarlos de nuevo desde tu perfil."
+        )
+    admins = User.objects.filter(tenant=req.tenant, role=User.Role.ADMIN, is_active=True)
+    created = Notification.objects.bulk_create(
+        [
+            Notification(
+                tenant=req.tenant,
+                recipient=admin,
+                actor=None,
+                type=(
+                    Notification.Type.VERIFICATION_APPROVED
+                    if approved
+                    else Notification.Type.VERIFICATION_REJECTED
+                ),
+                titulo=titulo,
+                message=message,
+                metadata={"includes_company": req.includes_company},
+                referencia_id=req.id,
+            )
+            for admin in admins
+        ]
+    )
+    dispatch_whatsapp(created)
+    dispatch_webpush(created)
 
 
 # ── Avisos de próxima dosis (VaccineRecord) ─────────────────────────────────
@@ -315,6 +354,8 @@ def serialize_preferences(user):
     pref = preference_for(user)
     e164, masked = phone_status(user)
     enabled = bool(pref and pref.whatsapp_enabled)
+    webpush_enabled = bool(pref and pref.webpush_enabled)
+    subs_count = WebPushSubscription.objects.filter(user=user).count()
     return {
         "whatsapp_available": whatsapp.is_configured(),
         "whatsapp_enabled": enabled,
@@ -331,14 +372,24 @@ def serialize_preferences(user):
         ),
         "phone_masked": masked,
         "phone_valid": e164 is not None,
+        "webpush_available": webpush.is_configured(),
+        "webpush_vapid_public_key": (
+            settings.WEBPUSH_VAPID_PUBLIC_KEY if webpush.is_configured() else ""
+        ),
+        "webpush_enabled": webpush_enabled,
+        "webpush_categories": (
+            list(pref.webpush_categories) if pref else list(WHATSAPP_CATEGORY_TYPES)
+        ),
+        "webpush_subscriptions_count": subs_count,
+        "webpush_active": bool(webpush_enabled and subs_count > 0 and user.role in _WHATSAPP_ROLES),
         "categories": whatsapp_category_options(),
     }
 
 
 def update_preferences(user, data):
-    """Aplica `whatsapp_enabled` y `whatsapp_categories` (parcial).
+    """Aplica preferencias de WhatsApp y Web Push (parcial).
 
-    Activar exige un teléfono válido y un rol que reciba notificaciones, y
+    Activar WhatsApp exige un teléfono válido y un rol que reciba notificaciones, y
     registra el consentimiento (fecha y número). Lanza `ValidationError` con el
     contrato de errores del proyecto.
     """
@@ -346,6 +397,9 @@ def update_preferences(user, data):
 
     enabled = data.get("whatsapp_enabled")
     categories = data.get("whatsapp_categories")
+    webpush_enabled = data.get("webpush_enabled")
+    webpush_categories = data.get("webpush_categories")
+
     if enabled is not None and not isinstance(enabled, bool):
         raise ValidationError(
             {"whatsapp_enabled": "Indica si activas o no los avisos (true o false)."}
@@ -358,6 +412,17 @@ def update_preferences(user, data):
                 {"whatsapp_categories": "Elige solo categorías de aviso válidas."}
             )
         categories = list(dict.fromkeys(categories))
+
+    if webpush_enabled is not None and not isinstance(webpush_enabled, bool):
+        raise ValidationError(
+            {"webpush_enabled": "Indica si activas o no los avisos del dispositivo (true o false)."}
+        )
+    if webpush_categories is not None:
+        if not isinstance(webpush_categories, list) or any(
+            c not in WHATSAPP_CATEGORY_TYPES for c in webpush_categories
+        ):
+            raise ValidationError({"webpush_categories": "Elige solo categorías de aviso válidas."})
+        webpush_categories = list(dict.fromkeys(webpush_categories))
 
     pref, _ = NotificationPreference.objects.get_or_create(
         user=user, defaults={"tenant": user.tenant}
@@ -386,6 +451,19 @@ def update_preferences(user, data):
     if categories is not None:
         pref.whatsapp_categories = categories
         update_fields.append("whatsapp_categories")
+
+    if webpush_enabled is True:
+        if user.role not in _WHATSAPP_ROLES:
+            raise ValidationError({"webpush_enabled": "Tu rol no recibe notificaciones."})
+        pref.webpush_enabled = True
+        update_fields.append("webpush_enabled")
+    elif webpush_enabled is False:
+        pref.webpush_enabled = False
+        update_fields.append("webpush_enabled")
+    if webpush_categories is not None:
+        pref.webpush_categories = webpush_categories
+        update_fields.append("webpush_categories")
+
     if update_fields:
         pref.save(update_fields=[*update_fields, "updated_at"])
     return serialize_preferences(user)
@@ -395,12 +473,14 @@ def whatsapp_target(notification):
     """Teléfono E.164 al que debe salir `notification`, o `None` si no debe salir.
 
     Reúne todas las condiciones (también las revisa la tarea al enviar, por si
-    algo cambió en la cola): categoría que sale, copia no leída (la del propio
-    autor nace leída), usuario activo con rol que recibe avisos, opt-in vigente,
+    algo cambió en la cola): categoría que sale, copia no leída y que no sea la del
+    propio autor (nadie recibe un WhatsApp de lo que acaba de hacer), usuario activo con rol que recibe avisos, opt-in vigente,
     categoría elegida y teléfono válido que sigue siendo el autorizado.
     """
     category = whatsapp_category(notification.type)
     if category is None or notification.read or notification.whatsapp_sent_at is not None:
+        return None
+    if notification.actor_id is not None and notification.actor_id == notification.recipient_id:
         return None
     user = notification.recipient
     if not user.is_active or user.role not in _WHATSAPP_ROLES:
@@ -457,8 +537,274 @@ def send_whatsapp_for(notification_id):
     category = whatsapp_category(notification.type)
     template = settings.WHATSAPP_TEMPLATES.get(category) or settings.WHATSAPP_TEMPLATE_DEFAULT
     title = notification.titulo or dict(Notification.Type.choices).get(notification.type, "Aviso")
-    whatsapp.send_template(to, template, [title, notification.message])
+    wamid = whatsapp.send_template(to, template, [title, notification.message]) or ""
     Notification.objects.filter(pk=notification.pk, whatsapp_sent_at__isnull=True).update(
-        whatsapp_sent_at=timezone.now()
+        whatsapp_sent_at=timezone.now(),
+        whatsapp_message_id=wamid[:128],
+        whatsapp_status=Notification.WhatsAppStatus.SENT,
     )
     return "sent"
+
+
+_WHATSAPP_STATUS_RANK = {
+    "": 0,
+    Notification.WhatsAppStatus.SENT: 1,
+    Notification.WhatsAppStatus.DELIVERED: 2,
+    Notification.WhatsAppStatus.READ: 3,
+}
+
+
+def apply_whatsapp_statuses(payload):
+    """Aplica los eventos de estado (`sent`, `delivered`, `read`, `failed`) del webhook de Meta.
+
+    Busca cada `Notification` por `whatsapp_message_id` (`wamid`) y avanza su
+    estado sin retroceder (`sent` -> `delivered` -> `read`; `failed` solo aplica
+    si aún no llegó a `delivered` ni `read`). Nunca escribe el número del
+    destinatario en los logs. Devuelve cuántas filas se actualizaron.
+    """
+    if not isinstance(payload, dict):
+        return 0
+
+    now = timezone.now()
+    updated_count = 0
+    entries = payload.get("entry")
+    if not isinstance(entries, list):
+        return 0
+
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        changes = entry.get("changes")
+        if not isinstance(changes, list):
+            continue
+        for change in changes:
+            if not isinstance(change, dict):
+                continue
+            value = change.get("value")
+            if not isinstance(value, dict):
+                continue
+            statuses = value.get("statuses")
+            if not isinstance(statuses, list):
+                continue
+            for item in statuses:
+                if not isinstance(item, dict):
+                    continue
+                wamid = str(item.get("id") or "").strip()[:128]
+                raw_status = str(item.get("status") or "").strip().lower()
+                if not wamid or raw_status not in Notification.WhatsAppStatus.values:
+                    continue
+
+                notification = Notification.objects.filter(whatsapp_message_id=wamid).first()
+                if notification is None:
+                    continue
+
+                current = notification.whatsapp_status or ""
+                update_fields = []
+
+                if raw_status == Notification.WhatsAppStatus.FAILED:
+                    if current in (
+                        Notification.WhatsAppStatus.DELIVERED,
+                        Notification.WhatsAppStatus.READ,
+                    ):
+                        continue
+                    errors = item.get("errors")
+                    error_code = ""
+                    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+                        code_val = errors[0].get("code")
+                        if code_val is not None:
+                            error_code = str(code_val)[:32]
+                    if current != Notification.WhatsAppStatus.FAILED:
+                        notification.whatsapp_status = Notification.WhatsAppStatus.FAILED
+                        update_fields.append("whatsapp_status")
+                    if error_code and notification.whatsapp_error_code != error_code:
+                        notification.whatsapp_error_code = error_code
+                        update_fields.append("whatsapp_error_code")
+                    if update_fields:
+                        notification.save(update_fields=update_fields)
+                        updated_count += 1
+                        logger.warning(
+                            "WhatsApp: entrega fallida para notificación %s (código Meta %s)",
+                            notification.pk,
+                            error_code or "desconocido",
+                        )
+                    continue
+
+                if current == Notification.WhatsAppStatus.FAILED:
+                    continue
+
+                if _WHATSAPP_STATUS_RANK.get(raw_status, 0) > _WHATSAPP_STATUS_RANK.get(current, 0):
+                    notification.whatsapp_status = raw_status
+                    update_fields.append("whatsapp_status")
+
+                if (
+                    raw_status
+                    in (
+                        Notification.WhatsAppStatus.DELIVERED,
+                        Notification.WhatsAppStatus.READ,
+                    )
+                    and notification.whatsapp_delivered_at is None
+                ):
+                    notification.whatsapp_delivered_at = now
+                    update_fields.append("whatsapp_delivered_at")
+
+                if (
+                    raw_status == Notification.WhatsAppStatus.READ
+                    and notification.whatsapp_read_at is None
+                ):
+                    notification.whatsapp_read_at = now
+                    update_fields.append("whatsapp_read_at")
+
+                if update_fields:
+                    notification.save(update_fields=update_fields)
+                    updated_count += 1
+
+    return updated_count
+
+
+# ── Web Push (PWA instalada) ────────────────────────────────────────────────
+
+
+def subscribe_webpush(user, data, user_agent=""):
+    """Registra o actualiza la suscripción Web Push de un dispositivo y activa el opt-in."""
+    from rest_framework.exceptions import ValidationError
+
+    if user.role not in _WHATSAPP_ROLES:
+        raise ValidationError({"webpush_enabled": "Tu rol no recibe notificaciones."})
+    if not isinstance(data, dict):
+        raise ValidationError({"detail": "Datos de suscripción inválidos."})
+
+    raw_endpoint = data.get("endpoint")
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    raw_p256dh = keys.get("p256dh") or data.get("p256dh")
+    raw_auth = keys.get("auth") or data.get("auth")
+    try:
+        endpoint, p256dh, auth = webpush.validate_subscription_keys(
+            str(raw_endpoint or ""),
+            str(raw_p256dh or ""),
+            str(raw_auth or ""),
+        )
+    except ValueError as exc:
+        raise ValidationError({"endpoint": str(exc)}) from None
+
+    WebPushSubscription.objects.update_or_create(
+        endpoint=endpoint,
+        defaults={
+            "tenant": user.tenant,
+            "user": user,
+            "p256dh": p256dh,
+            "auth": auth,
+            "user_agent": str(user_agent or "")[:255],
+        },
+    )
+    pref, _ = NotificationPreference.objects.get_or_create(
+        user=user, defaults={"tenant": user.tenant}
+    )
+    if not pref.webpush_enabled:
+        pref.webpush_enabled = True
+        pref.save(update_fields=["webpush_enabled", "updated_at"])
+    return serialize_preferences(user)
+
+
+def unsubscribe_webpush(user, data):
+    """Elimina la suscripción Web Push de un dispositivo (o todas si no viene `endpoint`)."""
+    endpoint = ""
+    if isinstance(data, dict):
+        endpoint = str(data.get("endpoint") or "").strip()
+    qs = WebPushSubscription.objects.filter(user=user)
+    if endpoint:
+        qs = qs.filter(endpoint=endpoint)
+    qs.delete()
+
+    if not WebPushSubscription.objects.filter(user=user).exists():
+        pref = preference_for(user)
+        if pref and pref.webpush_enabled:
+            pref.webpush_enabled = False
+            pref.save(update_fields=["webpush_enabled", "updated_at"])
+    return serialize_preferences(user)
+
+
+def webpush_subscriptions_for(notification):
+    """Suscripciones Web Push a las que debe salir `notification`, o `[]` si no aplica."""
+    category = whatsapp_category(notification.type)
+    if category is None or notification.read or notification.webpush_sent_at is not None:
+        return []
+    if notification.actor_id is not None and notification.actor_id == notification.recipient_id:
+        return []
+    user = notification.recipient
+    if not user.is_active or user.role not in _WHATSAPP_ROLES:
+        return []
+    pref = preference_for(user)
+    if pref is None or not pref.webpush_enabled or category not in (pref.webpush_categories or []):
+        return []
+    return list(WebPushSubscription.objects.filter(user=user))
+
+
+def dispatch_webpush(notifications):
+    """Encola el envío por Web Push de las notificaciones que correspondan."""
+    if not webpush.is_configured():
+        return
+    try:
+        from django.db import transaction
+
+        from .tasks import send_webpush_notification
+
+        for notification in notifications:
+            if whatsapp_category(notification.type) is None:
+                continue
+            transaction.on_commit(
+                lambda pk=str(notification.pk): send_webpush_notification.delay(pk)
+            )
+    except Exception:
+        logger.exception("No se pudo encolar el envío por Web Push")
+
+
+def send_webpush_for(notification_id):
+    """Envía una notificación por Web Push a los dispositivos suscritos del destinatario.
+
+    Devuelve `"sent"` o `"skipped"`. Elimina suscripciones que contesten 404/410
+    y relanza `webpush.WebPushError` si todas fallan y alguna es reintentable.
+    """
+    notification = (
+        Notification.objects.select_related("recipient").filter(pk=notification_id).first()
+    )
+    if notification is None or not webpush.is_configured():
+        return "skipped"
+    subscriptions = webpush_subscriptions_for(notification)
+    if not subscriptions:
+        return "skipped"
+
+    title = notification.titulo or dict(Notification.Type.choices).get(notification.type, "Aviso")
+    payload = {
+        "id": str(notification.pk),
+        "type": notification.type,
+        "title": title,
+        "body": notification.message,
+        "url": "/actividad",
+    }
+
+    sent_any = False
+    retryable_exc = None
+    last_exc = None
+    for sub in subscriptions:
+        try:
+            webpush.send_webpush(sub.endpoint, sub.p256dh, sub.auth, payload)
+            sent_any = True
+        except webpush.WebPushError as exc:
+            if exc.gone:
+                sub.delete()
+                continue
+            last_exc = exc
+            if exc.retryable:
+                retryable_exc = exc
+
+    if sent_any:
+        Notification.objects.filter(pk=notification.pk, webpush_sent_at__isnull=True).update(
+            webpush_sent_at=timezone.now()
+        )
+        return "sent"
+
+    if retryable_exc is not None:
+        raise retryable_exc
+    if last_exc is not None:
+        raise last_exc
+    return "skipped"

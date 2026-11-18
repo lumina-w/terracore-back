@@ -19,7 +19,8 @@ Pillow==13.0.0
 django-apscheduler==0.7.0
 requests==2.34.2
 celery==5.6.3
-redis==5.3.1
+kombu==5.7.0
+redis==8.1.0
 django-celery-beat==2.9.0
 django-celery-results==2.6.0
 openpyxl==3.1.5

@@ -49,6 +49,8 @@ services:
         condition: service_healthy
     volumes:
       - media_data_stg:/app/media
+      # Identity documents waiting for review: web only, never nginx.
+      - private_media_stg:/app/private_media
     restart: unless-stopped
     logging: *app-logging
     healthcheck:
@@ -177,6 +179,8 @@ volumes:
     name: terracore_stg_postgres_data
   media_data_stg:
     name: terracore_stg_media_data
+  private_media_stg:
+    name: terracore_stg_private_media
 
 networks:
   terracore_stg_net:

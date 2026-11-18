@@ -109,6 +109,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+# Identity documents sent for verification. Never under MEDIA_ROOT, which nginx serves
+# publicly: nothing serves this directory (see accounts/verification.py).
+PRIVATE_MEDIA_ROOT = os.environ.get("PRIVATE_MEDIA_ROOT", os.path.join(BASE_DIR, "private_media"))
+# The avatar endpoint caps photos at 2 MB itself (`accounts/avatar.py`); this keeps any
+# other multipart body from being buffered in memory past that.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -138,6 +144,9 @@ REST_FRAMEWORK = {
         "auth_logout": "30/min",
         "billing_referral": "20/hour",
         "billing_payment_method": "10/hour",
+        "profile_avatar": "20/hour",
+        "profile_verification": "10/hour",
+        "whatsapp_webhook": "300/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -266,8 +275,17 @@ WHATSAPP_TEMPLATE_LANGUAGE = config("WHATSAPP_TEMPLATE_LANGUAGE", default="es")
 WHATSAPP_TEMPLATE_DEFAULT = config("WHATSAPP_TEMPLATE_DEFAULT", default="terracore_alerta")
 WHATSAPP_TEMPLATES = {
     category: config(f"WHATSAPP_TEMPLATE_{category.upper()}", default=WHATSAPP_TEMPLATE_DEFAULT)
-    for category in ("stock", "vaccines", "animal_health", "finance", "billing")
+    for category in ("stock", "vaccines", "animal_health", "finance", "billing", "verification")
 }
+WHATSAPP_WEBHOOK_VERIFY_TOKEN = config("WHATSAPP_WEBHOOK_VERIFY_TOKEN", default="")
+WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
+
+# Web Push (PWA instalada, RFC 8030 / 8291 / 8292). Sin `WEBPUSH_ENABLED` y las
+# llaves VAPID, no se envía nada (falla cerrado).
+WEBPUSH_ENABLED = config("WEBPUSH_ENABLED", cast=bool, default=False)
+WEBPUSH_VAPID_PUBLIC_KEY = config("WEBPUSH_VAPID_PUBLIC_KEY", default="")
+WEBPUSH_VAPID_PRIVATE_KEY = config("WEBPUSH_VAPID_PRIVATE_KEY", default="")
+WEBPUSH_VAPID_SUBJECT = config("WEBPUSH_VAPID_SUBJECT", default="mailto:noreply@terracoreapp.co")
 
 # Celery
 from celery.schedules import crontab  # noqa: E402
@@ -371,6 +389,11 @@ CACHES = {
 }
 
 # Wompi
+# Plans a tenant can be moved to (license code at registration or in billing/activate/).
+# Production sells only Semilla until the owner opens the others; local, staging and
+# tests open all three by default. A tenant already on a plan keeps it.
+SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla")
+
 WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
 WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
 WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")

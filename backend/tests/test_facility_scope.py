@@ -12,7 +12,7 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility
-from finance.models import LossRecord, Purchase, Supplier
+from finance.models import LossRecord, Purchase, Sale, Supplier
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
@@ -316,12 +316,25 @@ class TestDashboardScope:
         assert _api(user).get(DASHBOARD_URL, {"facility": "0" * 32}).status_code == 400
 
 
+def _sale(tenant, facility, quantity, unit_price):
+    """A registered sale: the only source of revenue."""
+    return Sale.objects.create(
+        tenant=tenant,
+        facility=facility,
+        date=date.today(),
+        product="leche",
+        quantity=Decimal(quantity),
+        unit_price=Decimal(unit_price),
+        total=Decimal(quantity) * Decimal(unit_price),
+    )
+
+
 @pytest.mark.django_db
 class TestFinanceScope:
     def test_summary_revenue_scoped_to_the_facility(self, scoped):
         tenant, user, north, south = scoped
-        _batch(tenant, facility=north, quantity="100.00", sale_price="2000.00")
-        _batch(tenant, facility=south, quantity="500.00", sale_price="2000.00")
+        _sale(tenant, facility=north, quantity="100.00", unit_price="2000.00")
+        _sale(tenant, facility=south, quantity="500.00", unit_price="2000.00")
         resp = _api(user).get(SUMMARY_URL, {"facility": str(north.id)})
         assert resp.status_code == 200
         assert resp.data["ingresos_mes"] == 200000.0
@@ -329,8 +342,8 @@ class TestFinanceScope:
 
     def test_summary_without_facility_is_consolidated(self, scoped):
         tenant, user, north, south = scoped
-        _batch(tenant, facility=north, quantity="100.00", sale_price="2000.00")
-        _batch(tenant, facility=south, quantity="500.00", sale_price="2000.00")
+        _sale(tenant, facility=north, quantity="100.00", unit_price="2000.00")
+        _sale(tenant, facility=south, quantity="500.00", unit_price="2000.00")
         resp = _api(user).get(SUMMARY_URL)
         assert resp.data["ingresos_mes"] == 1200000.0
         assert resp.data["facility"] is None
@@ -363,7 +376,7 @@ class TestFinanceScope:
 
     def test_records_without_facility_only_show_consolidated(self, scoped):
         tenant, user, north, _ = scoped
-        _batch(tenant, facility=None, quantity="100.00", sale_price="2000.00")
+        _sale(tenant, facility=None, quantity="100.00", unit_price="2000.00")
         scoped_resp = _api(user).get(SUMMARY_URL, {"facility": str(north.id)})
         assert scoped_resp.data["ingresos_mes"] == 0.0
         assert _api(user).get(SUMMARY_URL).data["ingresos_mes"] == 200000.0
@@ -488,8 +501,8 @@ class TestPersistenceGuard:
 
         assert scoped_stmt.pk != consolidated.pk
         assert scoped_stmt.facility_id == north.id
-        assert scoped_stmt.revenue_total == Decimal("1000.00")
+        assert scoped_stmt.revenue_total == Decimal("0.00")
         consolidated.refresh_from_db()
         assert consolidated.facility_id is None
-        assert consolidated.revenue_total == Decimal("1007.00")
+        assert consolidated.revenue_total == Decimal("0.00")
         assert FinancialStatement.objects.for_tenant(tenant).count() == 2

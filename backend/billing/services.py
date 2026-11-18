@@ -2,12 +2,13 @@ import logging
 from datetime import timedelta
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
 from accounts.models import User
-from core.models import ReferralCode, Tenant
+from core.models import TRIAL_DAYS, ReferralCode, Tenant
 
 from . import wompi_service
 from .models import LicenseCode, Payment, PaymentMethod
@@ -16,10 +17,6 @@ logger = logging.getLogger(__name__)
 
 
 CANCELLATION_NOTICE_DAYS = 30
-
-# Días de la prueba gratuita. Corre desde el registro, con o sin tarjeta (ver
-# `start_trial`): es lo que promete la landing, "14 días sin tarjeta".
-TRIAL_DAYS = 14
 
 # Días que cubre un cobro aprobado.
 PAID_PERIOD_DAYS = 30
@@ -170,6 +167,16 @@ def referral_editable(tenant) -> bool:
     return not Payment.objects.filter(tenant=tenant, status=Payment.Status.APPROVED).exists()
 
 
+class PlanNotSellable(Exception):
+    """A license for a plan that is not open for sale yet (`SELLABLE_PLANS`)."""
+
+    detail = "Este plan todavía no está disponible. Por ahora solo se activa el plan Semilla."
+
+
+def plan_is_sellable(plan) -> bool:
+    return str(plan).lower() in {p.strip().lower() for p in settings.SELLABLE_PLANS}
+
+
 def redeem_license(tenant, code: str):
     """Canjea el código de licencia `code` para `tenant`.
 
@@ -186,6 +193,10 @@ def redeem_license(tenant, code: str):
             license_code = LicenseCode.objects.select_for_update().get(code=code, is_used=False)
         except LicenseCode.DoesNotExist:
             return None
+
+        # Checked before the code is used up, so it can be redeemed once the plan opens.
+        if not plan_is_sellable(license_code.plan):
+            raise PlanNotSellable()
 
         activate_license(tenant, license_code.plan)
 
@@ -213,6 +224,8 @@ def activate_license(tenant, plan) -> None:
     cancelar en su siguiente corrida, y con una fecha de cobro pendiente el
     dispatcher cobraba la tarjeta vieja y un rechazo lo devolvía a `past_due`.
     """
+    if not plan_is_sellable(plan):
+        raise PlanNotSellable()
     tenant.plan = plan
     tenant.trial_ends_at = None
     tenant.active = True
@@ -426,8 +439,7 @@ def register_payment_method(
                 "payment_source_rejected",
             ) from exc
         raise PaymentMethodError(
-            "No pudimos comunicarnos con la pasarela de pagos. "
-            "Inténtalo de nuevo en unos minutos.",
+            "No pudimos comunicarnos con la pasarela de pagos. Inténtalo de nuevo en unos minutos.",
             "payment_gateway_error",
             502,
         ) from exc
@@ -487,13 +499,9 @@ def save_payment_method(
     Es el paso de base de datos de `register_payment_method`, que es quien
     habla con Wompi.
 
-    No toca una prueba que ya corre: desde que el registro fija `trial_ends_at`
-    (`start_trial`), agregar la tarjeta no la reinicia ni la alarga. Solo un
-    tenant en `trial` sin fecha, registrado antes de ese cambio, la abre aquí
-    con su primera tarjeta, como hacía siempre.
+    No toca la prueba: toda prueba tiene fecha desde que se abre (`start_trial`,
+    `Tenant.save`), así que agregar la tarjeta no la reinicia ni la alarga.
     """
-    is_first_card = not PaymentMethod.objects.filter(tenant=tenant).exists()
-
     pm, _ = PaymentMethod.objects.update_or_create(
         tenant=tenant,
         defaults={
@@ -503,10 +511,6 @@ def save_payment_method(
             "card_brand": card_brand.upper(),
         },
     )
-
-    if is_first_card and tenant.billing_status == "trial" and tenant.trial_ends_at is None:
-        tenant.trial_ends_at = timezone.now() + timedelta(days=TRIAL_DAYS)
-        tenant.save(update_fields=["trial_ends_at"])
 
     return pm
 

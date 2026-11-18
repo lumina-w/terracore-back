@@ -8,11 +8,11 @@ from rest_framework.response import Response
 from core import plan_limits as plan_limits_module
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
-from core.permissions import IsAdminRole, IsSafeMethodOnly
+from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
-from .models import Facility, UserFacilityPermission
-from .serializers import FacilitySerializer, UserFacilityPermissionSerializer
-from .services import delete_facility, save_facility
+from .models import Facility, Location, UserFacilityPermission
+from .serializers import FacilitySerializer, LocationSerializer, UserFacilityPermissionSerializer
+from .services import delete_facility, save_facility, save_location, scope_to_permitted_facilities
 
 # Tope de sedes por plan: vive en `core.plan_limits` (semilla 1, profesional 5,
 # enterprise sin límite). Se re-exporta aquí porque los tests y otros módulos lo
@@ -107,3 +107,43 @@ class UserFacilityPermissionViewSet(
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "UserFacilityPermission", instance.pk)
         instance.delete()
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["Facilities"]),
+    create=extend_schema(tags=["Facilities"]),
+    retrieve=extend_schema(tags=["Facilities"]),
+    update=extend_schema(tags=["Facilities"]),
+    partial_update=extend_schema(tags=["Facilities"]),
+    destroy=extend_schema(tags=["Facilities"]),
+)
+class LocationViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    """Places inside each facility (Potrero 1, Gallinero 2), shared by Animales,
+    Cultivos, Insumos and Producción. Renaming one renames it in every record
+    (`save_location`); deleting one only takes it off the list."""
+
+    serializer_class = LocationSerializer
+    permission_classes = [IsAuthenticated, IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly]
+    queryset = Location.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        qs = Location.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+        qs = scope_to_permitted_facilities(qs, self.request.user)
+        if self.request.query_params.get("facility"):
+            qs = qs.filter(facility_id=self.request.query_params["facility"])
+        return qs
+
+    def perform_create(self, serializer):
+        instance = save_location(serializer, tenant=self.request.tenant)
+        log_action(self.request.user, "CREATE", "Location", instance.pk)
+
+    def perform_update(self, serializer):
+        instance = save_location(serializer, version=next_version())
+        log_action(self.request.user, "UPDATE", "Location", instance.pk)
+
+    def perform_destroy(self, instance):
+        instance.soft_delete()
+        log_action(self.request.user, "DELETE", "Location", instance.pk)

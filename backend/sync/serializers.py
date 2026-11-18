@@ -20,21 +20,36 @@ from animals.serializers import AnimalSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from crops.models import Crop
 from crops.serializers import CropSerializer
-from facilities.models import Facility
-from facilities.serializers import FacilitySerializer
-from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+from facilities.models import Facility, Location
+from facilities.serializers import FacilitySerializer, LocationSerializer
+from finance.models import (
+    Expense,
+    LossRecord,
+    Payment,
+    Purchase,
+    PurchaseItem,
+    Sale,
+    Supplier,
+    Worker,
+    WorkLog,
+)
 from finance.serializers import (
+    ExpenseSerializer,
     LossRecordSerializer,
+    PaymentSerializer,
     PurchaseItemSerializer,
     PurchaseSerializer,
+    SaleSerializer,
     SupplierSerializer,
+    WorkerSerializer,
+    WorkLogSerializer,
 )
 from health.models import VaccineRecord
 from health.serializers import VaccineRecordSerializer
-from inventory.models import Supply, Tool
-from inventory.serializers import SupplySerializer, ToolSerializer
-from production.models import ProductionBatch
-from production.serializers import ProductionBatchSerializer
+from inventory.models import Supply, Tool, ToolMaintenance
+from inventory.serializers import SupplySerializer, ToolMaintenanceSerializer, ToolSerializer
+from production.models import BatchMovement, ProductionBatch
+from production.serializers import BatchMovementSerializer, ProductionBatchSerializer
 
 
 def _with_fields(base_fields, *extra):
@@ -119,6 +134,41 @@ class LossRecordSyncSerializer(serializers.ModelSerializer):
         read_only_fields = ("tenant",)
 
 
+class WorkerSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Worker
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class ExpenseSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Expense
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class WorkLogSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = WorkLog
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class SaleSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Sale
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class PaymentSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Payment
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
 class PurchaseItemSyncSerializer(serializers.ModelSerializer):
     class Meta:
         model = PurchaseItem
@@ -152,6 +202,17 @@ class SupplySyncWriteSerializer(SupplySerializer):
 class ToolSyncWriteSerializer(ToolSerializer):
     """Hereda de `ToolSerializer`, que ya expone `purchase_cost` y `maintenance_cost`
     (obligatorios al crear): el costo cargado sin conexión se guarda y no se pierde."""
+
+
+class ToolMaintenanceSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = ToolMaintenance
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class ToolMaintenanceSyncWriteSerializer(ToolMaintenanceSerializer):
+    pass
 
 
 class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):
@@ -233,3 +294,45 @@ class PurchaseSyncWriteSerializer(PurchaseSerializer):
         if taken.exists():
             raise serializers.ValidationError("Uno de los ítems no se pudo guardar.")
         return value
+
+
+class WorkerSyncWriteSerializer(WorkerSerializer):
+    pass
+
+
+class ExpenseSyncWriteSerializer(ExpenseSerializer):
+    pass
+
+
+class WorkLogSyncWriteSerializer(WorkLogSerializer):
+    pass
+
+
+class SaleSyncWriteSerializer(SaleSerializer):
+    pass
+
+
+class PaymentSyncWriteSerializer(PaymentSerializer):
+    pass
+
+
+class BatchMovementSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = BatchMovement
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class BatchMovementSyncWriteSerializer(BatchMovementSerializer):
+    pass
+
+
+class LocationSyncSerializer(serializers.ModelSerializer):
+    class Meta(_SyncMeta):
+        model = Location
+        fields = "__all__"
+        read_only_fields = ("tenant",)
+
+
+class LocationSyncWriteSerializer(LocationSerializer):
+    pass

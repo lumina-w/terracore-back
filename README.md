@@ -4,11 +4,11 @@
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
 > animal / crop / inventory / production / health management, facilities, finance,
-> subscription billing, notifications (in-app and WhatsApp), offline sync,
-> analytics, and 2,031 automated tests.
+> subscription billing, notifications (in-app, WhatsApp and Web Push), offline sync,
+> analytics, and 3,149 automated tests.
 > Deploys to Hostinger VPS via Docker + Nginx.
 
-Last updated: 2026-10-04
+Last updated: 2026-11-17
 
 [![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
 [![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
@@ -45,13 +45,13 @@ Last updated: 2026-10-04
 | **Cache** | Redis 7 through Django's built-in Redis backend (the Celery Redis, another database): DRF throttle counters shared by all workers |
 | **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
 | **Payments** | Wompi (payment sources for the monthly charge, signed event webhook, polling of pending transactions) |
-| **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in; sent by a Celery task |
+| **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in and a signed delivery-status webhook; Web Push (VAPID) to the installed PWA; both sent by Celery tasks |
 | **Spreadsheets** | `openpyxl` (read-only, `data_only`) for `.xlsx` imports |
 | **WSGI Server** | Gunicorn |
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (1,999 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (3,099 passing, 9 xfailed) |
 
 ## Features
 
@@ -74,11 +74,11 @@ Last updated: 2026-10-04
 - **Production Management**: Batch/lot tracking, input/output ratios, cost tracking
 - **Health Management**: Vaccine schedules, expired/upcoming alerts
 - **Facilities**: Facility CRUD, per-user facility permissions, cap per plan. A facility is mandatory to create records (REST, CSV/Excel import and `/sync/`, `400 facility_required`); older records without one stay editable
-- **Notifications**: Event-driven activity feed (post_save signals) and, optionally, WhatsApp alerts (explicit opt-in per user, `GET/PATCH /notifications/preferences/`, Celery task with retries)
+- **Notifications**: Event-driven activity feed (post_save signals) and, optionally, WhatsApp and Web Push alerts (explicit opt-in per user, `GET/PATCH /notifications/preferences/`, Celery tasks with retries)
 - **Bulk import**: CSV (`records` list) or Excel `.xlsx` (multipart `file`) on animals, crops, supplies, tools, production and health imports
 - **User management**: an admin cannot change the role or state of, or delete, another admin (`403`)
 - **Dashboard**: Aggregated read-only metrics
-- **Finance**: Financial statements, lot costs, losses, suppliers, purchases; CRUD gated per plan
+- **Finance**: Financial statements (result, cash and balances), lot costs, losses, suppliers, purchases, sales, expenses, payments, workers and work logs; CRUD gated per plan
 - **Billing**: License code activation, Wompi subscriptions (payment sources, integrity-signed charges, signed webhook plus polling), trials and scheduled cancellation
 - **Exports**: CSV export with a request / approve / reject / consume flow, Profesional and Enterprise only
 - **Offline sync**: Batch push/pull endpoint for the mobile client
@@ -197,6 +197,9 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `WHATSAPP_ENABLED` | No | Master switch for WhatsApp alerts, `False` by default (nothing is sent without it) |
 | `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta System User token (secret) and the sender number's id |
 | `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | WhatsApp | Verify token of Meta's webhook challenge and App Secret for its `X-Hub-Signature-256`; empty rejects the webhook |
+| `WEBPUSH_ENABLED` / `WEBPUSH_VAPID_PUBLIC_KEY` / `WEBPUSH_VAPID_PRIVATE_KEY` / `WEBPUSH_VAPID_SUBJECT` | No | Web Push switch (`False` by default) and VAPID keypair; nothing is sent without them |
+| `PRIVATE_MEDIA_ROOT` | No | Directory of identity documents sent for verification (default `backend/private_media`, never served) |
 
 ## API Reference
 
@@ -219,17 +222,20 @@ Full error contract in [docs/API.md § Response Format](docs/API.md) and Swagger
 |--------|------|:----:|-------------|
 | `POST` | `/register/` | No | Register + send confirmation email |
 | `POST` | `/login/` | No | Login — returns access + refresh |
+| `POST` | `/login-locations/` | Yes | Record the approximate location the user authorized at login |
 | `POST` | `/refresh/` | No | Rotate refresh token |
 | `POST` | `/logout/` | Yes | Blacklist refresh token |
 | `POST` | `/forgot-password/` | No | Send password reset email |
 | `POST` | `/reset-password/` | No | Confirm password reset |
 | `POST` | `/confirm-email/` | No | Verify email from link |
 | `GET/PATCH` | `/users/me/` | Yes | Authenticated user profile |
+| `POST/DELETE` | `/users/me/avatar/` | Yes | Upload (re-encoded to WEBP) or remove own profile photo |
 | `POST` | `/users/me/change-password/` | Yes | Change own password |
 | `GET/POST` | `/users/` | Yes | List / invite users of the tenant |
 | `GET/PATCH/DELETE` | `/users/{id}/` | Yes | Manage a user of the tenant |
 | `POST` | `/users/{id}/reset-password/` | Yes | Admin-triggered password reset |
 | `GET/POST` | `/companies/` | Yes | Tenant company data |
+| `GET/POST` | `/verification/` | Yes | Optional identity and NIT verification (admin), reviewed by staff |
 | `POST` | `/google/` | No | Google OAuth |
 | `POST` | `/resend-confirmation/` | No | Re-send confirmation email |
 
@@ -239,8 +245,9 @@ Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
 
 ### Crops: `/api/v1/crops/`
 
-Same shape as animals, plus `POST /import/`. `type` is one of `platano`, `cacao`, `maiz`,
-`cafe`, `hortalizas` or `otro`.
+Same shape as animals, plus `POST /import/`. `type` is the crop category (`cereales`,
+`leguminosas`, `hortalizas`, `frutales`, `raices`, `oleaginosas`, `bebidas`, `azucareros`,
+`forrajeros`, `fibra`, `aromaticas`, `ornamentales` or `otro`); `name` and `location` are free text.
 
 ### Bulk import: `POST .../import/`
 
@@ -257,7 +264,8 @@ Importación desde Excel and § Sede obligatoria.
 
 ### Production — `/api/v1/production/`
 
-Standard CRUD on batches.
+Standard CRUD on batches (`/batches/`, plus `bulk-delete/`, `import/` and `{id}/void/`), and
+`GET/POST /movements/`, `DELETE /movements/{id}/` for stock exits and adjustments of a batch.
 
 ### Health — `/api/v1/health/`
 
@@ -272,12 +280,15 @@ tables and their migrations remain, untouched.
 ### Facilities: `/api/v1/facilities/`
 
 Standard CRUD on facilities, plus `GET/POST /permissions/` and
-`GET/PATCH/DELETE /permissions/{id}/` for per-user facility access.
+`GET/PATCH/DELETE /permissions/{id}/` for per-user facility access, and `/locations/` (the
+location catalog of each facility).
 
 ### Finance: `/api/v1/finance/`
 
-- `GET /summary/`: aggregated financial summary
-- CRUD on `/statements/`, `/batch-costs/`, `/suppliers/`, `/purchases/`, `/losses/`
+- `GET /summary/`: aggregated financial summary; `GET /summary/detail/?figure=`: the records behind one figure
+- `GET /statements/range/`, `GET /crop-profitability/`, `GET /animal-profitability/`
+- CRUD on `/statements/`, `/batch-costs/`, `/suppliers/`, `/purchases/`, `/losses/`, `/sales/`,
+  `/expenses/`, `/payments/`, `/workers/`, `/work-logs/`
 
 Write access is gated per subscription plan.
 
@@ -304,7 +315,9 @@ Write access is gated per subscription plan.
 | `GET /notifications/` | Yes | Paginated activity feed |
 | `GET /notifications/recent/` | Yes | Last 10 activity events |
 | `POST /notifications/read/` | Yes | Mark notifications as read |
-| `GET/PATCH /notifications/preferences/` | Yes | Own WhatsApp opt-in and categories (see docs/API.md) |
+| `GET/PATCH /notifications/preferences/` | Yes | Own WhatsApp and Web Push opt-in and categories (see docs/API.md) |
+| `POST /notifications/webpush/subscribe/`, `/webpush/unsubscribe/` | Yes | Register or remove this browser's Web Push subscription |
+| `GET/POST /notifications/whatsapp/webhook/` | No | Meta delivery-status webhook (signature-verified) |
 | `GET /dashboard/` | Yes | Aggregated metrics |
 | `POST /sync/` | Yes | Offline batch sync for the mobile client |
 | `GET /health/` | No | DB health check |
@@ -336,10 +349,10 @@ terracore-back/
 │   ├── dashboard/              # Aggregated metrics (read-only)
 │   ├── exports/                # CSV export request/approve/consume flow
 │   ├── facilities/             # Facilities + per-user facility permissions
-│   ├── finance/                # Statements, lot costs, losses, suppliers, purchases
+│   ├── finance/                # Statements, ledger, lot costs, losses, suppliers, purchases, sales, expenses, payments, personnel
 │   ├── health/                 # Vaccine schedules + alerts
 │   ├── inventory/              # Supplies + tools
-│   ├── notifications/          # Activity feed (post_save signals) + WhatsApp alerts and preferences
+│   ├── notifications/          # Activity feed (post_save signals) + WhatsApp and Web Push alerts, preferences
 │   ├── production/             # Batch/lot tracking
 │   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
@@ -421,7 +434,7 @@ Django system check and the pending-migration check are blocking.
 
 ### Test breakdown
 
-2,585 tests collected across 109 files in `backend/tests/` (2026-11-12). None is
+3,149 tests collected across 135 files in `backend/tests/` (2026-11-17). None is
 skipped unconditionally any more: the tests of the removed `salud-animal` subsystem went with it. The full suite
 needs Python 3.14. The largest files, by number of `test_` functions (parametrized cases
 make the total larger):
@@ -429,15 +442,16 @@ make the total larger):
 | File | Test functions | Coverage |
 |------|-------|----------|
 | `test_finance.py` | 65 | Statements, lot costs, losses, purchases |
-| `test_sync_modules.py` | 62 | Offline sync of every module |
+| `test_sync_modules.py` | 64 | Offline sync of every module |
+| `test_animals.py` | 64 | Animal CRUD, bulk import |
 | `test_billing.py` | 59 | Plans, license codes, subscriptions |
-| `test_animals.py` | 59 | Animal CRUD, bulk import |
-| `test_production.py` | 54 | Batch CRUD, metrics |
+| `test_billing_payment_source.py` | 59 | Wompi payment sources, card registration, charges |
+| `test_production.py` | 56 | Batch CRUD, metrics |
+| `test_batch_stock_lifecycle.py` | 56 | Batch stock on edit, void and delete |
 | `test_health.py` | 54 | Vaccine CRUD, alerts |
+| `test_statement_facility_history.py` | 48 | Statements per facility |
+| `test_inventory.py` | 46 | Supplies/tools CRUD, stats |
 | `test_roles.py` | 45 | Role-based permissions |
-| `test_inventory.py` | 37 | Supplies/tools CRUD, stats |
-| `test_notifications.py` | 36 | Event signals, feed |
-| `test_facility_scope.py` | 34 | Facility-scoped querysets |
 
 Newer suites: `test_facility_mandatory.py` (mandatory facility), `test_xlsx_import.py` (Excel
 import), `test_admin_peer_guard.py` (admin cannot modify another admin) and

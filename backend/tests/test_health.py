@@ -286,7 +286,7 @@ class TestFilters:
         _, user = tenant_user
         c = _client(user)
         today = timezone.localdate()
-        c.post(
+        expired = c.post(
             VACCINES_URL,
             _vaccine_payload(
                 animal.id,
@@ -295,11 +295,14 @@ class TestFilters:
             ),
             format="json",
         )
-        c.post(
+        upcoming = c.post(
             VACCINES_URL,
-            _vaccine_payload(animal.id, expires_at=str(today + timedelta(days=60))),
+            _vaccine_payload(
+                animal.id, vaccine_name="OtraVacuna", expires_at=str(today + timedelta(days=60))
+            ),
             format="json",
         )
+        assert expired.status_code == upcoming.status_code == 201, (expired.data, upcoming.data)
         resp = c.get(VACCINES_URL, {"expired": "true"})
         assert resp.status_code == 200
         assert len(resp.data) == 1

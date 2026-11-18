@@ -14,6 +14,7 @@ from core.validators import (
     validate_company_text,
     validate_documento_for_type,
     validate_job_title,
+    validate_nit,
     validate_person_name,
     validate_phone_with_dial_code,
 )
@@ -35,6 +36,16 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 _GENERIC_AUTH_ERROR = "Credenciales inválidas."
+
+
+class LoginLocationSerializer(serializers.Serializer):
+    latitude = serializers.DecimalField(max_digits=4, decimal_places=2, min_value=-90, max_value=90)
+    longitude = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=-180, max_value=180
+    )
+    accuracy_meters = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, max_value=50_000
+    )
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -103,6 +114,11 @@ class CompanySerializer(serializers.ModelSerializer):
     def validate_direction(self, value):
         return validate_address_text(value)
 
+    def validate_nit(self, value):
+        if self.instance is not None and self.instance.nit == value:
+            return value
+        return validate_nit(value)
+
 
 class RegisterSerializer(serializers.Serializer):
     # User fields
@@ -164,9 +180,7 @@ class RegisterSerializer(serializers.Serializer):
         documento = (attrs.get("documento") or "").strip()
         tipo = attrs.get("documento_tipo") or ""
         if documento and not tipo:
-            raise serializers.ValidationError(
-                {"documento_tipo": "Elige el tipo de documento (CC o CE)."}
-            )
+            raise serializers.ValidationError({"documento_tipo": "Elige el tipo de documento."})
         if documento:
             attrs["documento"] = validate_documento_for_type(tipo, documento)
             if User.objects.filter(documento=attrs["documento"]).exists():
@@ -179,6 +193,7 @@ class RegisterSerializer(serializers.Serializer):
         return attrs
 
     def validate_nit(self, value):
+        value = validate_nit(value)
         if not value:
             return value
         if Tenant.objects.filter(nit=value).exists():
@@ -193,6 +208,7 @@ class RegisterSerializer(serializers.Serializer):
 
         from billing.services import (
             TRIAL_DAYS,
+            PlanNotSellable,
             apply_referral_code,
             redeem_license,
             start_trial,
@@ -218,7 +234,11 @@ class RegisterSerializer(serializers.Serializer):
                 # simultáneos con el mismo código lo leían libre los dos y
                 # creaban dos cuentas con una sola licencia. El rechazo sale
                 # dentro de la transacción del alta, así que no queda tenant.
-                if redeem_license(tenant, code_str) is None:
+                try:
+                    redeemed = redeem_license(tenant, code_str)
+                except PlanNotSellable as exc:
+                    raise serializers.ValidationError({"license_code": exc.detail}) from None
+                if redeemed is None:
                     raise serializers.ValidationError(
                         {"license_code": "Código de licencia inválido o ya utilizado."}
                     )

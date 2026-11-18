@@ -80,10 +80,37 @@ validate_address_text = _text_validator(
     "letras (con tildes y ñ), números y los signos . , ' - ( ) / # ° : & +",
 )
 
-DOCUMENT_TYPES = ("CC", "CE")
-_CC_RE = re.compile(r"^[0-9]{5,12}$")
-_CE_RE = re.compile(r"^[A-Za-z0-9]{4,15}$")
 _PHONE_RE = re.compile(r"^\+[1-9][0-9]{0,2} [0-9]{6,14}$")
+
+# Tipo de documento: (expresión del número, mensaje). Debe coincidir con
+# `lib/document.ts` del front.
+_DOCUMENT_RULES = {
+    "CC": (
+        re.compile(r"^[0-9]{5,12}$"),
+        "La cédula de ciudadanía debe tener de 5 a 12 dígitos, sin símbolos.",
+    ),
+    "CE": (
+        re.compile(r"^[A-Za-z0-9]{4,15}$"),
+        "La cédula de extranjería debe tener de 4 a 15 letras o números.",
+    ),
+    "PA": (
+        re.compile(r"^[A-Za-z0-9]{5,20}$"),
+        "El pasaporte debe tener de 5 a 20 letras o números.",
+    ),
+    "PPT": (
+        re.compile(r"^[0-9]{4,20}$"),
+        "El PPT debe tener de 4 a 20 dígitos, sin símbolos.",
+    ),
+    "PEP": (
+        re.compile(r"^[0-9]{4,20}$"),
+        "El PEP debe tener de 4 a 20 dígitos, sin símbolos.",
+    ),
+    "DIE": (
+        re.compile(r"^[A-Za-z0-9]{4,20}$"),
+        "El documento extranjero debe tener de 4 a 20 letras o números.",
+    ),
+}
+DOCUMENT_TYPES = tuple(_DOCUMENT_RULES)
 
 
 def validate_documento_for_type(tipo, value):
@@ -91,14 +118,38 @@ def validate_documento_for_type(tipo, value):
     value = (value or "").strip()
     if not value:
         return value
-    if tipo == "CC" and not _CC_RE.match(value):
+    rule = _DOCUMENT_RULES.get(tipo)
+    if rule and not rule[0].match(value):
+        raise serializers.ValidationError({"documento": rule[1]})
+    return value
+
+
+_NIT_RE = re.compile(r"^(\d{5,15})-(\d)$")
+_NIT_WEIGHTS = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
+
+
+def nit_check_digit(base):
+    """Dígito de verificación de la DIAN para la base de un NIT."""
+    total = sum(int(d) * w for d, w in zip(reversed(base), _NIT_WEIGHTS, strict=False))
+    r = total % 11
+    return r if r < 2 else 11 - r
+
+
+def validate_nit(value):
+    """NIT con su dígito de verificación (`900123456-7`); vacío es válido.
+
+    Quita puntos y espacios, y devuelve el NIT normalizado.
+    """
+    value = re.sub(r"[.\s]", "", value or "")
+    if not value:
+        return value
+    match = _NIT_RE.match(value)
+    if not match:
         raise serializers.ValidationError(
-            {"documento": "La cédula de ciudadanía debe tener de 5 a 12 dígitos, sin símbolos."}
+            "Escribe el NIT con su dígito de verificación, por ejemplo 900123456-7."
         )
-    if tipo == "CE" and not _CE_RE.match(value):
-        raise serializers.ValidationError(
-            {"documento": "La cédula de extranjería debe tener de 4 a 15 letras o números."}
-        )
+    if nit_check_digit(match.group(1)) != int(match.group(2)):
+        raise serializers.ValidationError("El dígito de verificación del NIT no corresponde.")
     return value
 
 

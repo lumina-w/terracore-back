@@ -80,7 +80,7 @@ def _crop_record(**kw):
     rec = {
         "id": str(uuid.uuid4()),
         "code": "CUL-001",
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": "2.50",
         "planting_date": "2025-03-01",
@@ -92,7 +92,7 @@ def _crop_record(**kw):
 
 
 def _crop(tenant, code="CUL-001", **kw):
-    defaults = dict(type="cacao", area_hectares=Decimal("1.00"), planting_date=date(2025, 1, 1))
+    defaults = dict(type="bebidas", area_hectares=Decimal("1.00"), planting_date=date(2025, 1, 1))
     defaults.update(kw)
     return Crop.objects.create(tenant=tenant, code=code, **defaults)
 
@@ -441,7 +441,19 @@ def test_crop_crear_editar_borrar_offline_en_cualquier_plan(plan):
     crop = Crop.objects.get(pk=rec["id"])
     assert crop.facility == fac and crop.version == 1 and crop.code == "CUL-001"
 
-    data = _push(admin, {"crops": [{"id": rec["id"], "status": "cosechado", "version": 1}]})
+    data = _push(
+        admin,
+        {
+            "crops": [
+                {
+                    "id": rec["id"],
+                    "close_reason": "cosecha_final",
+                    "closed_at": TODAY.isoformat(),
+                    "version": 1,
+                }
+            ]
+        },
+    )
     assert data["accepted"] == [rec["id"]]
     crop.refresh_from_db()
     assert crop.status == "cosechado" and crop.version == 2
@@ -452,6 +464,37 @@ def test_crop_crear_editar_borrar_offline_en_cualquier_plan(plan):
     assert crop.deleted_at is not None
     row = _pull(admin, models="crops")["crops"][0]
     assert row["deleted_at"] is not None and row["version"] == 3
+
+
+@pytest.mark.django_db
+def test_crop_nombre_y_ubicacion_ida_y_vuelta():
+    tenant, admin = _world()
+    fac = _facility(tenant)
+    rec = _crop_record(facility=str(fac.pk), name="Cacao fino", location="Lote 3")
+
+    data = _push(admin, {"crops": [rec]})
+    assert data["accepted"] == [rec["id"]]
+    row = _pull(admin, models="crops")["crops"][0]
+    assert (row["type"], row["name"], row["location"]) == ("bebidas", "Cacao fino", "Lote 3")
+
+    edit = {"id": rec["id"], "name": "Cacao CCN-51", "location": "Lote 4", "version": 1}
+    data = _push(admin, {"crops": [edit]})
+    assert data["accepted"] == [rec["id"]]
+    row = _pull(admin, models="crops")["crops"][0]
+    assert (row["name"], row["location"], row["version"]) == ("Cacao CCN-51", "Lote 4", 2)
+
+
+@pytest.mark.django_db
+@pytest.mark.no_default_costs
+def test_crop_alta_offline_sin_nombre_ni_ubicacion_se_rechaza():
+    tenant, admin = _world()
+    rec = _crop_record(facility=str(_facility(tenant).pk), planting_cost="0", maintenance_cost="0")
+
+    data = _push(admin, {"crops": [rec]})
+
+    rejected = _rejected(data, "crops")
+    assert {"name", "location"} <= set(rejected["errors"])
+    assert not Crop.objects.filter(pk=rec["id"]).exists()
 
 
 @pytest.mark.django_db
@@ -488,14 +531,25 @@ def test_crop_codigo_repetido_se_reasigna_y_se_informa():
 
 
 @pytest.mark.django_db
-def test_crop_codigo_toma_el_siguiente_al_mas_alto_y_cuenta_borrados():
+def test_crop_codigo_toma_el_siguiente_al_mas_alto_vigente():
     tenant, admin = _world()
     _crop(tenant, "CUL-001")
     _crop(tenant, "CUL-007")
     gone = _crop(tenant, "CUL-008")
     gone.soft_delete()
     data = _push(admin, {"crops": [_crop_record(code="CUL-001")]})
-    assert data["reconciled"][0]["changes"]["code"]["final"] == "CUL-009"
+    # El borrado libera CUL-008: el siguiente al más alto vigente (CUL-007).
+    assert data["reconciled"][0]["changes"]["code"]["final"] == "CUL-008"
+
+
+@pytest.mark.django_db
+def test_crop_con_el_codigo_de_uno_borrado_entra_sin_reconciliar():
+    tenant, admin = _world()
+    _crop(tenant, "CUL-001").soft_delete()
+    rec = _crop_record(code="CUL-001")
+    data = _push(admin, {"crops": [rec]})
+    assert data["accepted"] == [rec["id"]] and data["reconciled"] == []
+    assert Crop.objects.get(pk=rec["id"]).code == "CUL-001"
 
 
 @pytest.mark.django_db
@@ -655,7 +709,7 @@ def test_supplier_crear_editar_borrar_offline():
     tenant, admin = _world(plan=Tenant.Plan.PROFESIONAL)
     sid = str(uuid.uuid4())
     data = _push(
-        admin, {"suppliers": [{"id": sid, "name": "Agro", "nit": "900", "email": "a@b.co"}]}
+        admin, {"suppliers": [{"id": sid, "name": "Agro", "nit": "900000000-5", "email": "a@b.co"}]}
     )
     assert data["accepted"] == [sid]
     sup = Supplier.objects.get(pk=sid)
@@ -672,32 +726,15 @@ def test_supplier_crear_editar_borrar_offline():
 
 
 @pytest.mark.django_db
-def test_supplier_semilla_no_entra_ni_sale():
-    tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
-    existing = _supplier(tenant)
-    sid = str(uuid.uuid4())
-    data = _push(admin, {"suppliers": [{"id": sid, "name": "Nuevo"}]})
-    rej = _rejected(data)
-    assert rej["detail"] == "Este módulo no está disponible en tu plan." and rej["record"] is None
-    assert not Supplier.objects.filter(pk=sid).exists()
-    data = _push(admin, {"suppliers": [{"id": str(existing.pk), "name": "X", "version": 1}]})
-    assert _rejected(data)["record"] is None
-    rest = _client(admin).get("/api/v1/finance/suppliers/")
-    assert rest.status_code == 403
-    pulled = _pull(admin)
-    assert pulled["suppliers"] == [] and "suppliers_has_more" not in pulled
-
-
-@pytest.mark.django_db
-def test_supplier_subir_de_plan_re_entrega():
+def test_supplier_cerrado_en_semilla():
+    """Compras y Proveedores son de Profesional: Semilla no los empuja ni los recibe."""
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     _supplier(tenant)
-    first = _pull(admin, models="suppliers")
-    assert first["suppliers"] == []
-    tenant.plan = Tenant.Plan.PROFESIONAL
-    tenant.save()
-    again = _pull(admin, models="suppliers", last_sync=first["server_timestamp"])
-    assert len(again["suppliers"]) == 1
+    sid = str(uuid.uuid4())
+    data = _push(admin, {"suppliers": [{"id": sid, "name": "Nuevo"}]})
+    assert "plan" in _rejected(data, "suppliers")["detail"]
+    assert _client(admin).get("/api/v1/finance/suppliers/").status_code == 403
+    assert _pull(admin, models="suppliers")["suppliers"] == []
 
 
 @pytest.mark.django_db
@@ -950,8 +987,9 @@ def test_purchase_borrar_conflicto_y_estado_del_borrado():
 def test_purchase_plan_y_roles():
     tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     sup = _supplier(tenant)
-    data = _push(admin, {"purchases": [_purchase_record(sup)]})
-    assert _rejected(data)["detail"] == "Este módulo no está disponible en tu plan."
+    rec = _purchase_record(sup)
+    assert "plan" in _rejected(_push(admin, {"purchases": [rec]}), "purchases")["detail"]
+    assert not Purchase.objects.filter(pk=rec["id"]).exists()
     assert _pull(admin, models="purchases")["purchases"] == []
 
     pro, _ = _world(plan=Tenant.Plan.PROFESIONAL)

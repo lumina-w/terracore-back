@@ -557,3 +557,151 @@ class TestStockMovementDeleteRoleWindow:
         resp = _client(operator).delete(f"{MOVEMENTS_URL}{mov.pk}/")
         assert resp.status_code == 403
         assert "Ventana de edición cerrada" in str(resp.data)
+
+
+# ── Roles: only an admin deletes supplies and tools ──────────────────────────────
+
+
+@pytest.fixture
+def operator_user(tenant_admin):
+    tenant, _ = tenant_admin
+    return User.objects.create_user(
+        email="op_roles@farma.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
+    )
+
+
+@pytest.mark.django_db
+class TestOperatorCannotDelete:
+    def test_operator_creates_and_edits_a_supply_but_cannot_delete_it(self, operator_user):
+        client = _client(operator_user)
+        created = client.post(SUPPLIES_URL, _supply_payload(), format="json")
+        assert created.status_code == 201
+        url = f"{SUPPLIES_URL}{created.data['id']}/"
+        assert client.patch(url, {"name": "Pasto seco"}, format="json").status_code == 200
+
+        assert client.delete(url).status_code == 403
+        assert Supply.objects.get(pk=created.data["id"]).deleted_at is None
+
+    def test_operator_creates_and_edits_a_tool_but_cannot_delete_it(self, operator_user):
+        client = _client(operator_user)
+        created = client.post(TOOLS_URL, _tool_payload(), format="json")
+        assert created.status_code == 201
+        url = f"{TOOLS_URL}{created.data['id']}/"
+        assert client.patch(url, {"name": "Pala ancha"}, format="json").status_code == 200
+
+        assert client.delete(url).status_code == 403
+        assert Tool.objects.get(pk=created.data["id"]).deleted_at is None
+
+
+# ── Tool code: unique among the live tools of a tenant ───────────────────────────
+
+DUPLICATE_TOOL_CODE = "Ya existe una herramienta con este código."
+
+
+@pytest.mark.django_db
+class TestToolCodeUnique:
+    def test_manual_create_with_a_taken_code_is_refused(self, tenant_admin):
+        _, user = tenant_admin
+        client = _client(user)
+        assert (
+            client.post(TOOLS_URL, _tool_payload(code="HER-001"), format="json").status_code == 201
+        )
+
+        resp = client.post(
+            TOOLS_URL, _tool_payload(code="HER-001", name="Rastrillo"), format="json"
+        )
+
+        assert resp.status_code == 400
+        assert resp.data["errors"]["code"] == [DUPLICATE_TOOL_CODE]
+
+    def test_edit_to_a_taken_code_is_refused_and_keeping_its_own_is_not(self, tenant_admin):
+        _, user = tenant_admin
+        client = _client(user)
+        client.post(TOOLS_URL, _tool_payload(code="HER-001"), format="json")
+        other = client.post(TOOLS_URL, _tool_payload(code="HER-002", name="Pica"), format="json")
+        url = f"{TOOLS_URL}{other.data['id']}/"
+
+        assert (
+            client.patch(url, {"code": "HER-002", "name": "Pica 2"}, format="json").status_code
+            == 200
+        )
+        resp = client.patch(url, {"code": "HER-001"}, format="json")
+        assert resp.status_code == 400
+        assert resp.data["errors"]["code"] == [DUPLICATE_TOOL_CODE]
+
+    def test_a_deleted_tool_frees_its_code_and_blank_codes_never_collide(self, tenant_admin):
+        _, user = tenant_admin
+        client = _client(user)
+        first = client.post(TOOLS_URL, _tool_payload(code="HER-001"), format="json")
+        client.delete(f"{TOOLS_URL}{first.data['id']}/")
+
+        assert (
+            client.post(TOOLS_URL, _tool_payload(code="HER-001"), format="json").status_code == 201
+        )
+        assert (
+            client.post(TOOLS_URL, _tool_payload(name="Sin código 1"), format="json").status_code
+            == 201
+        )
+        assert (
+            client.post(TOOLS_URL, _tool_payload(name="Sin código 2"), format="json").status_code
+            == 201
+        )
+
+    def test_another_tenant_can_use_the_same_code(self, tenant_admin, other_tenant_admin):
+        _, user_a = tenant_admin
+        _, user_b = other_tenant_admin
+        assert (
+            _client(user_a)
+            .post(TOOLS_URL, _tool_payload(code="HER-001"), format="json")
+            .status_code
+            == 201
+        )
+        assert (
+            _client(user_b)
+            .post(TOOLS_URL, _tool_payload(code="HER-001"), format="json")
+            .status_code
+            == 201
+        )
+
+    def test_the_database_refuses_a_duplicate_live_code(self, tenant_admin):
+        from django.db import IntegrityError, transaction
+
+        tenant, _ = tenant_admin
+        Tool.objects.create(tenant=tenant, name="Pala", code="HER-001")
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Tool.objects.create(tenant=tenant, name="Pica", code="HER-001")
+
+    def test_import_reports_a_code_already_taken(self, tenant_admin):
+        tenant, user = tenant_admin
+        Tool.objects.create(tenant=tenant, name="Pala", code="HER-001")
+
+        resp = _client(user).post(
+            f"{TOOLS_URL}import/",
+            {
+                "records": [
+                    _tool_payload(code="HER-001", name="Pica", last_maintenance="2026-01-01")
+                ]
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 400
+        assert resp.data["errors"][0]["detail"] == DUPLICATE_TOOL_CODE
+
+
+@pytest.mark.django_db
+class TestToolNotesLimit:
+    def test_notes_over_500_characters_are_refused(self, tenant_admin):
+        _, user = tenant_admin
+        client = _client(user)
+        assert (
+            client.post(TOOLS_URL, _tool_payload(notes="x" * 500), format="json").status_code == 201
+        )
+
+        resp = client.post(TOOLS_URL, _tool_payload(name="Pica", notes="x" * 501), format="json")
+
+        assert resp.status_code == 400
+        assert "notes" in resp.data["errors"]

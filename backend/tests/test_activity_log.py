@@ -75,7 +75,7 @@ def _animal(code="A1", **extra):
 def _crop(code="C1", **extra):
     return {
         "code": code,
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "CCN-51",
         "area_hectares": "1.50",
         "planting_date": "2025-01-15",
@@ -86,14 +86,14 @@ def _crop(code="C1", **extra):
 
 @pytest.mark.django_db
 class TestActorSeesOwnChanges:
-    def test_lone_admin_gets_own_entry_already_read(self, solo):
+    def test_lone_admin_gets_own_entry_unread(self, solo):
         tenant, admin = solo
         resp = _client(admin).post("/api/v1/animals/", _animal(), format="json")
         assert resp.status_code == 201
         n = Notification.objects.get(tenant=tenant, recipient=admin)
         assert n.type == T.ANIMAL_CREATED
         assert n.actor == admin
-        assert n.read is True
+        assert n.read is False
         assert n.event_id is not None
 
     def test_other_admin_gets_unread_copy_sharing_the_event(self, solo):
@@ -132,7 +132,11 @@ class TestEveryModuleIsRecorded:
         tenant, admin = solo
         client = _client(admin)
         crop_id = client.post("/api/v1/crops/", _crop(), format="json").data["id"]
-        client.patch(f"/api/v1/crops/{crop_id}/", {"status": "cosechado"}, format="json")
+        client.patch(
+            f"/api/v1/crops/{crop_id}/",
+            {"close_reason": "cosecha_final", "closed_at": date.today().isoformat()},
+            format="json",
+        )
         client.delete(f"/api/v1/crops/{crop_id}/")
         assert _types(tenant, admin) == [T.CROP_CREATED, T.CROP_UPDATED, T.CROP_DELETED]
 

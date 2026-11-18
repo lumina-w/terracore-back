@@ -15,6 +15,7 @@ from animals.models import Animal
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
 from core.spreadsheet import import_records
+from facilities.models import Facility
 from notifications.activity import activity_batch
 
 from .models import VaccineRecord
@@ -26,9 +27,11 @@ from .permissions import (
 )
 from .serializers import VaccineRecordSerializer
 from .services import (
+    apply_health_event,
+    apply_status_change,
     delete_vaccine_record,
-    discount_vaccine_stock,
     get_filtered_vaccine_records,
+    link_previous_dose,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,28 +58,48 @@ class HealthCheckView(APIView):
 
 # Columnas del CSV de historiales sanitarios. El animal viaja por código, no por
 # UUID: es el único identificador que quien llena la plantilla tiene a la vista.
+# `facility`/`location` vacías se deducen del historial de ubicaciones del animal
+# en `applied_at`.
+# `responsible` is the user id; the web client resolves it from the vet's name.
 IMPORT_COLUMNS = [
     "animal_code",
+    "event_type",
     "vaccine_name",
     "applied_at",
+    "facility_name",
+    "location",
     "expires_at",
     "dose",
     "unit",
     "result",
-    "treatment_cost",
     "next_dose_applied",
+    "responsible",
+    "hours_worked",
+    "treatment_cost",
+    "notes",
+    "batch_lot",
+    "findings",
+    "health_status_after",
 ]
 
 IMPORT_EXAMPLE_ROW = [
     "ANI-001",
+    "vacunacion",
     "Aftosa",
     "2025-03-14",
+    "",
+    "",
     "2026-03-14",
     "2",
     "ml",
     "exitoso",
-    "25000",
     "No",
+    "",
+    "25000",
+    "Sin novedad",
+    "L-2025-03",
+    "",
+    "",
 ]
 
 _FIELD_LABELS = {
@@ -89,6 +112,24 @@ _FIELD_LABELS = {
     "result": "Resultado",
     "treatment_cost": "Costo",
     "next_dose_applied": "Próxima dosis aplicada",
+    "notes": "Notas",
+    "event_type": "Tipo de evento",
+    "facility": "Sede",
+    "location": "Ubicación",
+    "batch_lot": "Lote",
+    "findings": "Hallazgos",
+    "health_status_after": "Estado nuevo",
+    "responsible": "Veterinario",
+    "hours_worked": "Horas trabajadas",
+}
+
+_EVENT_TYPE_ALIASES = {
+    "vacuna": VaccineRecord.EventType.VACUNACION,
+    "vacunación": VaccineRecord.EventType.VACUNACION,
+    "tratamiento": VaccineRecord.EventType.TRATAMIENTO,
+    "revisión": VaccineRecord.EventType.REVISION,
+    "cambio de estado": VaccineRecord.EventType.CAMBIO_ESTADO,
+    "cambio de estado de salud": VaccineRecord.EventType.CAMBIO_ESTADO,
 }
 
 _RESULT_DISPLAY = [label for _, label in VaccineRecord.Result.choices]
@@ -106,7 +147,10 @@ def _format_import_errors(serializer_errors, record):
             if code in ("required", "null", "blank"):
                 detail = f"Campo '{label}' es requerido"
             elif code == "invalid_choice":
-                accepted = ", ".join(_RESULT_DISPLAY) if field == "result" else str(error)
+                accepted = {
+                    "result": ", ".join(_RESULT_DISPLAY),
+                    "event_type": ", ".join(VaccineRecord.EventType.values),
+                }.get(field, str(error))
                 detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
             elif code == "invalid":
                 if field in ("applied_at", "expires_at"):
@@ -178,7 +222,10 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
 
-        serializer = self.get_serializer(data=request.data)
+        payload = request.data.copy()
+        if request.user.role != "admin":
+            payload["responsible"] = str(request.user.pk)
+        serializer = self.get_serializer(data=payload)
         serializer.is_valid(raise_exception=True)
 
         save_kwargs = {"tenant": tenant}
@@ -192,11 +239,9 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 raise ValidationError({"code": "Ya existe un registro con este código."}) from None
             log_action(request.user, "CREATE", "VaccineRecord", instance.pk)
 
-            # El stock que el registro mueve (`supply_used` por `quantity_used` y
-            # la dosis), en la misma transacción: lo descontado queda en el registro.
-            supply_info, dose_info = discount_vaccine_stock(tenant, instance, request.user)
+            supply_info, dose_info = apply_health_event(tenant, instance, request.user)
 
-        response_data = dict(serializer.data)
+        response_data = dict(self.get_serializer(instance).data)
         if supply_info:
             response_data["supply_decreased"] = supply_info
         if dose_info:
@@ -243,7 +288,9 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = import_records(request, self.get_serializer(), extra_columns=("animal_code",))
+        records = import_records(
+            request, self.get_serializer(), extra_columns=("animal_code", "facility_name")
+        )
 
         tenant = request.tenant
         if tenant is None:
@@ -260,6 +307,11 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             )
         }
 
+        facilities_by_name = {
+            f.name.casefold(): f
+            for f in Facility.objects.filter(tenant=tenant, deleted_at__isnull=True)
+        }
+
         # Fase 1: validar todas las filas sin crear nada
         errors = []
         prepared = []
@@ -272,7 +324,24 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 continue
 
             row_fields = {}
-            payload = {k: v for k, v in record.items() if k != "animal_code"}
+            payload = {k: v for k, v in record.items() if k not in ("animal_code", "facility_name")}
+            raw_type = str(payload.get("event_type") or "").strip().lower()
+            payload["event_type"] = _EVENT_TYPE_ALIASES.get(raw_type, raw_type)
+            # El producto no se descuenta al importar (ver abajo): fuera de la fila.
+            if payload.get("dose_supply"):
+                row_fields["dose_supply"] = [
+                    "La importación de historiales no descuenta insumos. "
+                    "Quita la columna 'dose_supply'."
+                ]
+            facility_name = str(record.get("facility_name") or "").strip()
+            if facility_name:
+                facility = facilities_by_name.get(facility_name.casefold())
+                if facility is None:
+                    row_fields["facility"] = [
+                        f"Campo 'Sede': '{facility_name}' no existe en tu finca"
+                    ]
+                else:
+                    payload["facility"] = str(facility.pk)
 
             # Importar historiales no puede mover el stock de hoy: ese consumo
             # ya ocurrió y descontarlo ahora falsearía el inventario actual.
@@ -327,7 +396,13 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             for payload in prepared:
                 serializer = self.get_serializer(data=payload)
                 serializer.is_valid(raise_exception=True)
-                created.append(serializer.save(tenant=tenant))
+                instance = serializer.save(tenant=tenant)
+                # History rows: the status change and the next-dose link apply,
+                # the stock does not move (see phase 1).
+                apply_status_change(instance)
+                instance.save(update_fields=["health_status_before", "updated_at"])
+                link_previous_dose(tenant, instance)
+                created.append(instance)
 
         return Response(
             {

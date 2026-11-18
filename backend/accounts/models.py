@@ -67,6 +67,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     class DocumentType(models.TextChoices):
         CC = "CC", "Cédula de ciudadanía"
         CE = "CE", "Cédula de extranjería"
+        PA = "PA", "Pasaporte"
+        PPT = "PPT", "Permiso por Protección Temporal"
+        PEP = "PEP", "Permiso Especial de Permanencia"
+        DIE = "DIE", "Documento de identificación extranjero"
 
     class TrialStatus(models.TextChoices):
         ACTIVE = "active", "Activo"
@@ -89,10 +93,11 @@ class User(AbstractBaseUser, PermissionsMixin):
     phone = models.CharField(max_length=50, blank=True, default="")
     position = models.CharField(max_length=100, blank=True, default="")
     documento_tipo = models.CharField(
-        max_length=2, choices=DocumentType.choices, blank=True, default=""
+        max_length=3, choices=DocumentType.choices, blank=True, default=""
     )
     documento = models.CharField(max_length=50, blank=True, default="")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
     date_joined = models.DateTimeField(default=timezone.now)
     code = models.CharField(max_length=20, blank=True, default="")
     trial_start_date = models.DateTimeField(null=True, blank=True)
@@ -171,6 +176,25 @@ class PasswordResetToken(models.Model):
         return (timezone.now() - self.created_at) <= timedelta(hours=1)
 
 
+class LoginLocation(models.Model):
+    """Posición aproximada que una persona autorizó al iniciar sesión."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="login_locations")
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="login_locations")
+    latitude = models.DecimalField(max_digits=4, decimal_places=2)
+    longitude = models.DecimalField(max_digits=5, decimal_places=2)
+    accuracy_meters = models.PositiveIntegerField(null=True, blank=True)
+    consented_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [models.Index(fields=["tenant", "-created_at"])]
+
+    def __str__(self):
+        return f"LoginLocation({self.user.email}, {self.created_at:%Y-%m-%d %H:%M})"
+
+
 class EmailConfirmationToken(models.Model):
     # El código es corto porque el usuario lo teclea. Lo que impide fuerza
     # bruta no es su longitud, sino que la confirmación exige también el email
@@ -205,3 +229,90 @@ class EmailConfirmationToken(models.Model):
         code = f"{secrets.randbelow(1_000_000):06d}"
         expires_at = timezone.now() + timedelta(minutes=15)
         return cls.objects.create(user=user, code=code, expires_at=expires_at)
+
+
+def _private_storage():
+    import os
+
+    from django.conf import settings
+    from django.core.files.storage import FileSystemStorage
+
+    class PrivateStorage(FileSystemStorage):
+        """Files under `PRIVATE_MEDIA_ROOT`, read when used (not at import) and with no url.
+
+        Never under MEDIA_ROOT: nginx serves /media/ to anyone, and these are identity
+        documents. Nothing serves this directory; staff read a file through the console.
+        """
+
+        @property
+        def base_location(self):
+            return settings.PRIVATE_MEDIA_ROOT
+
+        @property
+        def location(self):
+            return os.path.abspath(self.base_location)
+
+        def url(self, name):
+            raise ValueError("Private files have no public url.")
+
+    return PrivateStorage()
+
+
+def _verification_path(instance, filename):
+    return f"verifications/{instance.tenant_id}/{filename}"
+
+
+class VerificationRequest(models.Model):
+    """Documents an admin uploads so staff can confirm their identity and the NIT by hand.
+
+    Optional. The files only live while the request is pending: reviewing it, either
+    way, deletes them and keeps the result (who reviewed, when, and why if refused).
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pendiente"
+        APPROVED = "approved", "Aprobada"
+        REJECTED = "rejected", "Rechazada"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="verifications")
+    submitted_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    # What the documents are checked against, as it was when they were sent.
+    full_name = models.CharField(max_length=255)
+    documento_tipo = models.CharField(max_length=3)
+    documento = models.CharField(max_length=50)
+    nit = models.CharField(max_length=30, blank=True, default="")
+    id_front = models.FileField(
+        storage=_private_storage, upload_to=_verification_path, blank=True, max_length=255
+    )
+    id_back = models.FileField(
+        storage=_private_storage, upload_to=_verification_path, blank=True, max_length=255
+    )
+    rut = models.FileField(
+        storage=_private_storage, upload_to=_verification_path, blank=True, max_length=255
+    )
+    includes_company = models.BooleanField(default=False)
+    consent_at = models.DateTimeField()
+    submitted_at = models.DateTimeField(default=timezone.now)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    rejection_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "verification_requests"
+        ordering = ["-submitted_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant"],
+                condition=models.Q(status="pending"),
+                name="one_pending_verification_per_tenant",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.full_name} ({self.get_status_display()})"

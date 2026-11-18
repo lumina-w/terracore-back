@@ -41,7 +41,15 @@ def test_profesional_blocked_at_ten_users():
     _, admin = _tenant_with_users(Tenant.Plan.PROFESIONAL, total=10)
     resp = _client(admin).post(
         USERS_URL,
-        {"full_name": "New", "email": "new@farm.com", "role": User.Role.OPERATOR},
+        {
+            "full_name": "New",
+            "email": "new@farm.com",
+            "role": User.Role.OPERATOR,
+            "phone": "+57 3001234567",
+            "position": "Operario",
+            "documento_tipo": "CC",
+            "documento": "1032000000",
+        },
         format="json",
     )
     assert resp.status_code == 400
@@ -54,7 +62,15 @@ def test_profesional_allowed_below_ten_users():
     _, admin = _tenant_with_users(Tenant.Plan.PROFESIONAL, total=9)
     resp = _client(admin).post(
         USERS_URL,
-        {"full_name": "New", "email": "new@farm.com", "role": User.Role.OPERATOR},
+        {
+            "full_name": "New",
+            "email": "new@farm.com",
+            "role": User.Role.OPERATOR,
+            "phone": "+57 3001234567",
+            "position": "Operario",
+            "documento_tipo": "CC",
+            "documento": "1032000000",
+        },
         format="json",
     )
     assert resp.status_code == 201

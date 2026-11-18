@@ -17,9 +17,14 @@ from core.spreadsheet import import_records
 from core.validators import parse_quantity
 from facilities.services import apply_import_facility, scope_to_permitted_facilities
 
-from .models import StockMovement, Supply, Tool
+from .models import StockMovement, Supply, Tool, ToolMaintenance
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
+from .serializers import (
+    StockMovementSerializer,
+    SupplySerializer,
+    ToolMaintenanceSerializer,
+    ToolSerializer,
+)
 from .services import (
     IMPORT_ROW_ERROR,
     InsufficientStockError,
@@ -29,6 +34,7 @@ from .services import (
     get_supply_queryset,
     get_supply_stats,
     get_tool_queryset,
+    refresh_tool_summary,
     validate_movement_update,
 )
 
@@ -39,6 +45,46 @@ DECREASE_REASON_MAP = {
     "produccion_registrada": StockMovement.StockReason.PRODUCCION_REGISTRADA,
     "ajuste_manual": StockMovement.StockReason.AJUSTE_MANUAL,
 }
+
+
+def _bulk_soft_delete(request, model, audit_name, done_text):
+    """Soft-delete every id in `ids`, all or none, with one audit line per row.
+
+    Same cut as the listing: a row of a facility the user is not allowed into
+    counts as not found, so its id cannot be deleted blind.
+    """
+    tenant = request.tenant
+    if tenant is None:
+        raise PermissionDenied("Tenant no identificado.")
+
+    ids = request.data.get("ids", [])
+    if not isinstance(ids, list) or not ids:
+        raise ValidationError({"detail": "Se requiere una lista de ids."})
+
+    qs = scope_to_permitted_facilities(
+        model.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True),
+        request.user,
+    )
+    found_ids = set(str(row.pk) for row in qs)
+    requested_ids = set(str(i) for i in ids)
+    if found_ids != requested_ids:
+        missing = requested_ids - found_ids
+        raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+    instances = list(qs)
+    with transaction.atomic():
+        for instance in instances:
+            instance.soft_delete()
+    # Logged only once every delete is saved, the same line a single DELETE leaves.
+    for instance in instances:
+        log_action(request.user, "DELETE", audit_name, instance.pk)
+
+    return Response(
+        {
+            "deleted_count": len(instances),
+            "message": f"{len(instances)} {done_text} exitosamente.",
+        }
+    )
 
 
 @extend_schema_view(
@@ -96,8 +142,18 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         try:
             instance = create_supply(serializer, tenant, self.request.user)
         except IntegrityError:
-            raise ValidationError({"code": "Ya existe un insumo con este código."}) from None
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
+
+    def perform_update(self, serializer):
+        try:
+            super().perform_update(serializer)
+        except IntegrityError:
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
@@ -127,7 +183,10 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         created += 1
                     except IntegrityError:
                         errors.append(
-                            {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
+                            {
+                                "row": i + 1,
+                                "detail": "Ya existe un insumo con ese nombre en esta sede.",
+                            }
                         )
                     except Exception:
                         logger.exception("Supply bulk import error at row %d", i + 1)
@@ -257,42 +316,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_delete(self, request):
-        tenant = request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-
-        ids = request.data.get("ids", [])
-        if not isinstance(ids, list) or not ids:
-            raise ValidationError({"detail": "Se requiere una lista de ids."})
-
-        # Same cut as the listing: a supply of a facility the user is not
-        # allowed into counts as not found, so its id cannot be deleted blind.
-        qs = scope_to_permitted_facilities(
-            Supply.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True),
-            request.user,
-        )
-        found_ids = set(str(s.pk) for s in qs)
-        requested_ids = set(str(i) for i in ids)
-
-        if found_ids != requested_ids:
-            missing = requested_ids - found_ids
-            raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
-
-        instances = list(qs)
-        with transaction.atomic():
-            for instance in instances:
-                instance.soft_delete()
-        # Una línea de auditoría por insumo, la misma que deja el DELETE
-        # individual, y solo cuando el borrado de todos ya quedó guardado.
-        for instance in instances:
-            log_action(request.user, "DELETE", "Supply", instance.pk)
-
-        return Response(
-            {
-                "deleted_count": len(instances),
-                "message": f"{len(instances)} insumo(s) eliminado(s) exitosamente.",
-            }
-        )
+        return _bulk_soft_delete(request, Supply, "Supply", "insumo(s) eliminado(s)")
 
     @extend_schema(tags=["Inventory"])
     @action(detail=True, methods=["post"], url_path="decrease-stock")
@@ -407,6 +431,18 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Tool", instance.pk)
         instance.soft_delete()
+
+    # Admin only, like the single DELETE, and still Profesional or above: an
+    # action's own permission_classes replace the viewset's.
+    @extend_schema(tags=["Inventory"])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk-delete",
+        permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
+    )
+    def bulk_delete(self, request):
+        return _bulk_soft_delete(request, Tool, "Tool", "herramienta(s) eliminada(s)")
 
     @extend_schema(tags=["Inventory"])
     @action(
@@ -610,3 +646,49 @@ class StockMovementViewSet(
             StockMovementSerializer(nuevo).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ToolMaintenanceViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    """The maintenance history of the tools (`?tool=<id>` for one tool).
+
+    Same access as the tools: Profesional and above, an operator records and
+    edits, only an administrator deletes. Each change moves the tool's last
+    maintenance and cost to its latest live one.
+    """
+
+    serializer_class = ToolMaintenanceSerializer
+    permission_classes = [
+        IsAuthenticated,
+        IsProfessionalOrEnterprise,
+        IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly,
+    ]
+    queryset = ToolMaintenance.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        qs = ToolMaintenance.objects.for_tenant(tenant).filter(
+            deleted_at__isnull=True, tool__deleted_at__isnull=True
+        )
+        qs = scope_to_permitted_facilities(qs, self.request.user, field="tool__facility")
+        if tool := self.request.query_params.get("tool"):
+            qs = qs.filter(tool_id=tool)
+        return qs.select_related("created_by")
+
+    def perform_create(self, serializer):
+        instance = serializer.save(tenant=self.request.tenant, created_by=self.request.user)
+        refresh_tool_summary(instance.tool)
+        log_action(self.request.user, "CREATE", "ToolMaintenance", instance.pk)
+
+    def perform_update(self, serializer):
+        previous_tool = serializer.instance.tool
+        super().perform_update(serializer)
+        refresh_tool_summary(serializer.instance.tool)
+        if previous_tool.pk != serializer.instance.tool_id:
+            refresh_tool_summary(previous_tool)
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, "DELETE", "ToolMaintenance", instance.pk)
+        instance.soft_delete()
+        refresh_tool_summary(instance.tool)

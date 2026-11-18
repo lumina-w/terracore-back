@@ -230,12 +230,33 @@ class TestMeAndInvite:
         assert resp.status_code == 201, resp.data
         assert resp.data["user"]["documento_tipo"] == "CE"
 
-    def test_admin_invite_is_optional_and_validated(self, auth_client, mailoutbox):
+    # Checks a field the test client would otherwise fill in.
+    @pytest.mark.no_default_costs
+    def test_admin_invite_requires_the_complete_profile_and_validates_it(
+        self, auth_client, mailoutbox
+    ):
         tenant = Tenant.objects.create(name="T", plan="profesional")
         admin = User.objects.create_user(email="a@t.com", password="p", tenant=tenant, role="admin")
         client = auth_client(admin)
-        ok = client.post(USERS_URL, {"full_name": "Ana", "email": "ana@t.com"}, format="json")
+        ok = client.post(
+            USERS_URL,
+            {
+                "full_name": "Ana",
+                "email": "ana@t.com",
+                "role": "operator",
+                "phone": "+57 3001234567",
+                "position": "Operaria",
+                "documento_tipo": "CC",
+                "documento": "1032000000",
+            },
+            format="json",
+        )
         assert ok.status_code == 201
+        required = client.post(USERS_URL, {"email": "incompleto@t.com"}, format="json")
+        assert required.status_code == 400
+        assert {"full_name", "role", "phone", "position", "documento_tipo", "documento"} <= set(
+            required.data["errors"]
+        )
         bad = client.post(
             USERS_URL,
             {"full_name": "Luis", "email": "luis@t.com", "documento_tipo": "CC", "documento": "x1"},

@@ -36,19 +36,25 @@ SYNC_URL = "/api/v1/sync/"
 def world(db):
     tenant = Tenant.objects.create(name="Finca Campos", plan="enterprise")
     facility = Facility.objects.create(tenant=tenant, name="Sede A")
+    # From Profesional a supply's supplier comes from the Finanzas catalog.
+    Supplier.objects.create(tenant=tenant, name="Agro")
     admin = User.objects.create_user(
-        email="a@campos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@campos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     client = APIClient()
     token = CustomTokenObtainPairSerializer.get_token(admin)
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
-    return {"tenant": tenant, "facility": facility, "client": client}
+    return {"tenant": tenant, "facility": facility, "client": client, "admin": admin}
 
 
 def _supplier(w, **extra):
     return {
         "name": "Agro S.A.",
-        "nit": "900123",
+        "nit": "900123456-8",
         "contact_name": "Ana",
         "phone": "3001234567",
         "email": "ana@agro.com",
@@ -86,10 +92,11 @@ def _drop(body, field):
 # (url, builder, campo que antes era opcional, modelo)
 REQUIRED = [
     ("/api/v1/crops/", _crop, "variety", Crop),
+    ("/api/v1/crops/", _crop, "name", Crop),
+    ("/api/v1/crops/", _crop, "location", Crop),
     ("/api/v1/inventory/supplies/", _supply, "quantity", Supply),
     ("/api/v1/inventory/supplies/", _supply, "min_quantity", Supply),
-    ("/api/v1/inventory/supplies/", _supply, "supplier", Supply),
-    ("/api/v1/inventory/supplies/", _supply, "last_purchase", Supply),
+    ("/api/v1/inventory/supplies/", _supply, "min_quantity", Supply),
     ("/api/v1/inventory/tools/", _tool, "last_maintenance", Tool),
     ("/api/v1/production/batches/", _batch, "hours_worked", ProductionBatch),
 ]
@@ -99,6 +106,8 @@ def _full(world, builder):
     body = builder(world)
     extras = {
         "variety": "Criolla",
+        "name": "Maíz",
+        "location": "Lote 1",
         "quantity": "10",
         "min_quantity": "1",
         "supplier": "Agro",
@@ -149,6 +158,45 @@ class TestRequiredOnCreate:
         )
         assert c.post("/api/v1/crops/", _full(world, _crop), format="json").status_code == 201
         assert c.post("/api/v1/animals/", _animal(world), format="json").status_code == 201
+
+    def test_animal_purposes_required_on_create_and_not_clearable(self, world):
+        c = world["client"]
+        # Missing or empty purposes on create is refused.
+        for body in (_drop(_animal(world), "purposes"), {**_animal(world), "purposes": []}):
+            resp = c.post("/api/v1/animals/", body, format="json")
+            assert resp.status_code == 400, resp.data
+            assert "purposes" in resp.data["errors"]
+            assert "obligatorio" in resp.data["errors"]["purposes"][0]
+
+        # A legacy animal saved without purposes can still be edited without sending them.
+        legacy = Animal.objects.create(
+            tenant=world["tenant"],
+            facility=world["facility"],
+            code="LEG-1",
+            name="Vieja",
+            type="bovino",
+            breed="Holstein",
+            sex="hembra",
+            purposes=[],
+            birth_date=date(2020, 1, 1),
+            weight_kg=Decimal("400"),
+            location="Potrero 1",
+            purchase_price=Decimal("0"),
+            acquired_at=date(2020, 1, 1),
+        )
+        assert (
+            c.patch(
+                f"/api/v1/animals/{legacy.id}/", {"weight_kg": "410"}, format="json"
+            ).status_code
+            == 200
+        )
+
+        # An animal that already has purposes cannot have them cleared.
+        created = c.post("/api/v1/animals/", _animal(world, code="A-2"), format="json")
+        assert created.status_code == 201, created.data
+        cleared = c.patch(f"/api/v1/animals/{created.data['id']}/", {"purposes": []}, format="json")
+        assert cleared.status_code == 400, cleared.data
+        assert "purposes" in cleared.data["errors"]
 
     def test_supplier_fields(self, world):
         c = world["client"]
@@ -221,7 +269,7 @@ class TestRequiredOnCreate:
         crop = Crop.objects.create(
             tenant=t,
             code="C",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=f,
@@ -265,9 +313,20 @@ class TestRequiredOnCreate:
         assert resp.status_code == 400
         assert "phone" in resp.data["errors"]
 
+    @pytest.mark.no_default_costs
+    def test_a_supply_with_no_purchase_on_record_is_accepted(self, world):
+        # Stock already on the farm: no supplier and no last purchase yet.
+        body = _drop(_drop(_full(world, _supply), "supplier"), "last_purchase")
+        resp = world["client"].post(
+            "/api/v1/inventory/supplies/", {**body, "unit_cost": "0"}, format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert resp.data["supplier"] == ""
+        assert resp.data["last_purchase"] is None
+
     def test_import_row_is_rejected_with_a_readable_error(self, world):
         c = world["client"]
-        row = _drop(_full(world, _supply), "supplier")
+        row = _drop(_full(world, _supply), "min_quantity")
         resp = c.post("/api/v1/inventory/supplies/import/", {"records": [row]}, format="json")
         assert resp.status_code == 400
         assert "obligatorio" in resp.data["errors"][0]["detail"]
@@ -278,10 +337,14 @@ class TestRequiredOnCreate:
 
     def test_sync_push_is_rejected_into_rejections(self, world):
         c = world["client"]
-        record = {"id": str(uuid.uuid4()), "version": 1, **_drop(_full(world, _supply), "supplier")}
+        record = {
+            "id": str(uuid.uuid4()),
+            "version": 1,
+            **_drop(_full(world, _supply), "min_quantity"),
+        }
         resp = c.post(SYNC_URL, {"supplies": [record]}, format="json")
         assert resp.data["accepted"] == []
-        assert resp.data["rejected"][0]["errors"]["supplier"]
+        assert resp.data["rejected"][0]["errors"]["min_quantity"]
         loss = {"id": str(uuid.uuid4()), "version": 1, **_drop(_loss(world), "quantity")}
         resp = c.post(SYNC_URL, {"losses": [loss]}, format="json")
         assert resp.data["rejected"][0]["errors"]["quantity"]
@@ -292,10 +355,10 @@ class TestRequiredOnCreate:
 
 @pytest.mark.django_db
 class TestDecimalQuantities:
-    def _supply_id(self, world, quantity="2"):
+    def _supply_id(self, world, quantity="2", name=None):
         resp = world["client"].post(
             "/api/v1/inventory/supplies/",
-            {**_full(world, _supply), "quantity": quantity},
+            {**_full(world, _supply), "quantity": quantity, **({"name": name} if name else {})},
             format="json",
         )
         assert resp.status_code == 201, resp.data
@@ -338,7 +401,7 @@ class TestDecimalQuantities:
         assert resp.status_code == 200, resp.data
         assert Supply.objects.get(pk=sid).quantity == Decimal("1.750")
         # Sin deriva de coma flotante: 0.1 + 0.2 consumidos de 0.3 dejan exactamente 0.
-        sid2 = self._supply_id(world, "0.3")
+        sid2 = self._supply_id(world, "0.3", name="Sal decimal")
         for q in ("0.1", "0.2"):
             r = c.post(
                 f"/api/v1/inventory/supplies/{sid2}/decrease-stock/",
@@ -458,4 +521,5 @@ class TestDecimalQuantities:
         self._supply_id(world, "0.5")  # 0.5 x 1500
         data = world["client"].get("/api/v1/finance/summary/").data
         assert data["valor_inventario"] == 750.0
-        assert data["gastos"]["insumos"] == 750.0
+        # The initial stock is an asset: buying it is not an expense.
+        assert data["gastos"]["insumos"] == 0.0

@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin, messages
 from django.db.models import Count, Max, Sum
 
@@ -10,8 +11,29 @@ from .models import ReferralCode, Tenant
 _MRR = {plan: cents // 100 for plan, cents in PLAN_AMOUNTS_CENTS.items()}
 
 
+class TenantAdminForm(forms.ModelForm):
+    class Meta:
+        model = Tenant
+        # ModelAdmin builds the full form from its own fields; this one only adds the rule.
+        fields = ("plan",)
+
+    def clean_plan(self):
+        """Not even by hand: a plan outside `SELLABLE_PLANS` is not opened from here
+        either. A tenant already on it can keep it."""
+        from billing.services import plan_is_sellable
+
+        plan = self.cleaned_data["plan"]
+        previous = self.instance.plan if self.instance.pk else None
+        if plan != previous and not plan_is_sellable(plan):
+            raise forms.ValidationError(
+                "Este plan todavía no está habilitado (SELLABLE_PLANS). Solo se activa Semilla."
+            )
+        return plan
+
+
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
+    form = TenantAdminForm
     list_display = (
         "name",
         "plan",

@@ -1,6 +1,6 @@
 # Deployment Guide — Hostinger VPS
 
-Last updated: 2026-10-04
+Last updated: 2026-11-17
 
 TerraCore backend deploys to a Hostinger KVM VPS via Docker Compose,
 PostgreSQL, Nginx, and Let's Encrypt SSL.
@@ -31,7 +31,11 @@ nothing with them but the machine, and nothing it creates has a generic name:
 - **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
 - **Networks:** `terracore_prod_net` and `terracore_stg_net`.
 - **Volumes:** `terracore_prod_postgres_data`, `terracore_prod_media_data`,
-  `terracore_stg_postgres_data` and `terracore_stg_media_data`.
+  `terracore_stg_postgres_data` and `terracore_stg_media_data`, plus
+  `terracore_prod_private_media` / `terracore_stg_private_media` mounted only in `web` at
+  `/app/private_media` (`PRIVATE_MEDIA_ROOT`): identity documents waiting for manual review.
+  nginx never mounts it, nothing serves it, and its files are deleted when the request is
+  reviewed, so it is deliberately left out of `backup-media.sh`.
 - **Env files:** `backend/.env` and `backend/.env.stg`, one per stack. No
   variable, file or secret is shared between stacks or with another project.
 - **Backups:** `/opt/backups/terracore/{postgres,media}/{daily,weekly}/`, log in
@@ -99,7 +103,9 @@ throttle key. The list is copied into the two files: refresh it when Cloudflare
 changes it. A request over a `limit_req` zone is answered `429` with a JSON
 `detail` body (`@rate_limited`), not nginx's default `503`. The CSP `connect-src`
 lists `https://sandbox.wompi.co` and `https://production.wompi.co` because the
-front tokenizes the card with a browser `fetch` to Wompi.
+front tokenizes the card with a browser `fetch` to Wompi, and
+`https://api.open-meteo.com` and `https://geocoding-api.open-meteo.com` because the
+Panel's welcome asks Open-Meteo for the weather of the facility from the browser.
 
 #### Testing flows in staging: what must point to staging
 
@@ -736,7 +742,9 @@ backoff 1, 2, 4, 8 and 15 min (60 s doubling, capped at 900 s) on network errors
 | `WHATSAPP_API_VERSION` | `v21.0` | Graph API version |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | `es` | Template language code |
 | `WHATSAPP_TEMPLATE_DEFAULT` | `terracore_alerta` | Template name used by every category |
-| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING` | the default | Optional per-category template names |
+| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING`, `_VERIFICATION` | the default | Optional per-category template names |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | empty | Shared token that validates Meta's `GET /api/v1/notifications/whatsapp/webhook/` subscription challenge (fails closed when empty) |
+| `WHATSAPP_APP_SECRET` | empty | Meta App Secret used to verify the `X-Hub-Signature-256` HMAC-SHA256 header on `POST /api/v1/notifications/whatsapp/webhook/` (fails closed when empty) |
 
 Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the detail.
 
@@ -751,16 +759,36 @@ Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the
 5. Create and get approved a Utility template in Spanish (`es`) named `terracore_alerta`, body for
    example `TerraCore: {{1}}. {{2}}` (two variables, no line breaks inside them). Add one template
    per category only if you want different wording.
-6. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
+6. In Meta for Developers → WhatsApp → Configuration → Webhook, point the Callback URL to
+   `https://<domain>/api/v1/notifications/whatsapp/webhook/`, set the Verify Token to match
+   `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, set `WHATSAPP_APP_SECRET` from App Settings → Basic, and
+   subscribe to the `messages` webhook field (delivery statuses `sent`, `delivered`, `read`, `failed`).
+7. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
    (`docker compose up -d`), enable WhatsApp from a test account and trigger an alert.
-7. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
-8. Not built yet: Meta delivery-status webhooks (delivered, read, failed) and a payment method on
-   the WhatsApp Business account for conversations outside the free tier.
+8. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
+9. Add a payment method on the WhatsApp Business account for conversations outside the free tier.
+
+**Web Push (installed PWA).** The same alerts can also go out as browser push notifications
+(`notifications/webpush.py`, Celery task `notifications.tasks.send_webpush_notification`, which
+deletes subscriptions answered `404`/`410` and retries `429`/`5xx`). Off until the variables
+below are set; without them nothing is sent (fails closed). `config.settings.local` enables it
+with a fixed development keypair, never use that one on a server.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEBPUSH_ENABLED` | `False` | Master switch |
+| `WEBPUSH_VAPID_PUBLIC_KEY` | empty | VAPID P-256 public key (base64url), handed to the browser in `/notifications/preferences/` |
+| `WEBPUSH_VAPID_PRIVATE_KEY` | empty | VAPID private key (base64url, secret) |
+| `WEBPUSH_VAPID_SUBJECT` | `mailto:noreply@terracoreapp.co` | Contact sent in the VAPID claim |
+
+Generate a keypair with the command in `backend/.env.example` (`notifications.webpush.generate_vapid_keypair`).
+Changing the keypair invalidates every existing browser subscription.
 
 ### Shared cache (throttle counters)
 
 `web` keeps the DRF throttle counters (login, register, password recovery, email
-confirmation, Google login, logout, referral code) and the per-email counter of
+confirmation, Google login, logout, referral code, card registration, profile photo and
+verification uploads) and the per-email counter of
 `resend-confirmation/` in Redis, through Django's built-in
 `django.core.cache.backends.redis.RedisCache` (`CACHES` in
 `config/settings/base.py`). All the gunicorn workers share one count, and a
@@ -1239,38 +1267,14 @@ outside the backend. These lines only live as long as the container, and only
 within its last 50 MB of log: search them before a deploy recreates it
 (§ Monitor logs, Retention).
 
-**Trial tenants with no trial end date (signed up before it was set at
-signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
-tenant that signed up without a license and never added one is still `trial`
-with `trial_ends_at` NULL: its trial never expires and it never becomes
-read-only. The data migration `core/0009_backfill_trial_ends_at` already gave a
-date (14 days from the day it ran) to every `trial` tenant that existed then,
-so the rows left are signups after that migration. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
-existing rows are **not** backfilled: setting the date can put an account in
-read-only overnight, so it is a per-case decision after talking to the
-customer. List them with this read-only query (no names or emails, the
-transaction is read-only and rolled back):
-
-```bash
-docker exec -i terracore-db psql -U "$DB_USER" -d "$DB_NAME" <<'SQL'
-BEGIN TRANSACTION READ ONLY;
-SELECT t.id,
-       t.created_at::date AS signed_up,
-       t.active,
-       EXISTS (SELECT 1 FROM payment_methods pm WHERE pm.tenant_id = t.id) AS has_card
-FROM tenants t
-WHERE t.billing_status = 'trial'
-  AND t.trial_ends_at IS NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM license_codes l WHERE l.used_by_id = t.id AND l.is_used
-  )
-ORDER BY t.created_at;
-ROLLBACK;
-SQL
-```
-
-The same filter through the ORM, from the `web` container:
-`Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
+**Trial tenants with no trial end date:** no longer possible. `Tenant.trial_ends_at` used to be
+set only by the first card, so a tenant that signed up without a license and never added one
+stayed `trial` with `trial_ends_at` NULL, never expired and never became read-only. The data
+migrations `core/0009_backfill_trial_ends_at` and `core/0014_tenant_trial_has_end_date` gave every
+such tenant 14 days from the day they ran, `Tenant.save` opens the trial of any new `trial` row,
+and the `tenant_trial_has_end_date` check constraint rejects one without a date (`docs/API.md`,
+Billing, "Fin de la prueba"). Deploying `core/0014` therefore starts a 14-day countdown, then
+read-only, for every account that had none.
 
 **`Deploy updated front image` fails with `Permission denied`:** at the `cd`,
 check that `/opt/terracore` and the checkout are `755`. On `.env` or `.env.stg`,

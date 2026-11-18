@@ -34,12 +34,16 @@ def world(db):
     tenant = Tenant.objects.create(name="Finca Costos", plan="profesional")
     facility = Facility.objects.create(tenant=tenant, name="Sede A")
     admin = User.objects.create_user(
-        email="a@costos.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@costos.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     client = APIClient()
     token = CustomTokenObtainPairSerializer.get_token(admin)
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
-    return {"tenant": tenant, "facility": facility, "client": client}
+    return {"tenant": tenant, "facility": facility, "client": client, "admin": admin}
 
 
 def _animal(w, **extra):
@@ -48,6 +52,8 @@ def _animal(w, **extra):
         "name": "Lola",
         "type": "bovino",
         "breed": "Holstein",
+        "sex": "hembra",
+        "purposes": ["leche"],
         "birth_date": "2024-01-10",
         "weight_kg": "300",
         "location": "Potrero 1",
@@ -61,7 +67,9 @@ def _animal(w, **extra):
 def _crop(w, **extra):
     return {
         "code": "CUL-1",
-        "type": "maiz",
+        "type": "cereales",
+        "name": "Maíz",
+        "location": "Lote 1",
         "area_hectares": "2",
         "planting_date": "2026-01-10",
         "facility": str(w["facility"].id),
@@ -81,7 +89,8 @@ def _supply(w, **extra):
         "facility": str(w["facility"].id),
         "unit_cost": "1500",
         "min_quantity": "1",
-        "supplier": "Agro",
+        "supplier": "",
+        "location": "Bodega",
         "last_purchase": "2026-01-01",
         **extra,
     }
@@ -122,6 +131,9 @@ def _vaccine(w, animal, **extra):
         "dose": "2",
         "unit": "ml",
         "result": "exitoso",
+        "event_type": "vacunacion",
+        "responsible": str(w["admin"].id),
+        "hours_worked": "1",
         **extra,
     }
 
@@ -216,7 +228,7 @@ class TestOldRowsStayEditable:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],
@@ -229,7 +241,7 @@ class TestOldRowsStayEditable:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD2",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],
@@ -340,6 +352,9 @@ class TestImport:
             "result": "exitoso",
             "dose": "2",
             "unit": "ml",
+            "event_type": "vacunacion",
+            "responsible": str(world["admin"].id),
+            "hours_worked": "1",
         }
         url = "/api/v1/health/vaccines/import/"
         resp = world["client"].post(url, {"records": [row]}, format="json")
@@ -385,7 +400,7 @@ class TestSyncPush:
         crop = Crop.objects.create(
             tenant=world["tenant"],
             code="OLD",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=date(2025, 1, 1),
             facility=world["facility"],

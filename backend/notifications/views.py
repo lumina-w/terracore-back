@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import IsAuthenticated
@@ -10,12 +11,16 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 
+from . import whatsapp
 from .labels import MODULE_LABELS
 from .models import TENANT_WIDE, Notification, notify_admins
 from .serializers import NotificationSerializer
 from .services import (
+    apply_whatsapp_statuses,
     ensure_notification_plan_access,
     serialize_preferences,
+    subscribe_webpush,
+    unsubscribe_webpush,
     update_preferences,
 )
 
@@ -142,6 +147,58 @@ def _enrich_metadata(notification):
     return meta
 
 
+# Notificaciones que el usuario sí ve en su bandeja personal aunque él mismo sea
+# el actor (alertas críticas, borrados, sistema, facturación y verificación). Las
+# ediciones rutinarias propias quedan en el historial global (`?global=true`).
+_IMPORTANT_SELF_TYPES = frozenset(
+    {
+        Notification.Type.ANIMAL_DELETED,
+        Notification.Type.ANIMAL_ENFERMO,
+        Notification.Type.SUPPLY_DELETED,
+        Notification.Type.STOCK_LOW,
+        Notification.Type.STOCK_CRITICO,
+        Notification.Type.TOOL_DELETED,
+        Notification.Type.BATCH_DELETED,
+        Notification.Type.LOTE_SOBRECOSTO,
+        Notification.Type.VACCINE_DELETED,
+        Notification.Type.VACUNA_HOY,
+        Notification.Type.VACUNA_VENCIDA,
+        Notification.Type.CROP_DELETED,
+        Notification.Type.FACILITY_DELETED,
+        Notification.Type.USER_DELETED,
+        Notification.Type.SUPPLIER_DELETED,
+        Notification.Type.PURCHASE_DELETED,
+        Notification.Type.LOSS_DELETED,
+        Notification.Type.TRIAL_10_DAYS,
+        Notification.Type.TRIAL_5_DAYS,
+        Notification.Type.TRIAL_EXPIRED,
+        Notification.Type.PLAN_RECOMMENDED,
+        Notification.Type.WELCOME,
+        Notification.Type.CSV_EXPORT_COMPLETADO,
+        Notification.Type.CSV_IMPORT_APPROVED,
+        Notification.Type.CSV_IMPORT_REJECTED,
+        Notification.Type.EXPORT_REQUEST_PENDING,
+        Notification.Type.EXPORT_REQUEST_APPROVED,
+        Notification.Type.EXPORT_REQUEST_REJECTED,
+        Notification.Type.PLAN_CHANGED,
+        Notification.Type.PAYMENT_METHOD_UPDATED,
+        Notification.Type.PAYMENT_APPROVED,
+        Notification.Type.PAYMENT_DECLINED,
+        Notification.Type.VERIFICATION_APPROVED,
+        Notification.Type.VERIFICATION_REJECTED,
+    }
+)
+
+
+def _user_notifications_qs(user, tenant):
+    return (
+        Notification.objects.filter(recipient=user, tenant=tenant)
+        .exclude(Q(actor=user) & ~Q(type__in=_IMPORTANT_SELF_TYPES))
+        .select_related("actor")
+        .order_by("read", "-created_at")
+    )
+
+
 @extend_schema(tags=["Notifications"])
 class NotificationListView(APIView):
     permission_classes = [IsAuthenticated]
@@ -170,14 +227,7 @@ class NotificationListView(APIView):
                 }
             )
 
-        qs = (
-            Notification.objects.filter(
-                recipient=request.user,
-                tenant=request.tenant,
-            )
-            .select_related("actor")
-            .order_by("read", "-created_at")
-        )
+        qs = _user_notifications_qs(request.user, request.tenant)
 
         unread_count = qs.filter(read=False).count()
 
@@ -194,14 +244,7 @@ class NotificationRecentView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = (
-            Notification.objects.filter(
-                recipient=request.user,
-                tenant=request.tenant,
-            )
-            .select_related("actor")
-            .order_by("read", "-created_at")
-        )
+        qs = _user_notifications_qs(request.user, request.tenant)
         unread_count = qs.filter(read=False).count()
         data = NotificationSerializer(qs[:10], many=True).data
         # `count` es el tamaño de `results` (máx. 10) y se conserva por compatibilidad;
@@ -384,3 +427,56 @@ class NotificationPreferencesView(APIView):
 
     def patch(self, request):
         return Response(update_preferences(request.user, request.data))
+
+
+@extend_schema(tags=["Notifications"])
+class WebPushSubscribeView(APIView):
+    """Registra la suscripción Web Push del navegador/PWA del usuario."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user_agent = request.headers.get("User-Agent", "")
+        return Response(
+            subscribe_webpush(request.user, request.data, user_agent=user_agent),
+            status=201,
+        )
+
+
+@extend_schema(tags=["Notifications"])
+class WebPushUnsubscribeView(APIView):
+    """Elimina la suscripción Web Push del navegador/PWA del usuario."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        return Response(unsubscribe_webpush(request.user, request.data), status=200)
+
+
+@extend_schema(tags=["Notifications"])
+class WhatsAppWebhookView(APIView):
+    """Webhook de Meta para verificación de suscripción (`GET`) y estados de entrega (`POST`)."""
+
+    authentication_classes = []
+    permission_classes = []
+    # Public endpoint: capped per IP. Generous, since Meta posts every delivery status.
+    throttle_scope = "whatsapp_webhook"
+
+    def get(self, request):
+        challenge = whatsapp.verify_webhook_challenge(
+            request.query_params.get("hub.mode"),
+            request.query_params.get("hub.verify_token"),
+            request.query_params.get("hub.challenge"),
+        )
+        if challenge is None:
+            logger.warning("WhatsApp webhook: invalid challenge verification")
+            return Response({"detail": "Verificación inválida."}, status=403)
+        return HttpResponse(challenge, content_type="text/plain", status=200)
+
+    def post(self, request):
+        signature = request.headers.get("X-Hub-Signature-256", "")
+        if not whatsapp.verify_webhook_signature(signature, request.body):
+            logger.warning("WhatsApp webhook: invalid signature")
+            return Response({"detail": "Firma inválida."}, status=403)
+        updated = apply_whatsapp_statuses(request.data)
+        return Response({"detail": "OK.", "updated": updated}, status=200)

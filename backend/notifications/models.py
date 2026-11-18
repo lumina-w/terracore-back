@@ -1,7 +1,6 @@
 import uuid
 
 from django.db import models
-from django.utils import timezone
 
 from accounts.models import User
 from core.models import Tenant
@@ -56,6 +55,7 @@ class Notification(models.Model):
         USER_CREATED = "user_created", "Usuario creado"
         USER_UPDATED = "user_updated", "Usuario actualizado"
         USER_DELETED = "user_deleted", "Usuario eliminado"
+        PASSWORD_CHANGED = "password_changed", "Contraseña actualizada"
         SUPPLIER_CREATED = "supplier_created", "Proveedor creado"
         SUPPLIER_UPDATED = "supplier_updated", "Proveedor actualizado"
         SUPPLIER_DELETED = "supplier_deleted", "Proveedor eliminado"
@@ -71,6 +71,14 @@ class Notification(models.Model):
         PAYMENT_METHOD_UPDATED = "payment_method_updated", "Método de pago actualizado"
         PAYMENT_APPROVED = "payment_approved", "Pago aprobado"
         PAYMENT_DECLINED = "payment_declined", "Pago rechazado"
+        VERIFICATION_APPROVED = "verification_approved", "Verificación aprobada"
+        VERIFICATION_REJECTED = "verification_rejected", "Verificación rechazada"
+
+    class WhatsAppStatus(models.TextChoices):
+        SENT = "sent", "Enviado"
+        DELIVERED = "delivered", "Entregado"
+        READ = "read", "Leído"
+        FAILED = "failed", "Fallido"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="notifications")
@@ -94,8 +102,19 @@ class Notification(models.Model):
     # id. Sirve para no mostrar el evento N veces en el feed global del admin.
     event_id = models.UUIDField(null=True, blank=True, db_index=True)
     # Cuándo salió por WhatsApp (nulo: no salió). Evita el doble envío si la
-    # tarea se reintenta o se encola dos veces.
+    # tarea se reintentan o se encola dos veces.
     whatsapp_sent_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_message_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    whatsapp_status = models.CharField(
+        max_length=16,
+        choices=WhatsAppStatus.choices,
+        blank=True,
+        default="",
+    )
+    whatsapp_delivered_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_read_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_error_code = models.CharField(max_length=32, blank=True, default="")
+    webpush_sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "notifications"
@@ -123,6 +142,10 @@ WHATSAPP_CATEGORY_TYPES = {
         Notification.Type.TRIAL_EXPIRED,
         Notification.Type.PAYMENT_DECLINED,
     ),
+    "verification": (
+        Notification.Type.VERIFICATION_APPROVED,
+        Notification.Type.VERIFICATION_REJECTED,
+    ),
 }
 WHATSAPP_CATEGORIES = tuple(WHATSAPP_CATEGORY_TYPES)
 WHATSAPP_CATEGORY_LABELS = {
@@ -131,6 +154,7 @@ WHATSAPP_CATEGORY_LABELS = {
     "animal_health": "Animales enfermos",
     "finance": "Lotes con costo mayor al ingreso",
     "billing": "Prueba gratis y pagos rechazados",
+    "verification": "Resultado de la verificación de identidad y NIT",
 }
 
 
@@ -154,13 +178,43 @@ class NotificationPreference(models.Model):
     whatsapp_categories = models.JSONField(default=default_whatsapp_categories, blank=True)
     whatsapp_consent_at = models.DateTimeField(null=True, blank=True)
     whatsapp_consent_phone = models.CharField(max_length=20, blank=True, default="")
+    webpush_enabled = models.BooleanField(default=False)
+    webpush_categories = models.JSONField(default=default_whatsapp_categories, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "notification_preferences"
 
     def __str__(self):
-        return f"NotificationPreference({self.user_id}, whatsapp={self.whatsapp_enabled})"
+        return (
+            f"NotificationPreference({self.user_id}, "
+            f"whatsapp={self.whatsapp_enabled}, webpush={self.webpush_enabled})"
+        )
+
+
+class WebPushSubscription(models.Model):
+    """Suscripción Web Push (RFC 8030) de un navegador o PWA instalada del usuario."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name="webpush_subscriptions"
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="webpush_subscriptions")
+    endpoint = models.URLField(max_length=1024, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "webpush_subscriptions"
+        indexes = [
+            models.Index(fields=["user", "-created_at"], name="webpush_sub_user_created_idx"),
+        ]
+
+    def __str__(self):
+        return f"WebPushSubscription({self.user_id})"
 
 
 # `facility_id` de un evento que no habla de un registro con sede (usuarios,
@@ -190,11 +244,11 @@ def notify_admins(
     un registro con sede. Con sede, el evento solo llega a quien puede verla
     (`services.event_recipients`), igual que los listados.
 
-    El actor también recibe su copia (ya leída): antes se le excluía, y quien
+    El actor también recibe su copia, sin leer hasta que la abra como las demás: antes se le excluía, y quien
     trabaja solo, o el único admin, no veía en su actividad ni en su historial
     nada de lo que hacía. Las copias comparten `event_id`.
     """
-    from .services import dispatch_whatsapp, event_recipients
+    from .services import dispatch_webpush, dispatch_whatsapp, event_recipients
 
     recipients = {u.pk: u for u in event_recipients(tenant, facility_id)}
     if actor is not None and include_actor and getattr(actor, "tenant_id", None) == tenant.pk:
@@ -205,8 +259,6 @@ def notify_admins(
         return None
 
     event_id = uuid.uuid4()
-    now = timezone.now()
-    actor_pk = actor.pk if actor is not None else None
     created = Notification.objects.bulk_create(
         [
             Notification(
@@ -219,11 +271,10 @@ def notify_admins(
                 titulo=titulo,
                 referencia_id=referencia_id,
                 event_id=event_id,
-                read=recipient.pk == actor_pk,
-                leida_at=now if recipient.pk == actor_pk else None,
             )
             for recipient in recipients.values()
         ]
     )
     dispatch_whatsapp(created)
+    dispatch_webpush(created)
     return event_id

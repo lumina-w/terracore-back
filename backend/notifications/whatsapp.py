@@ -5,6 +5,8 @@ Solo sabe normalizar un teléfono, enmascararlo para los logs y enviar un
 mensaje de plantilla. Nunca escribe el token ni el número completo en un log.
 """
 
+import hashlib
+import hmac
 import logging
 import re
 
@@ -76,8 +78,7 @@ def send_template(to_e164, template_name, params, language=None):
         raise WhatsAppError("WhatsApp no está configurado.", retryable=False)
 
     url = (
-        f"{_GRAPH_URL}/{settings.WHATSAPP_API_VERSION}/"
-        f"{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        f"{_GRAPH_URL}/{settings.WHATSAPP_API_VERSION}/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
     )
     payload = {
         "messaging_product": "whatsapp",
@@ -120,3 +121,37 @@ def send_template(to_e164, template_name, params, language=None):
         return response.json()["messages"][0]["id"]
     except ValueError, KeyError, IndexError, TypeError:
         raise WhatsAppError("Respuesta inesperada de WhatsApp.", retryable=False) from None
+
+
+def verify_webhook_challenge(mode, token, challenge):
+    """Valida el reto `GET` de Meta (`hub.mode`, `hub.verify_token`, `hub.challenge`).
+
+    Devuelve `str(challenge)` si coincide con `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, o
+    `None` en cualquier otro caso (falla cerrado si el token no está configurado).
+    """
+    expected = (getattr(settings, "WHATSAPP_WEBHOOK_VERIFY_TOKEN", "") or "").strip()
+    if (
+        not expected
+        or mode != "subscribe"
+        or not token
+        or challenge is None
+        or not hmac.compare_digest(str(token), expected)
+    ):
+        return None
+    return str(challenge)
+
+
+def verify_webhook_signature(signature_header, raw_body):
+    """Valida la cabecera `X-Hub-Signature-256` (`sha256=<hex>`) con `WHATSAPP_APP_SECRET`.
+
+    Falla cerrado si `WHATSAPP_APP_SECRET` no está configurado o la firma no coincide.
+    """
+    secret = (getattr(settings, "WHATSAPP_APP_SECRET", "") or "").strip()
+    header = str(signature_header or "")
+    if not secret or not header.startswith("sha256="):
+        return False
+    expected = (
+        "sha256="
+        + hmac.new(secret.encode("utf-8"), bytes(raw_body or b""), hashlib.sha256).hexdigest()
+    )
+    return hmac.compare_digest(header, expected)

@@ -170,7 +170,9 @@ def _crop_meta(instance):
         "id": str(instance.id),
         "codigo": instance.code,
         "tipo": instance.type,
+        "nombre": instance.name,
         "variedad": instance.variety,
+        "ubicacion": instance.location,
         "area_hectareas": str(instance.area_hectares),
         "fecha_siembra": str(instance.planting_date),
         "estado": instance.status,
@@ -234,6 +236,10 @@ def _user_meta(instance):
         "rol": instance.role,
         "activo": instance.is_active,
         "cargo": instance.position,
+        "telefono": instance.phone,
+        "documento_tipo": instance.documento_tipo,
+        "documento": instance.documento,
+        "foto": instance.avatar.name if instance.avatar else "",
     }
 
 
@@ -405,7 +411,7 @@ SPECS = [
         "el cultivo",
         "cultivos",
         _crop_meta,
-        lambda i: f"{i.code} ({i.get_type_display()})",
+        lambda i: f"{i.code} ({i.name or i.get_type_display()})",
         _T.CROP_CREATED,
         _T.CROP_UPDATED,
         _T.CROP_DELETED,

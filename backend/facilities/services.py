@@ -3,7 +3,10 @@
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+
+from core.mixins import next_version
 
 from .models import Facility, UserFacilityPermission
 
@@ -210,3 +213,85 @@ def save_facility(serializer, **extra):
             return serializer.save(**extra)
     except IntegrityError:
         raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None
+
+
+def rename_location(location, new_name):
+    """Rename a catalog place and the same text (case-insensitive, same facility)
+    everywhere it is written: animals and their location history, crops,
+    supplies, production batches and health events. With `.update()`, never
+    `.save()`: `Animal.save()` would log the rename as a move to a new place."""
+    from animals.models import Animal, AnimalLocation
+    from crops.models import Crop
+    from health.models import VaccineRecord
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    old = location.name
+    new_name = new_name.strip()
+    if old == new_name:
+        return location
+    scope = {"tenant_id": location.tenant_id, "location__iexact": old}
+    with transaction.atomic():
+        for model in (Animal, AnimalLocation, Crop, Supply, ProductionBatch, VaccineRecord):
+            model.objects.filter(facility_id=location.facility_id, **scope).update(
+                location=new_name
+            )
+        location.name = new_name
+    return location
+
+
+def move_location(location, new_facility):
+    """Move a catalog place to another facility of the tenant, and with it every
+    live record of the old facility written with that place (case-insensitive):
+    animals, crops, supplies and production batches. Animals are saved one by one
+    so `Animal.save()` logs the move in their location history from today; past
+    history entries and health events keep the facility they had on their date."""
+    from animals.models import Animal
+    from crops.models import Crop
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    if new_facility.pk == location.facility_id:
+        return location
+    scope = {
+        "tenant_id": location.tenant_id,
+        "facility_id": location.facility_id,
+        "location__iexact": location.name,
+        "deleted_at__isnull": True,
+    }
+    # `.update()` skips `auto_now`: `updated_at` is set by hand so the next
+    # `/sync/` pull brings the moved records to every device.
+    stamp = {"facility": new_facility, "version": next_version(), "updated_at": timezone.now()}
+    with transaction.atomic():
+        for animal in Animal.objects.filter(**scope):
+            animal.facility = new_facility
+            animal.version += 1
+            animal.save()
+        for model in (Crop, Supply, ProductionBatch):
+            model.objects.filter(**scope).update(**stamp)
+        location.facility = new_facility
+    return location
+
+
+def apply_location_change(location, name=None, facility=None):
+    """Rename first (in the facility the records are in), then move."""
+    if name and name.strip() != location.name:
+        rename_location(location, name)
+    if facility is not None and facility.pk != location.facility_id:
+        move_location(location, facility)
+
+
+def save_location(serializer, **extra):
+    """Create, rename or move a place of the catalog. A name already used by
+    another live place of the target facility (any case) is a field error, not a 500."""
+    instance = serializer.instance
+    data = serializer.validated_data
+    try:
+        with transaction.atomic():
+            if instance is not None:
+                apply_location_change(instance, data.get("name"), data.get("facility"))
+            return serializer.save(**extra)
+    except IntegrityError:
+        raise ValidationError(
+            {"name": ["Ya existe una ubicación con ese nombre en esta sede."]}
+        ) from None
