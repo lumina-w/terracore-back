@@ -1313,17 +1313,23 @@ responde `405`.
 **Movement fields:** `id`, `supply`, `supply_name`, `supply_code`,
 `supply_unit`, `supply_quantity` (stock actual del insumo, no el de la fecha
 del movimiento), `tipo`, `cantidad`, `cantidad_anterior`, `cantidad_nueva`,
-`reason`, `nota`, `user_id`, `user_name`, `user_full_name`, `created_at`. Todo
-de solo lectura salvo por `PATCH` (`nota`/`reason`).
+`reason`, `nota`, `unit_cost`, `reverses` (id del movimiento que este invierte, o
+`null`), `is_reversed` (`true` si ya tiene su inversión), `user_id`, `user_name`,
+`user_full_name`, `created_at`. Todo de solo lectura salvo por `PATCH`
+(`nota`/`reason`).
 
 `reverse` y `DELETE` no son lo mismo y no son intercambiables:
 
 - `reverse` deja rastro. Crea un movimiento inverso (entrada → salida,
   salida → entrada) por la misma cantidad; el original sigue en el historial.
-  Es lo correcto para corregir un movimiento ya contabilizado.
+  Es lo correcto para corregir un movimiento ya contabilizado. Un movimiento se
+  invierte una sola vez: la segunda vez es `400` ("Este movimiento ya fue
+  invertido. No puedes invertirlo de nuevo."). La inversión sí se puede invertir
+  (una vez), y si se elimina la inversión el original vuelve a poder invertirse.
 - `DELETE` borra el rastro. Revierte el delta sobre el stock y elimina el
   registro, como si el movimiento nunca hubiera existido. Es para el error de
-  captura recién cometido.
+  captura recién cometido. Un movimiento que ya tiene inversión no se elimina
+  (`400`): su inversión ya deshizo el delta y borrarlo lo desharía dos veces.
 
 Un Operario solo puede editar o eliminar dentro de los 10 minutos siguientes al
 movimiento; un Admin no tiene esa ventana.

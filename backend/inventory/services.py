@@ -155,7 +155,7 @@ def get_stock_movement_queryset(tenant, params=None, user=None):
     """
     qs = scope_to_permitted_facilities(
         StockMovement.objects.filter(tenant=tenant, supply__deleted_at__isnull=True)
-        .select_related("user", "supply")
+        .select_related("user", "supply", "reversed_by")
         .order_by("-created_at"),
         user,
         field="supply__facility",
