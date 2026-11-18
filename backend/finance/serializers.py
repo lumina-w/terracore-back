@@ -192,6 +192,16 @@ class LossRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeriali
             "version",
         ]
         read_only_fields = ["id", "recorded_by", "recorded_by_name", "created_at", "version"]
+        extra_kwargs = {
+            "estimated_value": {
+                "min_value": Decimal("0"),
+                "error_messages": {"min_value": "El valor estimado no puede ser negativo."},
+            },
+            "quantity": {
+                "min_value": Decimal("0.001"),
+                "error_messages": {"min_value": "La cantidad debe ser mayor que 0."},
+            },
+        }
 
     def validate_animal(self, value):
         return _validate_tenant_fk(self, value)
@@ -252,6 +262,16 @@ class PurchaseItemSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeria
             "subtotal",
         ]
         read_only_fields = ["id", "subtotal"]
+        extra_kwargs = {
+            "quantity": {
+                "min_value": Decimal("0.001"),
+                "error_messages": {"min_value": "La cantidad debe ser mayor que 0."},
+            },
+            "unit_cost": {
+                "min_value": Decimal("0"),
+                "error_messages": {"min_value": "El costo unitario no puede ser negativo."},
+            },
+        }
 
     def validate_supply(self, value):
         return _validate_tenant_fk(self, value)
