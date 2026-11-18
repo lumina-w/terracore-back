@@ -11,7 +11,7 @@ mismo formato, para esos dos módulos.
 Reglas que cubren (las mismas de la ronda 5):
 
 - Una sede fuera de las permitidas es un 400 por campo (`errors.facility`).
-- Crear sin sede se admite también a un usuario acotado; queda en el consolidado.
+- Crear sin sede es un 400 también para un usuario acotado (sede obligatoria).
 - Editar un registro de una sede que el usuario no ve es un 404: el queryset ya
   lo oculta, así que el serializer ni llega a correr.
 - Quien no tiene filas de `UserFacilityPermission` no tiene restricción.
@@ -27,8 +27,10 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 from facilities.models import Facility, UserFacilityPermission
-from facilities.services import FACILITY_NOT_PERMITTED_MSG
+from facilities.services import FACILITY_NOT_PERMITTED_MSG, FACILITY_REQUIRED_MSG
 from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+
+pytestmark = pytest.mark.no_default_facility
 
 PURCHASES_URL = "/api/v1/finance/purchases/"
 LOSSES_URL = "/api/v1/finance/losses/"
@@ -156,16 +158,13 @@ class TestScopedUserCreates:
         assert model.objects.count() == 0
 
     @module
-    def test_an_admin_scoped_by_rows_is_restricted_like_any_other_user(self, world, name):
-        """El recorte no mira el rol, igual que en las lecturas: lo activa tener
-        alguna fila de permiso."""
+    def test_an_admin_with_a_permission_row_is_not_restricted(self, world, name):
+        """El admin ve y escribe en todas las sedes: una fila de permiso suya no lo acota."""
         UserFacilityPermission.objects.create(
             tenant=world["tenant"], user=world["boss"], facility=world["a"]
         )
         assert _post(world, world["boss"], name, world["a"]).status_code == 201
-        resp = _post(world, world["boss"], name, world["b"], code="NUEVO-2")
-        assert resp.status_code == 400
-        assert resp.data["errors"]["facility"] == [FACILITY_NOT_PERMITTED_MSG]
+        assert _post(world, world["boss"], name, world["b"], code="NUEVO-2").status_code == 201
 
     @module
     def test_a_facility_from_another_tenant_is_still_rejected(self, world, name):
@@ -187,23 +186,22 @@ class TestScopedUserCreates:
         assert model.objects.count() == 0
 
     @module
-    def test_creating_without_a_facility_is_admitted(self, world, name):
-        """Decisión de la ronda 5: sin sede el registro queda en el consolidado.
-        No toca datos de otra sede y `/sync/` ya lo admite."""
+    def test_creating_without_a_facility_is_refused(self, world, name):
+        """La sede es obligatoria: ya no queda un registro en el consolidado."""
         model = MODULES[name][3]
         resp = _post(world, world["scoped"], name, None)
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
-        assert model.objects.get().facility_id is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
+        assert model.objects.count() == 0
 
     @module
-    def test_creating_with_a_null_facility_is_admitted(self, world, name):
+    def test_creating_with_a_null_facility_is_refused(self, world, name):
         url, body, *_ = MODULES[name]
         resp = _api(world["scoped"]).post(
             url, body(world["supplier"], "NUEVO-N", facility=None), format="json"
         )
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
 
 
 @pytest.mark.django_db

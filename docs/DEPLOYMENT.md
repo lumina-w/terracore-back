@@ -1,5 +1,7 @@
 # Deployment Guide — Hostinger VPS
 
+Last updated: 2026-11-17
+
 TerraCore backend deploys to a Hostinger KVM VPS via Docker Compose,
 PostgreSQL, Nginx, and Let's Encrypt SSL.
 
@@ -29,7 +31,11 @@ nothing with them but the machine, and nothing it creates has a generic name:
 - **Containers:** `terracore-*` (production) and `terracore-stg-*` (staging).
 - **Networks:** `terracore_prod_net` and `terracore_stg_net`.
 - **Volumes:** `terracore_prod_postgres_data`, `terracore_prod_media_data`,
-  `terracore_stg_postgres_data` and `terracore_stg_media_data`.
+  `terracore_stg_postgres_data` and `terracore_stg_media_data`, plus
+  `terracore_prod_private_media` / `terracore_stg_private_media` mounted only in `web` at
+  `/app/private_media` (`PRIVATE_MEDIA_ROOT`): identity documents waiting for manual review.
+  nginx never mounts it, nothing serves it, and its files are deleted when the request is
+  reviewed, so it is deliberately left out of `backup-media.sh`.
 - **Env files:** `backend/.env` and `backend/.env.stg`, one per stack. No
   variable, file or secret is shared between stacks or with another project.
 - **Backups:** `/opt/backups/terracore/{postgres,media}/{daily,weekly}/`, log in
@@ -50,23 +56,101 @@ reach the VPS on 443, which belongs to the production nginx. Without more, the s
 hostname lands on the production nginx and serves the production UI. The staging nginx
 therefore publishes `2053:443` on every interface, and a Cloudflare Origin Rule sends
 `stg.terracoreapp.co` to origin port 2053 (one of the HTTPS ports Cloudflare proxies).
+Staging has been reachable at `https://stg.terracoreapp.co` since 2026-09-30.
 
 One-time setup, done by a person, in this order:
 
-1. Open `2053/tcp` in the VPS provider firewall, ideally only for Cloudflare's published
-   IP ranges. Docker publishes the port through its own iptables rules, which `ufw`
-   does not filter, so a `ufw` rule alone neither opens nor closes it.
-2. Recreate `terracore-stg-nginx` with the new port mapping. A change in a service's
-   configuration recreates it on `docker compose up -d`, but `deploy-stg.sh` recreates
-   nginx only when its image changed. If the deploy left it as it was, run once:
+1. Provider firewall. If the VPS provider firewall is active, allow `2053/tcp`, ideally
+   only from Cloudflare's published IP ranges. Docker publishes the port through its
+   own iptables rules, which `ufw` does not filter, so a `ufw` rule alone neither opens
+   nor closes it. On 2026-09-30 no firewall change was needed: the port answered
+   through Cloudflare as it was. Whether it also answers directly on the VPS IP,
+   outside Cloudflare, has not been checked.
+2. Recreate `terracore-stg-nginx` with the new port mapping. The first image deploy of
+   2026-09-30 did it (the log said `nginx image changed, restarting nginx too`) and
+   `docker port terracore-stg-nginx` then showed `443/tcp -> 0.0.0.0:2053`. If a deploy
+   ever leaves it as it was, run once:
    `docker compose --env-file backend/.env.stg -f backend/docker-compose.stg.yml up -d --no-deps nginx`.
-3. In Cloudflare, create an Origin Rule for the hostname `stg.terracoreapp.co` with
-   destination port 2053, and set SSL/TLS to Full or Full (strict).
+3. In Cloudflare:
+   - The DNS record of `stg` is proxied (orange cloud).
+   - SSL/TLS mode of the zone: Full or Full (strict). It is Full, and no Configuration
+     Rule was needed.
+   - Origin Rule `stg a puerto 2053`: filter `Hostname equals stg.terracoreapp.co`
+     (the expression `(http.host eq "stg.terracoreapp.co")`), action Rewrite port to
+     2053. Leave the Host header, the SNI and the hostname alone. Build the filter in
+     the rule's expression editor: the first attempt pasted the expression as text
+     into the `URI Full wildcard` field, which is a different filter, and had to be
+     redone.
 
-Check: `https://stg.terracoreapp.co/` returns the staging front and
-`https://stg.terracoreapp.co/api/v1/health/` answers 200. `/console/` and `/lw-console/`
-stay closed: `nginx.stg.conf` allows only loopback and private ranges there, so nothing
-that arrives from the internet, Cloudflare included, reaches them.
+Check: `https://stg.terracoreapp.co/api/v1/health/` answers 200, and the JavaScript
+bundle served at `https://stg.terracoreapp.co/` is not the one served at
+`https://app.terracoreapp.co/` (different `assets/index-*.js`), which proves the
+hostname reaches the staging nginx and not the production one. From the VPS the same
+health check goes through loopback with the staging Host, as `deploy-stg.sh` does:
+`curl -k -H 'Host: stg.terracoreapp.co' https://127.0.0.1:2053/api/v1/health/`.
+`/console/` and `/lw-console/` stay closed: `nginx.stg.conf` allows only loopback and
+private ranges there, so nothing that arrives from the internet, Cloudflare included,
+reaches them.
+
+#### What the nginx configs rely on from Cloudflare
+
+Both `nginx.stg.conf` and `nginx.prod.conf` restore the visitor's address from
+`CF-Connecting-IP` for connections that come from Cloudflare's published ranges
+(`set_real_ip_from`, https://www.cloudflare.com/ips/); a connection from anywhere
+else keeps its own address, so the header cannot be spoofed. Without it every
+visitor behind the same Cloudflare node shared one `limit_req` bucket and one DRF
+throttle key. The list is copied into the two files: refresh it when Cloudflare
+changes it. A request over a `limit_req` zone is answered `429` with a JSON
+`detail` body (`@rate_limited`), not nginx's default `503`. The CSP `connect-src`
+lists `https://sandbox.wompi.co` and `https://production.wompi.co` because the
+front tokenizes the card with a browser `fetch` to Wompi, and
+`https://api.open-meteo.com` and `https://geocoding-api.open-meteo.com` because the
+Panel's welcome asks Open-Meteo for the weather of the facility from the browser.
+
+#### Testing flows in staging: what must point to staging
+
+Staging shares the VPS, the Cloudflare zone and some accounts with production, so a
+flow tested there is only meaningful if nothing in it points at production. Before
+trusting a test, check:
+
+- **The front bundle talks to staging.** `VITE_API_URL` comes from the `staging` GitHub
+  Environment of `terracore-front` and is baked into the bundle at build time. It must
+  be `https://stg.terracoreapp.co/api/v1` (same origin as the front). A value of
+  `https://terracoreapp.co/api/v1` makes the staging UI call the production API.
+  Verify on the VPS, printing only domains and key prefixes:
+
+  ```bash
+  D=/usr/share/nginx/html
+  docker exec terracore-stg-front sh -c "grep -rhoE 'https://[A-Za-z0-9.-]*terracoreapp\.co[A-Za-z0-9/._-]*' $D | sort | uniq -c"
+  docker exec terracore-stg-front sh -c "grep -rhoE 'pub_(test|prod)_|(sandbox|production)\.wompi\.co' $D | sort | uniq -c"
+  ```
+
+- **Hosts and origins.** `config/settings/staging.py` already allows
+  `stg.terracoreapp.co` in `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` and
+  `CORS_ALLOWED_ORIGINS`. `.env.stg` must set `FRONTEND_URL=https://stg.terracoreapp.co`:
+  password recovery and email confirmation build their links from it.
+- **Separate secrets.** `SECRET_KEY` and `DB_PASSWORD` of `.env.stg` must differ from
+  the production ones. Sharing the Google OAuth client, the Wompi keys or the SMTP
+  account with production is a choice to make on purpose, not a default.
+- **Google sign-in.** The OAuth client in `VITE_GOOGLE_OAUTH_CLIENT_ID` and
+  `GOOGLE_OAUTH_CLIENT_ID` must list `https://stg.terracoreapp.co` as an authorized
+  JavaScript origin in Google Cloud Console, or the Google button fails in staging.
+- **Wompi sandbox.** The public key must start with `pub_test_` and `WOMPI_BASE_URL`
+  must be the sandbox. The sandbox events URL points at
+  `https://stg.terracoreapp.co/api/v1/billing/webhook/`. `.env.stg` also needs
+  `WOMPI_INTEGRITY_SECRET` with the sandbox value, the one that starts with `test_integrity_`
+  (see § Wompi payments).
+- **Disposable data.** Staging has no backup and `deploy-stg.sh` treats its data as
+  disposable. Nothing there is worth keeping.
+
+Checked read-only on the VPS on 2026-09-30: the staging bundle calls
+`https://stg.terracoreapp.co`, carries a `pub_test_` key and `sandbox.wompi.co`;
+`.env.stg` has `FRONTEND_URL=https://stg.terracoreapp.co`, the staging settings module,
+`DEBUG=False` and the Wompi sandbox; and staging differs from production in
+`SECRET_KEY`, `DB_PASSWORD`, the Google OAuth client, the Wompi keys and webhook secret
+and the Brevo API key. Both stacks send through Brevo's SMTP relay with the same SMTP
+login (different passwords). The staging bundle still carries production's canonical,
+Open Graph and `robots.txt` URLs (`https://app.terracoreapp.co/`).
 
 ## One-time Setup
 
@@ -131,10 +215,10 @@ DB_HOST=db
 DB_PORT=5432
 
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
-EMAIL_HOST=smtp.gmail.com
+EMAIL_HOST=smtp-relay.brevo.com
 EMAIL_PORT=587
-EMAIL_HOST_USER=<gmail address>
-EMAIL_HOST_PASSWORD=<app password>
+EMAIL_HOST_USER=<Brevo SMTP login>
+EMAIL_HOST_PASSWORD=<Brevo SMTP key>
 DEFAULT_FROM_EMAIL=TerraCore <noreply@terracoreapp.co>
 FRONTEND_URL=https://app.terracoreapp.co
 
@@ -144,12 +228,24 @@ BREVO_LIST_ID=<numeric list ID>
 # Inside compose the broker is the service name, not localhost
 CELERY_BROKER_URL=redis://redis:6379/0
 CELERY_RESULT_BACKEND=redis://redis:6379/0
+# Optional: the shared cache (throttle counters). Left out, it is the broker's Redis
+# on database 1; see § Shared cache (throttle counters)
+# CACHE_URL=redis://redis:6379/1
 
 WOMPI_PUBLIC_KEY=<pub_prod_...>
 WOMPI_PRIVATE_KEY=<prv_prod_...>
 WOMPI_EVENTS_SECRET=<events secret from the Wompi webhook config>
+# Third secret, not the private key nor the events secret. See § Wompi payments
+WOMPI_INTEGRITY_SECRET=<prod_integrity_...>
 WOMPI_BASE_URL=https://production.wompi.co/v1
+
+# Optional: WhatsApp alerts. Off by default; see § WhatsApp notifications
+WHATSAPP_ENABLED=False
 ```
+
+`.env.example` documents every `WHATSAPP_*` variable (token, sender number id, API version,
+template language and names). Nothing else is needed for `.xlsx` imports: `openpyxl` ships in
+`backend/requirements/base.txt`, so it is already in the image.
 
 ### 4. SSL Certificate (Let's Encrypt)
 
@@ -187,6 +283,10 @@ bash deploy.sh --first-deploy sha256:<digest from the CD Production summary>
 docker compose -f docker-compose.prod.yml exec web python manage.py migrate --noinput
 docker compose -f docker-compose.prod.yml exec web python manage.py collectstatic --noinput
 ```
+
+Recent migrations that this applies: `crops` `0002_add_hortalizas_crop_type` (Hortalizas crop
+type) and `notifications` `0007_notification_preference_whatsapp` (WhatsApp opt-in preferences).
+`deploy.sh` and `deploy-stg.sh` already run `migrate` on every deploy.
 
 ### 7. Verify
 
@@ -279,7 +379,11 @@ the host), so that one has no digest to go back to.
 > charge. The residual gap is a hard `SIGKILL`/worker-lost mid-task, which the
 > default `task_reject_on_worker_lost=False` does not redeliver; for the billing
 > tasks that only delays a charge to the next nightly run, since the date
-> filters re-select it.
+> filters re-select it. A rejected or failed charge leaves `next_billing_date`
+> overdue, so extra copies of the task in the queue stay eligible: `process_charge`
+> therefore makes one attempt per tenant per local day (a DECLINED or ERROR payment
+> created today is returned instead of charging the card again) and the retry is
+> the next day's dispatcher run.
 
 ### Front image deploys (automated via repository_dispatch)
 
@@ -564,6 +668,191 @@ line per service in the two compose files and keeps history across deploys and
 reboots under a host-wide cap. Decide once the VPS audit reports the daemon's
 log driver and the journal settings.
 
+### Wompi payments
+
+Card billing follows the Wompi documentation read on 2026-11-12 (docs.wompi.co, Colombia). It was
+built from that documentation and tested with mocked HTTP only: nothing here has run against the
+Wompi sandbox yet (see the checklist in `docs/PRODUCTION_READINESS.md` § 2).
+
+| Variable | Where the owner finds it | Used for |
+|---|---|---|
+| `WOMPI_PUBLIC_KEY` (`pub_test_` / `pub_prod_`) | Merchant dashboard, comercios.wompi.co | Not read by the backend: the front tokenizes the card with its own `VITE_WOMPI_PUBLIC_KEY` |
+| `WOMPI_PRIVATE_KEY` (`prv_test_` / `prv_prod_`) | Same place | Every backend call: create and void a payment source, charge, query a transaction |
+| `WOMPI_EVENTS_SECRET` (`test_events_` / `prod_events_`) | Merchant dashboard, "Secretos para integración técnica" | Checksum of the `transaction.updated` webhook |
+| `WOMPI_INTEGRITY_SECRET` (`test_integrity_` / `prod_integrity_`) | Merchant dashboard, "Desarrolladores > Secretos para integración técnica" | `signature` of every charge (`POST /transactions`) |
+| `WOMPI_BASE_URL` | `https://sandbox.wompi.co/v1` or `https://production.wompi.co/v1` | API host; it must match the environment of the keys |
+
+The menu names are the ones the Wompi documentation gives (its events page places the same
+"Secretos para integración técnica" section under "Mi cuenta"); the prefix of each value tells
+them apart.
+
+Each environment has its own four values: a sandbox key against the production URL (or the
+other way around) is answered `401`.
+
+**`WOMPI_INTEGRITY_SECRET` is new and has no default.** After adding it to `.env` / `.env.stg`,
+recreate `web`, the Celery worker and beat (`docker compose up -d`). Billing fails closed
+without it, and without the private key:
+
+- No charge is sent to Wompi. The tenant is not marked `past_due` and no failed payment is
+  recorded: the nightly tasks answer `wompi_integration_error`, log at `CRITICAL` with the marker
+  `BILLING_WOMPI_MISCONFIGURED` and the next daily run tries again. The same happens when Wompi
+  answers `401` (wrong key) or `422 INPUT_VALIDATION_ERROR` to a charge (for example a signature
+  made with the wrong integrity secret). Search the worker logs for that marker after the first
+  night.
+- `POST /billing/payment-method/` answers `503` (no private key) and no card is saved.
+
+**Events URL.** In the Wompi dashboard, the events URL of each environment points at
+`https://<host>/api/v1/billing/webhook/`. An event is accepted only within 300 seconds of its own
+`timestamp` (anti-replay window), so Wompi's retries of an event that was not answered `200`
+(30 minutes, 3 hours and 24 hours later, with the same timestamp) are all rejected with `400`.
+What the webhook does not deliver is picked up by polling.
+
+**Polling.** Beat runs `billing.tasks.poll_pending_payments` every 10 minutes (queue `celery`).
+It asks Wompi (`GET /transactions/{id}`) for each payment still `pending` that has a transaction
+id and applies the answer the same way the webhook does; both are idempotent with each other. It
+makes no request when nothing is pending. Each message expires after 10 minutes
+(`expire_seconds`), so while no worker consumes the `celery` queue the list grows by six
+messages an hour that the worker discards unread when it comes back (§ Celery queues).
+
+**Cards saved before payment sources.** A card saved before this change only has a card token,
+which Wompi does not allow to be charged again. It is never sent: such a tenant is treated as
+having no card (a monthly charge marks it `past_due`, read-only, and an expired trial stays
+read-only) and the Suscripción screen asks the admin to enter the card again. Count them before
+the deploy and warn those customers:
+
+```sql
+SELECT count(*) FROM payment_methods WHERE wompi_payment_source_id IS NULL;
+```
+
+### WhatsApp notifications
+
+In-app alerts can also go out by WhatsApp (WhatsApp Business Cloud API of Meta). Sending is
+off until the owner completes the Meta side and sets the variables below in `.env` / `.env.stg`
+on the VPS; without them (or with `WHATSAPP_ENABLED=False`) nothing is sent and nothing breaks.
+Only users who turned WhatsApp on in their notification preferences (explicit opt-in, off by
+default) and have a valid `+<dial> <number>` phone receive messages. Sending runs in the
+`notifications.tasks.send_whatsapp_notification` Celery task (queue `celery`, retries with
+backoff 1, 2, 4, 8 and 15 min (60 s doubling, capped at 900 s) on network errors, 429 and 5xx; 4xx are not retried).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WHATSAPP_ENABLED` | `False` | Master switch |
+| `WHATSAPP_ACCESS_TOKEN` | empty | Permanent token of a System User (secret, never logged) |
+| `WHATSAPP_PHONE_NUMBER_ID` | empty | Id of the sender number (not the number itself) |
+| `WHATSAPP_API_VERSION` | `v21.0` | Graph API version |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | `es` | Template language code |
+| `WHATSAPP_TEMPLATE_DEFAULT` | `terracore_alerta` | Template name used by every category |
+| `WHATSAPP_TEMPLATE_STOCK`, `_VACCINES`, `_ANIMAL_HEALTH`, `_FINANCE`, `_BILLING`, `_VERIFICATION` | the default | Optional per-category template names |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | empty | Shared token that validates Meta's `GET /api/v1/notifications/whatsapp/webhook/` subscription challenge (fails closed when empty) |
+| `WHATSAPP_APP_SECRET` | empty | Meta App Secret used to verify the `X-Hub-Signature-256` HMAC-SHA256 header on `POST /api/v1/notifications/whatsapp/webhook/` (fails closed when empty) |
+
+Every template takes two body variables: `{{1}}` the alert title and `{{2}}` the detail.
+
+**Checklist for the owner (cannot be done from the repo):**
+
+1. Meta Business Suite: create or use a verified Business portfolio (business verification).
+2. Meta for Developers: create an app with the WhatsApp product and add a phone number for
+   TerraCore. Verify it and set its display name.
+3. Create a System User with the `whatsapp_business_messaging` and `whatsapp_business_management`
+   permissions and generate a permanent access token. Put it only in the VPS env file.
+4. Copy the Phone number ID (not the number) into `WHATSAPP_PHONE_NUMBER_ID`.
+5. Create and get approved a Utility template in Spanish (`es`) named `terracore_alerta`, body for
+   example `TerraCore: {{1}}. {{2}}` (two variables, no line breaks inside them). Add one template
+   per category only if you want different wording.
+6. In Meta for Developers → WhatsApp → Configuration → Webhook, point the Callback URL to
+   `https://<domain>/api/v1/notifications/whatsapp/webhook/`, set the Verify Token to match
+   `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, set `WHATSAPP_APP_SECRET` from App Settings → Basic, and
+   subscribe to the `messages` webhook field (delivery statuses `sent`, `delivered`, `read`, `failed`).
+7. Update `.env.stg` first, set `WHATSAPP_ENABLED=True`, recreate `web` and the Celery worker
+   (`docker compose up -d`), enable WhatsApp from a test account and trigger an alert.
+8. Repeat in `.env` for production. Review the Habeas Data policy text (WhatsApp as a channel).
+9. Add a payment method on the WhatsApp Business account for conversations outside the free tier.
+
+**Web Push (installed PWA).** The same alerts can also go out as browser push notifications
+(`notifications/webpush.py`, Celery task `notifications.tasks.send_webpush_notification`, which
+deletes subscriptions answered `404`/`410` and retries `429`/`5xx`). Off until the variables
+below are set; without them nothing is sent (fails closed). `config.settings.local` enables it
+with a fixed development keypair, never use that one on a server.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEBPUSH_ENABLED` | `False` | Master switch |
+| `WEBPUSH_VAPID_PUBLIC_KEY` | empty | VAPID P-256 public key (base64url), handed to the browser in `/notifications/preferences/` |
+| `WEBPUSH_VAPID_PRIVATE_KEY` | empty | VAPID private key (base64url, secret) |
+| `WEBPUSH_VAPID_SUBJECT` | `mailto:noreply@terracoreapp.co` | Contact sent in the VAPID claim |
+
+Generate a keypair with the command in `backend/.env.example` (`notifications.webpush.generate_vapid_keypair`).
+Changing the keypair invalidates every existing browser subscription.
+
+### Shared cache (throttle counters)
+
+`web` keeps the DRF throttle counters (login, register, password recovery, email
+confirmation, Google login, logout, referral code, card registration, profile photo and
+verification uploads) and the per-email counter of
+`resend-confirmation/` in Redis, through Django's built-in
+`django.core.cache.backends.redis.RedisCache` (`CACHES` in
+`config/settings/base.py`). All the gunicorn workers share one count, and a
+deploy that recreates `web` does not reset it. Before, with no `CACHES` setting,
+each worker counted in its own memory, so the real limit was the configured one
+times the number of workers (`GUNICORN_WORKERS`, 3 by default).
+
+**Nothing to do on the VPS.** No new variable, service or volume: the cache is the
+`redis` container each stack already runs for Celery.
+
+| | Production | Staging |
+|---|---|---|
+| Redis container | `terracore-redis` | `terracore-stg-redis` |
+| Database 0 | Celery broker and results | Celery broker and results |
+| Database 1 | cache | cache |
+| Key prefix | `terracore-prod` | `terracore-stg` |
+
+- **Location.** `CACHE_URL` is optional. Left out, the URL is `CELERY_BROKER_URL`
+  with another database number (`config/cache.py`): same host, port and
+  credentials, and the first database from 1 up that neither the broker nor
+  `CELERY_RESULT_BACKEND` uses. With `redis://redis:6379/0` for both, that is
+  `redis://redis:6379/1`. If `CELERY_BROKER_URL` is not a `redis://` or `rediss://`
+  URL, `CACHE_URL` is mandatory: `config.settings.production` and
+  `config.settings.staging` refuse to load without it (`require_shared_cache`).
+- **Stored as JSON, not pickle.** Django's Redis backend pickles values by default,
+  and reading a pickle runs whatever it carries. The cache uses
+  `config.cache.JSONCacheSerializer` instead, so a write to that Redis (it has no
+  password on the internal compose network) cannot run code in `web`.
+- **Never the broker's database.** Django's `cache.clear()` runs `FLUSHDB` on the
+  cache's database, whatever the key prefix. Pointing `CACHE_URL` at database 0
+  would let it wipe the queued Celery tasks.
+- **Key prefix.** Each stack has its own Redis container on its own network, so
+  production and staging cannot see each other's keys today. The prefix
+  (`production.py`, `staging.py`) keeps the counters apart if they ever share one.
+- **Local and tests.** `config.settings.test` and `config.settings.ci` always use
+  the in-process memory cache. `config.settings.local` does too unless `CACHE_URL`
+  is set, so local development needs no Redis to log in.
+
+A key looks like `terracore-prod:1:throttle_auth_login_203.0.113.7` (prefix,
+Django's key version, DRF's `throttle_<scope>_<client>`). The client is the user
+id on an authenticated request and otherwise the address nginx reports (§ What
+the nginx configs rely on from Cloudflare). Every key expires by itself, in an
+hour at most. To look at them, or to lift a limit for one address:
+
+```bash
+docker exec terracore-redis redis-cli -n 1 --scan --pattern 'terracore-prod:*'
+docker exec terracore-redis redis-cli -n 1 DEL 'terracore-prod:1:throttle_auth_login_203.0.113.7'
+```
+
+Redis has no volume: recreating the `redis` container empties the counters. A
+normal deploy leaves it running.
+
+**When Redis does not answer.** A throttled endpoint cannot count, so it does not
+serve the request: it answers `500` with
+`{"detail": "Ocurrió un error interno. Por favor intenta de nuevo más tarde."}`
+and the view does not run (nobody logs in while the counters are unreachable).
+`web` logs `Unhandled exception in API view` with a `redis.exceptions` traceback.
+Each attempt gives up after the 2 second connect and read timeouts set in
+`CACHES["default"]["OPTIONS"]`, and the endpoints recover by themselves when Redis
+is back. Endpoints with no throttle scope (the business API, `auth/refresh/`,
+`/api/v1/health/`) never touch the cache and keep working. `web` has no
+`depends_on: redis` in the compose files: it connects on the first throttled
+request, not at startup.
+
 ### Celery queues
 
 The project uses one queue, `celery`. `CELERY_TASK_DEFAULT_QUEUE = "celery"` in
@@ -720,6 +1009,9 @@ The move recreates every production container and copies the data into the new
 volumes. It needs a maintenance window of a few minutes. The old volumes are not
 touched, so they are the rollback.
 
+The founder decided on 2026-10-01 that production starts with an empty database. That
+decision uses the variant "Starting empty" below, which skips the copy of step 3.
+
 Preconditions:
 
 - The change is on `main`, and no CD Production or front dispatch run is in progress.
@@ -812,11 +1104,46 @@ Run everything as `deploy` on the VPS, from `/opt/terracore/production`.
    volume is irreversible (`docker volume rm backend_postgres_data
    backend_media_data`, then `docker network rm backend_default` if it is empty).
 
+#### Starting empty (decided 2026-10-01)
+
+Production does not carry the old data over. Run the steps above with these
+differences:
+
+- Step 1 still runs. The dump and the counts are the record of what stays in the old
+  volumes (one tenant and one user on 2026-09-30) and a good input for the first restore
+  test (PRODUCTION_READINESS.md § 5).
+- Step 2 and step 4 run as written: the legacy containers are stopped and then removed,
+  never with `-v`.
+- Step 3 does not run. Instead, before step 5, check that no `terracore_prod_*` volume
+  holds data: `docker volume ls --filter name=terracore_prod_` should list nothing. A
+  volume that already exists with data would be adopted by the new stack as is. If one
+  is there and empty, it is fine (compose creates named volumes on any `up`).
+- Step 5 is the same first-deploy path staging took on 2026-10-01: pull, build nginx,
+  record the digest, `up -d` (which creates the two volumes and the network empty),
+  wait for `web`, `migrate` from `core.0001`, health.
+- Step 6 changes the comparison. The counts are `0 0`, not those of step 1.
+  `docker exec terracore-web python manage.py showmigrations finance facilities billing
+  accounts` must show every migration applied, and the volumes `terracore_prod_*` must
+  have the day's `CreatedAt`.
+- The first account is created by signing up on the app. The panels at `/console/` and
+  `/lw-console/` need a superuser, which an empty database does not have; create one
+  with `docker exec -it terracore-web python manage.py createsuperuser` (the command
+  the README uses locally; it has not been run in production). Both panels stay closed
+  to the internet and are reached through an SSH tunnel.
+- Step 7 changes: the founder decided on 2026-10-01 that the old volumes are removed
+  too, so there is no waiting period. After the checks of step 6 pass, and only with a
+  separate written confirmation, remove them by name, one by one:
+  `docker volume rm backend_postgres_data`, `docker volume rm backend_media_data`, and
+  `docker network rm backend_default` if it has no endpoints. Never `prune`. That is
+  irreversible and the founder can postpone it; until it runs they hold the only copy of
+  the old data besides the dump of step 1 and are the rollback.
+
 Rollback, while the old volumes are untouched: stop and remove the new containers
 (`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
 redeploy the previous `main` commit with its own compose file, which still uses
 `backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
-in `terracore-docs`).
+in `terracore-docs`). With an empty start, anything created in the new stack after the
+move (sign-ups, payments) is not in those volumes and is lost on a rollback.
 
 Staging has been isolated since it was created, but its TLS files used to live in
 `/home/deploy/certs-stg`. Before this change reaches `stg`, copy them:
@@ -870,8 +1197,11 @@ Internet → Nginx (:80/:443)
               ↑
            scheduler (apscheduler), celery (worker), celery-beat
               ↓
-           redis (:6379, internal only): broker + result backend
+           redis (:6379, internal only): broker + result backend (database 0)
 ```
+
+`web` also talks to `redis`, on database 1: the shared cache that holds the
+throttle counters (§ Shared cache (throttle counters)).
 
 `celery-beat` enqueues the billing jobs defined in `CELERY_BEAT_SCHEDULE`
 (`config/settings/base.py`): monthly charges at 02:00, trial expiry checks at
@@ -909,6 +1239,11 @@ Nginx serves:
 
 **DB connection refused:** Check `DB_HOST=db` in `.env` (not `localhost` in Docker Compose).
 
+**Login, register or password recovery answer 500 while the rest of the API works:**
+`web` cannot reach the Redis that holds the throttle counters. Check that the
+`redis` container is up and that `CELERY_BROKER_URL` (or `CACHE_URL`, if set) names
+it (`redis://redis:6379/0`, not `localhost`). See § Shared cache (throttle counters).
+
 **Double payment (billing):** a charge given up as failed that Wompi approves
 late, after its retry was already approved, means the customer paid twice for
 the same period. Nothing is refunded or voided automatically (there is no Wompi
@@ -932,38 +1267,14 @@ outside the backend. These lines only live as long as the container, and only
 within its last 50 MB of log: search them before a deploy recreates it
 (§ Monitor logs, Retention).
 
-**Trial tenants with no trial end date (signed up before it was set at
-signup):** `Tenant.trial_ends_at` used to be set only by the first card, so a
-tenant that signed up without a license and never added one is still `trial`
-with `trial_ends_at` NULL: its trial never expires and it never becomes
-read-only. The data migration `core/0009_backfill_trial_ends_at` already gave a
-date (14 days from the day it ran) to every `trial` tenant that existed then,
-so the rows left are signups after that migration. Signups now set it (`docs/API.md`, Billing, "Fin de la prueba"), but
-existing rows are **not** backfilled: setting the date can put an account in
-read-only overnight, so it is a per-case decision after talking to the
-customer. List them with this read-only query (no names or emails, the
-transaction is read-only and rolled back):
-
-```bash
-docker exec -i terracore-db psql -U "$DB_USER" -d "$DB_NAME" <<'SQL'
-BEGIN TRANSACTION READ ONLY;
-SELECT t.id,
-       t.created_at::date AS signed_up,
-       t.active,
-       EXISTS (SELECT 1 FROM payment_methods pm WHERE pm.tenant_id = t.id) AS has_card
-FROM tenants t
-WHERE t.billing_status = 'trial'
-  AND t.trial_ends_at IS NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM license_codes l WHERE l.used_by_id = t.id AND l.is_used
-  )
-ORDER BY t.created_at;
-ROLLBACK;
-SQL
-```
-
-The same filter through the ORM, from the `web` container:
-`Tenant.objects.filter(billing_status="trial", trial_ends_at__isnull=True).exclude(licenses__is_used=True)`.
+**Trial tenants with no trial end date:** no longer possible. `Tenant.trial_ends_at` used to be
+set only by the first card, so a tenant that signed up without a license and never added one
+stayed `trial` with `trial_ends_at` NULL, never expired and never became read-only. The data
+migrations `core/0009_backfill_trial_ends_at` and `core/0014_tenant_trial_has_end_date` gave every
+such tenant 14 days from the day they ran, `Tenant.save` opens the trial of any new `trial` row,
+and the `tenant_trial_has_end_date` check constraint rejects one without a date (`docs/API.md`,
+Billing, "Fin de la prueba"). Deploying `core/0014` therefore starts a 14-day countdown, then
+read-only, for every account that had none.
 
 **`Deploy updated front image` fails with `Permission denied`:** at the `cd`,
 check that `/opt/terracore` and the checkout are `755`. On `.env` or `.env.stg`,

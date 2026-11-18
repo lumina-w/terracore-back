@@ -245,14 +245,26 @@ def _this_month_batch(tenant):
 
 @pytest.mark.django_db
 class TestSummaryByPlan:
-    def test_semilla_payload_has_no_expense_breakdown(self):
+    def test_semilla_payload_has_expense_breakdown_without_tools(self):
         tenant, user = _user(Tenant.Plan.SEMILLA)
         _this_month_batch(tenant)
         resp = _api(user).get(SUMMARY_URL)
         assert resp.status_code == 200
-        assert resp.data["ingresos_mes"] == 200000.0
+        # A batch's sale price is an estimate: revenue comes only from sales.
+        assert resp.data["ingresos_mes"] == 0.0
         assert resp.data["plan_level"] == "semilla"
-        assert "gastos" not in resp.data
+        assert set(resp.data["gastos"]) == {
+            "animales",
+            "insumos",
+            "salud",
+            "cultivos",
+            "produccion",
+            "personal",
+            "otros",
+            "total",
+        }
+        assert set(resp.data["caja"]) == {"cobros", "pagos", "neto"}
+        assert set(resp.data["saldos"]) == {"por_cobrar", "por_pagar"}
         assert "costos_fijos" not in resp.data
 
     def test_profesional_payload_has_expense_breakdown(self):
@@ -262,9 +274,13 @@ class TestSummaryByPlan:
         assert resp.status_code == 200
         assert "gastos" in resp.data
         assert set(resp.data["gastos"]) == {
-            "salud",
+            "animales",
             "insumos",
+            "salud",
+            "cultivos",
             "produccion",
+            "personal",
+            "otros",
             "herramientas",
             "total",
         }
@@ -303,7 +319,10 @@ class TestStatementsEndpoint:
         resp = _api(user).get(STATEMENTS_URL)
         assert resp.status_code == 200
         row = (resp.data["results"] if isinstance(resp.data, dict) else resp.data)[0]
-        assert "supply_expenses" not in row
+        # Desde la regla de costos, Semilla calcula insumos y producción.
+        assert "supply_expenses" in row
+        assert "animal_expenses" in row
+        assert "tool_expenses" not in row
         assert "loss_total" not in row
         assert "revenue_total" in row
 
@@ -333,7 +352,7 @@ class TestStatementsEndpoint:
         semilla_row = by_start["2026-07-01"]
         assert semilla_row["plan_level"] == "semilla"
         assert "revenue_total" in semilla_row
-        assert "supply_expenses" not in semilla_row
+        assert "tool_expenses" not in semilla_row
         assert "loss_total" not in semilla_row
         assert "fixed_costs" not in semilla_row
 
@@ -360,7 +379,7 @@ class TestStatementsEndpoint:
         rows = _rows(_api(user).get(STATEMENTS_URL).data)
         old = next(r for r in rows if r["period_start"] == "2026-07-01")
         assert old["plan_level"] == "enterprise"
-        assert "supply_expenses" not in old
+        assert "tool_expenses" not in old
         assert "loss_total" not in old
 
     def test_statements_tenant_isolation(self):
@@ -447,7 +466,7 @@ class TestLoteCostService:
 
 @pytest.mark.django_db
 class TestLoteCostEndpoint:
-    def test_semilla_blocked(self):
+    def test_semilla_denied(self):
         _, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).get(LOTE_COSTS_URL).status_code == 403
 
@@ -642,7 +661,7 @@ LOSSES_URL = "/api/v1/finance/losses/"
 
 @pytest.mark.django_db
 class TestSupplierEndpoint:
-    def test_semilla_blocked(self):
+    def test_semilla_denied(self):
         _, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).get(SUPPLIERS_URL).status_code == 403
 
@@ -791,12 +810,13 @@ class TestPurchaseEndpoint:
         resp = _api(user_b).post(PURCHASES_URL, self._payload(supplier_a.id), format="json")
         assert resp.status_code == 400
 
-    def test_purchase_feeds_supply_expenses(self):
+    def test_purchase_is_payable_not_an_expense(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         supplier = Supplier.objects.create(tenant=tenant, name="Prov")
         _api(user).post(PURCHASES_URL, self._payload(supplier.id), format="json")
         summary = _api(user).get(SUMMARY_URL)
-        assert summary.data["gastos"]["insumos"] == 15000.0
+        assert summary.data["gastos"]["insumos"] == 0.0
+        assert summary.data["saldos"]["por_pagar"] == 15000.0
 
     def test_invalid_item_errors_are_keyed_by_index(self):
         # DRF >= 3.18 devuelve los errores de un serializer `many=True` como un

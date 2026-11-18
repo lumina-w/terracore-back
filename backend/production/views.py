@@ -1,4 +1,5 @@
 import logging
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from drf_spectacular.types import OpenApiTypes
@@ -11,18 +12,25 @@ from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from facilities.services import scope_to_permitted_facilities
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
 from inventory.models import Supply
 from inventory.services import IMPORT_ROW_ERROR
 
-from .models import ProductionBatch
+from .models import BatchMovement, ProductionBatch
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import ProductionBatchSerializer
+from .serializers import BatchMovementSerializer, ProductionBatchSerializer
 from .services import (
     consume_supply_for_batch,
+    delete_batch,
+    delete_batch_movement,
     get_consumable_supply,
     get_filtered_batches,
     group_insufficient_supplies,
+    record_batch_movement,
+    resolve_import_origin,
+    update_batch,
+    void_batch,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,7 +44,7 @@ logger = logging.getLogger(__name__)
                 "product_type",
                 OpenApiTypes.STR,
                 required=False,
-                enum=["leche", "carne", "huevo", "miel", "lana", "otro"],
+                enum=ProductionBatch.ProductType.values,
             ),
             OpenApiParameter(
                 "category_group",
@@ -103,7 +111,7 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                     raise ValidationError(
                         {"detail": f"El insumo con ID {supply_id} no existe en tu inventario."}
                     ) from None
-                supply_items.append((supply, float(item["quantity"])))
+                supply_items.append((supply, Decimal(str(item["quantity"]))))
 
         # Pre-validate all stocks before entering the transaction. Se agrupa
         # por insumo primero: un mismo insumo repetido en dos líneas se valida
@@ -136,8 +144,21 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             log_action(request.user, "CREATE", "ProductionBatch", instance.pk)
 
             supply_decreases = []
+            costs = {
+                str(item.get("supply_id")): item.get("unit_cost")
+                for item in instance.supplies_used or []
+                if isinstance(item, dict) and item.get("supply_id")
+            }
             for supply, qty in supply_items:
-                info = consume_supply_for_batch(tenant, supply, qty, request.user, instance)
+                cost = costs.get(str(supply.pk))
+                info = consume_supply_for_batch(
+                    tenant,
+                    supply,
+                    qty,
+                    request.user,
+                    instance,
+                    unit_cost=Decimal(str(cost)) if cost is not None else None,
+                )
                 supply_decreases.append(info)
 
         response_data = dict(serializer.data)
@@ -151,9 +172,16 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Solo Admin puede cambiar el responsable.")
         return super().update(request, *args, **kwargs)
 
+    def perform_update(self, serializer):
+        # El stock sigue al lote: lo que cambia en `supplies_used` se descuenta o
+        # se devuelve en la misma transacción que el guardado (`update_batch`).
+        update_batch(serializer, self.request.tenant, self.request.user)
+
     def perform_destroy(self, instance):
+        # Devuelve a los insumos lo que el lote tenía descontado, en la misma
+        # transacción que el borrado (`delete_batch`).
+        delete_batch(self.request.tenant, instance, self.request.user)
         log_action(self.request.user, "DELETE", "ProductionBatch", instance.pk)
-        instance.soft_delete()
 
     # Solo Admin, igual que el DELETE individual: `IsOperatorOrAbove` deja fuera
     # el método DELETE, pero esta acción es un POST y lo dejaba pasar.
@@ -185,9 +213,11 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
 
         instances = list(qs)
+        # Todo o nada, stock incluido: cada lote devuelve lo que tenía descontado
+        # en la misma transacción en la que se borran todos (`delete_batch`).
         with transaction.atomic():
             for instance in instances:
-                instance.soft_delete()
+                delete_batch(tenant, instance, request.user)
         # Una línea de auditoría por lote, la misma que deja el DELETE
         # individual, y solo cuando el borrado de todos ya quedó guardado.
         for instance in instances:
@@ -208,9 +238,8 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []
@@ -218,6 +247,7 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             savepoint = transaction.savepoint()
             for i, record in enumerate(records):
+                record = resolve_import_origin(request.tenant, record)
                 serializer = self.get_serializer(data=record)
                 if serializer.is_valid():
                     try:
@@ -252,3 +282,69 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             },
             status=201 if created > 0 else 400,
         )
+
+    # Admin only, like deleting: the viewset's `IsOperatorOrAbove` lets an
+    # operator through because voiding is a POST, not a DELETE.
+    @extend_schema(tags=["Production"])
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="void",
+        permission_classes=[IsAuthenticated, IsAdminRole],
+    )
+    def void(self, request, pk=None):
+        """Void a batch recorded by mistake (`production.services.void_batch`)."""
+        batch = void_batch(
+            request.tenant, request.user, self.get_object(), request.data.get("reason", "")
+        )
+        return Response(self.get_serializer(batch).data)
+
+
+@extend_schema_view(
+    list=extend_schema(
+        tags=["Production"],
+        parameters=[OpenApiParameter("batch", OpenApiTypes.UUID, required=False)],
+    ),
+    create=extend_schema(tags=["Production"]),
+    retrieve=extend_schema(tags=["Production"]),
+    destroy=extend_schema(tags=["Production"]),
+)
+class BatchMovementViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    """Exits (consumo interno, pérdida, donación, otro) and stock adjustments of
+    a batch. Sales are `finance.Sale`. A movement is not edited: it is deleted
+    and recorded again."""
+
+    serializer_class = BatchMovementSerializer
+    permission_classes = [
+        IsAuthenticated,
+        IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly,
+    ]
+    http_method_names = ["get", "post", "delete", "head", "options"]
+    queryset = BatchMovement.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        qs = BatchMovement.objects.for_tenant(tenant).filter(
+            deleted_at__isnull=True, batch__deleted_at__isnull=True
+        )
+        qs = scope_to_permitted_facilities(qs, self.request.user, field="batch__facility")
+        if self.request.query_params.get("batch"):
+            qs = qs.filter(batch_id=self.request.query_params["batch"])
+        return qs.select_related("batch")
+
+    def perform_create(self, serializer):
+        data = dict(serializer.validated_data)
+        batch = data.pop("batch")
+        allowed = scope_to_permitted_facilities(
+            ProductionBatch.objects.filter(pk=batch.pk), self.request.user
+        )
+        if not allowed.exists():
+            raise PermissionDenied("No tienes acceso a la sede de este lote.")
+        serializer.instance = record_batch_movement(
+            self.request.tenant, self.request.user, batch, data
+        )
+
+    def perform_destroy(self, instance):
+        delete_batch_movement(self.request.tenant, self.request.user, instance)

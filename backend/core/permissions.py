@@ -3,8 +3,24 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 
 class ModuleNotAvailableError(PermissionDenied):
-    default_detail = "Este módulo no está disponible en tu plan."
+    """403 de un módulo que el plan del tenant no incluye.
+
+    El motivo va en `detail` y el contexto (`current_plan`, `required_plan`,
+    `upgrade_url`) queda en `context`: el handler global lo pone al mismo nivel
+    que `detail`, junto con `code` (docs/API.md, Caso 4). Antes viajaba como un
+    `detail` de tipo dict, que el handler leía como errores de campo.
+    """
+
+    default_detail = "Módulo no disponible en tu plan"
     default_code = "module_not_available"
+
+    def __init__(self, current_plan=None, required_plan=None):
+        super().__init__()
+        self.context = {
+            "current_plan": current_plan,
+            "required_plan": required_plan,
+            "upgrade_url": "https://terracoreapp.co/#precios",
+        }
 
 
 class PlanBasedPermission(BasePermission):
@@ -36,14 +52,7 @@ class PlanBasedPermission(BasePermission):
             return True
 
         if not authorized:
-            raise ModuleNotAvailableError(
-                detail={
-                    "message": "Módulo no disponible en tu plan",
-                    "current_plan": plan,
-                    "required_plan": self.required_plan,
-                    "upgrade_url": "https://terracoreapp.co/#precios",
-                }
-            )
+            raise ModuleNotAvailableError(current_plan=plan, required_plan=self.required_plan)
         return True
 
 

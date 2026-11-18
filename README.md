@@ -3,9 +3,12 @@
 > Production-grade Django REST API for agricultural management in Colombia.
 > Multi-tenant SaaS backend with tenant isolation (`tenant_id` per field),
 > JWT authentication, Google OAuth, email confirmation, password reset,
-> animal / inventory / production / health management, facilities, finance,
-> subscription billing, notifications, analytics, and 684 automated tests.
+> animal / crop / inventory / production / health management, facilities, finance,
+> subscription billing, notifications (in-app, WhatsApp and Web Push), offline sync,
+> analytics, and 3,149 automated tests.
 > Deploys to Hostinger VPS via Docker + Nginx.
+
+Last updated: 2026-11-17
 
 [![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
 [![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
@@ -30,22 +33,25 @@
 | Layer | Technology |
 |-------|-----------|
 | **Language** | Python 3.14 |
-| **Framework** | Django 6.0 + Django REST Framework 3.17 |
+| **Framework** | Django 6.0 + Django REST Framework 3.18 |
 | **Database** | PostgreSQL 16 (production), SQLite in-memory (tests) |
 | **Authentication** | JWT via `djangorestframework-simplejwt` 5.5 — access + refresh + rotation + blacklist |
 | **Multi-tenancy** | `tenant_id` field isolation — all queries scoped to authenticated tenant |
 | **OAuth** | Google OAuth via `google-auth`: access_token validated against Google tokeninfo (`aud` + `email_verified`) |
-| **Email** | SMTP (Gmail / SendGrid) — confirmation + password reset |
+| **Email** | SMTP via Brevo relay (`smtp-relay.brevo.com:587`): confirmation and password reset |
 | **API Docs** | OpenAPI 3 + Swagger UI + ReDoc via `drf-spectacular` |
 | **Static Files** | WhiteNoise |
 | **Async tasks** | Celery 5.6 + Redis 7 (broker + result backend) |
+| **Cache** | Redis 7 through Django's built-in Redis backend (the Celery Redis, another database): DRF throttle counters shared by all workers |
 | **Scheduling** | Celery Beat via `django-celery-beat` (billing tasks) + `django-apscheduler` (`manage.py runscheduler`) |
-| **Payments** | Wompi (card tokenization + signed event webhook) |
+| **Payments** | Wompi (payment sources for the monthly charge, signed event webhook, polling of pending transactions) |
+| **Messaging** | WhatsApp Business Cloud API (Meta), alert notifications with per-user opt-in and a signed delivery-status webhook; Web Push (VAPID) to the installed PWA; both sent by Celery tasks |
+| **Spreadsheets** | `openpyxl` (read-only, `data_only`) for `.xlsx` imports |
 | **WSGI Server** | Gunicorn |
 | **Containers** | Docker + Docker Compose |
 | **Reverse Proxy** | Nginx (SSL, CORS, rate limiting) |
 | **Deployment** | Hostinger VPS + Docker Compose + Let's Encrypt SSL |
-| **Testing** | pytest + pytest-django + model-bakery (788 passing, 32 skipped) |
+| **Testing** | pytest + pytest-django + model-bakery (3,099 passing, 9 xfailed) |
 
 ## Features
 
@@ -63,15 +69,18 @@
   - `tenant_id` extracted from JWT only — never from body or URL
 
 - **Animals Management**: CRUD per tenant, types, codes, health status
+- **Crops Management**: CRUD per tenant, same shape as animals; types include Hortalizas
 - **Inventory Management**: Supplies & Tools, stock levels, category stats
 - **Production Management**: Batch/lot tracking, input/output ratios, cost tracking
 - **Health Management**: Vaccine schedules, expired/upcoming alerts
-- **Facilities**: Facility CRUD, per-user facility permissions, cap per plan
-- **Notifications**: Event-driven activity feed (post_save signals)
+- **Facilities**: Facility CRUD, per-user facility permissions, cap per plan. A facility is mandatory to create records (REST, CSV/Excel import and `/sync/`, `400 facility_required`); older records without one stay editable
+- **Notifications**: Event-driven activity feed (post_save signals) and, optionally, WhatsApp and Web Push alerts (explicit opt-in per user, `GET/PATCH /notifications/preferences/`, Celery tasks with retries)
+- **Bulk import**: CSV (`records` list) or Excel `.xlsx` (multipart `file`) on animals, crops, supplies, tools, production and health imports
+- **User management**: an admin cannot change the role or state of, or delete, another admin (`403`)
 - **Dashboard**: Aggregated read-only metrics
-- **Finance**: Financial statements, lot costs, losses, suppliers, purchases; CRUD gated per plan
-- **Billing**: License code activation, Wompi subscriptions (card tokenization, signed webhook), trials and scheduled cancellation
-- **Exports**: CSV export with a request / approve / reject / consume flow, gated per plan
+- **Finance**: Financial statements (result, cash and balances), lot costs, losses, suppliers, purchases, sales, expenses, payments, workers and work logs; CRUD gated per plan
+- **Billing**: License code activation, Wompi subscriptions (payment sources, integrity-signed charges, signed webhook plus polling), trials and scheduled cancellation
+- **Exports**: CSV export with a request / approve / reject / consume flow, Profesional and Enterprise only
 - **Offline sync**: Batch push/pull endpoint for the mobile client
 - **Internal console**: Read-only ops panel, network-restricted
 
@@ -182,7 +191,15 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | OAuth | Google Cloud Console credentials |
 | `GOOGLE_OAUTH_ALLOWED_CLIENT_IDS` | OAuth | Comma-separated client IDs accepted at `/auth/google/`. Empty rejects every Google login |
 | `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` | Yes | Redis URL. `redis://redis:6379/0` inside compose |
+| `CACHE_URL` | No | Redis URL of the shared cache (throttle counters). Defaults to the broker's Redis on database 1; local development and tests use the process memory |
 | `WOMPI_PUBLIC_KEY` / `WOMPI_PRIVATE_KEY` / `WOMPI_EVENTS_SECRET` / `WOMPI_BASE_URL` | Prod | Payment gateway keys and webhook signature secret |
+| `WOMPI_INTEGRITY_SECRET` | Prod | Wompi integrity secret (`test_integrity_` / `prod_integrity_`), signs every charge. Without it no charge is sent. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § Wompi payments |
+| `WHATSAPP_ENABLED` | No | Master switch for WhatsApp alerts, `False` by default (nothing is sent without it) |
+| `WHATSAPP_ACCESS_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp | Meta System User token (secret) and the sender number's id |
+| `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | WhatsApp | Verify token of Meta's webhook challenge and App Secret for its `X-Hub-Signature-256`; empty rejects the webhook |
+| `WEBPUSH_ENABLED` / `WEBPUSH_VAPID_PUBLIC_KEY` / `WEBPUSH_VAPID_PRIVATE_KEY` / `WEBPUSH_VAPID_SUBJECT` | No | Web Push switch (`False` by default) and VAPID keypair; nothing is sent without them |
+| `PRIVATE_MEDIA_ROOT` | No | Directory of identity documents sent for verification (default `backend/private_media`, never served) |
 
 ## API Reference
 
@@ -192,7 +209,7 @@ All endpoints prefixed with `/api/v1/`. Authenticated endpoints require:
 Authorization: Bearer <access_token>
 ```
 
-Tokens: 15 min access / 7 day refresh (rotation + blacklist enabled).
+Tokens: 24 h access / 180 day refresh (rotation + blacklist enabled; each refresh returns a new 180-day token).
 
 Error responses always contain `{"detail": "Mensaje en español."}` at minimum.
 Field-level errors add `"errors": {"campo": ["msg"]}`. Business context (stock, plan limits) adds extra keys at the same level.
@@ -205,23 +222,40 @@ Full error contract in [docs/API.md § Response Format](docs/API.md) and Swagger
 |--------|------|:----:|-------------|
 | `POST` | `/register/` | No | Register + send confirmation email |
 | `POST` | `/login/` | No | Login — returns access + refresh |
+| `POST` | `/login-locations/` | Yes | Record the approximate location the user authorized at login |
 | `POST` | `/refresh/` | No | Rotate refresh token |
 | `POST` | `/logout/` | Yes | Blacklist refresh token |
 | `POST` | `/forgot-password/` | No | Send password reset email |
 | `POST` | `/reset-password/` | No | Confirm password reset |
 | `POST` | `/confirm-email/` | No | Verify email from link |
 | `GET/PATCH` | `/users/me/` | Yes | Authenticated user profile |
+| `POST/DELETE` | `/users/me/avatar/` | Yes | Upload (re-encoded to WEBP) or remove own profile photo |
 | `POST` | `/users/me/change-password/` | Yes | Change own password |
 | `GET/POST` | `/users/` | Yes | List / invite users of the tenant |
 | `GET/PATCH/DELETE` | `/users/{id}/` | Yes | Manage a user of the tenant |
 | `POST` | `/users/{id}/reset-password/` | Yes | Admin-triggered password reset |
 | `GET/POST` | `/companies/` | Yes | Tenant company data |
+| `GET/POST` | `/verification/` | Yes | Optional identity and NIT verification (admin), reviewed by staff |
 | `POST` | `/google/` | No | Google OAuth |
 | `POST` | `/resend-confirmation/` | No | Re-send confirmation email |
 
 ### Animals — `/api/v1/animals/`
 
 Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
+
+### Crops: `/api/v1/crops/`
+
+Same shape as animals, plus `POST /import/`. `type` is the crop category (`cereales`,
+`leguminosas`, `hortalizas`, `frutales`, `raices`, `oleaginosas`, `bebidas`, `azucareros`,
+`forrajeros`, `fibra`, `aromaticas`, `ornamentales` or `otro`); `name` and `location` are free text.
+
+### Bulk import: `POST .../import/`
+
+Animals, crops, supplies, tools, production batches and vaccines accept `{"records": [...]}`
+(JSON, the client reads the CSV) or an `.xlsx` workbook as `multipart/form-data` in the `file`
+field (5 MB, 5000 rows, 50 columns; `.xls` and `.xlsm` are refused). Imports of facility-scoped
+modules also take `facility` at the body root. Details in [docs/API.md](docs/API.md) §
+Importación desde Excel and § Sede obligatoria.
 
 ### Inventory — `/api/v1/inventory/`
 
@@ -230,7 +264,8 @@ Standard CRUD: `GET /`, `POST /`, `GET /{id}/`, `PATCH /{id}/`, `DELETE /{id}/`
 
 ### Production — `/api/v1/production/`
 
-Standard CRUD on batches.
+Standard CRUD on batches (`/batches/`, plus `bulk-delete/`, `import/` and `{id}/void/`), and
+`GET/POST /movements/`, `DELETE /movements/{id}/` for stock exits and adjustments of a batch.
 
 ### Health — `/api/v1/health/`
 
@@ -238,18 +273,22 @@ Vaccines: `GET/POST /vaccines/`, `GET/PATCH/DELETE /vaccines/{id}/`
 
 This is the only vaccination API. A parallel subsystem (`Vacuna`,
 `RegistroVacunacion`, `DosisVacunacion`) used to answer under
-`/api/v1/salud-animal/`, but nothing consumed it and its routes were
-unregistered. The models and their tables are untouched.
+`/api/v1/salud-animal/`, but nothing consumed it: its routes, viewsets,
+serializers, signal receivers and tests were removed. Only the models, their
+tables and their migrations remain, untouched.
 
 ### Facilities: `/api/v1/facilities/`
 
 Standard CRUD on facilities, plus `GET/POST /permissions/` and
-`GET/PATCH/DELETE /permissions/{id}/` for per-user facility access.
+`GET/PATCH/DELETE /permissions/{id}/` for per-user facility access, and `/locations/` (the
+location catalog of each facility).
 
 ### Finance: `/api/v1/finance/`
 
-- `GET /summary/`: aggregated financial summary
-- CRUD on `/statements/`, `/batch-costs/`, `/suppliers/`, `/purchases/`, `/losses/`
+- `GET /summary/`: aggregated financial summary; `GET /summary/detail/?figure=`: the records behind one figure
+- `GET /statements/range/`, `GET /crop-profitability/`, `GET /animal-profitability/`
+- CRUD on `/statements/`, `/batch-costs/`, `/suppliers/`, `/purchases/`, `/losses/`, `/sales/`,
+  `/expenses/`, `/payments/`, `/workers/`, `/work-logs/`
 
 Write access is gated per subscription plan.
 
@@ -259,7 +298,7 @@ Write access is gated per subscription plan.
 |--------|------|:----:|-------------|
 | `GET` | `/status/` | Yes | Tenant billing status, plan and trial |
 | `POST` | `/activate/` | Yes | Activate license code |
-| `GET/POST/DELETE` | `/payment-method/` | Yes | Tokenized card on file |
+| `GET/POST/DELETE` | `/payment-method/` | Yes | Card on file (Wompi payment source) |
 | `GET` | `/payments/` | Yes | Payment history |
 | `POST` | `/cancel/` | Yes | Schedule cancellation (effective in 30 days) |
 | `POST` | `/webhook/` | No | Wompi event webhook (signature-verified) |
@@ -276,6 +315,9 @@ Write access is gated per subscription plan.
 | `GET /notifications/` | Yes | Paginated activity feed |
 | `GET /notifications/recent/` | Yes | Last 10 activity events |
 | `POST /notifications/read/` | Yes | Mark notifications as read |
+| `GET/PATCH /notifications/preferences/` | Yes | Own WhatsApp and Web Push opt-in and categories (see docs/API.md) |
+| `POST /notifications/webpush/subscribe/`, `/webpush/unsubscribe/` | Yes | Register or remove this browser's Web Push subscription |
+| `GET/POST /notifications/whatsapp/webhook/` | No | Meta delivery-status webhook (signature-verified) |
 | `GET /dashboard/` | Yes | Aggregated metrics |
 | `POST /sync/` | Yes | Offline batch sync for the mobile client |
 | `GET /health/` | No | DB health check |
@@ -302,14 +344,15 @@ terracore-back/
 │   │   ├── api_router.py       # DRF router
 │   │   └── wsgi.py
 │   ├── console/                # Internal read-only ops panel
-│   ├── core/                   # Tenant model, middleware, permissions, audit
+│   ├── crops/                  # Crop management (same pattern as animals)
+│   ├── core/                   # Tenant model, middleware, permissions, audit, spreadsheet (.xlsx) reader
 │   ├── dashboard/              # Aggregated metrics (read-only)
 │   ├── exports/                # CSV export request/approve/consume flow
 │   ├── facilities/             # Facilities + per-user facility permissions
-│   ├── finance/                # Statements, lot costs, losses, suppliers, purchases
+│   ├── finance/                # Statements, ledger, lot costs, losses, suppliers, purchases, sales, expenses, payments, personnel
 │   ├── health/                 # Vaccine schedules + alerts
 │   ├── inventory/              # Supplies + tools
-│   ├── notifications/          # Activity feed (post_save signals)
+│   ├── notifications/          # Activity feed (post_save signals) + WhatsApp and Web Push alerts, preferences
 │   ├── production/             # Batch/lot tracking
 │   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
@@ -325,7 +368,9 @@ terracore-back/
 ├── docs/
 │   ├── API.md
 │   ├── DEPLOYMENT.md
-│   └── openapi.yaml
+│   ├── PRODUCTION_READINESS.md
+│   └── ROADMAP.md
+├── agents.md                   # Rules of conduct for the coding agent
 ├── ops/
 │   ├── backup-all.sh           # cron entry point: db + media
 │   ├── backup-pg.sh            # pg_dump, 7 daily / 4 weekly
@@ -389,24 +434,28 @@ Django system check and the pending-migration check are blocking.
 
 ### Test breakdown
 
-716 tests collected across 37 files in `backend/tests/`: 684 run and 32 are
-skipped (the deprecated `salud-animal` subsystem). The largest files:
+3,149 tests collected across 135 files in `backend/tests/` (2026-11-17). None is
+skipped unconditionally any more: the tests of the removed `salud-animal` subsystem went with it. The full suite
+needs Python 3.14. The largest files, by number of `test_` functions (parametrized cases
+make the total larger):
 
-| File | Tests | Coverage |
+| File | Test functions | Coverage |
 |------|-------|----------|
-| `test_production.py` | 59 | Batch CRUD, metrics |
-| `test_animals.py` | 46 | Animal CRUD, bulk import |
+| `test_finance.py` | 65 | Statements, lot costs, losses, purchases |
+| `test_sync_modules.py` | 64 | Offline sync of every module |
+| `test_animals.py` | 64 | Animal CRUD, bulk import |
+| `test_billing.py` | 59 | Plans, license codes, subscriptions |
+| `test_billing_payment_source.py` | 59 | Wompi payment sources, card registration, charges |
+| `test_production.py` | 56 | Batch CRUD, metrics |
+| `test_batch_stock_lifecycle.py` | 56 | Batch stock on edit, void and delete |
+| `test_health.py` | 54 | Vaccine CRUD, alerts |
+| `test_statement_facility_history.py` | 48 | Statements per facility |
+| `test_inventory.py` | 46 | Supplies/tools CRUD, stats |
 | `test_roles.py` | 45 | Role-based permissions |
-| `test_finance.py` | 45 | Statements, lot costs, losses, purchases |
-| `test_health.py` | 39 | Vaccine CRUD, alerts |
-| `test_inventory.py` | 37 | Supplies/tools CRUD, stats |
-| `test_supplies.py` | 34 | Stock movements, adjustments (5 skipped) |
-| `test_facility_scope.py` | 31 | Facility-scoped querysets |
-| `test_notifications.py` | 30 | Event signals, feed |
-| `test_dashboard.py` | 28 | Aggregated metrics |
-| `test_salud_animal.py` | 27 | Deprecated vaccination subsystem (all skipped) |
-| `test_trial_system.py` | 26 | Trial lifecycle and expiry |
-| `test_billing.py` | 25 | Plans, license codes, subscriptions |
+
+Newer suites: `test_facility_mandatory.py` (mandatory facility), `test_xlsx_import.py` (Excel
+import), `test_admin_peer_guard.py` (admin cannot modify another admin) and
+`test_whatsapp_notifications.py` (WhatsApp preferences and sending).
 
 Regenerate the counts with:
 
@@ -442,7 +491,7 @@ bash deploy.sh sha256:<digest>    # deploy the image of a CD Production run (als
 
 - **Auth:** JWT access + refresh + blacklist
 - **Multi-tenancy:** `TenantMiddleware` + DRF filter — all queries tenant-scoped
-- **Rate limiting:** DRF throttling
+- **Rate limiting:** DRF throttling, counted in Redis so every gunicorn worker shares one count
 - **CORS:** Whitelist per environment
 - **Headers:** HSTS + `X-Content-Type-Options` + XSS filter (production)
 - **SSL/TLS:** Let's Encrypt (auto-renewed)
@@ -465,5 +514,3 @@ See [LICENSE](./LICENSE) for details.
 
 - Email: contact@luminaw.co
 - Website: [luminaw.co](https://luminaw.co)
-
-Última revisión: 2026-09-23

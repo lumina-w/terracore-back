@@ -20,7 +20,7 @@ from animals.models import Animal
 from core.models import Tenant
 from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
-from finance.models import Purchase, Supplier
+from finance.models import Purchase, Sale, Supplier
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool
 from production.models import ProductionBatch
@@ -71,7 +71,7 @@ def world(db):
         email="scoped@dos.com",
         password="pass1234",
         tenant=tenant,
-        role=User.Role.ADMIN,
+        role=User.Role.OPERATOR,
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 
@@ -91,7 +91,7 @@ def world(db):
         Crop.objects.create(
             tenant=tenant,
             code=f"CU-{tag}",
-            type="cacao",
+            type="bebidas",
             variety=f"Variedad {tag}",
             area_hectares=Decimal("2.00"),
             planting_date=date(2025, 3, 1),
@@ -106,6 +106,15 @@ def world(db):
             sale_price=Decimal("5.00"),
             date=date.today().replace(day=1),
             facility=facility,
+        )
+        Sale.objects.create(
+            tenant=tenant,
+            facility=facility,
+            date=date.today().replace(day=1),
+            product="leche",
+            quantity=Decimal("100.00"),
+            unit_price=Decimal("5.00"),
+            total=Decimal("500.00"),
         )
         Supply.objects.create(
             tenant=tenant,
@@ -219,7 +228,7 @@ class TestScopedUserOnlySeesTheirFacility:
     def test_finance_summary_counts_only_the_permitted_facility(self, world):
         resp = _api(world["scoped"]).get(SUMMARY_URL)
         assert resp.status_code == 200
-        # Un lote de 100 × 5 en la sede A; el consolidado sería 1000.
+        # Una venta de 100 × 5 en la sede A; el consolidado sería 1000.
         assert resp.data["ingresos_mes"] == 500.0
 
     def test_asking_for_a_forbidden_facility_returns_nothing_not_its_data(self, world):

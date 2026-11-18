@@ -124,7 +124,7 @@ class TestTrialUserLimit:
                 "role": "readonly",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
 
 @pytest.mark.django_db
@@ -175,10 +175,10 @@ class TestCompanyNoPlanLimit:
             COMPANIES_URL,
             {
                 "nombre_legal": "Finca Uno",
-                "nit": "123",
+                "nit": "900000123-2",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_trial_can_create_second_company(self):
         tenant, admin = _make_tenant_and_admin()
@@ -188,10 +188,10 @@ class TestCompanyNoPlanLimit:
             COMPANIES_URL,
             {
                 "nombre_legal": "Finca Dos",
-                "nit": "456",
+                "nit": "900000456-1",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_paid_plan_allows_second_company(self):
         tenant, admin = _make_tenant_and_admin(plan="semilla")
@@ -201,10 +201,10 @@ class TestCompanyNoPlanLimit:
             COMPANIES_URL,
             {
                 "nombre_legal": "Finca Dos",
-                "nit": "789",
+                "nit": "900000789-7",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
 
 @pytest.mark.django_db

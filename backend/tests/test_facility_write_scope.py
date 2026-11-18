@@ -11,8 +11,8 @@ Decisiones que cubren estos tests:
 
 - Una sede fuera de las permitidas es un 400 por campo (`errors.facility`, o
   `errors.animal` en vacunas, que heredan la sede del animal).
-- Crear o dejar un registro sin sede se admite también a un usuario acotado,
-  igual que en `/sync/`: el registro queda en el consolidado, sin tocar otra sede.
+- Crear sin sede es un 400 (`errors.facility`, `facility_required`) también para un
+  usuario acotado: la sede es obligatoria (ver `test_facility_mandatory.py`).
 - Editar un registro de una sede que el usuario no ve es un 404: el queryset ya
   lo oculta, así que el serializer ni llega a correr.
 """
@@ -32,10 +32,16 @@ from core.models import Tenant
 from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
 from facilities.serializers import UserFacilityPermissionSerializer
-from facilities.services import ANIMAL_FACILITY_NOT_PERMITTED_MSG, FACILITY_NOT_PERMITTED_MSG
+from facilities.services import (
+    ANIMAL_FACILITY_NOT_PERMITTED_MSG,
+    FACILITY_NOT_PERMITTED_MSG,
+    FACILITY_REQUIRED_MSG,
+)
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
+
+pytestmark = pytest.mark.no_default_facility
 
 ANIMALS_URL = "/api/v1/animals/"
 CROPS_URL = "/api/v1/crops/"
@@ -71,7 +77,7 @@ def _crop(tenant, code, facility=None):
     return Crop.objects.create(
         tenant=tenant,
         code=code,
-        type="cacao",
+        type="bebidas",
         variety="Criollo",
         area_hectares=Decimal("2.00"),
         planting_date=date(2025, 3, 1),
@@ -133,7 +139,7 @@ def _animal_body(code, **extra):
 def _crop_body(code, **extra):
     return {
         "code": code,
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "Criollo",
         "area_hectares": "2.00",
         "planting_date": "2025-03-01",
@@ -226,16 +232,14 @@ class TestScopedUserCreates:
         assert model.objects.count() == 0
 
     @module
-    def test_an_admin_scoped_by_rows_is_restricted_like_any_other_user(self, world, name):
-        """El recorte no mira el rol, igual que en las lecturas: lo activa tener
-        alguna fila de permiso."""
+    def test_an_admin_with_a_permission_row_is_not_restricted(self, world, name):
+        """El admin ve y escribe en todas las sedes del tenant: una fila de permiso
+        suya no lo acota (solo acota a Operario y Solo lectura)."""
         UserFacilityPermission.objects.create(
             tenant=world["tenant"], user=world["boss"], facility=world["a"]
         )
         assert _post(world["boss"], name, world["a"]).status_code == 201
-        resp = _post(world["boss"], name, world["b"], code="NUEVO-2")
-        assert resp.status_code == 400
-        assert "facility" in resp.data["errors"]
+        assert _post(world["boss"], name, world["b"], code="NUEVO-2").status_code == 201
 
     @module
     def test_a_facility_from_another_tenant_is_still_rejected(self, world, name):
@@ -246,21 +250,21 @@ class TestScopedUserCreates:
         assert resp.data["errors"]["facility"] != [FACILITY_NOT_PERMITTED_MSG]
 
     @module
-    def test_creating_without_a_facility_is_admitted_like_in_sync(self, world, name):
-        """Decisión: sin sede el registro queda en el consolidado. No toca datos
-        de otra sede y `/sync/` ya lo admite, así que REST se alinea con él."""
+    def test_creating_without_a_facility_is_refused(self, world, name):
+        """La sede es obligatoria: ya no queda un registro en el consolidado que el
+        usuario acotado no vería."""
         model = MODULES[name][3]
         resp = _post(world["scoped"], name, None)
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
-        assert model.objects.get().facility_id is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
+        assert model.objects.count() == 0
 
     @module
-    def test_creating_with_a_null_facility_is_admitted(self, world, name):
+    def test_creating_with_a_null_facility_is_refused(self, world, name):
         url, body, *_ = MODULES[name]
         resp = _api(world["scoped"]).post(url, body("NUEVO-N", facility=None), format="json")
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
 
 
 @pytest.mark.django_db
@@ -463,7 +467,7 @@ class TestBulkImportRespectsFacilityScope:
         records = [
             _batch_body("x", facility=a),
             _batch_body("x", facility=b),
-            _batch_body("x"),
+            _batch_body("x", facility=a),
         ]
         resp = _api(world["boss"]).post(
             BATCHES_URL + "import/", {"records": records}, format="json"
@@ -473,6 +477,7 @@ class TestBulkImportRespectsFacilityScope:
         assert resp.data["created"] == 3
         assert resp.data["errors"] == []
 
+        # Un Admin con una fila de permiso sigue sin restricción de sede.
         UserFacilityPermission.objects.create(
             tenant=world["tenant"], user=world["boss"], facility=world["a"]
         )
@@ -481,74 +486,8 @@ class TestBulkImportRespectsFacilityScope:
             BATCHES_URL + "import/", {"records": records}, format="json"
         )
         assert resp.status_code == 201
-        assert resp.data["created"] == 2
-        assert resp.data["total"] == 3
-        assert [e["row"] for e in resp.data["errors"]] == [2]
-        assert resp.data["errors"][0]["detail"] == FACILITY_NOT_PERMITTED_MSG
-        assert set(ProductionBatch.objects.values_list("facility_id", flat=True)) == {
-            world["a"].id,
-            None,
-        }
-
-    def test_production_import_with_only_forbidden_rows_creates_nothing(self, world):
-        UserFacilityPermission.objects.create(
-            tenant=world["tenant"], user=world["boss"], facility=world["a"]
-        )
-        records = [_batch_body("x", facility=str(world["b"].id))]
-        resp = _api(world["boss"]).post(
-            BATCHES_URL + "import/", {"records": records}, format="json"
-        )
-        assert resp.status_code == 400
-        assert resp.data["created"] == 0
-        assert resp.data["errors"][0]["row"] == 1
-        assert ProductionBatch.objects.count() == 0
-
-    def test_animal_import_is_all_or_nothing_and_names_the_field(self, world):
-        UserFacilityPermission.objects.create(
-            tenant=world["tenant"], user=world["boss"], facility=world["a"]
-        )
-        records = [
-            _animal_body("IMP-1", facility=str(world["a"].id)),
-            _animal_body("IMP-2", facility=str(world["b"].id)),
-        ]
-        resp = _api(world["boss"]).post(
-            ANIMALS_URL + "import/", {"records": records}, format="json"
-        )
-        assert resp.status_code == 400
-        assert resp.data["status"] == "VALIDATION_FAILED"
-        assert resp.data["error_rows"] == [2]
-        # El texto de sede no permitida, no el "tipo de dato incorrecto" genérico.
-        assert resp.data["errors"][0]["fields"]["facility"] == [
-            f"Campo 'facility': {FACILITY_NOT_PERMITTED_MSG}"
-        ]
-        assert Animal.objects.count() == 0
-
-    def test_crop_import_rejects_the_file_when_a_row_has_a_forbidden_facility(self, world):
-        UserFacilityPermission.objects.create(
-            tenant=world["tenant"], user=world["boss"], facility=world["a"]
-        )
-        records = [
-            _crop_body("IMP-1", facility=str(world["a"].id)),
-            _crop_body("IMP-2", facility=str(world["b"].id)),
-        ]
-        resp = _api(world["boss"]).post(CROPS_URL + "import/", {"records": records}, format="json")
-        assert resp.status_code == 400
-        assert resp.data["error_rows"] == [2]
-        assert Crop.objects.count() == 0
-
-    def test_supply_and_tool_imports_reject_the_forbidden_row(self, world):
-        UserFacilityPermission.objects.create(
-            tenant=world["tenant"], user=world["boss"], facility=world["a"]
-        )
-        for url, body in ((SUPPLIES_URL, _supply_body), (TOOLS_URL, _tool_body)):
-            records = [
-                body("IMP-1", facility=str(world["a"].id)),
-                body("IMP-2", facility=str(world["b"].id)),
-            ]
-            resp = _api(world["boss"]).post(url + "import/", {"records": records}, format="json")
-            assert resp.status_code == 201
-            assert resp.data["created"] == 1
-            assert [e["row"] for e in resp.data["errors"]] == [2]
+        assert resp.data["created"] == 3
+        assert resp.data["errors"] == []
 
 
 # ── Serializer de permisos: mismas respuestas con el campo acotado por tenant ─
@@ -624,22 +563,6 @@ class TestPermissionSerializerAnswersAsBefore:
 
 @pytest.mark.django_db
 class TestVaccineImportRespectsFacilityScope:
-    def test_a_row_for_an_animal_of_a_facility_they_lack_fails_the_file(self, world, herd):
-        UserFacilityPermission.objects.create(
-            tenant=world["tenant"], user=world["boss"], facility=world["a"]
-        )
-        row = {"vaccine_name": "Aftosa", "applied_at": "2026-01-10", "expires_at": "2027-01-10"}
-        records = [{**row, "animal_code": "AN-A"}, {**row, "animal_code": "AN-B"}]
-        resp = _api(world["boss"]).post(
-            VACCINES_URL + "import/", {"records": records}, format="json"
-        )
-        assert resp.status_code == 400
-        assert resp.data["error_rows"] == [2]
-        assert resp.data["errors"][0]["fields"]["animal"] == [
-            f"Campo 'Animal': {ANIMAL_FACILITY_NOT_PERMITTED_MSG}"
-        ]
-        assert VaccineRecord.objects.count() == 0
-
     def test_an_unscoped_admin_imports_for_any_animal(self, world, herd):
         row = {"vaccine_name": "Aftosa", "applied_at": "2026-01-10", "expires_at": "2027-01-10"}
         records = [{**row, "animal_code": "AN-A"}, {**row, "animal_code": "AN-B"}]

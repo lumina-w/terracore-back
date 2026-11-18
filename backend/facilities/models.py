@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from accounts.models import User
 from core.mixins import SyncFieldsMixin
@@ -42,6 +43,36 @@ class Facility(SyncFieldsMixin, models.Model):
                 fields=["tenant", "name"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="facility_tenant_name_live_uniq",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class Location(SyncFieldsMixin, models.Model):
+    """A place inside a facility (Potrero 1, Gallinero 2, Bodega). Animals, crops,
+    supplies and production batches keep the place as text; the catalog is the
+    list the forms offer, and renaming an entry renames that text everywhere
+    (`facilities.services.rename_location`)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="locations")
+    facility = models.ForeignKey(Facility, on_delete=models.CASCADE, related_name="locations")
+    name = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "facility_locations"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "facility",
+                condition=models.Q(deleted_at__isnull=True),
+                name="location_facility_name_live_uniq",
             ),
         ]
 
@@ -93,3 +124,14 @@ class UserFacilityPermission(models.Model):
 
     def __str__(self):
         return f"{self.user} @ {self.facility}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # El primer acceso por sede vuelve al usuario "acotado" para siempre: al
+        # retirarle la última sede no debe volver a ver todo el tenant
+        # (`facilities.services.permitted_facility_ids`). Se marca por `update()`
+        # para no pisar otros campos del usuario ni disparar sus señales.
+        User.objects.filter(pk=self.user_id, facility_access_restricted=False).update(
+            facility_access_restricted=True
+        )
+        self.user.facility_access_restricted = True

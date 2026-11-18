@@ -123,7 +123,7 @@ class TestSupplyQuantityIsAudited:
             format="json",
         )
         assert resp.status_code == 201
-        assert resp.data["quantity"] == "40.00"
+        assert resp.data["quantity"] == "40.000"
         movement = StockMovement.objects.get(supply_id=resp.data["id"])
         assert movement.tipo == StockMovement.Tipo.ENTRADA
         assert movement.cantidad == Decimal("40.00")
@@ -140,7 +140,7 @@ class TestSupplyQuantityIsAudited:
         )
         # Older clients always send `quantity`: it is ignored, not a 400.
         assert resp.status_code == 200
-        assert resp.data["quantity"] == "100.00"
+        assert resp.data["quantity"] == "100.000"
         supply.refresh_from_db()
         assert supply.quantity == Decimal("100.00")
         assert supply.name == "Sal mineral"
@@ -227,7 +227,7 @@ class TestMovementList:
         assert row["supply_name"] == "Melaza"
         assert row["supply_code"] == "IN-9"
         assert row["supply_unit"] == "L"
-        assert row["supply_quantity"] == "25.00"
+        assert row["supply_quantity"] == "25.000"
         assert str(row["user_id"]) == str(farm["operator"].pk)
 
     def test_per_supply_history_carries_the_same_fields(self, farm):
@@ -340,7 +340,7 @@ def two_facilities(farm):
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
     scoped = User.objects.create_user(
-        email="scoped@stock.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="scoped@stock.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
     in_a = _supply(tenant, name="En A", category="alimento", quantity=10, facility=a)
@@ -350,27 +350,25 @@ def two_facilities(farm):
 
 @pytest.mark.django_db
 class TestBulkDeleteFacilityScope:
-    def test_scoped_user_cannot_delete_another_facilitys_supply(self, two_facilities):
+    def test_scoped_operator_cannot_bulk_delete_at_all(self, two_facilities):
         w = two_facilities
         resp = _client(w["scoped"]).post(
             BULK_DELETE_URL, {"ids": [str(w["in_a"].pk), str(w["in_b"].pk)]}, format="json"
         )
-        assert resp.status_code == 400
-        # All or nothing: the permitted one is not deleted either.
+        assert resp.status_code == 403
         w["in_a"].refresh_from_db()
         w["in_b"].refresh_from_db()
         assert w["in_a"].deleted_at is None
         assert w["in_b"].deleted_at is None
 
-    def test_scoped_user_can_delete_within_their_facility(self, two_facilities):
+    def test_an_admin_with_a_permission_row_is_not_scoped(self, two_facilities):
         w = two_facilities
-        resp = _client(w["scoped"]).post(
-            BULK_DELETE_URL, {"ids": [str(w["in_a"].pk)]}, format="json"
+        UserFacilityPermission.objects.create(tenant=w["tenant"], user=w["admin"], facility=w["a"])
+        resp = _client(w["admin"]).post(
+            BULK_DELETE_URL, {"ids": [str(w["in_a"].pk), str(w["in_b"].pk)]}, format="json"
         )
         assert resp.status_code == 200
-        assert resp.data["deleted_count"] == 1
-        w["in_a"].refresh_from_db()
-        assert w["in_a"].deleted_at is not None
+        assert resp.data["deleted_count"] == 2
 
 
 @pytest.mark.django_db

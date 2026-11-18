@@ -32,10 +32,16 @@ from animals.models import Animal
 from core.models import Tenant
 from crops.models import Crop
 from facilities.models import Facility, UserFacilityPermission
-from facilities.services import FACILITY_DELETED_MSG, FACILITY_NOT_PERMITTED_MSG
+from facilities.services import (
+    FACILITY_DELETED_MSG,
+    FACILITY_NOT_PERMITTED_MSG,
+    FACILITY_REQUIRED_MSG,
+)
 from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
+
+pytestmark = pytest.mark.no_default_facility
 
 ANIMALS_URL = "/api/v1/animals/"
 CROPS_URL = "/api/v1/crops/"
@@ -76,7 +82,7 @@ def _crop(tenant, code, facility=None):
     return Crop.objects.create(
         tenant=tenant,
         code=code,
-        type="cacao",
+        type="bebidas",
         variety="Criollo",
         area_hectares=Decimal("2.00"),
         planting_date=date(2025, 3, 1),
@@ -171,7 +177,7 @@ def _animal_body(world, code, **extra):
 def _crop_body(world, code, **extra):
     return {
         "code": code,
-        "type": "cacao",
+        "type": "bebidas",
         "variety": "Criollo",
         "area_hectares": "2.00",
         "planting_date": "2025-03-01",
@@ -302,10 +308,12 @@ class TestCreatingWithADeletedFacility:
         assert resp.status_code == 201, resp.data
 
     @module
-    def test_creating_without_a_facility_still_works(self, world, name):
+    def test_creating_without_a_facility_is_refused(self, world, name):
+        """La sede es obligatoria al crear: `None` ya no es una salida de la sede eliminada
+        (ver `test_facility_mandatory.py`)."""
         resp = _post(world, world["boss"], name, None)
-        assert resp.status_code == 201, resp.data
-        assert resp.data["facility"] is None
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
 
     @module
     def test_a_user_who_holds_the_deleted_facility_is_rejected_too(self, world, name):
@@ -428,7 +436,7 @@ class TestARecordKeepsTheFacilityItAlreadyHad:
         assert resp.status_code == 200, resp.data
 
     @module
-    def test_it_can_leave_for_a_live_facility_or_for_none(self, world, name):
+    def test_it_can_leave_for_a_live_facility_but_not_for_none(self, world, name):
         url, _, make, *_ = MODULES[name]
         record = make(world["tenant"], "EXISTE-1", facility=world["gone"])
         client = _api(world["boss"])
@@ -442,10 +450,12 @@ class TestARecordKeepsTheFacilityItAlreadyHad:
 
         record.facility = world["gone"]
         record.save(update_fields=["facility"])
+        # La sede es obligatoria: salir de la eliminada hacia ninguna ya no se puede.
         resp = client.patch(f"{url}{record.pk}/", {"facility": None}, format="json")
-        assert resp.status_code == 200, resp.data
+        assert resp.status_code == 400, resp.data
+        assert resp.data["errors"]["facility"] == [FACILITY_REQUIRED_MSG]
         record.refresh_from_db()
-        assert record.facility_id is None
+        assert record.facility_id == world["gone"].id
 
     @module
     def test_once_it_has_left_it_cannot_go_back(self, world, name):
@@ -497,7 +507,7 @@ class TestImportsRejectTheDeletedFacility:
         assert resp.data["error_rows"] == [2]
         # El texto propio de la sede eliminada, no el "tipo de dato incorrecto" genérico.
         assert resp.data["errors"][0]["fields"]["facility"] == [
-            f"Campo 'facility': {FACILITY_DELETED_MSG}"
+            f"Campo 'Sede': {FACILITY_DELETED_MSG}"
         ]
         assert Animal.objects.count() == 0
 
@@ -505,15 +515,16 @@ class TestImportsRejectTheDeletedFacility:
         records = [
             _batch_body(world, "x", facility=str(world["live"].id)),
             _batch_body(world, "x", facility=str(world["gone"].id)),
-            _batch_body(world, "x"),
+            _batch_body(world, "x", facility=None),
         ]
         resp = _api(world["boss"]).post(
             BATCHES_URL + "import/", {"records": records}, format="json"
         )
         assert resp.status_code == 201
-        assert resp.data["created"] == 2
-        assert [e["row"] for e in resp.data["errors"]] == [2]
+        assert resp.data["created"] == 1
+        assert [e["row"] for e in resp.data["errors"]] == [2, 3]
         assert resp.data["errors"][0]["detail"] == FACILITY_DELETED_MSG
+        assert resp.data["errors"][1]["detail"] == FACILITY_REQUIRED_MSG
 
     def test_crop_import_rejects_the_file_like_animals(self, world):
         records = [
@@ -524,7 +535,7 @@ class TestImportsRejectTheDeletedFacility:
         assert resp.status_code == 400
         assert resp.data["error_rows"] == [2]
         assert resp.data["errors"][0]["fields"]["facility"] == [
-            f"Campo 'facility': {FACILITY_DELETED_MSG}"
+            f"Campo 'Sede': {FACILITY_DELETED_MSG}"
         ]
         assert Crop.objects.count() == 0
 

@@ -86,6 +86,71 @@ class TestCreateSupply:
         )
         assert resp.status_code == 400
 
+    def test_supply_name_is_unique_per_facility_among_live_rows(self, tenant_admin):
+        from facilities.models import Facility
+
+        tenant, user = tenant_admin
+        f1 = Facility.objects.create(tenant=tenant, name="Sede Norte")
+        f2 = Facility.objects.create(tenant=tenant, name="Sede Sur")
+        c = _client(user)
+
+        r1 = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "10",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert r1.status_code == 201
+
+        # Case- and accent-insensitive repeat in the same facility is refused.
+        dup = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "  sal   mineralízada ",
+                "category": "suplementos",
+                "quantity": "5",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert dup.status_code == 400
+        assert "name" in dup.data["errors"]
+
+        # Same name in another facility of the tenant is allowed.
+        other_fac = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "5",
+                "unit": "kg",
+                "facility": str(f2.pk),
+            },
+            format="json",
+        )
+        assert other_fac.status_code == 201
+
+        # After soft-deleting the row in f1, its name can be reused in f1.
+        assert c.delete(f"{SUPPLIES_URL}{r1.data['id']}/").status_code == 204
+        reused = c.post(
+            SUPPLIES_URL,
+            {
+                "name": "Sal Mineralizada",
+                "category": "suplementos",
+                "quantity": "8",
+                "unit": "kg",
+                "facility": str(f1.pk),
+            },
+            format="json",
+        )
+        assert reused.status_code == 201
+
 
 # ── Filters ───────────────────────────────────────────────────────────────────
 
@@ -280,8 +345,7 @@ class TestDecreaseStock:
 
     def test_decrease_stock_notifies_other_admins_when_low(self, tenant_admin):
         tenant, user = tenant_admin
-        # Second recipient in the tenant: the post_save signal excludes the
-        # actor, so it needs someone else to notify.
+        # Second recipient in the tenant, who gets the unread copy.
         other_admin = User.objects.create_user(
             email="admin2@farmx.com",
             password="pass1234",
@@ -298,12 +362,11 @@ class TestDecreaseStock:
             recipient=other_admin,
             type=Notification.Type.STOCK_LOW,
         ).exists()
-        # the actor is never notified of their own action
-        assert not Notification.objects.filter(
-            tenant=tenant,
-            recipient=user,
-            type=Notification.Type.STOCK_LOW,
-        ).exists()
+        # the actor keeps their own copy in the activity feed, unread until opened
+        own = Notification.objects.get(
+            tenant=tenant, recipient=user, type=Notification.Type.STOCK_LOW
+        )
+        assert own.read is False
 
     def test_decrease_stock_no_notification_when_still_ok(self, tenant_admin):
         tenant, user = tenant_admin
@@ -457,129 +520,3 @@ def test_admin_can_delete_movement_anytime(farm_with_movement):
         mock_tz.now.return_value = future
         resp = _client(admin).delete(f"{MOVEMENTS_URL}{movement.id}/")
     assert resp.status_code == 204
-
-
-# ── Edit window: RegistroVacunacion ───────────────────────────────────────────
-
-REGISTROS_URL = "/api/v1/salud-animal/vacunaciones/"
-
-# The edit window still exists on RegistroVacunacionViewSet, but the route that
-# reached it was unregistered along with the rest of the deprecated subsystem, so
-# these five can only 404 now. Same deal as backend/tests/test_salud_animal.py:
-# skipped rather than deleted, so re-registering the route restores the coverage.
-deprecated_route = pytest.mark.skip(
-    reason="Deprecated subsystem: the salud-animal routes are no longer registered."
-)
-
-
-@pytest.fixture
-def farm_with_registro(db):
-    from datetime import date
-    from decimal import Decimal
-
-    from animals.models import Animal
-    from health.models import RegistroVacunacion, Vacuna
-
-    tenant = Tenant.objects.create(name="FarmReg")
-    admin = User.objects.create_user(
-        email="admin@farmreg.com",
-        password="pass1234",
-        tenant=tenant,
-        role=User.Role.ADMIN,
-    )
-    operator = User.objects.create_user(
-        email="op@farmreg.com",
-        password="pass1234",
-        tenant=tenant,
-        role=User.Role.OPERATOR,
-    )
-    vacuna = Vacuna.objects.create(tenant=tenant, nombre="Aftosa Test")
-    animal = Animal.objects.create(
-        tenant=tenant,
-        code="R001",
-        name="RegAnimal",
-        type="bovino",
-        breed="Holstein",
-        birth_date=date(2020, 1, 1),
-        weight_kg=Decimal("400"),
-        location="potrero",
-        purchase_price=Decimal("2000000"),
-    )
-    registro = RegistroVacunacion.objects.create(
-        tenant=tenant,
-        animal=animal,
-        vacuna=vacuna,
-        fecha_aplicacion=date(2026, 5, 27),
-    )
-    return tenant, admin, operator, registro
-
-
-@deprecated_route
-@pytest.mark.django_db
-def test_operator_can_patch_registro_within_window(farm_with_registro):
-    _, _, operator, registro = farm_with_registro
-    resp = _client(operator).patch(
-        f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Actualizado"}, format="json"
-    )
-    assert resp.status_code == 200
-
-
-@deprecated_route
-@pytest.mark.django_db
-def test_operator_cannot_patch_registro_after_window(farm_with_registro):
-    from datetime import timedelta
-    from unittest.mock import patch as mock_patch
-
-    from django.utils import timezone
-
-    _, _, operator, registro = farm_with_registro
-    future = timezone.now() + timedelta(minutes=11)
-    with mock_patch("health.views.timezone") as mock_tz:
-        mock_tz.now.return_value = future
-        resp = _client(operator).patch(
-            f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Tarde"}, format="json"
-        )
-    assert resp.status_code == 403
-    assert "Ventana de edición cerrada" in str(resp.data)
-
-
-@deprecated_route
-@pytest.mark.django_db
-def test_admin_can_patch_registro_anytime(farm_with_registro):
-    from datetime import timedelta
-    from unittest.mock import patch as mock_patch
-
-    from django.utils import timezone
-
-    _, admin, _, registro = farm_with_registro
-    future = timezone.now() + timedelta(hours=3)
-    with mock_patch("health.views.timezone") as mock_tz:
-        mock_tz.now.return_value = future
-        resp = _client(admin).patch(
-            f"{REGISTROS_URL}{registro.id}/", {"observaciones": "Admin OK"}, format="json"
-        )
-    assert resp.status_code == 200
-
-
-@deprecated_route
-@pytest.mark.django_db
-def test_operator_can_delete_registro_within_window(farm_with_registro):
-    _, _, operator, registro = farm_with_registro
-    resp = _client(operator).delete(f"{REGISTROS_URL}{registro.id}/")
-    assert resp.status_code == 204
-
-
-@deprecated_route
-@pytest.mark.django_db
-def test_operator_cannot_delete_registro_after_window(farm_with_registro):
-    from datetime import timedelta
-    from unittest.mock import patch as mock_patch
-
-    from django.utils import timezone
-
-    _, _, operator, registro = farm_with_registro
-    future = timezone.now() + timedelta(minutes=11)
-    with mock_patch("health.views.timezone") as mock_tz:
-        mock_tz.now.return_value = future
-        resp = _client(operator).delete(f"{REGISTROS_URL}{registro.id}/")
-    assert resp.status_code == 403

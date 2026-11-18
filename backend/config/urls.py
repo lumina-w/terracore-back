@@ -11,10 +11,16 @@ from django.urls import include, path
 from django.views.decorators.csrf import csrf_exempt
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
+from accounts.admin_views import verification_file
 from animals.views import AnimalHealthView, BulkDeleteAnimalView
 from health.views import HealthCheckView
 
 from .api_router import router
+
+# Bajo /api/ responden con el contrato de errores (`{"detail": ...}`); el admin y
+# el panel interno conservan las páginas HTML de Django. Ver core/exception_handler.py.
+handler404 = "core.exception_handler.not_found"
+handler500 = "core.exception_handler.server_error"
 
 admin.site.site_header = "Lúmina W — Consola Interna"
 admin.site.site_title = "TerraCore Admin"
@@ -74,6 +80,11 @@ def waitlist(request):
 
 
 urlpatterns = [
+    path(
+        "lw-console/verification/<uuid:pk>/<str:field>/",
+        verification_file,
+        name="verification-file",
+    ),
     path("lw-console/", admin.site.urls),
     path("console/", include("console.urls")),
     path("api/v1/finance/", include("finance.urls")),

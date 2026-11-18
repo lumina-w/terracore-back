@@ -1,5 +1,4 @@
 import logging
-from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -14,11 +13,18 @@ from rest_framework.response import Response
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
-from facilities.services import scope_to_permitted_facilities
+from core.spreadsheet import import_records
+from core.validators import parse_quantity
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
 
-from .models import StockMovement, Supply, Tool
+from .models import StockMovement, Supply, Tool, ToolMaintenance
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import StockMovementSerializer, SupplySerializer, ToolSerializer
+from .serializers import (
+    StockMovementSerializer,
+    SupplySerializer,
+    ToolMaintenanceSerializer,
+    ToolSerializer,
+)
 from .services import (
     IMPORT_ROW_ERROR,
     InsufficientStockError,
@@ -28,6 +34,7 @@ from .services import (
     get_supply_queryset,
     get_supply_stats,
     get_tool_queryset,
+    refresh_tool_summary,
     validate_movement_update,
 )
 
@@ -38,6 +45,46 @@ DECREASE_REASON_MAP = {
     "produccion_registrada": StockMovement.StockReason.PRODUCCION_REGISTRADA,
     "ajuste_manual": StockMovement.StockReason.AJUSTE_MANUAL,
 }
+
+
+def _bulk_soft_delete(request, model, audit_name, done_text):
+    """Soft-delete every id in `ids`, all or none, with one audit line per row.
+
+    Same cut as the listing: a row of a facility the user is not allowed into
+    counts as not found, so its id cannot be deleted blind.
+    """
+    tenant = request.tenant
+    if tenant is None:
+        raise PermissionDenied("Tenant no identificado.")
+
+    ids = request.data.get("ids", [])
+    if not isinstance(ids, list) or not ids:
+        raise ValidationError({"detail": "Se requiere una lista de ids."})
+
+    qs = scope_to_permitted_facilities(
+        model.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True),
+        request.user,
+    )
+    found_ids = set(str(row.pk) for row in qs)
+    requested_ids = set(str(i) for i in ids)
+    if found_ids != requested_ids:
+        missing = requested_ids - found_ids
+        raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
+
+    instances = list(qs)
+    with transaction.atomic():
+        for instance in instances:
+            instance.soft_delete()
+    # Logged only once every delete is saved, the same line a single DELETE leaves.
+    for instance in instances:
+        log_action(request.user, "DELETE", audit_name, instance.pk)
+
+    return Response(
+        {
+            "deleted_count": len(instances),
+            "message": f"{len(instances)} {done_text} exitosamente.",
+        }
+    )
 
 
 @extend_schema_view(
@@ -95,8 +142,18 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         try:
             instance = create_supply(serializer, tenant, self.request.user)
         except IntegrityError:
-            raise ValidationError({"code": "Ya existe un insumo con este código."}) from None
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
         log_action(self.request.user, "CREATE", "Supply", instance.pk)
+
+    def perform_update(self, serializer):
+        try:
+            super().perform_update(serializer)
+        except IntegrityError:
+            raise ValidationError(
+                {"name": "Ya existe un insumo con ese nombre en esta sede."}
+            ) from None
 
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", "Supply", instance.pk)
@@ -110,9 +167,8 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []
@@ -127,7 +183,10 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                         created += 1
                     except IntegrityError:
                         errors.append(
-                            {"row": i + 1, "detail": "Código duplicado o restricción de unicidad."}
+                            {
+                                "row": i + 1,
+                                "detail": "Ya existe un insumo con ese nombre en esta sede.",
+                            }
                         )
                     except Exception:
                         logger.exception("Supply bulk import error at row %d", i + 1)
@@ -160,13 +219,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if tipo not in ("entrada", "salida"):
             raise ValidationError({"tipo": "Debe ser entrada o salida."})
 
-        try:
-            cantidad = Decimal(str(request.data.get("cantidad", "")))
-        except InvalidOperation, ValueError:
-            raise ValidationError({"cantidad": "Debe ser un número válido."}) from None
-
-        if cantidad <= 0:
-            raise ValidationError({"cantidad": "Debe ser mayor a 0."})
+        cantidad = parse_quantity(request.data.get("cantidad"), "cantidad")
 
         nota = request.data.get("nota", "") or ""
 
@@ -206,6 +259,9 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 cantidad_nueva=cantidad_nueva,
                 reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=nota,
+                # Una entrada es stock que se pagó: gasto de insumos al costo
+                # unitario de hoy. Una salida no mueve dinero.
+                unit_cost=locked.unit_cost if tipo == "entrada" else None,
             )
 
             log_action(request.user, "UPDATE", "Supply", locked.pk)
@@ -260,42 +316,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_delete(self, request):
-        tenant = request.tenant
-        if tenant is None:
-            raise PermissionDenied("Tenant no identificado.")
-
-        ids = request.data.get("ids", [])
-        if not isinstance(ids, list) or not ids:
-            raise ValidationError({"detail": "Se requiere una lista de ids."})
-
-        # Same cut as the listing: a supply of a facility the user is not
-        # allowed into counts as not found, so its id cannot be deleted blind.
-        qs = scope_to_permitted_facilities(
-            Supply.objects.for_tenant(tenant).filter(pk__in=ids, deleted_at__isnull=True),
-            request.user,
-        )
-        found_ids = set(str(s.pk) for s in qs)
-        requested_ids = set(str(i) for i in ids)
-
-        if found_ids != requested_ids:
-            missing = requested_ids - found_ids
-            raise ValidationError({"detail": f"IDs no encontrados: {list(missing)}"})
-
-        instances = list(qs)
-        with transaction.atomic():
-            for instance in instances:
-                instance.soft_delete()
-        # Una línea de auditoría por insumo, la misma que deja el DELETE
-        # individual, y solo cuando el borrado de todos ya quedó guardado.
-        for instance in instances:
-            log_action(request.user, "DELETE", "Supply", instance.pk)
-
-        return Response(
-            {
-                "deleted_count": len(instances),
-                "message": f"{len(instances)} insumo(s) eliminado(s) exitosamente.",
-            }
-        )
+        return _bulk_soft_delete(request, Supply, "Supply", "insumo(s) eliminado(s)")
 
     @extend_schema(tags=["Inventory"])
     @action(detail=True, methods=["post"], url_path="decrease-stock")
@@ -315,14 +336,8 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         if quantity is None:
             raise ValidationError({"quantity": "Este campo es requerido."})
 
-        try:
-            quantity = int(quantity) if isinstance(quantity, str) else quantity
-            quantity = float(quantity)
-        except TypeError, ValueError:
-            raise ValidationError({"quantity": "Debe ser un número válido."}) from None
-
-        if quantity <= 0:
-            raise ValidationError({"quantity": "Debe ser mayor a 0."})
+        # Decimal, no float: acepta 0.5 o 1.25 y suma sin error de coma flotante.
+        quantity = parse_quantity(quantity, "quantity")
 
         if reason not in DECREASE_REASON_MAP:
             raise ValidationError(
@@ -332,17 +347,17 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         with transaction.atomic():
             locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=tenant)
             cantidad_anterior = locked.quantity
-            cantidad_nueva = cantidad_anterior - Decimal(str(quantity))
+            cantidad_nueva = cantidad_anterior - quantity
 
             if cantidad_nueva < 0:
                 return Response(
                     {
                         "detail": (
-                            f"Stock insuficiente para descontar {quantity} {locked.unit} de "
+                            f"Stock insuficiente para descontar {float(quantity)} {locked.unit} de "
                             f"'{locked.name}'. Disponible: {float(cantidad_anterior)} {locked.unit}."
                         ),
                         "available": float(cantidad_anterior),
-                        "requested": quantity,
+                        "requested": float(quantity),
                         "unit": locked.unit,
                     },
                     status=status.HTTP_400_BAD_REQUEST,
@@ -358,7 +373,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 supply=locked,
                 user=request.user,
                 tipo="salida",
-                cantidad=Decimal(str(quantity)),
+                cantidad=quantity,
                 cantidad_anterior=cantidad_anterior,
                 cantidad_nueva=cantidad_nueva,
                 reason=DECREASE_REASON_MAP[reason],
@@ -373,7 +388,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
                 "cantidad_anterior": float(cantidad_anterior),
                 "cantidad_nueva": float(locked.quantity),
                 "version": locked.version,
-                "quantity_decreased": quantity,
+                "quantity_decreased": float(quantity),
                 "movement": StockMovementSerializer(movement).data,
                 "message": "Stock descontado exitosamente",
             }
@@ -417,6 +432,18 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Tool", instance.pk)
         instance.soft_delete()
 
+    # Admin only, like the single DELETE, and still Profesional or above: an
+    # action's own permission_classes replace the viewset's.
+    @extend_schema(tags=["Inventory"])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk-delete",
+        permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
+    )
+    def bulk_delete(self, request):
+        return _bulk_soft_delete(request, Tool, "Tool", "herramienta(s) eliminada(s)")
+
     @extend_schema(tags=["Inventory"])
     @action(
         detail=False,
@@ -425,9 +452,8 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
 
         created = 0
         errors = []
@@ -608,6 +634,11 @@ class StockMovementViewSet(
                 cantidad_nueva=cantidad_nueva,
                 reason=StockMovement.StockReason.AJUSTE_MANUAL,
                 nota=f"Inversión de movimiento {original.pk}",
+                # Invertir una entrada con costo devuelve ese gasto (la salida lleva
+                # el mismo costo y resta). Invertir una salida no es una compra.
+                unit_cost=(
+                    original.unit_cost if original.tipo == StockMovement.Tipo.ENTRADA else None
+                ),
             )
             log_action(request.user, "CREATE", "StockMovement", nuevo.pk)
 
@@ -615,3 +646,49 @@ class StockMovementViewSet(
             StockMovementSerializer(nuevo).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ToolMaintenanceViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    """The maintenance history of the tools (`?tool=<id>` for one tool).
+
+    Same access as the tools: Profesional and above, an operator records and
+    edits, only an administrator deletes. Each change moves the tool's last
+    maintenance and cost to its latest live one.
+    """
+
+    serializer_class = ToolMaintenanceSerializer
+    permission_classes = [
+        IsAuthenticated,
+        IsProfessionalOrEnterprise,
+        IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly,
+    ]
+    queryset = ToolMaintenance.objects.none()
+
+    def get_queryset(self):
+        tenant = self.request.tenant
+        if tenant is None:
+            raise PermissionDenied("Tenant no identificado.")
+        qs = ToolMaintenance.objects.for_tenant(tenant).filter(
+            deleted_at__isnull=True, tool__deleted_at__isnull=True
+        )
+        qs = scope_to_permitted_facilities(qs, self.request.user, field="tool__facility")
+        if tool := self.request.query_params.get("tool"):
+            qs = qs.filter(tool_id=tool)
+        return qs.select_related("created_by")
+
+    def perform_create(self, serializer):
+        instance = serializer.save(tenant=self.request.tenant, created_by=self.request.user)
+        refresh_tool_summary(instance.tool)
+        log_action(self.request.user, "CREATE", "ToolMaintenance", instance.pk)
+
+    def perform_update(self, serializer):
+        previous_tool = serializer.instance.tool
+        super().perform_update(serializer)
+        refresh_tool_summary(serializer.instance.tool)
+        if previous_tool.pk != serializer.instance.tool_id:
+            refresh_tool_summary(previous_tool)
+
+    def perform_destroy(self, instance):
+        log_action(self.request.user, "DELETE", "ToolMaintenance", instance.pk)
+        instance.soft_delete()
+        refresh_tool_summary(instance.tool)

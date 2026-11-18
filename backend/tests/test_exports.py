@@ -248,3 +248,64 @@ class TestExportReadonlyRoleGating:
 
         assert _client(admin).get(CHECK_URL).status_code == 200
         assert _client(operator).get(CHECK_URL).status_code == 200
+
+
+# ── Enterprise: the administrator exports without approval ────────────────────
+
+
+@pytest.mark.django_db
+class TestPlanAdminExportsWithoutApproval:
+    def test_check_hands_an_approved_export_and_consume_closes_it(self):
+        from exports.models import ExportRequest
+        from notifications.models import Notification
+
+        _, admin = _admin(Tenant.Plan.ENTERPRISE)
+        client = _client(admin)
+
+        resp = client.get(CHECK_URL)
+        assert resp.status_code == 200
+        assert resp.data["approved"] is True
+        export = ExportRequest.objects.get(pk=resp.data["id"])
+        assert export.status == ExportRequest.Status.APPROVED
+        assert export.requested_by == admin
+        assert export.approved_at is not None
+        assert not Notification.objects.filter(tenant=admin.tenant).exists()
+
+        assert client.post(CONSUME_URL.format(pk=export.pk)).status_code == 200
+        export.refresh_from_db()
+        assert export.status == ExportRequest.Status.CONSUMED
+
+    def test_request_is_born_approved(self):
+        _, admin = _admin(Tenant.Plan.ENTERPRISE)
+        resp = _client(admin).post(
+            REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json"
+        )
+        assert resp.status_code == 201
+        assert resp.data["approved"] is True
+
+    def test_enterprise_operator_still_needs_approval(self):
+        tenant, _ = _admin(Tenant.Plan.ENTERPRISE)
+        operator = _client(_operator(tenant))
+        assert operator.get(CHECK_URL).data == {"approved": False, "id": None}
+        resp = operator.post(REQUEST_URL, {"module": "insumos", "row_count": 3}, format="json")
+        assert resp.data["approved"] is False
+
+    def test_profesional_admin_exports_without_approval_too(self):
+        _, admin = _admin(Tenant.Plan.PROFESIONAL)
+        resp = _client(admin).get(CHECK_URL)
+        assert resp.data["approved"] is True
+        assert resp.data["id"] is not None
+
+    def test_profesional_operator_still_needs_approval(self):
+        tenant, _ = _admin(Tenant.Plan.PROFESIONAL)
+        operator = _client(_operator(tenant))
+        assert operator.get(CHECK_URL).data == {"approved": False, "id": None}
+
+    def test_expired_trial_gets_no_self_approval(self):
+        from datetime import timedelta as td
+
+        tenant, admin = _admin(Tenant.Plan.ENTERPRISE)
+        tenant.billing_status = "trial"
+        tenant.trial_ends_at = timezone.now() - td(days=1)
+        tenant.save()
+        assert _client(admin).get(CHECK_URL).data == {"approved": False, "id": None}

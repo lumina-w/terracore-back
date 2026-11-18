@@ -278,7 +278,7 @@ def test_pull_pagina_sin_perder_filas_con_el_mismo_updated_at(tenant_admin, monk
 def test_pull_models_limita_los_modelos(tenant_admin):
     _, user = tenant_admin
     data = _client(user).get(SYNC_URL, {"models": "animals,tools"}).json()
-    assert set(data) == {"server_timestamp", "animals", "tools"}
+    assert set(data) == {"server_timestamp", "facility_scope", "animals", "tools"}
 
 
 @pytest.mark.django_db
@@ -303,7 +303,7 @@ def test_pull_acotado_a_las_sedes_permitidas(tenant_admin):
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
     scoped = User.objects.create_user(
-        email="scoped@syncfarm.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="scoped@syncfarm.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
 

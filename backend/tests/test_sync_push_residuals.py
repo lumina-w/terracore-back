@@ -171,7 +171,7 @@ class TestVaccineDeleteThroughPushReturnsStock:
             SYNC_URL, {"last_sync": since.isoformat(), "models": "supplies"}
         )
         pulled = next(row for row in resp.json()["supplies"] if row["id"] == str(vacuna.pk))
-        assert pulled["quantity"] == "10.00"
+        assert pulled["quantity"] == "10.000"
         assert pulled["version"] == 2
 
     def test_deleting_twice_returns_once(self, admin, operator, animal, vacuna):
@@ -201,7 +201,11 @@ class TestVaccineDeleteThroughPushReturnsStock:
     def test_a_record_without_supply_is_deleted_without_movement(
         self, admin, operator, animal, vacuna
     ):
-        record_id = _pushed_vaccine(operator, animal)
+        # Otra vacuna que la del insumo: una que se llame igual descuenta la
+        # dosis de él al crearse (tests/test_vaccine_dose_stock.py).
+        record = {**_vaccine_record(animal), "vaccine_name": "Brucelosis"}
+        record_id = record["id"]
+        assert _push(operator, vaccine_records=[record])["accepted"] == [record_id]
 
         data = _push(admin, vaccine_records=[_deletion(record_id)])
 
@@ -308,9 +312,9 @@ class TestAbsoluteStockFromOlderClients:
         assert data["rejected"] == []
         [copy] = data["conflicts"]
         assert copy["id"] == str(vacuna.pk)
-        assert copy["quantity"] == "7.00"
+        assert copy["quantity"] == "7.000"
         # El resto del update no choca con nada y se guarda.
-        assert copy["min_quantity"] == "5.00"
+        assert copy["min_quantity"] == "5.000"
         assert copy["version"] == 2
         vacuna.refresh_from_db()
         assert vacuna.quantity == Decimal("7")

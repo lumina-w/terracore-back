@@ -21,31 +21,72 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
 from animals.models import Animal
+from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
-from facilities.services import permitted_facility_ids, scope_to_permitted_facilities
+from crops.models import Crop
+from crops.services import reconcile_code
+from facilities.models import Facility, Location
+from facilities.services import (
+    FACILITY_REQUIRED_CODE,
+    FACILITY_REQUIRED_MSG,
+    drop_facility_permissions,
+    permitted_facility_ids,
+    scope_to_permitted_facilities,
+)
+from finance.models import Expense, LossRecord, Payment, Purchase, Sale, Supplier, Worker, WorkLog
 from health.models import VaccineRecord
-from health.services import discount_vaccine_supply, return_vaccine_supply
-from inventory.models import StockMovement, Supply, Tool
-from production.models import ProductionBatch
+from health.services import apply_health_event, return_vaccine_supply, undo_health_event
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.services import refresh_tool_summary
+from notifications.activity import activity_batch, current_batch
+from production.models import BatchMovement, ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
     consume_supply_for_batch,
     get_consumable_supply,
     group_insufficient_supplies,
+    return_batch_supplies,
+    settle_batch_supplies,
 )
 
 from .serializers import (
     AnimalSyncSerializer,
     AnimalSyncWriteSerializer,
+    BatchMovementSyncSerializer,
+    BatchMovementSyncWriteSerializer,
+    CropSyncSerializer,
+    CropSyncWriteSerializer,
+    ExpenseSyncSerializer,
+    ExpenseSyncWriteSerializer,
+    FacilitySyncSerializer,
+    FacilitySyncWriteSerializer,
+    LocationSyncSerializer,
+    LocationSyncWriteSerializer,
+    LossRecordSyncSerializer,
+    LossRecordSyncWriteSerializer,
+    PaymentSyncSerializer,
+    PaymentSyncWriteSerializer,
     ProductionBatchSyncSerializer,
     ProductionBatchSyncWriteSerializer,
+    PurchaseSyncSerializer,
+    PurchaseSyncWriteSerializer,
+    SaleSyncSerializer,
+    SaleSyncWriteSerializer,
+    SupplierSyncSerializer,
+    SupplierSyncWriteSerializer,
     SupplySyncSerializer,
     SupplySyncWriteSerializer,
+    ToolMaintenanceSyncSerializer,
+    ToolMaintenanceSyncWriteSerializer,
     ToolSyncSerializer,
     ToolSyncWriteSerializer,
     VaccineRecordSyncSerializer,
     VaccineRecordSyncWriteSerializer,
+    WorkerSyncSerializer,
+    WorkerSyncWriteSerializer,
+    WorkLogSyncSerializer,
+    WorkLogSyncWriteSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,35 +98,74 @@ PAGE_SIZE = 500
 # borra, solo lectura no escribe.
 _WRITE_ROLES = frozenset({"admin", "operator"})
 _DELETE_ROLES = frozenset({"admin"})
+# Sedes: `IsAdminRole | IsSafeMethodOnly` en `FacilityViewSet`, solo admin escribe.
+_ADMIN_ONLY = frozenset({"admin"})
 
-# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`.
+# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`
+# y `PurchaseViewSet`.
 _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE})
+# Mismo corte que `IsEnterprise` en `LossRecordViewSet`.
+_ENTERPRISE_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
 
 _FIELD_ERROR_SUMMARY = (
     "Hay errores en los campos enviados. Revisa la información e intenta de nuevo."
 )
 
 
+# Aviso del push cuando la dosis de una vacunación no se descontó por falta de
+# stock. El registro se acepta igual; el cliente lo muestra con este `code`.
+DOSE_NOT_DISCOUNTED_CODE = "dose_not_discounted"
+
+
+def _plain_quantity(value):
+    """Una cantidad como la lee una persona: `1.0` es "1" y `0.125`, "0.125"."""
+    return format(Decimal(str(value)).normalize(), "f")
+
+
 def _discount_vaccine_stock(ctx, record):
     """Lo mismo que el create REST de vacunas: el insumo aplicado se descuenta al
     crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
-    sobre `quantity_used` y el registro tampoco se crea."""
-    if record.supply_used_id and record.quantity_used:
-        discount_vaccine_supply(ctx.tenant, record.supply_used, record.quantity_used, ctx.user)
+    sobre `quantity_used` y el registro tampoco se crea. Also the product dose,
+    the next-dose link and a status change (`apply_health_event`)."""
+    _, dose = apply_health_event(ctx.tenant, record, ctx.user)
+    if dose and dose.get("reason") == "insufficient_stock":
+        event = "El tratamiento" if record.event_type == "tratamiento" else "La vacunación"
+        ctx.warnings.append(
+            {
+                "model": "vaccine_records",
+                "id": str(record.pk),
+                "code": DOSE_NOT_DISCOUNTED_CODE,
+                "detail": (
+                    f"{event} se registró, pero la dosis no se descontó de "
+                    f"'{dose['supply_name']}': tienes {_plain_quantity(dose['available'])} "
+                    f"{dose['unit']} y la dosis usa "
+                    f"{_plain_quantity(dose['requested'])} {dose['unit']}. Ajusta el stock en Insumos."
+                ),
+                "dose_decreased": dose,
+            }
+        )
+
+
+def _drop_facility_permissions(ctx, facility):
+    """Lo mismo que el DELETE REST de sedes (`delete_facility`): los accesos por
+    usuario de la sede se retiran en la misma transacción que el borrado."""
+    drop_facility_permissions(facility)
 
 
 def _return_vaccine_stock(ctx, record):
     """Lo mismo que el DELETE REST de vacunas (`delete_vaccine_record`): lo que
-    la creación descontó vuelve al insumo, con su movimiento de entrada, en la
-    misma transacción que el borrado. `return_vaccine_supply` decide qué se
-    devuelve: nada si el registro no descontó (sin `supply_used` o sin
-    `quantity_used`) ni si el insumo ya fue borrado. Como por REST, sube
-    `version` y `updated_at` del insumo.
+    la creación descontó vuelve a cada insumo, con su movimiento de entrada, en
+    la misma transacción que el borrado. `return_vaccine_stock` decide qué se
+    devuelve: el descuento explícito (`quantity_used` de `supply_used`) y el de
+    la dosis (`dose_quantity_used` de `dose_supply`); nada de lo que el registro
+    no descontó, ni a un insumo ya borrado. Como por REST, sube `version` y
+    `updated_at` del insumo.
 
     `_apply_record` la llama con el registro bloqueado y todavía vivo: un
     segundo borrado del mismo registro lo encuentra ya borrado y se acepta sin
     devolver otra vez."""
     return_vaccine_supply(ctx.tenant, record, ctx.user)
+    undo_health_event(ctx.tenant, record, ctx.user)
 
 
 def _consume_batch_supplies(ctx, batch):
@@ -109,7 +189,7 @@ def _consume_batch_supplies(ctx, batch):
             raise ValidationError(
                 {"supplies_used": [f"El insumo con ID {supply_id} no existe en tu inventario."]}
             ) from None
-        supply_items.append((supply, float(item["quantity"])))
+        supply_items.append((supply, Decimal(str(item["quantity"]))))
 
     if supply_items:
         insufficient = group_insufficient_supplies(supply_items)
@@ -120,9 +200,75 @@ def _consume_batch_supplies(ctx, batch):
         consume_supply_for_batch(ctx.tenant, supply, quantity, ctx.user, batch)
 
 
+def _settle_batch_supplies(ctx, batch, validated):
+    """Lo mismo que el PUT/PATCH REST de lotes (`update_batch`): lo que cambia
+    en `supplies_used` se descuenta o se devuelve, insumo por insumo, en el
+    mismo savepoint que el guardado. Sin stock para lo que se pide de más, o con
+    un insumo que no se puede descontar, `ValidationError`: el registro vuelve
+    en `rejected` y ni el lote ni el stock cambian.
+
+    `batch` es la fila que `_apply_record` bloqueó, todavía con lo guardado: la
+    diferencia se calcula contra eso y no contra lo que el cliente creía que
+    había. Un push reenviado no mueve nada: o llega con la `version` de antes y
+    es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
+    diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    if batch.voided_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado: ya no se puede editar."]})
+    if "supplies_used" in validated:
+        settle_batch_supplies(
+            ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
+        )
+
+
+def _return_batch_supplies(ctx, batch):
+    """Lo mismo que el DELETE REST de lotes (`delete_batch`): lo que el lote
+    tenía descontado vuelve a cada insumo, con su movimiento de entrada, en la
+    misma transacción que el borrado.
+
+    `_apply_record` la llama con el lote bloqueado y todavía vivo: un segundo
+    borrado del mismo lote lo encuentra ya borrado y se acepta sin devolver
+    otra vez, y uno con `version` vieja es un conflicto que no llega aquí. Un
+    lote anulado ya devolvió sus insumos."""
+    if batch.voided_at is None:
+        return_batch_supplies(ctx.tenant, batch, ctx.user)
+
+
+def _rename_location_everywhere(ctx, location, validated):
+    """Renaming or moving a place offline renames or moves its records, as REST does."""
+    from facilities.services import apply_location_change
+
+    apply_location_change(location, validated.get("name"), validated.get("facility"))
+
+
+def _check_batch_movement(ctx, movement):
+    """The same rules as `record_batch_movement` for an exit or an adjustment
+    pushed offline: the batch is not voided, an exit fits in what is left and an
+    adjustment does not leave it below zero. Then the batch status follows."""
+    from finance.ledger import available_quantity
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.select_for_update().get(pk=movement.batch_id)
+    if batch.voided_at is not None or batch.deleted_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado o eliminado: no admite salidas."]})
+    if available_quantity(batch) < 0:
+        raise ValidationError(
+            {"quantity": [f"La salida supera lo que queda del lote {batch.batch_code}."]}
+        )
+    refresh_batch_status(batch)
+
+
+def _refresh_movement_batch(ctx, movement):
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.filter(pk=movement.batch_id).first()
+    if batch is not None and batch.deleted_at is None:
+        # The movement row is still live here: the status follows once it is gone.
+        transaction.on_commit(lambda: refresh_batch_status(batch))
+
+
 def _stock_decimal(record, name):
     try:
-        value = Decimal(str(record[name])).quantize(Decimal("0.01"))
+        value = Decimal(str(record[name])).quantize(Decimal("0.001"))
     except InvalidOperation, ValueError:
         raise ValidationError({name: ["Debe ser un número válido."]}) from None
     if not value.is_finite():
@@ -157,7 +303,8 @@ def _apply_offline_stock(ctx, supply, record):
     Sin `quantity_base` (clientes anteriores) `quantity` es absoluta y el
     ajuste es `quantity - stock actual`. Una absoluta calculada sobre una copia
     que el servidor movió después (`_outdated_absolute_stock`) no llega aquí:
-    `_apply_record` la quita del registro antes de guardar.
+    `_apply_record` la quita del registro antes de guardar. La del alta
+    reenviada de un insumo (`_repeats_opening_stock`) tampoco mueve nada.
     """
     if record.get("quantity") is None:
         return
@@ -186,6 +333,9 @@ def _apply_offline_stock(ctx, supply, record):
                 {"quantity": [f"Stock insuficiente. Disponible: {float(previous)}."]}
             )
     else:
+        if _repeats_opening_stock(ctx, locked, record, new_quantity):
+            logger.info("Sync push: supply %s creation re-sent, stock untouched", locked.pk)
+            return
         target = new_quantity
 
     delta = target - previous
@@ -205,8 +355,37 @@ def _apply_offline_stock(ctx, supply, record):
         cantidad_nueva=target,
         reason=StockMovement.StockReason.AJUSTE_MANUAL,
         nota="Ajuste registrado sin conexión",
+        # Igual que `adjust-stock`: una entrada es stock pagado, una salida no.
+        unit_cost=locked.unit_cost if delta > 0 else None,
     )
     log_action(ctx.user, "UPDATE", "Supply", locked.pk)
+
+
+def _repeats_opening_stock(ctx, supply, record, quantity):
+    """Si una `quantity` absoluta es la del alta del insumo, reenviada, y no un
+    ajuste.
+
+    Cuando la respuesta de un push se pierde, el cliente lo reenvía entero. El
+    alta de un insumo creado sin conexión llega entonces por segunda vez: el id
+    ya existe, entra como update y trae la cantidad con que nació, sin
+    `quantity_base` (el alta no lo lleva) ni `updated_at`. Aplicada como
+    absoluta devolvía el stock a ese valor: deshacía, con un "Ajuste manual" con
+    costo, lo que un lote o una vacuna del primer intento ya habían descontado.
+
+    La cantidad con que nació el insumo es la de su movimiento "Inventario
+    inicial", que solo se escribe al crearlo. Si la que llega es esa misma, el
+    registro no trae ningún ajuste y el stock no se toca. Con un `updated_at`
+    utilizable decide `_outdated_absolute_stock`, como antes: es la copia de un
+    cliente anterior, que sí vio los movimientos.
+    """
+    if parse_sync_timestamp(record.get("updated_at")) is not None:
+        return False
+    return StockMovement.objects.filter(
+        tenant=ctx.tenant,
+        supply=supply,
+        reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+        cantidad=quantity,
+    ).exists()
 
 
 def _apply_stale_stock(ctx, supply, record):
@@ -256,7 +435,32 @@ def _record_initial_stock(ctx, supply):
             cantidad_anterior=0,
             cantidad_nueva=supply.quantity,
             reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+            unit_cost=supply.unit_cost,
         )
+
+
+def _facility_limit_rejection(ctx):
+    """Lo mismo que `FacilityViewSet.create`: el tope de sedes del plan. El
+    rechazo lleva el cuerpo del 400 REST (`code: plan_limit_reached`,
+    `resource`, `limit`, `next_plan`, ...) como `errors`, y `code` también al
+    nivel de la entrada para que el cliente abra el modal de mejora."""
+    body = plan_limits.limit_reached_body(ctx.tenant, plan_limits.RESOURCE_FACILITIES)
+    if body is None:
+        return None
+    extra = {key: value for key, value in body.items() if key != "detail"}
+    return _Rejection(body["detail"], extra, code=body["code"])
+
+
+def _reconcile_crop_code(ctx, validated):
+    """Dos dispositivos que crean cultivos offline eligen el mismo código: el
+    servidor asigna el siguiente libre en vez de rechazar el alta. Devuelve
+    `{campo: (enviado, final)}`; `_create` guarda el final y se lo informa al
+    cliente en `reconciled`."""
+    sent = validated.get("code")
+    if not sent:
+        return {}
+    final = reconcile_code(ctx.tenant, sent)
+    return {} if final == sent else {"code": (sent, final)}
 
 
 @dataclass(frozen=True)
@@ -267,11 +471,30 @@ class SyncModel:
     write_serializer: type
     audit_name: str
     duplicate_error: dict
-    # Ruta hasta la sede, igual que en `scope_to_permitted_facilities`.
-    facility_field: str = "facility"
+    # Ruta hasta la sede, igual que en `scope_to_permitted_facilities`. `None`
+    # si el modelo no tiene sede (`Supplier`) o su REST no la recorta (`Facility`:
+    # `GET /facilities/` lista todas las del tenant a cualquier rol).
+    facility_field: str | None = "facility"
+    write_roles: frozenset = _WRITE_ROLES
+    delete_roles: frozenset = _DELETE_ROLES
+    write_denied_detail: str = "Tu rol no te permite crear ni editar registros."
+    # Campo que guarda al autor (`created_by`, `recorded_by`): lo fija el servidor
+    # al crear, siempre, igual que el `perform_create` REST.
+    creator_field: str | None = None
+    # `prefetch_related` del pull, para los modelos con hijos anidados.
+    prefetch: tuple = ()
+    # Recibe (ctx) antes de validar un alta y devuelve un `_Rejection` o None.
+    create_guard: Callable | None = None
+    # Recibe (ctx, validated_data) en un alta y devuelve `{campo: (enviado,
+    # final)}` de lo que el servidor reasigna en vez de rechazar.
+    reconcile_create: Callable | None = None
     allowed_plans: frozenset | None = None
     has_responsible: bool = False
     after_create: Callable | None = None
+    # Recibe (ctx, instance, validated_data) dentro del savepoint del update y
+    # antes de guardar, con la fila bloqueada y todavía con lo guardado: lo que
+    # el update mueve fuera de la fila según lo que cambia en ella.
+    before_update: Callable | None = None
     # Recibe (ctx, obj, record): lo que el update necesita además del serializer.
     after_update: Callable | None = None
     # Recibe (ctx, instance, record): lo que un update con versión vieja todavía
@@ -287,6 +510,31 @@ class SyncModel:
 
 
 SYNC_MODELS = (
+    # El orden es el del push: lo que otros registros referencian va antes (una
+    # sede, un cultivo, un proveedor creados en el mismo outbox que lo que los usa).
+    SyncModel(
+        key="facilities",
+        model=Facility,
+        read_serializer=FacilitySyncSerializer,
+        write_serializer=FacilitySyncWriteSerializer,
+        audit_name="Facility",
+        duplicate_error={"name": ["Ya existe una sede con este nombre. Usa otro nombre."]},
+        facility_field=None,
+        write_roles=_ADMIN_ONLY,
+        write_denied_detail="Solo un administrador puede crear ni editar sedes.",
+        create_guard=_facility_limit_rejection,
+        after_delete=_drop_facility_permissions,
+    ),
+    # A place goes after its facility and before the records that name it.
+    SyncModel(
+        key="locations",
+        model=Location,
+        read_serializer=LocationSyncSerializer,
+        write_serializer=LocationSyncWriteSerializer,
+        audit_name="Location",
+        duplicate_error={"name": ["Ya existe una ubicación con ese nombre en esta sede."]},
+        before_update=_rename_location_everywhere,
+    ),
     SyncModel(
         key="animals",
         model=Animal,
@@ -296,12 +544,21 @@ SYNC_MODELS = (
         duplicate_error={"code": ["Ya existe un animal con este código en esta finca."]},
     ),
     SyncModel(
+        key="crops",
+        model=Crop,
+        read_serializer=CropSyncSerializer,
+        write_serializer=CropSyncWriteSerializer,
+        audit_name="Crop",
+        duplicate_error={"code": ["Ya existe un cultivo con este código en esta finca."]},
+        reconcile_create=_reconcile_crop_code,
+    ),
+    SyncModel(
         key="supplies",
         model=Supply,
         read_serializer=SupplySyncSerializer,
         write_serializer=SupplySyncWriteSerializer,
         audit_name="Supply",
-        duplicate_error={"code": ["Ya existe un insumo con este código."]},
+        duplicate_error={"name": ["Ya existe un insumo con ese nombre en esta sede."]},
         after_create=_record_initial_stock,
         after_update=_apply_offline_stock,
         stale_update=_apply_stale_stock,
@@ -316,6 +573,34 @@ SYNC_MODELS = (
         duplicate_error={"code": ["Ya existe una herramienta con este código."]},
         allowed_plans=_PROFESSIONAL_PLANS,
     ),
+    # After its tool. Each change moves the tool's last maintenance and cost, the
+    # same as the REST endpoint does.
+    SyncModel(
+        key="tool_maintenances",
+        model=ToolMaintenance,
+        read_serializer=ToolMaintenanceSyncSerializer,
+        write_serializer=ToolMaintenanceSyncWriteSerializer,
+        audit_name="ToolMaintenance",
+        duplicate_error={"detail": ["No se pudo guardar este mantenimiento."]},
+        facility_field="tool__facility",
+        creator_field="created_by",
+        allowed_plans=_PROFESSIONAL_PLANS,
+        after_create=lambda ctx, maintenance: refresh_tool_summary(maintenance.tool),
+        after_update=lambda ctx, maintenance, record: refresh_tool_summary(maintenance.tool),
+        after_delete=lambda ctx, maintenance: transaction.on_commit(
+            lambda: refresh_tool_summary(maintenance.tool)
+        ),
+    ),
+    SyncModel(
+        key="suppliers",
+        model=Supplier,
+        read_serializer=SupplierSyncSerializer,
+        write_serializer=SupplierSyncWriteSerializer,
+        audit_name="Supplier",
+        duplicate_error={"name": ["Ya existe un proveedor con este nombre."]},
+        facility_field=None,
+        allowed_plans=_PROFESSIONAL_PLANS,
+    ),
     SyncModel(
         key="production_batches",
         model=ProductionBatch,
@@ -324,7 +609,22 @@ SYNC_MODELS = (
         audit_name="ProductionBatch",
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
+        prefetch=("animals",),
         after_create=_consume_batch_supplies,
+        before_update=_settle_batch_supplies,
+        after_delete=_return_batch_supplies,
+    ),
+    SyncModel(
+        key="batch_movements",
+        model=BatchMovement,
+        read_serializer=BatchMovementSyncSerializer,
+        write_serializer=BatchMovementSyncWriteSerializer,
+        audit_name="BatchMovement",
+        duplicate_error={"detail": ["No se pudo guardar esta salida."]},
+        facility_field="batch__facility",
+        creator_field="created_by",
+        after_create=_check_batch_movement,
+        after_delete=_refresh_movement_batch,
     ),
     SyncModel(
         key="vaccine_records",
@@ -338,6 +638,73 @@ SYNC_MODELS = (
         has_responsible=True,
         after_create=_discount_vaccine_stock,
         after_delete=_return_vaccine_stock,
+    ),
+    SyncModel(
+        key="purchases",
+        model=Purchase,
+        read_serializer=PurchaseSyncSerializer,
+        write_serializer=PurchaseSyncWriteSerializer,
+        audit_name="Purchase",
+        duplicate_error={"detail": ["No se pudo guardar esta compra."]},
+        creator_field="created_by",
+        prefetch=("items",),
+        allowed_plans=_PROFESSIONAL_PLANS,
+    ),
+    # Semilla money records. A worker goes before what names it, and a payment
+    # after the sale, expense or purchase it settles.
+    SyncModel(
+        key="workers",
+        model=Worker,
+        read_serializer=WorkerSyncSerializer,
+        write_serializer=WorkerSyncWriteSerializer,
+        audit_name="Worker",
+        duplicate_error={"detail": ["No se pudo guardar este trabajador."]},
+    ),
+    SyncModel(
+        key="sales",
+        model=Sale,
+        read_serializer=SaleSyncSerializer,
+        write_serializer=SaleSyncWriteSerializer,
+        audit_name="Sale",
+        duplicate_error={"detail": ["No se pudo guardar esta venta."]},
+        creator_field="created_by",
+    ),
+    SyncModel(
+        key="expenses",
+        model=Expense,
+        read_serializer=ExpenseSyncSerializer,
+        write_serializer=ExpenseSyncWriteSerializer,
+        audit_name="Expense",
+        duplicate_error={"detail": ["No se pudo guardar este gasto."]},
+        creator_field="created_by",
+        prefetch=("health_events",),
+    ),
+    SyncModel(
+        key="work_logs",
+        model=WorkLog,
+        read_serializer=WorkLogSyncSerializer,
+        write_serializer=WorkLogSyncWriteSerializer,
+        audit_name="WorkLog",
+        duplicate_error={"detail": ["No se pudo guardar este registro de horas."]},
+    ),
+    SyncModel(
+        key="payments",
+        model=Payment,
+        read_serializer=PaymentSyncSerializer,
+        write_serializer=PaymentSyncWriteSerializer,
+        audit_name="Payment",
+        duplicate_error={"detail": ["No se pudo guardar este pago."]},
+        creator_field="created_by",
+    ),
+    SyncModel(
+        key="losses",
+        model=LossRecord,
+        read_serializer=LossRecordSyncSerializer,
+        write_serializer=LossRecordSyncWriteSerializer,
+        audit_name="LossRecord",
+        duplicate_error={"detail": ["No se pudo guardar esta pérdida."]},
+        allowed_plans=_ENTERPRISE_PLANS,
+        creator_field="recorded_by",
     ),
 )
 
@@ -403,6 +770,17 @@ def _requested_specs(raw_models):
     return tuple(spec for spec in SYNC_MODELS if spec.key in wanted)
 
 
+def facility_scope(user):
+    """El alcance por sede del usuario como viaja en el pull: `None` si no está
+    acotado (el admin nunca lo está) o la lista ordenada de los ids de sus
+    sedes, vacía si está acotado y no le queda ninguna. Es
+    `permitted_facility_ids` en JSON: nunca se compara con `if not ...`."""
+    permitted = permitted_facility_ids(user)
+    if permitted is None:
+        return None
+    return sorted(str(pk) for pk in permitted)
+
+
 def build_pull(tenant, user, params):
     """Filas cambiadas desde `last_sync`, a lo sumo `PAGE_SIZE` por modelo.
 
@@ -416,16 +794,33 @@ def build_pull(tenant, user, params):
     es de un dispositivo que sincroniza todos los modelos y no debe fallar por
     uno. Al subir de plan, `redeliver_unlocked_models` deja esas filas por
     delante de cualquier `last_sync` para que el pull siguiente las entregue.
+
+    `facility_scope` dice con qué alcance por sede se recortaron las filas
+    (`facility_scope()`). Un cambio de ese alcance no toca ninguna fila, así
+    que el pull incremental no lo delata: cuando a un usuario le retiran una
+    sede sus filas simplemente dejan de venir, y las de una sede que gana
+    quedan detrás de su `last_sync`. El cliente guarda el alcance de su último
+    pull y, si el que llega es otro, pide todo de nuevo y quita lo que ya no
+    le corresponde. Se lee antes que las filas: si el alcance cambia a mitad
+    de la respuesta, lo anunciado es el anterior y el pull siguiente lo nota.
+    Solo informa: lo que el usuario puede leer lo sigue decidiendo
+    `scope_to_permitted_facilities`, modelo por modelo.
     """
     last_sync = parse_sync_timestamp(params.get("last_sync"))
-    payload = {"server_timestamp": timezone.now().isoformat()}
+    payload = {
+        "server_timestamp": timezone.now().isoformat(),
+        "facility_scope": facility_scope(user),
+    }
 
     for spec in _requested_specs(params.get("models")):
         if not plan_allows(tenant, spec):
             payload[spec.key] = []
             continue
         qs = spec.model.objects.filter(tenant=tenant)
-        qs = scope_to_permitted_facilities(qs, user, field=spec.facility_field)
+        if spec.facility_field:
+            qs = scope_to_permitted_facilities(qs, user, field=spec.facility_field)
+        if spec.prefetch:
+            qs = qs.prefetch_related(*spec.prefetch)
         if last_sync:
             qs = qs.filter(updated_at__gt=last_sync)
         raw_cursor = params.get(f"{spec.key}_cursor")
@@ -477,6 +872,9 @@ class _Ctx:
     user: object
     role: str | None
     permitted: set | None
+    # Avisos de registros que sí se aceptaron (`warnings` de la respuesta): lo
+    # que un `after_create` no pudo hacer sin que eso rechace el registro.
+    warnings: list = field(default_factory=list)
 
 
 @dataclass
@@ -484,12 +882,14 @@ class _Outcome:
     accepted: list = field(default_factory=list)
     conflicts: list = field(default_factory=list)
     rejected: list = field(default_factory=list)
+    reconciled: list = field(default_factory=list)
 
 
 @dataclass
 class _Rejection:
     detail: str
     errors: dict | None = None
+    code: str | None = None
 
 
 def _plain_errors(errors):
@@ -527,7 +927,12 @@ def _validation_rejection(errors):
         return _Rejection(detail, errors or None)
     top = errors.pop("non_field_errors", None)
     detail = " ".join(top) if isinstance(top, list) and top else _FIELD_ERROR_SUMMARY
-    return _Rejection(detail, errors or None)
+    code = None
+    if FACILITY_REQUIRED_MSG in (errors.get("facility") or []):
+        # Sede obligatoria: el cliente offline lo distingue por `code` para llevar
+        # al usuario a crear la sede, y `detail` dice qué hacer.
+        detail, code = FACILITY_REQUIRED_MSG, FACILITY_REQUIRED_CODE
+    return _Rejection(detail, errors or None, code=code)
 
 
 def _parse_version(raw):
@@ -544,15 +949,15 @@ def _same_id(a, b):
 
 
 def _write_rejection(ctx, spec):
-    if ctx.role not in _WRITE_ROLES:
-        return _Rejection("Tu rol no te permite crear ni editar registros.")
+    if ctx.role not in spec.write_roles:
+        return _Rejection(spec.write_denied_detail)
     if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
     return None
 
 
 def _delete_rejection(ctx, spec):
-    if ctx.role not in _DELETE_ROLES:
+    if ctx.role not in spec.delete_roles:
         return _Rejection("Solo un administrador puede eliminar registros.")
     if not plan_allows(ctx.tenant, spec):
         return _Rejection("Este módulo no está disponible en tu plan.")
@@ -560,7 +965,7 @@ def _delete_rejection(ctx, spec):
 
 
 def _in_scope(ctx, spec, instance):
-    if ctx.permitted is None:
+    if ctx.permitted is None or spec.facility_field is None:
         return True
     qs = scope_to_permitted_facilities(
         spec.model.objects.filter(pk=instance.pk), ctx.user, field=spec.facility_field
@@ -571,7 +976,7 @@ def _in_scope(ctx, spec, instance):
 def _facility_rejection(ctx, spec, validated, instance):
     """Una sede asignada tiene que ser una de las permitidas. Sin sede se admite,
     igual que en REST: el registro queda en el consolidado."""
-    if ctx.permitted is None:
+    if ctx.permitted is None or spec.facility_field is None:
         return None
     if spec.facility_field == "animal__facility":
         animal = validated.get("animal", getattr(instance, "animal", None))
@@ -590,20 +995,35 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     """Guarda en un savepoint: un código duplicado, o un descuento de stock que
     no alcanza, rechaza este registro sin tumbar la transacción ni el resto del
     lote, y deshace lo que ya se hubiera escrito de él."""
+    batch = current_batch()
+    mark = batch.mark() if batch is not None else 0
+    warned = len(ctx.warnings)
     try:
         with transaction.atomic():
+            if not created and spec.before_update:
+                spec.before_update(ctx, serializer.instance, serializer.validated_data)
             obj = serializer.save(**kwargs)
             if created and spec.after_create:
                 spec.after_create(ctx, obj)
             elif not created and spec.after_update:
                 spec.after_update(ctx, obj, record or {})
     except IntegrityError:
+        _discard_activity(batch, mark)
+        del ctx.warnings[warned:]
         logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
     except ValidationError as exc:
+        _discard_activity(batch, mark)
+        del ctx.warnings[warned:]
         logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
         return None, _validation_rejection(exc.detail)
     return obj, None
+
+
+def _discard_activity(batch, mark):
+    """El savepoint deshizo el guardado: su actividad no debe quedar registrada."""
+    if batch is not None:
+        batch.discard_since(mark)
 
 
 def _apply_stale(ctx, spec, record, instance, record_id):
@@ -619,25 +1039,46 @@ def _apply_stale(ctx, spec, record, instance, record_id):
 
 
 def _create(ctx, spec, record, record_id):
+    """Crea el registro. Devuelve `(rechazo, reconciliado)`: lo segundo es la
+    entrada de `reconciled` si el servidor cambió algún campo (`SyncModel.
+    reconcile_create`), o None."""
     rejection = _write_rejection(ctx, spec)
     if rejection:
-        return rejection
+        return rejection, None
+    if spec.create_guard:
+        rejection = spec.create_guard(ctx)
+        if rejection:
+            return rejection, None
     serializer = spec.write_serializer(data=record, context={"request": ctx.request})
     if not serializer.is_valid():
-        return _validation_rejection(serializer.errors)
+        return _validation_rejection(serializer.errors), None
     rejection = _facility_rejection(ctx, spec, serializer.validated_data, None)
     if rejection:
-        return rejection
+        return rejection, None
 
     kwargs = {"tenant": ctx.tenant, "id": record_id}
     if spec.has_responsible and ctx.role != "admin":
         # Como en REST: quien no es admin queda como responsable de lo que crea.
         kwargs["responsible"] = ctx.user
+    if spec.creator_field:
+        kwargs[spec.creator_field] = ctx.user
+    changes = spec.reconcile_create(ctx, serializer.validated_data) if spec.reconcile_create else {}
+    kwargs.update({name: final for name, (_, final) in changes.items()})
     obj, rejection = _save(ctx, spec, serializer, record_id, created=True, **kwargs)
     if rejection:
-        return rejection
+        return rejection, None
     log_action(ctx.user, "CREATE", spec.audit_name, obj.pk)
-    return None
+    if not changes:
+        return None, None
+    logger.info("Sync push: %s %s reconciled %s", spec.key, record_id, sorted(changes))
+    return None, {
+        "model": spec.key,
+        "id": str(record_id),
+        "changes": {
+            name: {"sent": sent, "final": final} for name, (sent, final) in changes.items()
+        },
+        "record": spec.read_serializer(obj).data,
+    }
 
 
 def _update(ctx, spec, record, instance, record_id):
@@ -687,6 +1128,8 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         }
         if rejection.errors:
             entry["errors"] = rejection.errors
+        if rejection.code:
+            entry["code"] = rejection.code
         outcome.rejected.append(entry)
         logger.warning("Sync push rejected %s %s: %s", spec.key, record_id, rejection.detail)
 
@@ -706,11 +1149,13 @@ def _apply_record(ctx, spec, record, record_id, outcome):
             # Creado y borrado sin conexión: no hay nada que crear.
             outcome.accepted.append(str(record_id))
             return
-        rejection = _create(ctx, spec, record, record_id)
+        rejection, reconciled = _create(ctx, spec, record, record_id)
         if rejection:
             reject(rejection)
         else:
             outcome.accepted.append(str(record_id))
+            if reconciled:
+                outcome.reconciled.append(reconciled)
         return
 
     if not _in_scope(ctx, spec, instance):
@@ -773,7 +1218,9 @@ def apply_push(request, tenant, data):
     `SyncModel.outdated_fields`) y `rejected` (`{model, id, detail, errors?,
     record}` por cada registro que no pasó rol, plan, sede o validación).
     Un registro que falla por un error inesperado no aparece en ninguna lista:
-    el cliente lo conserva y lo reintenta.
+    el cliente lo conserva y lo reintenta. `warnings` (`{model, id, code,
+    detail, ...}`) son avisos de registros que sí están en `accepted`: hoy, la
+    dosis de una vacunación que no se descontó por falta de stock.
     """
     if not isinstance(data, dict):
         raise ValidationError({"detail": "El cuerpo debe ser un objeto con una lista por modelo."})
@@ -789,6 +1236,22 @@ def apply_push(request, tenant, data):
     outcome = _Outcome()
     server_timestamp = timezone.now().isoformat()
 
+    # Un push puede traer cientos de registros (p. ej. una importación CSV hecha
+    # sin conexión): la actividad se resume por modelo en vez de una entrada por fila.
+    with activity_batch():
+        _apply_all(ctx, data, outcome)
+
+    return {
+        "server_timestamp": server_timestamp,
+        "conflicts": outcome.conflicts,
+        "accepted": outcome.accepted,
+        "rejected": outcome.rejected,
+        "reconciled": outcome.reconciled,
+        "warnings": ctx.warnings,
+    }
+
+
+def _apply_all(ctx, data, outcome):
     for spec in SYNC_MODELS:
         records = data.get(spec.key, [])
         if not isinstance(records, list):
@@ -810,15 +1273,13 @@ def apply_push(request, tenant, data):
                     }
                 )
                 continue
+            batch = current_batch()
+            mark = batch.mark() if batch is not None else 0
+            warned = len(ctx.warnings)
             try:
                 with transaction.atomic():
                     _apply_record(ctx, spec, record, record_id, outcome)
             except Exception:
+                _discard_activity(batch, mark)
+                del ctx.warnings[warned:]
                 logger.exception("Sync push error for %s %s", spec.key, record_id)
-
-    return {
-        "server_timestamp": server_timestamp,
-        "conflicts": outcome.conflicts,
-        "accepted": outcome.accepted,
-        "rejected": outcome.rejected,
-    }

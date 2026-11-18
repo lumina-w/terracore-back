@@ -4,6 +4,8 @@ from pathlib import Path
 
 from decouple import Csv, config
 
+from ..cache import default_cache_url
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 SECRET_KEY = config("SECRET_KEY")
@@ -107,6 +109,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media")
+# Identity documents sent for verification. Never under MEDIA_ROOT, which nginx serves
+# publicly: nothing serves this directory (see accounts/verification.py).
+PRIVATE_MEDIA_ROOT = os.environ.get("PRIVATE_MEDIA_ROOT", os.path.join(BASE_DIR, "private_media"))
+# The avatar endpoint caps photos at 2 MB itself (`accounts/avatar.py`); this keeps any
+# other multipart body from being buffered in memory past that.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2_621_440
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -123,7 +131,9 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     # ScopedRateThrottle solo actúa donde la vista declara throttle_scope, así
     # que esto no toca los endpoints de negocio: cubre los públicos, que son
-    # los únicos que un atacante puede martillar sin credenciales.
+    # los únicos que un atacante puede martillar sin credenciales. Los
+    # contadores viven en la caché `default` (CACHES, más abajo), compartida
+    # entre los workers de gunicorn.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": "10/min",
@@ -132,6 +142,11 @@ REST_FRAMEWORK = {
         "auth_email_confirm": "20/hour",
         "auth_google": "20/hour",
         "auth_logout": "30/min",
+        "billing_referral": "20/hour",
+        "billing_payment_method": "10/hour",
+        "profile_avatar": "20/hour",
+        "profile_verification": "10/hour",
+        "whatsapp_webhook": "300/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -160,8 +175,12 @@ SPECTACULAR_SETTINGS = {
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    # Sesión deslizante tipo Spotify: el access dura 24 h (también cuando el
+    # cliente trabaja sin internet y no puede refrescar) y cada refresh entrega
+    # uno nuevo de 180 días (rotación), así que solo pide login quien pasa seis
+    # meses sin abrir la app.
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=24),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=180),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
@@ -230,11 +249,43 @@ LOGGING = {
 EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = config("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = config("EMAIL_PORT", cast=int, default=587)
+# Sin timeout, un relay SMTP caído deja colgada la petición (p. ej. crear un
+# usuario) hasta que gunicorn mata el worker.
+EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", cast=int, default=15)
+# El timeout de smtplib es por operación (cada dirección del DNS, EHLO, STARTTLS,
+# login, envío), no total. La invitación de usuarios se envía dentro de la
+# petición del admin, así que usa uno corto para no dejarla esperando a un
+# relay que no responde (endurecimiento; no es la causa de errores de acceso).
+INVITATION_EMAIL_TIMEOUT = config("INVITATION_EMAIL_TIMEOUT", cast=int, default=5)
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", cast=bool, default=True)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@terracoreapp.co")
 FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:5173")
+
+# WhatsApp Business Cloud API (Meta). Todo por entorno; sin `WHATSAPP_ENABLED`,
+# el token o el id del número no se envía nada (falla cerrado). Ver
+# docs/DEPLOYMENT.md § WhatsApp notifications.
+WHATSAPP_ENABLED = config("WHATSAPP_ENABLED", cast=bool, default=False)
+WHATSAPP_ACCESS_TOKEN = config("WHATSAPP_ACCESS_TOKEN", default="")
+WHATSAPP_PHONE_NUMBER_ID = config("WHATSAPP_PHONE_NUMBER_ID", default="")
+WHATSAPP_API_VERSION = config("WHATSAPP_API_VERSION", default="v21.0")
+WHATSAPP_TEMPLATE_LANGUAGE = config("WHATSAPP_TEMPLATE_LANGUAGE", default="es")
+# Plantilla por defecto y una por categoría (dos variables: {{1}} título, {{2}} detalle).
+WHATSAPP_TEMPLATE_DEFAULT = config("WHATSAPP_TEMPLATE_DEFAULT", default="terracore_alerta")
+WHATSAPP_TEMPLATES = {
+    category: config(f"WHATSAPP_TEMPLATE_{category.upper()}", default=WHATSAPP_TEMPLATE_DEFAULT)
+    for category in ("stock", "vaccines", "animal_health", "finance", "billing", "verification")
+}
+WHATSAPP_WEBHOOK_VERIFY_TOKEN = config("WHATSAPP_WEBHOOK_VERIFY_TOKEN", default="")
+WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
+
+# Web Push (PWA instalada, RFC 8030 / 8291 / 8292). Sin `WEBPUSH_ENABLED` y las
+# llaves VAPID, no se envía nada (falla cerrado).
+WEBPUSH_ENABLED = config("WEBPUSH_ENABLED", cast=bool, default=False)
+WEBPUSH_VAPID_PUBLIC_KEY = config("WEBPUSH_VAPID_PUBLIC_KEY", default="")
+WEBPUSH_VAPID_PRIVATE_KEY = config("WEBPUSH_VAPID_PRIVATE_KEY", default="")
+WEBPUSH_VAPID_SUBJECT = config("WEBPUSH_VAPID_SUBJECT", default="mailto:noreply@terracoreapp.co")
 
 # Celery
 from celery.schedules import crontab  # noqa: E402
@@ -290,12 +341,66 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=4, minute=0),
         "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
     },
+    # Consulta en Wompi los cobros que siguen PENDING. Wompi crea toda
+    # transacción en PENDING y avisa el resultado por webhook; esta tarea es el
+    # otro camino que su documentación pide, para el webhook que no llega (o
+    # que llega tarde y la ventana anti-replay rechaza). Cada copia caduca
+    # antes de la corrida siguiente: a lo sumo una viva.
+    "poll-pending-payments": {
+        "task": "billing.tasks.poll_pending_payments",
+        "schedule": crontab(minute="*/10"),
+        "options": {"expire_seconds": 10 * 60},
+    },
+}
+
+# Caché compartida, en el Redis de Celery. Guarda los contadores de throttling de
+# DRF (REST_FRAMEWORK, arriba) y el de reenvíos de `ResendConfirmationView`. Sin
+# CACHES, Django usa una caché en memoria por proceso: cada worker de gunicorn
+# contaba por su lado (el límite real era el configurado por el número de
+# workers) y cada deploy ponía los contadores en cero.
+#
+# - LOCATION: `CACHE_URL` si está definida; si no, la URL del broker de Celery
+#   con otra base de datos (la 1 mientras broker y resultados usen la 0), así
+#   que los servidores no necesitan ninguna variable nueva. Ver config/cache.py.
+#   Con un broker que no es Redis y sin `CACHE_URL` queda vacía: production.py
+#   y staging.py no arrancan así (`require_shared_cache`).
+# - KEY_PREFIX: production.py y staging.py ponen cada uno el suyo.
+# - OPTIONS: redis-py no pone timeouts por defecto. Sin ellos, un Redis que no
+#   contesta dejaría colgado al worker de gunicorn hasta su timeout (120 s).
+#
+# Si Redis no responde, un endpoint con `throttle_scope` contesta 500 con el
+# contrato de errores (core/exception_handler.py) y la vista no se ejecuta:
+# falla cerrado, no deja pasar sin contar. Los endpoints sin `throttle_scope`
+# no tocan la caché. test.py usa memoria local siempre, y local.py también
+# salvo que se defina `CACHE_URL`.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": config("CACHE_URL", default="")
+        or default_cache_url(CELERY_BROKER_URL, CELERY_RESULT_BACKEND),
+        "KEY_PREFIX": "terracore",
+        "OPTIONS": {
+            "socket_connect_timeout": 2,
+            "socket_timeout": 2,
+            # JSON en vez del pickle por defecto: ver config/cache.py.
+            "serializer": "config.cache.JSONCacheSerializer",
+        },
+    }
 }
 
 # Wompi
+# Plans a tenant can be moved to (license code at registration or in billing/activate/).
+# Production sells only Semilla until the owner opens the others; local, staging and
+# tests open all three by default. A tenant already on a plan keeps it.
+SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla")
+
 WOMPI_PUBLIC_KEY = config("WOMPI_PUBLIC_KEY", default="")
 WOMPI_PRIVATE_KEY = config("WOMPI_PRIVATE_KEY", default="")
 WOMPI_EVENTS_SECRET = config("WOMPI_EVENTS_SECRET", default="")
+# Secreto de integridad: firma cada transacción que se crea por API (`signature`).
+# Es un tercer secreto, distinto de la llave privada y del secreto de eventos.
+# Sin él no se envía ningún cobro a Wompi (ver `billing/wompi_service.py`).
+WOMPI_INTEGRITY_SECRET = config("WOMPI_INTEGRITY_SECRET", default="")
 WOMPI_BASE_URL = config("WOMPI_BASE_URL", default="https://sandbox.wompi.co/v1")
 GOOGLE_OAUTH_CLIENT_ID = config("GOOGLE_OAUTH_CLIENT_ID", default="")
 

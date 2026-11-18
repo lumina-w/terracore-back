@@ -26,7 +26,7 @@ class LicenseCode(models.Model):
         db_table = "license_codes"
 
     def __str__(self):
-        return f'{self.code} · {self.plan} · {"usado" if self.is_used else "disponible"}'
+        return f"{self.code} · {self.plan} · {'usado' if self.is_used else 'disponible'}"
 
     @classmethod
     # Self-reference: LicenseCode isn't bound yet while its own class body
@@ -40,7 +40,15 @@ class LicenseCode(models.Model):
 class PaymentMethod(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.OneToOneField(Tenant, on_delete=models.CASCADE, related_name="payment_method")
+    # Token con que el navegador tokenizó la tarjeta. Solo sirve para crear la
+    # fuente de pago: Wompi no deja usar un token más de dos veces, así que no
+    # se vuelve a enviar. Queda como registro.
     wompi_token = models.CharField(max_length=100)
+    # Id de la fuente de pago de Wompi (`POST /payment_sources`), que es con lo
+    # que se cobra cada mes. Nulo en las tarjetas guardadas antes de las fuentes
+    # de pago: esas no se pueden cobrar (`is_chargeable`) y el cliente tiene que
+    # ingresar la tarjeta de nuevo.
+    wompi_payment_source_id = models.BigIntegerField(null=True, blank=True)
     last_four = models.CharField(max_length=4)
     card_brand = models.CharField(max_length=20)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -51,6 +59,11 @@ class PaymentMethod(models.Model):
 
     def __str__(self):
         return f"{self.card_brand} *{self.last_four} — {self.tenant}"
+
+    @property
+    def is_chargeable(self) -> bool:
+        """Si la tarjeta tiene fuente de pago y por tanto se le puede cobrar."""
+        return self.wompi_payment_source_id is not None
 
 
 class Payment(models.Model):
@@ -70,6 +83,15 @@ class Payment(models.Model):
     wompi_reference = models.CharField(max_length=100, unique=True)
     period_start = models.DateField()
     period_end = models.DateField()
+    # Copia del `referral_code` del tenant al crearse el cobro: la comisión del
+    # vendedor queda trazable aunque el tenant cambie de código después.
+    referral_code = models.CharField(  # noqa: DJ001
+        max_length=50,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Código de referido del tenant al momento del cobro",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

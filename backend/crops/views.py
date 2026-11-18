@@ -1,3 +1,4 @@
+import unicodedata
 from collections import Counter
 
 from django.db import IntegrityError, transaction
@@ -11,6 +12,9 @@ from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility
+from notifications.activity import activity_batch
 
 from .models import Crop
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly, IsSemillaOrAbove
@@ -18,20 +22,70 @@ from .serializers import CropSerializer
 from .services import get_filtered_crops
 
 _FIELD_LABELS = {
+    "facility": "Sede",
     "code": "Código",
     "type": "Tipo",
+    "name": "Nombre",
     "variety": "Variedad",
+    "location": "Ubicación",
     "area_hectares": "Superficie (ha)",
     "planting_date": "Fecha de siembra",
+    "planting_cost": "Costo de siembra",
+    "maintenance_cost": "Costo de mantenimiento",
     "status": "Estado",
+    "close_reason": "Motivo de cierre",
+    "closed_at": "Fecha de cierre",
+    "loss_cause": "Causa de la pérdida",
+    "close_note": "Notas del cierre",
+    "partial_losses": "Pérdidas parciales",
 }
 
-# Mismo mensaje en create y update: el código es único por tenant, y la fila
-# borrada con borrado suave también lo ocupa (unique_together no mira deleted_at).
+# Mismo mensaje en create y update: el código es único entre los cultivos
+# vigentes del tenant (uno borrado con borrado suave lo libera).
 _DUPLICATE_CODE_MSG = "Ya existe un cultivo con este código en esta finca."
 
 _TYPE_DISPLAY = [label for _, label in Crop.Type.choices]
 _STATUS_DISPLAY = [label for _, label in Crop.Status.choices]
+
+
+def _fold(text):
+    """Lowercase, accent-free form used to match a `type` cell against the choices."""
+    decomposed = unicodedata.normalize("NFKD", str(text).strip())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+# Labels of the six species-based types before the categories. Old files keep
+# importing: the alias picks the category and, when the row has no name, the name.
+_LEGACY_TYPE_ALIASES = {
+    "platano": (Crop.Type.FRUTALES, "Plátano"),
+    "cacao": (Crop.Type.BEBIDAS, "Cacao"),
+    "maiz": (Crop.Type.CEREALES, "Maíz"),
+    "cafe": (Crop.Type.BEBIDAS, "Café"),
+}
+
+_TYPE_BY_FOLDED = {
+    **{_fold(value): value for value in Crop.Type.values},
+    **{_fold(label): value for value, label in Crop.Type.choices},
+}
+
+
+def _resolve_import_type(record):
+    """Map the `type` cell (value or label, any case or accents) to its category value.
+
+    An unknown value is left as it came so the serializer reports it.
+    """
+    if not isinstance(record, dict) or not isinstance(record.get("type"), str):
+        return record
+    folded = _fold(record["type"])
+    if folded in _TYPE_BY_FOLDED:
+        return {**record, "type": _TYPE_BY_FOLDED[folded]}
+    if folded in _LEGACY_TYPE_ALIASES:
+        category, name = _LEGACY_TYPE_ALIASES[folded]
+        resolved = {**record, "type": category.value}
+        if not str(record.get("name") or "").strip():
+            resolved["name"] = name
+        return resolved
+    return record
 
 
 def _format_import_errors(serializer_errors, record):
@@ -59,7 +113,7 @@ def _format_import_errors(serializer_errors, record):
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field == "area_hectares":
+                elif field in ("area_hectares", "planting_cost", "maintenance_cost"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
@@ -81,7 +135,7 @@ def _format_import_errors(serializer_errors, record):
                 "type",
                 OpenApiTypes.STR,
                 required=False,
-                enum=["platano", "cacao", "maiz", "cafe", "otro"],
+                enum=Crop.Type.values,
             ),
             OpenApiParameter(
                 "status",
@@ -149,9 +203,9 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer())
+        records = apply_import_facility(records, request.data.get("facility"))
+        records = [_resolve_import_type(r) for r in records]
 
         tenant = request.tenant
         if tenant is None:
@@ -162,7 +216,9 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
 
         existing_codes = set(
-            Crop.objects.filter(tenant=tenant, code__in=csv_codes).values_list("code", flat=True)
+            Crop.objects.filter(
+                tenant=tenant, code__in=csv_codes, deleted_at__isnull=True
+            ).values_list("code", flat=True)
         )
 
         # Fase 1: validar todas las filas sin crear nada
@@ -203,7 +259,7 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             )
 
         # Fase 3: todas válidas, se crean de forma atómica
-        with transaction.atomic():
+        with activity_batch(import_module="cultivos"), transaction.atomic():
             created = []
             for record in records:
                 serializer = self.get_serializer(data=record)
@@ -214,6 +270,9 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             {
                 "status": "SUCCESS",
                 "created": len(created),
+                # El backend ya dejó la entrada de actividad: el cliente no
+                # necesita llamar a /notifications/log-csv/.
+                "activity_logged": True,
                 "message": f"{len(created)} cultivos importados exitosamente",
             },
             status=201,

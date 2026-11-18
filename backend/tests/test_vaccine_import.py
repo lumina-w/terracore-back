@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from rest_framework.test import APIClient
@@ -28,10 +29,12 @@ def _client(user):
 def tenant_admin(db):
     tenant = Tenant.objects.create(name="FincaSalud")
     admin = User.objects.create_user(
+        id=UUID("00000000-0000-0000-0000-000000000001"),
         email="admin@salud.com",
         password="pass1234",
         tenant=tenant,
         role=User.Role.ADMIN,
+        position="Veterinario",
     )
     return tenant, admin
 
@@ -56,12 +59,15 @@ def _row(animal_code="ANI-001", **overrides):
     today = date.today()
     row = {
         "animal_code": animal_code,
+        "event_type": "vacunacion",
         "vaccine_name": "Aftosa",
         "applied_at": str(today - timedelta(days=30)),
         "expires_at": str(today + timedelta(days=335)),
         "dose": "2",
         "unit": "ml",
         "result": "exitoso",
+        "responsible": "00000000-0000-0000-0000-000000000001",
+        "hours_worked": "0",
     }
     row.update(overrides)
     return row
@@ -130,7 +136,7 @@ def test_import_stores_the_treatment_cost(tenant_admin, animal):
         {
             "records": [
                 _row(treatment_cost="25000"),
-                _row(vaccine_name="Sin costo", treatment_cost=""),
+                _row(vaccine_name="Sin costo", treatment_cost="0"),
             ]
         },
         format="json",
@@ -140,7 +146,7 @@ def test_import_stores_the_treatment_cost(tenant_admin, animal):
     assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Aftosa").treatment_cost == (
         Decimal("25000")
     )
-    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Sin costo").treatment_cost is None
+    assert VaccineRecord.objects.get(tenant=tenant, vaccine_name="Sin costo").treatment_cost == 0
 
 
 def test_invalid_treatment_cost_is_reported_with_its_row(tenant_admin, animal):
@@ -248,3 +254,37 @@ def test_empty_payload_is_a_400(tenant_admin):
     _, admin = tenant_admin
 
     assert _client(admin).post(IMPORT_URL, {"records": []}, format="json").status_code == 400
+
+
+def test_import_stores_the_responsible_vet(tenant_admin, animal):
+    tenant, admin = tenant_admin
+    vet = User.objects.create_user(
+        email="vet@salud.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.OPERATOR,
+        position="Veterinario",
+    )
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_row(responsible=str(vet.pk))]}, format="json"
+    )
+
+    assert response.status_code == 201
+    assert VaccineRecord.objects.get(tenant=tenant).responsible_id == vet.pk
+
+
+def test_responsible_of_another_tenant_fails_the_file(tenant_admin, animal):
+    _, admin = tenant_admin
+    other = Tenant.objects.create(name="OtraFinca")
+    stranger = User.objects.create_user(
+        email="vet@otra.com", password="pass1234", tenant=other, role=User.Role.OPERATOR
+    )
+
+    response = _client(admin).post(
+        IMPORT_URL, {"records": [_row(responsible=str(stranger.pk))]}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "responsible" in response.data["errors"][0]["fields"]
+    assert not VaccineRecord.objects.filter(animal=animal).exists()

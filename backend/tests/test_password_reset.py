@@ -73,14 +73,20 @@ def test_forgot_password_nonexistent_email_returns_200_no_token_created(client):
 
 @pytest.mark.django_db
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
-def test_forgot_password_inactive_user_returns_200_no_token_created(client, inactive_user):
+def test_forgot_password_inactive_user_gets_the_confirmation_code_not_a_reset(
+    client, inactive_user
+):
+    """Una cuenta sin confirmar no tiene qué recuperar: la respuesta es la misma
+    de siempre, no se crea un token de recuperación y se le reenvía el código de
+    confirmación (antes no recibía nada y no tenía salida)."""
     mail.outbox = []
     resp = client.post(
         f"{BASE_URL}/forgot-password/", {"email": inactive_user.email}, format="json"
     )
     assert resp.status_code == 200
     assert PasswordResetToken.objects.count() == 0
-    assert len(mail.outbox) == 0
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].to == [inactive_user.email]
 
 
 @pytest.mark.django_db

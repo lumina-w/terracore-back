@@ -3,7 +3,10 @@
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+
+from core.mixins import next_version
 
 from .models import Facility, UserFacilityPermission
 
@@ -30,17 +33,33 @@ def resolve_facility(tenant, params, key="facility"):
 def permitted_facility_ids(user):
     """Sedes a las que el usuario está restringido, o `None` si no lo está.
 
-    Sin ningún `UserFacilityPermission` el usuario ve el consolidado del tenant,
+    El rol admin nunca está restringido. Para el resto, sin ningún
+    `UserFacilityPermission` el usuario ve el consolidado del tenant,
     que es como funcionó siempre y sigue siendo el caso normal. Los permisos son
     una restricción que se activa al asignar el primero: quien tiene uno ve solo
     esas sedes.
+
+    La restricción no se deshace al retirar accesos: `User.facility_access_restricted`
+    queda encendido con el primer permiso, así que un usuario acotado al que se le
+    quita su última sede recibe un conjunto vacío (no ve ninguna sede) en vez de
+    `None` (verlo todo). Falla cerrado.
     """
     if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    # El admin del tenant ve y escribe en todas sus sedes, también en la que
+    # acaba de crear, sin que nadie le asigne acceso. Un `UserFacilityPermission`
+    # suyo (por ejemplo uno creado a mano) no lo acota: si lo hiciera, la
+    # primera fila lo dejaría sin las demás sedes y sin el histórico de finanzas.
+    if getattr(user, "role", None) == "admin":
         return None
     ids = set(
         UserFacilityPermission.objects.filter(user=user).values_list("facility_id", flat=True)
     )
-    return ids or None
+    if ids:
+        return ids
+    if getattr(user, "facility_access_restricted", False):
+        return set()
+    return None
 
 
 def scope_to_permitted_facilities(qs, user, field="facility"):
@@ -71,8 +90,8 @@ def ensure_facility_permitted(
     """Rechaza la escritura si `facility_id` no es una sede permitida del usuario.
 
     Es el equivalente de escritura de `scope_to_permitted_facilities`: un usuario
-    acotado no puede crear ni mover un registro a una sede que no ve. Sin filas de
-    `UserFacilityPermission` no hay restricción y no se comprueba nada.
+    acotado no puede crear ni mover un registro a una sede que no ve. Sin
+    restricción (`permitted_facility_ids` da `None`) no se comprueba nada.
 
     `allow_unassigned` decide qué pasa con `facility_id=None`:
 
@@ -97,7 +116,58 @@ def ensure_facility_permitted(
         raise ValidationError(message, code="facility_not_permitted")
 
 
+def drop_facility_permissions(facility):
+    """Quita los accesos por usuario (`UserFacilityPermission`) de una sede que se
+    elimina.
+
+    Una sede con borrado suave conserva sus filas (el `CASCADE` solo corre en un
+    borrado real) y la pantalla de accesos, que lista sedes vivas, no tenía cómo
+    quitarlas. Retirarlas no le abre nada a nadie: el usuario sigue acotado
+    (`User.facility_access_restricted`) y, si era su única sede, queda sin ninguna.
+    """
+    for permission in UserFacilityPermission.objects.filter(facility=facility):
+        permission.delete()
+
+
+def delete_facility(facility):
+    """Borrado suave de una sede junto con sus accesos por usuario, en una sola
+    transacción. Lo usa el `DELETE` de REST; el push de `/sync/` llama a
+    `drop_facility_permissions` desde su propia transacción."""
+    with transaction.atomic():
+        drop_facility_permissions(facility)
+        facility.soft_delete()
+
+
 FACILITY_DELETED_MSG = "Esa sede fue eliminada. Elige otra sede."
+
+FACILITY_REQUIRED_MSG = (
+    "Selecciona una sede para guardar este registro. "
+    "Si todavía no tienes una, crea tu primera sede en Sedes."
+)
+FACILITY_REQUIRED_CODE = "facility_required"
+
+
+def apply_import_facility(records, default_facility):
+    """Rellena `facility` en cada fila de un importe que no la trae.
+
+    Un archivo CSV no suele tener columna de sede, así que el cliente manda la sede
+    elegida una sola vez (`facility` en la raíz del cuerpo) y aquí se copia a las
+    filas que no la traen. Una fila con su propia sede la conserva. La sede sigue
+    pasando por `PermittedFacilityField`: tenant, permisos y borrado suave se
+    validan por fila, y sin sede ni en la fila ni en la raíz la fila se rechaza con
+    `facility_required`.
+
+    Devuelve copias: no muta `request.data`. Lo que no es un dict se deja tal cual
+    para que el serializer lo rechace como siempre.
+    """
+    if not default_facility:
+        return records
+    out = []
+    for record in records:
+        if isinstance(record, dict) and not record.get("facility"):
+            record = {**record, "facility": default_facility}
+        out.append(record)
+    return out
 
 
 def ensure_facility_not_deleted(facility, current_facility_id=None):
@@ -143,3 +213,85 @@ def save_facility(serializer, **extra):
             return serializer.save(**extra)
     except IntegrityError:
         raise ValidationError({"name": DUPLICATE_NAME_MSG}) from None
+
+
+def rename_location(location, new_name):
+    """Rename a catalog place and the same text (case-insensitive, same facility)
+    everywhere it is written: animals and their location history, crops,
+    supplies, production batches and health events. With `.update()`, never
+    `.save()`: `Animal.save()` would log the rename as a move to a new place."""
+    from animals.models import Animal, AnimalLocation
+    from crops.models import Crop
+    from health.models import VaccineRecord
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    old = location.name
+    new_name = new_name.strip()
+    if old == new_name:
+        return location
+    scope = {"tenant_id": location.tenant_id, "location__iexact": old}
+    with transaction.atomic():
+        for model in (Animal, AnimalLocation, Crop, Supply, ProductionBatch, VaccineRecord):
+            model.objects.filter(facility_id=location.facility_id, **scope).update(
+                location=new_name
+            )
+        location.name = new_name
+    return location
+
+
+def move_location(location, new_facility):
+    """Move a catalog place to another facility of the tenant, and with it every
+    live record of the old facility written with that place (case-insensitive):
+    animals, crops, supplies and production batches. Animals are saved one by one
+    so `Animal.save()` logs the move in their location history from today; past
+    history entries and health events keep the facility they had on their date."""
+    from animals.models import Animal
+    from crops.models import Crop
+    from inventory.models import Supply
+    from production.models import ProductionBatch
+
+    if new_facility.pk == location.facility_id:
+        return location
+    scope = {
+        "tenant_id": location.tenant_id,
+        "facility_id": location.facility_id,
+        "location__iexact": location.name,
+        "deleted_at__isnull": True,
+    }
+    # `.update()` skips `auto_now`: `updated_at` is set by hand so the next
+    # `/sync/` pull brings the moved records to every device.
+    stamp = {"facility": new_facility, "version": next_version(), "updated_at": timezone.now()}
+    with transaction.atomic():
+        for animal in Animal.objects.filter(**scope):
+            animal.facility = new_facility
+            animal.version += 1
+            animal.save()
+        for model in (Crop, Supply, ProductionBatch):
+            model.objects.filter(**scope).update(**stamp)
+        location.facility = new_facility
+    return location
+
+
+def apply_location_change(location, name=None, facility=None):
+    """Rename first (in the facility the records are in), then move."""
+    if name and name.strip() != location.name:
+        rename_location(location, name)
+    if facility is not None and facility.pk != location.facility_id:
+        move_location(location, facility)
+
+
+def save_location(serializer, **extra):
+    """Create, rename or move a place of the catalog. A name already used by
+    another live place of the target facility (any case) is a field error, not a 500."""
+    instance = serializer.instance
+    data = serializer.validated_data
+    try:
+        with transaction.atomic():
+            if instance is not None:
+                apply_location_change(instance, data.get("name"), data.get("facility"))
+            return serializer.save(**extra)
+    except IntegrityError:
+        raise ValidationError(
+            {"name": ["Ya existe una ubicación con ese nombre en esta sede."]}
+        ) from None

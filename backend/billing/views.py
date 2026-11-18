@@ -1,12 +1,15 @@
 import logging
 
+from django.conf import settings
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
@@ -44,13 +47,39 @@ class TenantStatusView(APIView):
         # La marca y los últimos 4 viajan aquí porque la pantalla de
         # Suscripción ya pinta la tarjeta con esta respuesta; sin ellos tenía
         # que pedir `payment-method/` aparte o mostrar "•••• undefined".
+        #
+        # Solo para el admin, igual que `payment-method/` y `payments/`: este
+        # endpoint lo lee todo rol (plan, topes y módulos salen de aquí), así
+        # que a los demás les llega la respuesta completa menos los datos de
+        # la tarjeta y los pagos (`null`, `null` y lista vacía, con las mismas
+        # claves, para que un cliente anterior no se rompa).
+        sees_payment_details = IsAdminRole().has_permission(request, self)
         payment_method = PaymentMethod.objects.filter(tenant=tenant).first()
-        recent = Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
+        # Solo cuenta como método de pago la tarjeta que se puede cobrar. Una
+        # guardada antes de las fuentes de pago de Wompi no se puede: para el
+        # cliente es "sin tarjeta" (`has_payment_method=false`, como la trata
+        # el cobro) y `payment_method_needs_update` le dice a la pantalla que
+        # pida ingresarla de nuevo. La marca y los últimos 4 siguen viajando
+        # para poder nombrarla.
+        chargeable = payment_method is not None and payment_method.is_chargeable
+        card = payment_method if sees_payment_details else None
+        recent = (
+            Payment.objects.filter(tenant=tenant).order_by("-created_at")[:3]
+            if sees_payment_details
+            else []
+        )
 
         return Response(
             {
                 "plan": tenant.plan,
                 "operation_type": tenant.operation_type,
+                # Topes y uso actual de usuarios y sedes, y el plan al que hay
+                # que subir para ampliarlos (`next_plan`, null en enterprise).
+                "limits": plan_limits.plan_limits(tenant),
+                # El módulo Herramientas solo existe en profesional y enterprise.
+                "tools_enabled": plan_limits.tools_enabled(tenant.plan),
+                # Plans that can be activated today; the client hides the upgrade offers of the rest.
+                "sellable_plans": [p.strip().lower() for p in settings.SELLABLE_PLANS],
                 "is_trial": is_trial,
                 "trial_ends_at": trial_ends,
                 "trial_expired": expired,
@@ -58,11 +87,15 @@ class TenantStatusView(APIView):
                 "active": tenant.active,
                 "billing_status": tenant.billing_status,
                 "next_billing_date": tenant.next_billing_date,
-                "has_payment_method": payment_method is not None,
-                "last_four": payment_method.last_four if payment_method else None,
-                "card_brand": payment_method.card_brand if payment_method else None,
+                "has_payment_method": chargeable,
+                "payment_method_needs_update": payment_method is not None and not chargeable,
+                "last_four": card.last_four if card else None,
+                "card_brand": card.card_brand if card else None,
                 "cancellation_requested_at": tenant.cancellation_requested_at,
                 "cancellation_effective_at": tenant.cancellation_effective_at,
+                # Solo el código: el nombre del vendedor no se expone al cliente.
+                "referral_code": tenant.referral_code,
+                "referral_editable": services.referral_editable(tenant),
                 "recent_payments": PaymentSerializer(recent, many=True).data,
             }
         )
@@ -77,7 +110,7 @@ class TenantStatusView(APIView):
         valid = Tenant.OperationType.values
         if operation_type not in valid:
             return Response(
-                {"detail": f'Tipo de operación inválido. Opciones: {", ".join(valid)}.'},
+                {"detail": f"Tipo de operación inválido. Opciones: {', '.join(valid)}."},
                 status=400,
             )
 
@@ -103,7 +136,10 @@ class ActivateLicenseView(APIView):
         if not code_str:
             return Response({"detail": "Código requerido."}, status=400)
 
-        license_code = services.redeem_license(request.tenant, code_str)
+        try:
+            license_code = services.redeem_license(request.tenant, code_str)
+        except services.PlanNotSellable as exc:
+            return Response({"detail": exc.detail, "code": "plan_not_available"}, status=400)
         if license_code is None:
             return Response({"detail": "Código inválido o ya utilizado."}, status=400)
 
@@ -116,11 +152,77 @@ class ActivateLicenseView(APIView):
 
 
 @extend_schema(tags=["Billing"])
+class ReferralCodeView(APIView):
+    """Fija el código de referido del tenant (set-once, solo admin).
+
+    Lo usa el onboarding de Google (cuenta recién creada, sin código) y la
+    pantalla de Suscripción para quien se registró sin código. El tenant sale
+    del JWT. Una vez hay un pago aprobado ya no se puede fijar: la comisión de
+    ese pago se calculó sin código.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    throttle_scope = "billing_referral"
+
+    def post(self, request):
+        raw_code = request.data.get("referral_code", "")
+        code = raw_code.strip() if isinstance(raw_code, str) else ""
+        if not code:
+            return Response(
+                {
+                    "detail": "Escribe un código de referido.",
+                    "errors": {"referral_code": ["Escribe un código de referido."]},
+                },
+                status=400,
+            )
+
+        tenant = request.tenant
+        if tenant.referral_code != code.upper() and not services.referral_editable(tenant):
+            if tenant.referral_code:
+                return Response({"detail": services.REFERRAL_ALREADY_SET_MSG}, status=400)
+            return Response(
+                {"detail": "Ya tienes pagos aprobados: no puedes agregar un código de referido."},
+                status=400,
+            )
+
+        try:
+            saved = services.apply_referral_code(tenant, code)
+        except ValidationError as exc:
+            # El handler global resume los errores de campo en un `detail`
+            # genérico; aquí el cliente necesita leer el motivo concreto.
+            message = services.REFERRAL_INVALID_MSG
+            if isinstance(exc.detail, dict) and "detail" in exc.detail:
+                message = str(exc.detail["detail"])
+            return Response({"detail": message, "errors": {"referral_code": [message]}}, status=400)
+        log_action(request.user, "UPDATE", "Tenant", tenant.pk)
+        return Response(
+            {"detail": "Código de referido guardado.", "referral_code": saved}, status=200
+        )
+
+
+_ACCEPTANCE_TOKEN_MAX_LENGTH = 4000
+
+
+def _text(value) -> str:
+    """El campo como texto sin espacios, o vacío si no vino como texto."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+@extend_schema(tags=["Billing"])
 class PaymentMethodView(APIView):
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [IsAuthenticated()]
-        return [IsAuthenticated(), IsAdminRole()]
+    # También la lectura: la marca y los últimos 4 de la tarjeta son del
+    # administrador, no de cualquier rol del tenant.
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    throttle_scope = "billing_payment_method"
+
+    def get_throttles(self):
+        # Solo el alta tiene cupo: cada POST crea una fuente de pago en Wompi
+        # con la llave privada del comercio, y sin tope serviría para probar
+        # tarjetas ajenas a nuestra costa. Leer y quitar no llaman a nadie con
+        # datos del usuario.
+        if self.request.method != "POST":
+            return []
+        return super().get_throttles()
 
     def get(self, request):
         try:
@@ -130,21 +232,46 @@ class PaymentMethodView(APIView):
         return Response(PaymentMethodSerializer(pm).data)
 
     def post(self, request):
-        wompi_token = request.data.get("wompi_token", "").strip()
-        last_four = request.data.get("last_four", "").strip()
-        card_brand = request.data.get("card_brand", "").strip()
+        data = request.data if isinstance(request.data, dict) else {}
+        wompi_token = _text(data.get("wompi_token"))
+        last_four = _text(data.get("last_four"))
+        card_brand = _text(data.get("card_brand"))
+        acceptance_token = _text(data.get("acceptance_token"))
+        accept_personal_auth = _text(data.get("accept_personal_auth"))
 
         errors = {}
         if not wompi_token:
-            errors["wompi_token"] = "Este campo es requerido."
-        if not last_four or len(last_four) != 4:
-            errors["last_four"] = "Debe tener exactamente 4 dígitos."
+            errors["wompi_token"] = ["Este campo es requerido."]
+        elif len(wompi_token) > 100:
+            errors["wompi_token"] = ["El token de la tarjeta no es válido."]
+        if len(last_four) != 4 or not last_four.isdigit():
+            errors["last_four"] = ["Debe tener exactamente 4 dígitos."]
         if not card_brand:
-            errors["card_brand"] = "Este campo es requerido."
+            errors["card_brand"] = ["Este campo es requerido."]
+        elif len(card_brand) > 20:
+            errors["card_brand"] = ["La marca de la tarjeta no es válida."]
+        # El pagador debe aceptar en pantalla los dos documentos de Wompi; sin
+        # sus tokens Wompi no crea la fuente de pago. Son JWT de unos cientos de
+        # caracteres: el tope evita reenviarle a Wompi un cuerpo arbitrario.
+        if not acceptance_token or len(acceptance_token) > _ACCEPTANCE_TOKEN_MAX_LENGTH:
+            errors["acceptance_token"] = ["Debes aceptar los términos y condiciones de Wompi."]
+        if not accept_personal_auth or len(accept_personal_auth) > _ACCEPTANCE_TOKEN_MAX_LENGTH:
+            errors["accept_personal_auth"] = [
+                "Debes autorizar el tratamiento de tus datos personales."
+            ]
         if errors:
             return Response({"detail": "Datos de tarjeta inválidos.", "errors": errors}, status=400)
 
-        pm = services.save_payment_method(request.tenant, wompi_token, last_four, card_brand)
+        # Crea la fuente de pago en Wompi y solo guarda si queda usable; el
+        # resto de casos sale como `PaymentMethodError` (ver el servicio).
+        pm = services.register_payment_method(
+            request.tenant,
+            wompi_token,
+            last_four,
+            card_brand,
+            acceptance_token,
+            accept_personal_auth,
+        )
         return Response(PaymentMethodSerializer(pm).data, status=201)
 
     def delete(self, request):
@@ -228,7 +355,7 @@ class _PaymentPagination(PageNumberPagination):
 
 @extend_schema(tags=["Billing"])
 class PaymentListView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAdminRole]
 
     def get(self, request):
         qs = Payment.objects.filter(tenant=request.tenant).order_by("-created_at")

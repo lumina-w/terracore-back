@@ -23,7 +23,7 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility, UserFacilityPermission
-from finance.models import FinancialStatement, LossRecord, Purchase, Supplier
+from finance.models import Expense, FinancialStatement, LossRecord, Purchase, Sale, Supplier
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
 from production.models import ProductionBatch
@@ -67,7 +67,7 @@ def _operations(tenant, facility, tag, supplier):
     """Un registro de cada fuente del P&L en la sede, con montos por sede."""
     # Montos distintos por sede para que la suma equivocada no coincida por azar.
     k = Decimal("1") if tag == "A" else Decimal("10")
-    ProductionBatch.objects.create(
+    batch = ProductionBatch.objects.create(
         tenant=tenant,
         batch_code=f"LT-{tag}",
         product_type="leche",
@@ -77,6 +77,25 @@ def _operations(tenant, facility, tag, supplier):
         cost=Decimal("40.00") * k,
         date=_first_of_month(),
         facility=facility,
+    )
+    # The whole batch sold at its price: revenue, and its cost as cost of sales.
+    Sale.objects.create(
+        tenant=tenant,
+        facility=facility,
+        date=_first_of_month(),
+        batch=batch,
+        product="leche",
+        quantity=Decimal("100.00"),
+        unit_price=Decimal("5.00") * k,
+        total=Decimal("500.00") * k,
+    )
+    Expense.objects.create(
+        tenant=tenant,
+        facility=facility,
+        category=Expense.Category.GENERAL,
+        description=f"Gasto {tag}",
+        date=_first_of_month(),
+        amount=Decimal("30.00") * k,
     )
     Purchase.objects.create(
         tenant=tenant,
@@ -114,7 +133,7 @@ def world(db):
         email="boss@pl.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
     )
     scoped = User.objects.create_user(
-        email="scoped@pl.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="scoped@pl.com", password="pass1234", tenant=tenant, role=User.Role.OPERATOR
     )
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
     supplier = Supplier.objects.create(tenant=tenant, name="Proveedor Único")
@@ -130,7 +149,7 @@ class TestSummaryScopedUserSeesOnlyTheirFacilities:
         assert resp.status_code == 200
         gastos = resp.data["gastos"]
         # Solo la sede A: el consolidado sería 30+300, 40+400 y 20+200.
-        assert gastos["insumos"] == 30.0
+        assert gastos["otros"] == 30.0
         assert gastos["produccion"] == 40.0
         assert gastos["herramientas"] == 20.0
 
@@ -141,7 +160,8 @@ class TestSummaryScopedUserSeesOnlyTheirFacilities:
 
     def test_totals_and_profit_are_the_facility_ones(self, world):
         resp = _api(world["scoped"]).get(SUMMARY_URL)
-        # Ingresos A = 100 x 5. Gastos A = 30 + 40 + 20 + 10 (sin vacunas).
+        # Ingresos A = 100 x 5. Gastos A = 30 (otros) + 40 (costo de lo vendido) +
+        # 20 + 10 (sin vacunas). La compra de 30 queda por pagar, no es gasto.
         assert resp.data["ingresos_mes"] == 500.0
         assert resp.data["gastos"]["total"] == 100.0
         assert resp.data["utilidad_estimada"] == 400.0
@@ -154,14 +174,24 @@ class TestSummaryScopedUserSeesOnlyTheirFacilities:
 
     def test_an_unrestricted_user_still_gets_the_consolidated_figures(self, world):
         resp = _api(world["boss"]).get(SUMMARY_URL)
-        assert resp.data["gastos"]["insumos"] == 330.0
+        assert resp.data["gastos"]["otros"] == 330.0
         assert resp.data["gastos"]["produccion"] == 440.0
         assert resp.data["gastos"]["herramientas"] == 220.0
         assert resp.data["perdidas"] == 110.0
 
 
 def _soft_delete_everything(tenant):
-    for model in (ProductionBatch, Purchase, Tool, LossRecord, Supply, Animal, VaccineRecord):
+    for model in (
+        Sale,
+        Expense,
+        ProductionBatch,
+        Purchase,
+        Tool,
+        LossRecord,
+        Supply,
+        Animal,
+        VaccineRecord,
+    ):
         for row in model.objects.filter(tenant=tenant):
             row.soft_delete()
 
@@ -218,12 +248,17 @@ class TestSoftDeletedRowsDoNotCount:
         assert data["ingresos_detalle"] == {}
         assert data["gastos_salud_mes"] == 0.0
         assert data["gastos"] == {
+            "animales": 0.0,
+            "cultivos": 0.0,
             "salud": 0.0,
             "insumos": 0.0,
             "produccion": 0.0,
+            "personal": 0.0,
+            "otros": 0.0,
             "herramientas": 0.0,
             "total": 0.0,
         }
+        assert data["saldos"] == {"por_cobrar": 0.0, "por_pagar": 0.0}
         assert data["perdidas"] == 0.0
         assert data["utilidad_estimada"] == 0.0
         assert data["valor_inventario"] == 0.0
@@ -243,13 +278,13 @@ class TestSoftDeletedRowsDoNotCount:
 
     def test_a_live_row_still_counts_next_to_a_deleted_one(self, deleted_world):
         tenant, admin = deleted_world
-        ProductionBatch.objects.create(
+        Sale.objects.create(
             tenant=tenant,
-            product_type="leche",
-            quantity=Decimal("10.00"),
-            unit="L",
-            sale_price=Decimal("3.00"),
             date=_first_of_month(),
+            product="leche",
+            quantity=Decimal("10.00"),
+            unit_price=Decimal("3.00"),
+            total=Decimal("30.00"),
         )
         resp = _api(admin).get(SUMMARY_URL)
         assert resp.data["ingresos_mes"] == 30.0

@@ -39,6 +39,7 @@ def _user(tenant, role=User.Role.ADMIN, tag=""):
         password="pass1234",
         tenant=tenant,
         role=role,
+        position="Veterinario",
     )
 
 
@@ -283,6 +284,9 @@ def test_vacuna_guarda_treatment_cost(tenant):
                 "applied_at": "2026-01-10T10:00:00Z",
                 "expires_at": "2027-01-10",
                 "treatment_cost": "25000",
+                "event_type": "vacunacion",
+                "responsible": str(admin.pk),
+                "hours_worked": "1",
             }
         ],
     )
@@ -333,7 +337,7 @@ def test_id_invalido_se_rechaza(tenant):
 def two_sites(tenant):
     a = Facility.objects.create(tenant=tenant, name="Sede A")
     b = Facility.objects.create(tenant=tenant, name="Sede B")
-    scoped = _user(tenant, tag="scoped")
+    scoped = _user(tenant, User.Role.OPERATOR, tag="scoped")
     UserFacilityPermission.objects.create(tenant=tenant, user=scoped, facility=a)
     return a, b, scoped
 
@@ -572,10 +576,13 @@ def test_cuerpo_que_no_es_objeto_es_400(tenant):
 # ── Vacunas: descuento de stock y alertas ──────────────────────────────────
 
 
-def _vaccine_payload(animal, **overrides):
+def _vaccine_payload(animal, responsible, **overrides):
     payload = {
         "id": str(uuid.uuid4()),
         "animal": str(animal.pk),
+        "event_type": "vacunacion",
+        "responsible": str(responsible.pk),
+        "hours_worked": "1",
         "vaccine_name": "Aftosa",
         "applied_at": "2026-01-10T10:00:00Z",
         "expires_at": "2027-01-10",
@@ -591,7 +598,7 @@ def test_vacuna_creada_por_sync_descuenta_el_insumo(tenant):
     supply = Supply.objects.create(
         tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("10")
     )
-    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+    payload = _vaccine_payload(animal, admin, supply_used=str(supply.pk), quantity_used="3")
 
     data = _push(admin, vaccine_records=[payload])
 
@@ -613,7 +620,7 @@ def test_vacuna_sin_stock_suficiente_se_rechaza_sin_crear_nada(tenant):
     supply = Supply.objects.create(
         tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("1")
     )
-    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+    payload = _vaccine_payload(animal, admin, supply_used=str(supply.pk), quantity_used="3")
 
     data = _push(admin, vaccine_records=[payload])
 
@@ -631,7 +638,7 @@ def test_editar_una_vacuna_por_sync_no_mueve_stock(tenant):
     supply = Supply.objects.create(
         tenant=tenant, name="Aftosa", category="vacuna", unit="dosis", quantity=Decimal("10")
     )
-    payload = _vaccine_payload(animal, supply_used=str(supply.pk), quantity_used="3")
+    payload = _vaccine_payload(animal, admin, supply_used=str(supply.pk), quantity_used="3")
     _push(admin, vaccine_records=[payload])
 
     data = _push(
@@ -807,7 +814,9 @@ def test_acotado_no_descuenta_insumos_de_otra_sede(tenant, two_sites):
 
 
 @pytest.mark.django_db
-def test_editar_un_lote_por_sync_no_mueve_stock(tenant):
+def test_editar_un_lote_por_sync_descuenta_la_diferencia(tenant):
+    """El resto de la regla (devolver, borrar, reintentos, conflictos) está en
+    `tests/test_batch_stock_lifecycle.py`."""
     admin = _user(tenant)
     sal = _supply(tenant, "10")
     payload = _batch_payload(supplies_used=[_line(sal, 4)])
@@ -822,8 +831,8 @@ def test_editar_un_lote_por_sync_no_mueve_stock(tenant):
 
     assert data["accepted"] == [payload["id"]]
     sal.refresh_from_db()
-    assert sal.quantity == Decimal("6")
-    assert StockMovement.objects.filter(supply=sal).count() == 1
+    assert sal.quantity == Decimal("1")
+    assert StockMovement.objects.filter(supply=sal).count() == 2
 
 
 @pytest.mark.django_db

@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import date
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -13,7 +14,9 @@ from rest_framework.views import APIView
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from facilities.services import scope_to_permitted_facilities
+from core.spreadsheet import import_records
+from facilities.services import apply_import_facility, scope_to_permitted_facilities
+from notifications.activity import activity_batch
 
 from .models import Animal
 from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -21,10 +24,11 @@ from .serializers import AnimalSerializer
 from .services import get_filtered_animals
 
 # Reused by perform_create and perform_update: both hit the same
-# unique_together=("tenant", "code") constraint on IntegrityError.
+# `animal_tenant_code_live_uniq` constraint (live animals only) on IntegrityError.
 DUPLICATE_CODE_ERROR = {"code": "Ya existe un animal con este código en esta finca."}
 
 _FIELD_LABELS = {
+    "facility": "Sede",
     "code": "Código",
     "name": "Nombre",
     "type": "Tipo",
@@ -34,10 +38,45 @@ _FIELD_LABELS = {
     "health_status": "Estado de salud",
     "location": "Ubicación",
     "purchase_price": "Precio",
+    "acquired_at": "Fecha de adquisición",
+    "exit_reason": "Motivo de salida",
+    "sale_value": "Valor de venta",
+    "exited_at": "Fecha de salida",
+    "mother": "Madre",
 }
 
 _TYPE_DISPLAY = [label for _, label in Animal.Type.choices]
 _HEALTH_DISPLAY = [label for _, label in Animal.HealthStatus.choices]
+
+
+def _earlier(code, index, validated):
+    """The validated data of the first row before `index` with that code, or None."""
+    for data in validated[:index]:
+        if data is not None and data.get("code") == code:
+            return data
+    return None
+
+
+def _file_mother_error(code, index, validated):
+    """Why a mother that is not registered cannot come from the file, or None."""
+    mother = _earlier(code, index, validated)
+    if mother is None:
+        return f"{code} no está registrada en Animales ni en una fila anterior del archivo."
+    if mother.get("sex") != Animal.Sex.HEMBRA:
+        return f"{code} no es hembra."
+    return None
+
+
+def _calf_error(code, calf, mother):
+    """The rules the serializer applies to a registered mother, for one in the file."""
+    if mother is None:
+        return None
+    if mother.get("type") != calf.get("type"):
+        return f"{code} no es del mismo tipo que la cría."
+    birth, mother_birth = calf.get("birth_date"), mother.get("birth_date")
+    if birth and mother_birth and mother_birth >= birth:
+        return f"{code} no puede haber nacido después de su cría."
+    return None
 
 
 def _format_import_errors(serializer_errors, record):
@@ -60,16 +99,19 @@ def _format_import_errors(serializer_errors, record):
                     accepted = str(error)
                 detail = f"'{value}' no es válido para '{label}'. Valores aceptados: {accepted}"
             elif code == "invalid":
-                if field == "birth_date":
+                if field in ("birth_date", "acquired_at", "exited_at"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es una fecha válida (formato: YYYY-MM-DD)"
-                elif field in ("weight_kg", "purchase_price"):
+                elif field in ("weight_kg", "purchase_price", "sale_value"):
                     if value == "":
                         detail = f"Campo '{label}' es requerido"
                     else:
                         detail = f"Campo '{label}': '{value}' no es un número decimal válido"
+                elif field == "mother":
+                    # The rules of `AnimalSerializer.validate` (female, same type, older).
+                    detail = f"Campo '{label}': {error}"
                 else:
                     detail = f"Campo '{label}': tipo de dato incorrecto"
             else:
@@ -155,6 +197,32 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         log_action(self.request.user, "DELETE", "Animal", instance.pk)
         instance.soft_delete()
 
+    @extend_schema(
+        tags=["Animals"],
+        parameters=[
+            OpenApiParameter(
+                "date", OpenApiTypes.DATE, required=False, description="Day (default today)."
+            )
+        ],
+        description="Facility and location the animal was in on `date`, from its location history.",
+    )
+    @action(detail=True, methods=["get"], url_path="location-at")
+    def location_at(self, request, pk=None):
+        animal = self.get_object()
+        raw = request.query_params.get("date")
+        try:
+            day = date.fromisoformat(raw) if raw else timezone.localdate()
+        except ValueError:
+            raise ValidationError({"date": "Fecha inválida (formato: YYYY-MM-DD)."}) from None
+        facility_id, location = animal.location_on(day)
+        return Response(
+            {
+                "date": day.isoformat(),
+                "facility": str(facility_id) if facility_id else None,
+                "location": location,
+            }
+        )
+
     @extend_schema(tags=["Animals"])
     @action(
         detail=False,
@@ -163,9 +231,8 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
-        records = request.data.get("records", [])
-        if not isinstance(records, list) or not records:
-            return Response({"detail": "Se requiere una lista de registros."}, status=400)
+        records = import_records(request, self.get_serializer(), extra_columns=("mother_code",))
+        records = apply_import_facility(records, request.data.get("facility"))
 
         tenant = request.tenant
         if tenant is None:
@@ -176,10 +243,27 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         code_counts = Counter(csv_codes)
         csv_code_duplicates = {c for c, n in code_counts.items() if n > 1}
 
-        # Pre-compute codes already in DB for this tenant
+        # Pre-compute codes already taken by a live animal of this tenant: a
+        # deleted one frees its code.
         existing_codes = set(
-            Animal.objects.filter(tenant=tenant, code__in=csv_codes).values_list("code", flat=True)
+            Animal.objects.filter(
+                tenant=tenant, code__in=csv_codes, deleted_at__isnull=True
+            ).values_list("code", flat=True)
         )
+
+        # The mother by code (`mother_code`): a live animal of the tenant, or a row
+        # earlier in the file, which only gets its id when phase 3 creates it.
+        mother_codes = {
+            r["mother_code"] for r in records if isinstance(r, dict) and r.get("mother_code")
+        }
+        db_mothers = {
+            a.code: a
+            for a in Animal.objects.filter(
+                tenant=tenant, code__in=mother_codes, deleted_at__isnull=True
+            )
+        }
+        file_mothers = {}  # row index -> code of a mother earlier in the file
+        validated = []
 
         # Phase 1: validate ALL rows without creating anything
         errors = []
@@ -187,9 +271,31 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             row = i + 1
             row_fields = {}
 
+            mother_code, mother_error = "", None
+            if isinstance(record, dict):
+                record = {k: v for k, v in record.items() if k != "mother_code"}
+                mother_code = (records[i].get("mother_code") or "").strip()
+                if mother_code in db_mothers:
+                    record["mother"] = str(db_mothers[mother_code].pk)
+                elif mother_code:
+                    record.pop("mother", None)
+                    mother_error = _file_mother_error(mother_code, i, validated)
+                    if mother_error is None:
+                        file_mothers[i] = mother_code
+                records[i] = record
+
             serializer = self.get_serializer(data=record)
             if not serializer.is_valid():
                 row_fields = _format_import_errors(serializer.errors, record)
+            validated.append(serializer.validated_data if not row_fields else None)
+            if mother_error is None and i in file_mothers and validated[i] is not None:
+                mother_error = _calf_error(
+                    mother_code, validated[i], _earlier(mother_code, i, validated)
+                )
+                if mother_error:
+                    file_mothers.pop(i)
+            if mother_error and "mother" not in row_fields:
+                row_fields["mother"] = [mother_error]
 
             code = record.get("code", "")
             if "code" not in row_fields:
@@ -219,17 +325,25 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             )
 
         # Phase 3: all rows valid — create everything atomically
-        with transaction.atomic():
+        with activity_batch(import_module="animales"), transaction.atomic():
             created = []
-            for record in records:
+            by_code = {}
+            for i, record in enumerate(records):
+                if i in file_mothers:
+                    record = {**record, "mother": str(by_code[file_mothers[i]].pk)}
                 serializer = self.get_serializer(data=record)
                 serializer.is_valid(raise_exception=True)
-                created.append(serializer.save(tenant=tenant))
+                animal = serializer.save(tenant=tenant)
+                created.append(animal)
+                by_code.setdefault(animal.code, animal)
 
         return Response(
             {
                 "status": "SUCCESS",
                 "created": len(created),
+                # El backend ya dejó la entrada de actividad: el cliente no
+                # necesita llamar a /notifications/log-csv/.
+                "activity_logged": True,
                 "message": f"{len(created)} animales importados exitosamente",
             },
             status=201,
@@ -262,10 +376,11 @@ class AnimalHealthView(APIView):
                     "date_applied": vr.applied_at,
                     "veterinarian": vr.responsible.full_name if vr.responsible else None,
                     "next_booster_date": vr.expires_at,
+                    "next_dose_applied": vr.next_dose_applied,
                 }
             )
             days_until = (vr.expires_at - today).days
-            if 0 <= days_until <= 30:
+            if not vr.next_dose_applied and 0 <= days_until <= 30:
                 upcoming_boosters.append(
                     {
                         "vaccine": vr.vaccine_name,

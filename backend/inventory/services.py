@@ -1,14 +1,15 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 from rest_framework.exceptions import ErrorDetail, PermissionDenied, ValidationError
 
 from core.audit import log_action
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 
-from .models import StockMovement, Supply, Tool
+from .models import StockMovement, Supply, Tool, ToolMaintenance
 
 # Un operario solo corrige (edita, borra o invierte) sus propios movimientos y
 # solo durante esta ventana. El admin no tiene límite.
@@ -116,6 +117,8 @@ def create_supply(serializer, tenant, user):
                 cantidad_anterior=0,
                 cantidad_nueva=instance.quantity,
                 reason=StockMovement.StockReason.INVENTARIO_INICIAL,
+                # Lo pagado por el stock inicial: gasto de insumos en este momento.
+                unit_cost=instance.unit_cost,
             )
     return instance
 
@@ -232,16 +235,18 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
     """
     locked = Supply.objects.select_for_update().get(pk=supply.pk, tenant=tenant)
 
-    cantidad_anterior = float(locked.quantity)
-    cantidad_nueva = cantidad_anterior - float(quantity)
+    # Decimal de punta a punta: 0.5 o 1.25 no acumulan error de coma flotante.
+    quantity = Decimal(str(quantity))
+    cantidad_anterior = locked.quantity
+    cantidad_nueva = cantidad_anterior - quantity
 
     if cantidad_nueva < 0:
         raise InsufficientStockError(
             (
                 f"Stock insuficiente para descontar {float(quantity)} {locked.unit} de "
-                f"'{locked.name}'. Disponible: {cantidad_anterior} {locked.unit}."
+                f"'{locked.name}'. Disponible: {float(cantidad_anterior)} {locked.unit}."
             ),
-            available=cantidad_anterior,
+            available=float(cantidad_anterior),
             requested=float(quantity),
             unit=locked.unit,
         )
@@ -260,3 +265,52 @@ def decrease_supply_stock(tenant, supply, quantity, reason, user):
         "quantity_decreased": float(quantity),
         "remaining": float(locked.quantity),
     }
+
+
+def refresh_tool_summary(tool):
+    """Point the tool's last maintenance and its cost at its latest live maintenance.
+
+    The version goes up too, so a device holding the tool offline pulls the new
+    summary instead of keeping the old one.
+    """
+    latest = (
+        ToolMaintenance.objects.filter(tool=tool, deleted_at__isnull=True)
+        .order_by("-date", "-created_at")
+        .first()
+    )
+    Tool.objects.filter(pk=tool.pk).update(
+        last_maintenance=latest.date if latest else None,
+        maintenance_cost=latest.cost if latest else None,
+        version=F("version") + 1,
+        updated_at=timezone.now(),
+    )
+
+
+def record_tool_maintenance_from_tool(tool, user=None):
+    """Keep the history in step with what the tool form saved.
+
+    A new tool's last maintenance becomes the first row of its history. On an
+    edit, a changed date or cost corrects the latest row (the form shows the
+    latest one); a new maintenance is registered through its own endpoint.
+    """
+    if tool.last_maintenance is None:
+        return
+    cost = tool.maintenance_cost or Decimal("0")
+    latest = (
+        ToolMaintenance.objects.filter(tool=tool, deleted_at__isnull=True)
+        .order_by("-date", "-created_at")
+        .first()
+    )
+    if latest is None:
+        ToolMaintenance.objects.create(
+            tenant_id=tool.tenant_id,
+            tool=tool,
+            date=tool.last_maintenance,
+            cost=cost,
+            created_by=user if getattr(user, "is_authenticated", False) else None,
+        )
+    elif latest.date != tool.last_maintenance or latest.cost != cost:
+        latest.date = tool.last_maintenance
+        latest.cost = cost
+        latest.version = F("version") + 1
+        latest.save(update_fields=["date", "cost", "version", "updated_at"])

@@ -1,6 +1,13 @@
 import uuid
+from datetime import timedelta
 
 from django.db import models
+from django.utils import timezone
+
+# Días de la prueba gratuita. Corre desde el registro, con o sin tarjeta: es lo
+# que promete la landing, "14 días sin tarjeta". Vive aquí y no en `billing`
+# porque `Tenant.save` la necesita para no dejar nunca una prueba sin fecha.
+TRIAL_DAYS = 14
 
 
 class Tenant(models.Model):
@@ -29,6 +36,13 @@ class Tenant(models.Model):
         ),
     )
     active = models.BooleanField(default=True)
+    name_is_provisional = models.BooleanField(
+        default=False,
+        help_text=(
+            "True mientras `name` es el nombre provisional de una cuenta creada con "
+            "Google, que el usuario no escribió. Se apaga al guardar un nombre real."
+        ),
+    )
     trial_ends_at = models.DateTimeField(null=True, blank=True)
     next_billing_date = models.DateField(null=True, blank=True)
     billing_status = models.CharField(
@@ -67,9 +81,29 @@ class Tenant(models.Model):
 
     class Meta:
         db_table = "tenants"
+        constraints = [
+            # Sin fecha, la prueba no vence: `TrialExpiredMiddleware` nunca pasa
+            # la cuenta a solo lectura y `/billing/status/` no puede contar los
+            # días. El `save` la completa; esto ataja lo que lo salta
+            # (`QuerySet.update`, SQL a mano).
+            models.CheckConstraint(
+                condition=~models.Q(billing_status="trial") | models.Q(trial_ends_at__isnull=False),
+                name="tenant_trial_has_end_date",
+            ),
+        ]
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        # Toda prueba tiene fecha de fin. Un alta que no pasa por `start_trial`
+        # (el admin, un script, los tests) arranca la suya al guardarse.
+        if self.billing_status == "trial" and self.trial_ends_at is None:
+            self.trial_ends_at = timezone.now() + timedelta(days=TRIAL_DAYS)
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "trial_ends_at" not in update_fields:
+                kwargs["update_fields"] = [*update_fields, "trial_ends_at"]
+        super().save(*args, **kwargs)
 
     @property
     def has_scheduled_cancellation(self) -> bool:

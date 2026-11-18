@@ -60,12 +60,16 @@ class TestServicesUseTheLocalDate:
     def test_a_charge_covers_the_period_from_the_bogota_day(self, clock):
         tenant = _tenant(next_billing_date=BOGOTA_TODAY)
         PaymentMethod.objects.create(
-            tenant=tenant, wompi_token="tok_test", last_four="4242", card_brand="VISA"
+            tenant=tenant,
+            wompi_token="tok_test",
+            wompi_payment_source_id=3891,
+            last_four="4242",
+            card_brand="VISA",
         )
 
         with patch.object(
             services.wompi_service,
-            "charge_card",
+            "charge_payment_source",
             return_value={"id": "wompi-tx-reloj", "status": "APPROVED"},
         ):
             payment = services.process_charge(tenant)

@@ -3,8 +3,10 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
+from animals.models import Animal
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from core.models import Tenant
+from facilities.models import Facility
 from inventory.models import Supply
 from production.serializers import ProductionBatchSerializer
 
@@ -62,12 +64,32 @@ class TestTenantScopedFieldResolvesOnlyOwnTenant:
         class _Req:
             tenant = admin_a.tenant
 
+        facility = Facility.objects.create(tenant=admin_a.tenant, name="Sede A")
+        cow = Animal.objects.create(
+            tenant=admin_a.tenant,
+            facility=facility,
+            code="BOV-001",
+            name="Lola",
+            type="bovino",
+            breed="Criolla",
+            sex="hembra",
+            birth_date="2020-01-01",
+            weight_kg="300",
+            purchase_price="0",
+            location="Potrero 1",
+        )
         serializer = ProductionBatchSerializer(
             data={
                 "date": "2026-01-10",
+                "animals": [str(cow.pk)],
+                "location": "Potrero 1",
                 "product_type": "leche",
                 "quantity": "10",
                 "unit": "L",
+                "facility": str(facility.pk),
+                "cost": "0",
+                "sale_price": "0",
+                "hours_worked": "0",
                 "responsible": str(admin_a.pk),
             },
             context={"request": _Req()},

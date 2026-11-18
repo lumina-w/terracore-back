@@ -65,6 +65,9 @@ class TestLossRecordListQueryCount:
     def test_query_count_does_not_grow_with_row_count(self):
         tenant, user = _enterprise_tenant_admin()
         client = _auth_client(user)
+        # La primera petición de un usuario sin acceso previo marca `last_login` (una
+        # escritura, con tope de 15 min): se calienta fuera de la medición.
+        client.get(LOSS_RECORDS_URL)
 
         _loss_records(tenant, user, 3)
         with CaptureQueriesContext(connection) as few:
@@ -78,9 +81,9 @@ class TestLossRecordListQueryCount:
         assert second.status_code == 200
         # Same query count for 3 rows and for 20. Before select_related this
         # was baseline + 17.
-        assert len(many) == len(
-            few
-        ), f"{len(few)} queries for 3 rows vs {len(many)} for 20: N+1 is back"
+        assert len(many) == len(few), (
+            f"{len(few)} queries for 3 rows vs {len(many)} for 20: N+1 is back"
+        )
 
 
 class TestSuppliesCostQueryCount:
@@ -133,7 +136,7 @@ class TestSuppliesCostQueryCount:
         batch = ProductionBatch.objects.create(
             tenant=tenant,
             date=date.today() - timedelta(days=1),
-            product_type=ProductionBatch.ProductType.HUEVO,
+            product_type=ProductionBatch.ProductType.HUEVOS,
             quantity=1,
             unit="u",
             supplies_used=[{"quantity": 3, "unit_cost": 7}],

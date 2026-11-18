@@ -1,24 +1,34 @@
 import logging
 import secrets
+from datetime import timedelta
 
+from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers, status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from core import plan_limits
 from core.permissions import IsAdminRole
 
+from .avatar import process_avatar
 from .models import PasswordResetToken, User
 from .serializers import (
+    AcceptTermsSerializer,
     ConfirmEmailSerializer,
     CustomTokenObtainPairSerializer,
     ForgotPasswordSerializer,
     GoogleOAuthSerializer,
+    LoginLocationSerializer,
     RegisterSerializer,
     ResetPasswordSerializer,
+    SessionTokenRefreshSerializer,
 )
 from .serializers_users import (
     CompanyProfileSerializer,
@@ -28,7 +38,24 @@ from .serializers_users import (
     UserListSerializer,
     UserUpdateSerializer,
 )
-from .services import blacklist_refresh_token, password_policy_errors, update_tenant_company
+from .services import (
+    PEER_ADMIN_MSG,
+    TERMS_REQUIRED_CODE,
+    TERMS_REQUIRED_MSG,
+    TermsAcceptanceRequired,
+    blacklist_refresh_token,
+    changes_peer_admin_protected_fields,
+    generate_tokens_for_user,
+    password_policy_errors,
+    record_login_location,
+    record_terms_acceptance,
+    replace_avatar,
+    set_new_password,
+    terms_acceptance_required,
+    touch_last_login_from_refresh,
+    update_tenant_company,
+)
+from .verification import submit_verification, verification_status
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +69,34 @@ class LoginView(TokenObtainPairView):
 
 @extend_schema(tags=["Auth"])
 class RefreshView(TokenRefreshView):
+    serializer_class = SessionTokenRefreshSerializer
     permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        if response.status_code == 200:
+            # Con rotación el refresh que se entregó es el vigente; el que llegó ya
+            # quedó en la blacklist.
+            token = response.data.get("refresh") or request.data.get("refresh")
+            if token:
+                touch_last_login_from_refresh(token)
+        return response
+
+
+@extend_schema(tags=["Auth"], request=LoginLocationSerializer, responses={201: None})
+class LoginLocationView(APIView):
+    """Guarda la ubicación aproximada autorizada durante el acceso actual."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = LoginLocationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        if user.tenant_id is None:
+            raise PermissionDenied()
+        record_login_location(user, **serializer.validated_data)
+        return Response(status=status.HTTP_201_CREATED)
 
 
 @extend_schema(
@@ -58,8 +112,8 @@ class LogoutView(APIView):
 
     La credencial es el propio refresh: quien lo tiene puede revocarlo. No se
     exige un access vigente porque el cliente suele cerrar sesión justo cuando
-    el access ya venció (dura 15 minutos), y con `IsAuthenticated` ese logout
-    respondía 401 sin tocar el refresh, que seguía sirviendo 7 días. Tampoco se
+    el access ya venció (dura 24 horas), y con `IsAuthenticated` ese logout
+    respondía 401 sin tocar el refresh, que seguía sirviendo 180 días. Tampoco se
     autentica el header: un access vencido en `Authorization` no debe tumbar el
     logout.
     """
@@ -118,28 +172,39 @@ class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = "auth_password_reset"
 
-    def post(self, request):
-        import secrets
+    @staticmethod
+    def _resend_confirmation(user):
+        from .models import EmailConfirmationToken
+        from .services import send_confirmation_email
 
-        from .models import PasswordResetToken
+        token = EmailConfirmationToken.create_for_user(user)
+        try:
+            send_confirmation_email(user.email, token.code)
+        except Exception:
+            logger.exception("Failed to resend confirmation email to user %s", user.pk)
+
+    def post(self, request):
         from .services import send_password_reset_email
 
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        email = serializer.validated_data["email"]
-        from .models import User as _User
+        email = serializer.validated_data["email"].strip()
 
-        try:
-            user = _User.objects.get(email=email, is_active=True)
+        # Misma respuesta exista o no la cuenta, y esté o no confirmada. Una
+        # cuenta sin confirmar no tiene contraseña que recuperar: se le vuelve a
+        # enviar el código de confirmación, que es lo que le falta (antes no
+        # recibía nada y no tenía salida). Por correo no se distingue mayúsculas.
+        user = User.objects.by_email(email).order_by("-is_active").first()
+        if user is not None and user.is_active:
             token_str = secrets.token_hex(32)
             PasswordResetToken.objects.create(user=user, token=token_str)
             try:
                 send_password_reset_email(user, token_str)
             except Exception:
                 logger.exception("Failed to send password reset email to user %s", user.pk)
-        except _User.DoesNotExist:
-            pass
+        elif user is not None:
+            self._resend_confirmation(user)
 
         return Response(
             {"detail": "Si el email existe, te enviamos un enlace de recuperación."},
@@ -177,12 +242,11 @@ class ResetPasswordView(APIView):
         user = reset_token.user
 
         with transaction.atomic():
-            user.set_password(new_password)
             # La contraseña la eligió el propio usuario con un enlace que solo
-            # él recibe (también es el enlace de la invitación): no hay nada
-            # temporal que obligarle a cambiar al entrar.
-            user.must_change_password = False
-            user.save()
+            # él recibe (también es el enlace de la invitación): se guarda, se
+            # apaga `must_change_password` y se cierran todas sus sesiones. Quien
+            # recupera la cuenta entra de nuevo con la contraseña nueva.
+            set_new_password(user, new_password)
             reset_token.used_at = timezone.now()
             reset_token.save()
             PasswordResetToken.objects.filter(user=user, used_at__isnull=True).exclude(
@@ -220,7 +284,7 @@ class ResendConfirmationView(APIView):
         # Respuesta idéntica exista o no la cuenta, y esté o no confirmada:
         # antes distinguía los tres casos, así que este endpoint público servía
         # para averiguar qué correos tienen cuenta en TerraCore.
-        user = User.objects.filter(email=email, is_active=False).first()
+        user = User.objects.by_email(email).filter(is_active=False).first()
         if user is not None:
             token = EmailConfirmationToken.create_for_user(user)
             try:
@@ -244,8 +308,24 @@ class GoogleOAuthView(APIView):
     def post(self, request):
         serializer = GoogleOAuthSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        tokens = serializer.create(serializer.validated_data)
+        try:
+            tokens = serializer.create(serializer.validated_data)
+        except TermsAcceptanceRequired:
+            # El token de Google es válido y el correo no tiene cuenta, pero no
+            # llegó `accept_terms`: no se creó nada. El cliente muestra la casilla
+            # y repite la petición con el mismo token y la aceptación.
+            return Response(
+                {"detail": TERMS_REQUIRED_MSG, "code": TERMS_REQUIRED_CODE},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response(tokens, status=status.HTTP_200_OK)
+
+
+INVITATION_EMAIL_FAILED_CODE = "invitation_email_failed"
+
+
+class _InvitationEmailError(Exception):
+    """El correo de invitación no salió: el alta se deshace."""
 
 
 @extend_schema(tags=["Users"])
@@ -275,75 +355,64 @@ class UserListCreateView(APIView):
         return paginator.get_paginated_response(serializer_class(page, many=True).data)
 
     def post(self, request):
-        tenant_plan = request.tenant.plan
-        if tenant_plan == "semilla":
-            count = User.objects.filter(tenant=request.tenant).count()
-            if count >= 5:
-                return Response(
-                    {
-                        "detail": (
-                            f"Alcanzaste el límite de 5 usuarios en tu plan {tenant_plan.upper()}. "
-                            "Mejora a Profesional para agregar más miembros a tu equipo."
-                        ),
-                        "current_count": count,
-                        "limit": 5,
-                        "plan": tenant_plan.upper(),
-                        "upgrade_url": "https://terracoreapp.co/#precios",
-                    },
-                    status=400,
-                )
-        elif tenant_plan == "profesional":
-            count = User.objects.filter(tenant=request.tenant).count()
-            if count >= 10:
-                return Response(
-                    {
-                        "detail": (
-                            f"Alcanzaste el límite de 10 usuarios en tu plan {tenant_plan.upper()}. "
-                            "Mejora a Enterprise para agregar más miembros a tu equipo."
-                        ),
-                        "current_count": count,
-                        "limit": 10,
-                        "plan": tenant_plan.upper(),
-                        "upgrade_url": "https://terracoreapp.co/#precios",
-                    },
-                    status=400,
-                )
+        limit_body = plan_limits.limit_reached_body(request.tenant, plan_limits.RESOURCE_USERS)
+        if limit_body is not None:
+            return Response(limit_body, status=400)
         serializer = UserCreateSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
 
-        from .services import send_password_reset_email
+        from .services import INVITATION_TTL_DAYS, send_invitation_email
 
-        user = _User(tenant=request.tenant, **serializer.validated_data)
-        # Contraseña inutilizable: el acceso se establece con el enlace que
-        # recibe el propio usuario. Antes se devolvía una contraseña temporal
-        # en claro en el cuerpo de la respuesta, que acababa en el historial
-        # del navegador del admin y en cualquier captura o log intermedio.
-        user.set_unusable_password()
-        user.is_active = True
-        user.must_change_password = True
-        user.save()
-
-        token_str = secrets.token_hex(32)
-        PasswordResetToken.objects.create(user=user, token=token_str)
-        invitation_sent = True
+        # Alta y envío son una sola unidad: si el correo no sale, el usuario y su
+        # token no deben quedar (un usuario sin acceso ocuparía un cupo del plan
+        # y bloquearía reintentar con el mismo correo).
         try:
-            send_password_reset_email(user, token_str)
-        except Exception:
-            invitation_sent = False
-            logger.exception("No se pudo enviar la invitación de acceso al usuario %s", user.pk)
+            with transaction.atomic():
+                user = _User(tenant=request.tenant, **serializer.validated_data)
+                # Contraseña inutilizable: el acceso se establece con el enlace
+                # que recibe el propio usuario. Antes se devolvía una contraseña
+                # temporal en claro en el cuerpo de la respuesta, que acababa en
+                # el historial del navegador del admin y en cualquier captura o
+                # log intermedio.
+                user.set_unusable_password()
+                user.is_active = True
+                user.must_change_password = True
+                user.save()
+
+                token_str = secrets.token_hex(32)
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token=token_str,
+                    expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+                )
+                try:
+                    send_invitation_email(user, token_str, invited_by=request.user)
+                except Exception as exc:
+                    # Sin correo ni token en el log: solo la traza del fallo.
+                    logger.exception("No se pudo enviar la invitación; se deshace el alta")
+                    raise _InvitationEmailError from exc
+        except _InvitationEmailError:
+            # 400 y no 5xx: el cliente reintenta (o encola) los 5xx/429/408 por
+            # creerlos fallos de red, y aquí nada quedó guardado.
+            return Response(
+                {
+                    "detail": (
+                        "No pudimos enviar el correo de invitación, así que no creamos "
+                        "el usuario. Revisa que el correo sea correcto e inténtalo de nuevo."
+                    ),
+                    "code": INVITATION_EMAIL_FAILED_CODE,
+                    "invitation_sent": False,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         return Response(
             {
                 "user": UserListSerializer(user).data,
                 "email": user.email,
-                "invitation_sent": invitation_sent,
-                "detail": (
-                    f"Enviamos a {user.email} un enlace para crear su contraseña."
-                    if invitation_sent
-                    else "Usuario creado, pero no pudimos enviar el correo. "
-                    'Usa "Restablecer contraseña" para reenviar la invitación.'
-                ),
+                "invitation_sent": True,
+                "detail": f"Enviamos a {user.email} un enlace para crear su contraseña.",
             },
             status=201,
         )
@@ -372,6 +441,8 @@ class UserDetailView(APIView):
                     {"detail": "No puedes modificar tu propio rol ni estado."}, status=403
                 )
         user = self._get_user(request, pk)
+        if changes_peer_admin_protected_fields(user, request.user, request.data):
+            return Response({"detail": PEER_ADMIN_MSG}, status=403)
         serializer = UserUpdateSerializer(
             user, data=request.data, partial=True, context={"request": request}
         )
@@ -383,6 +454,8 @@ class UserDetailView(APIView):
         if str(pk) == str(request.user.id):
             return Response({"detail": "No puedes eliminar tu propia cuenta."}, status=403)
         user = self._get_user(request, pk)
+        if user.role == User.Role.ADMIN:
+            return Response({"detail": PEER_ADMIN_MSG}, status=403)
         user.delete()
         return Response(status=204)
 
@@ -398,13 +471,45 @@ class UserResetPasswordView(APIView):
 
         from accounts.models import User as _User
 
-        from .services import send_password_reset_email
+        from .services import INVITATION_TTL_DAYS, send_invitation_email
 
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
-        PasswordResetToken.objects.create(user=user, token=token_str)
-        send_password_reset_email(user, token_str)
-        return Response({"detail": f"Enlace enviado a {user.email}."})
+        try:
+            # Token y envío van juntos: si el correo no sale no queda un enlace vivo
+            # que nadie recibió.
+            with transaction.atomic():
+                PasswordResetToken.objects.create(
+                    user=user,
+                    token=token_str,
+                    expires_at=timezone.now() + timedelta(days=INVITATION_TTL_DAYS),
+                )
+                try:
+                    send_invitation_email(user, token_str, invited_by=request.user)
+                except Exception as exc:
+                    logger.exception("No se pudo enviar el enlace de acceso al usuario %s", user.pk)
+                    raise _InvitationEmailError from exc
+        except _InvitationEmailError:
+            # 400 y no 5xx: el cliente reintenta los 5xx/429/408 como fallo de red.
+            return Response(
+                {
+                    "detail": (
+                        f"No pudimos enviar el correo a {user.email}. "
+                        "Revisa que el correo sea correcto e inténtalo de nuevo."
+                    ),
+                    "code": INVITATION_EMAIL_FAILED_CODE,
+                    "invitation_sent": False,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"detail": f"Enlace enviado a {user.email}.", "invitation_sent": True})
+
+
+ADMIN_ONLY_PROFILE_FIELDS = {
+    "full_name": "el nombre",
+    "phone": "el teléfono",
+    "position": "el cargo",
+}
 
 
 @extend_schema(tags=["Users"])
@@ -415,11 +520,24 @@ class MeView(APIView):
         return Response(MeSerializer(request.user).data)
 
     def patch(self, request):
+        # Nombre, teléfono y cargo los cambia solo el admin; los demás roles los ven pero no
+        # los editan. Reenviar el mismo valor (el formulario manda todo) no cuenta.
+        if request.user.role != User.Role.ADMIN:
+            for field, label in ADMIN_ONLY_PROFILE_FIELDS.items():
+                if field in request.data and request.data.get(field) != getattr(
+                    request.user, field
+                ):
+                    raise PermissionDenied(
+                        f"Solo un administrador puede cambiar {label} de su cuenta."
+                    )
         serializer = MeSerializer(request.user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         company_fields = None
         if request.user.role == User.Role.ADMIN and request.user.tenant:
-            company = CompanyProfileSerializer(data=request.data)
+            first = request.user.tenant.companies.order_by("created_at").first()
+            company = CompanyProfileSerializer(
+                data=request.data, context={"current_nit": first.nit if first else None}
+            )
             company.is_valid(raise_exception=True)
             company_fields = company.validated_data
         serializer.save()
@@ -432,6 +550,76 @@ class MeView(APIView):
                 nombre_legal=company_fields.get("nombre_legal"),
             )
         return Response(MeSerializer(request.user).data)
+
+
+@extend_schema(tags=["Users"])
+class AcceptTermsView(APIView):
+    """Records an authenticated user's acceptance of the legal documents."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = AcceptTermsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        record_terms_acceptance(request.user)
+        return Response(
+            {
+                "detail": "Registramos tu aceptación.",
+                "terms_acceptance_required": terms_acceptance_required(request.user),
+                "terms_accepted_at": request.user.terms_accepted_at,
+            }
+        )
+
+
+class MeAvatarView(APIView):
+    """Foto de perfil propia: `POST` (multipart, campo `avatar`) la cambia, `DELETE` la quita.
+
+    Cualquier rol, solo la suya. La validación y el recodificado viven en
+    `accounts/avatar.py`; lo guardado es siempre un WEBP nuevo con nombre aleatorio.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_avatar"
+
+    def post(self, request):
+        content = process_avatar(request.FILES.get("avatar"))
+        replace_avatar(request.user, content)
+        return Response(MeSerializer(request.user).data)
+
+    def delete(self, request):
+        replace_avatar(request.user, None)
+        return Response(MeSerializer(request.user).data)
+
+
+class VerificationView(APIView):
+    """Optional identity and NIT verification of the tenant, reviewed by hand by staff.
+
+    `GET` returns the status; `POST` (multipart: `id_front`, `id_back`, optional `rut`,
+    `consent=true`) sends the documents. Admin only. Logic in `accounts/verification.py`.
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminRole]
+    parser_classes = [MultiPartParser]
+    throttle_scope = "profile_verification"
+
+    def get_throttles(self):
+        # Reading the status is not limited; only sending documents is.
+        return super().get_throttles() if self.request.method == "POST" else []
+
+    def get(self, request):
+        return Response(verification_status(request.tenant))
+
+    def post(self, request):
+        consent = str(request.data.get("consent", "")).lower() in ("true", "1", "on")
+        submit_verification(
+            request.user,
+            id_front=request.FILES.get("id_front"),
+            id_back=request.FILES.get("id_back"),
+            rut=request.FILES.get("rut"),
+            consent=consent,
+        )
+        return Response(verification_status(request.tenant), status=201)
 
 
 @extend_schema(tags=["Companies"])
@@ -472,14 +660,39 @@ class ChangePasswordView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        current = request.data.get("current_password", "")
         new_pw = request.data.get("new_password", "")
-        if not request.user.check_password(current):
-            return Response({"detail": "Contraseña actual incorrecta."}, status=400)
+        # Una cuenta sin contraseña usable (registro con Google) define la
+        # primera sin la actual: no tiene una que pedirle.
+        if request.user.has_usable_password():
+            current = request.data.get("current_password", "")
+            if not request.user.check_password(current):
+                return Response({"detail": "Contraseña actual incorrecta."}, status=400)
         errors = password_policy_errors(new_pw)
         if errors:
             return Response({"detail": " ".join(errors)}, status=400)
-        request.user.set_password(new_pw)
-        request.user.must_change_password = False
-        request.user.save()
-        return Response({"detail": "Contraseña actualizada correctamente."})
+        # Cierra todas las sesiones del usuario, también la de esta petición: el
+        # par nuevo de la respuesta es lo que mantiene dentro a este dispositivo.
+        # En una transacción: si el par no se pudiera emitir, la contraseña no
+        # cambia y el usuario no queda fuera de su propia cuenta.
+        with transaction.atomic():
+            set_new_password(request.user, new_pw)
+            tokens = generate_tokens_for_user(request.user)
+        if request.user.tenant_id:
+            from notifications.models import TENANT_WIDE, Notification, notify_admins
+
+            actor_name = request.user.full_name or request.user.email
+            notify_admins(
+                tenant=request.user.tenant,
+                actor=request.user,
+                ntype=Notification.Type.PASSWORD_CHANGED,
+                titulo="Contraseña actualizada",
+                message=f"{actor_name} actualizó su contraseña",
+                metadata={
+                    "model": "user",
+                    "id": str(request.user.id),
+                    "action": "password_changed",
+                },
+                referencia_id=request.user.id,
+                facility_id=TENANT_WIDE,
+            )
+        return Response({"detail": "Contraseña actualizada correctamente.", **tokens})

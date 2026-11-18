@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
@@ -16,12 +19,26 @@ ALLOWED_ORDERING = {
     "-birth_date",
     "purchase_price",
     "-purchase_price",
+    "acquired_at",
+    "-acquired_at",
+    "exited_at",
+    "-exited_at",
     "created_at",
     "-created_at",
     "health_status",
     "-health_status",
     "type",
     "-type",
+    "species",
+    "-species",
+    "mother__code",
+    "-mother__code",
+    "mother__name",
+    "-mother__name",
+    "sale_value",
+    "-sale_value",
+    "exit_reason",
+    "-exit_reason",
 }
 
 
@@ -74,6 +91,28 @@ def get_filtered_animals(tenant, params, user=None) -> object:
         for loc in locations:
             q |= Q(location__icontains=loc)
         qs = qs.filter(q)
+
+    # ── species (multi-valor, exacto sin mayúsculas) ──────────────────────────
+    species = params.getlist("species")
+    if species:
+        q = Q()
+        for sp in species:
+            q |= Q(species__iexact=sp)
+        qs = qs.filter(q)
+
+    # ── purpose (multi-valor: tiene alguna de ellas) ──────────────────────────
+    purposes = params.getlist("purpose")
+    if purposes:
+        q = Q()
+        for p in purposes:
+            # `purposes` is a JSON list: match the quoted value, portable to SQLite.
+            q |= Q(purposes__icontains=f'"{p}"')
+        qs = qs.filter(q)
+
+    # ── mother (código o nombre de la madre) ──────────────────────────────────
+    mother = params.get("mother", "").strip()
+    if mother:
+        qs = qs.filter(Q(mother__code__icontains=mother) | Q(mother__name__icontains=mother))
 
     # ── breed (multi-valor, icontains OR) ─────────────────────────────────────
     breeds = params.getlist("breed")
@@ -132,6 +171,38 @@ def get_filtered_animals(tenant, params, user=None) -> object:
                 {"detail": "birth_date_max debe tener formato YYYY-MM-DD."}
             ) from None
 
+    # ── acquired_at, exited_at, sale_value, exit_reason (columnas de la tabla) ──
+    for param, lookup in (
+        ("acquired_at_min", "acquired_at__gte"),
+        ("acquired_at_max", "acquired_at__lte"),
+        ("exited_at_min", "exited_at__gte"),
+        ("exited_at_max", "exited_at__lte"),
+    ):
+        value = params.get(param)
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise ValidationError(
+                    {"detail": f"{param} debe tener formato YYYY-MM-DD."}
+                ) from None
+            qs = qs.filter(**{lookup: value})
+
+    for param, lookup in (
+        ("sale_value_min", "sale_value__gte"),
+        ("sale_value_max", "sale_value__lte"),
+    ):
+        value = params.get(param)
+        if value:
+            try:
+                qs = qs.filter(**{lookup: Decimal(value)})
+            except InvalidOperation:
+                raise ValidationError({"detail": f"{param} debe ser un número válido."}) from None
+
+    reasons = params.getlist("exit_reason")
+    if reasons:
+        qs = qs.filter(exit_reason__in=reasons)
+
     # ── created_month (YYYY-MM) ───────────────────────────────────────────────
     created_month = params.get("created_month")
     if created_month:
@@ -140,6 +211,15 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             qs = qs.filter(created_at__year=int(year), created_at__month=int(month))
         except ValueError, AttributeError:
             raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."}) from None
+
+    # ── exited (salida del hato) ──────────────────────────────────────────────
+    # `?exited=false` deja solo los animales que siguen en el hato; `true`, solo los
+    # que ya salieron (venta, muerte u otro). Sin el parámetro vienen todos.
+    exited = params.get("exited")
+    if exited == "true":
+        qs = qs.filter(exit_reason__isnull=False)
+    elif exited == "false":
+        qs = qs.filter(exit_reason__isnull=True)
 
     # ── exclude_dead (alias de health_status!=fallecido) ─────────────────────
     if params.get("exclude_dead") == "true":

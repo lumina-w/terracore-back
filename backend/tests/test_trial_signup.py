@@ -43,7 +43,23 @@ _REGISTER = {
     "full_name": "Trial Signup",
     "farm_name": "Finca Trial Signup",
 }
-_CARD = {"wompi_token": "tok_test", "last_four": "4242", "card_brand": "visa"}
+_CARD = {
+    "wompi_token": "tok_test",
+    "last_four": "4242",
+    "card_brand": "visa",
+    "acceptance_token": "acceptance-token",
+    "accept_personal_auth": "personal-auth-token",
+}
+
+
+def _add_card(user):
+    """Alta de tarjeta por la vista real; Wompi crea la fuente de pago (mock)."""
+    with patch.object(
+        services.wompi_service,
+        "create_payment_source",
+        return_value={"id": 3891, "status": "AVAILABLE"},
+    ):
+        return _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
 
 
 def _at(moment):
@@ -129,7 +145,7 @@ class TestSignupStartsTheTrial:
         tenant, user = _register()
 
         with _at(SIGNUP + timedelta(days=3)):
-            resp = _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
+            resp = _add_card(user)
         assert resp.status_code == 201
 
         tenant.refresh_from_db()
@@ -168,7 +184,7 @@ class TestDay15WithoutACard:
         tenant, user = _register()
 
         with _at(self.DAY_15):
-            resp = _client(user).post(PAYMENT_METHOD_URL, _CARD, format="json")
+            resp = _add_card(user)
             assert resp.status_code == 201
 
             with patch.object(tasks.process_expired_trial, "delay") as delay:
@@ -177,7 +193,7 @@ class TestDay15WithoutACard:
 
             with patch.object(
                 services.wompi_service,
-                "charge_card",
+                "charge_payment_source",
                 return_value={"id": "wompi-tx-trial", "status": "APPROVED"},
             ):
                 result = tasks.process_expired_trial(str(tenant.id))
@@ -187,15 +203,72 @@ class TestDay15WithoutACard:
         assert (tenant.billing_status, tenant.trial_ends_at) == ("active", None)
 
 
-class TestTenantsAlreadyInTrial:
-    """Un tenant de antes del cambio (`trial` sin fecha) no se toca al registrar
-    a otro, y su primera tarjeta sigue abriendo la prueba como siempre."""
+class TestEveryTrialHasAnEndDate:
+    """Ninguna prueba queda sin fecha: sin ella no vence, `TrialExpiredMiddleware`
+    no pasa la cuenta a solo lectura y el cliente no puede contar los días.
+    `Tenant.save` la abre para cualquier alta y la base rechaza lo que lo salta."""
 
-    def test_the_first_card_still_opens_a_missing_trial(self):
-        tenant = Tenant.objects.create(name="Legacy", billing_status="trial")
+    def test_a_tenant_created_outside_the_signup_gets_its_trial(self):
+        with _at(SIGNUP):
+            tenant = Tenant.objects.create(name="Fuera del registro")
+
+        tenant.refresh_from_db()
+        assert tenant.billing_status == "trial"
+        assert tenant.trial_ends_at == SIGNUP + timedelta(days=14)
+
+    def test_saving_only_other_fields_still_stores_the_date(self):
+        tenant = Tenant.objects.create(name="Parcial")
+        tenant.trial_ends_at = None
 
         with _at(SIGNUP):
-            services.save_payment_method(tenant, "tok_test", "4242", "visa")
+            tenant.save(update_fields=["name"])
 
         tenant.refresh_from_db()
         assert tenant.trial_ends_at == SIGNUP + timedelta(days=14)
+
+    def test_the_database_refuses_a_trial_without_date(self):
+        from django.db import IntegrityError, transaction
+
+        tenant = Tenant.objects.create(name="Sin fecha")
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Tenant.objects.filter(pk=tenant.pk).update(trial_ends_at=None)
+
+    def test_an_account_out_of_the_trial_keeps_no_date(self):
+        tenant = Tenant.objects.create(name="Pagada")
+        Tenant.objects.filter(pk=tenant.pk).update(billing_status="active", trial_ends_at=None)
+
+        tenant.refresh_from_db()
+        tenant.save()
+        tenant.refresh_from_db()
+        assert tenant.trial_ends_at is None
+
+    def test_the_first_card_does_not_move_a_running_trial(self):
+        with _at(SIGNUP):
+            tenant = Tenant.objects.create(name="Con tarjeta")
+
+        with _at(SIGNUP + timedelta(days=5)):
+            services.save_payment_method(tenant, "tok_test", "4242", "visa", payment_source_id=3891)
+
+        tenant.refresh_from_db()
+        assert tenant.trial_ends_at == SIGNUP + timedelta(days=14)
+
+    def test_status_always_sends_the_end_date_of_a_trial(self):
+        tenant = Tenant.objects.create(name="Estado")
+        user = User.objects.create_user(
+            email="admin@estado.example.com",
+            password="ValidPass1!",
+            full_name="Admin Estado",
+            tenant=tenant,
+            role=User.Role.ADMIN,
+        )
+        client = APIClient()
+        token = CustomTokenObtainPairSerializer.get_token(user)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+
+        body = client.get(STATUS_URL).json()
+
+        assert body["billing_status"] == "trial"
+        assert body["is_trial"] is True
+        assert body["trial_ends_at"] is not None
+        assert body["days_remaining"] is not None

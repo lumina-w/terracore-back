@@ -6,10 +6,14 @@ from django.utils import timezone
 
 from core.models import Tenant
 
-from . import services
-from .models import PaymentMethod
+from . import services, wompi_service
 
 logger = logging.getLogger(__name__)
+
+# Lo que devuelve una tarea de cobro cuando el fallo es de nuestra integración
+# con Wompi (falta una llave o un secreto, o Wompi rechazó lo que armó el
+# servidor): el tenant no cambió y la corrida siguiente lo reintenta.
+WOMPI_INTEGRATION_ERROR_STATUS = "wompi_integration_error"
 
 
 @shared_task(name="billing.tasks.charge_single_tenant", acks_late=True)
@@ -31,6 +35,15 @@ def charge_single_tenant(tenant_id):
 
     try:
         payment = services.process_charge(tenant)
+    except wompi_service.WompiIntegrationError:
+        # process_charge no tocó al tenant: `next_billing_date` sigue vencida y
+        # el dispatcher de mañana lo trae de nuevo.
+        logger.exception(
+            "[%s] charge_single_tenant: tenant %s sin cobrar por un fallo de integración",
+            wompi_service.MISCONFIGURED_LOG_MARKER,
+            tenant_id,
+        )
+        return {"tenant_id": str(tenant_id), "status": WOMPI_INTEGRATION_ERROR_STATUS}
     except Exception:
         logger.exception("charge_single_tenant: failed for tenant %s", tenant_id)
         return {"tenant_id": str(tenant_id), "status": "error"}
@@ -61,7 +74,9 @@ def process_expired_trial(tenant_id):
         logger.info("process_expired_trial: tenant %s no longer eligible, skipping", tenant_id)
         return {"tenant_id": str(tenant_id), "skipped": True}
 
-    if PaymentMethod.objects.filter(tenant=tenant).exists():
+    # Solo cuenta la tarjeta que se puede cobrar: una guardada antes de las
+    # fuentes de pago de Wompi se trata como no tener tarjeta.
+    if services.chargeable_payment_method(tenant) is not None:
         if tenant.has_scheduled_cancellation:
             # Mismo criterio que charge_monthly_subscriptions: con cancelación
             # programada no se cobra. El tenant se queda como está, en su
@@ -78,6 +93,15 @@ def process_expired_trial(tenant_id):
             return {"tenant_id": str(tenant_id), "status": "cancellation_scheduled"}
         try:
             payment = services.process_charge(tenant)
+        except wompi_service.WompiIntegrationError:
+            # El tenant sigue en `trial` con la prueba vencida, así que el
+            # check_expired_trials de mañana lo trae de nuevo.
+            logger.exception(
+                "[%s] process_expired_trial: tenant %s sin cobrar por un fallo de integración",
+                wompi_service.MISCONFIGURED_LOG_MARKER,
+                tenant_id,
+            )
+            return {"tenant_id": str(tenant_id), "status": WOMPI_INTEGRATION_ERROR_STATUS}
         except Exception:
             logger.exception("process_expired_trial: charge failed for tenant %s", tenant_id)
             return {"tenant_id": str(tenant_id), "status": "error"}
@@ -152,11 +176,12 @@ def check_expired_trials():
             trial_ends_at__lt=timezone.now(),
             billing_status="trial",
             active=True,
-            # Solo los que tienen tarjeta: a una prueba vencida sin tarjeta
+            # Solo los que tienen una tarjeta que se puede cobrar (con fuente
+            # de pago de Wompi): a una prueba vencida sin tarjeta
             # process_expired_trial no le cambia nada, y despacharla cada día
             # sería una tarea inútil por tenant. Si agrega una, entra aquí en
             # la siguiente corrida.
-            payment_method__isnull=False,
+            payment_method__wompi_payment_source_id__isnull=False,
         ).values_list("id", flat=True)
     )
 
@@ -165,6 +190,21 @@ def check_expired_trials():
 
     logger.info("check_expired_trials: dispatched=%d", len(tenant_ids))
     return {"dispatched": len(tenant_ids)}
+
+
+@shared_task(name="billing.tasks.poll_pending_payments")
+def poll_pending_payments():
+    """Pregunta a Wompi por los cobros que siguen PENDING (cada 10 minutos).
+
+    El webhook `transaction.updated` es el camino normal; esta tarea recoge lo
+    que no entregó. Los dos aplican el resultado por
+    `services.apply_wompi_transaction`, que es idempotente, así que pueden
+    coincidir sin efecto doble. Sin cobros PENDING no llama a Wompi.
+    """
+    result = services.sync_pending_payments()
+    if result["checked"]:
+        logger.info("poll_pending_payments: %s", result)
+    return result
 
 
 @shared_task(name="billing.tasks.check_trial_notifications")

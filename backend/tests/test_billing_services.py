@@ -36,6 +36,7 @@ def _payment_method(tenant):
     return PaymentMethod.objects.create(
         tenant=tenant,
         wompi_token="tok_test",
+        wompi_payment_source_id=3891,
         last_four="4242",
         card_brand="VISA",
     )
@@ -44,7 +45,7 @@ def _payment_method(tenant):
 def _wompi_returns(status, tx_id="wompi-tx-1"):
     return patch.object(
         services.wompi_service,
-        "charge_card",
+        "charge_payment_source",
         return_value={"id": tx_id, "status": status},
     )
 
@@ -162,7 +163,7 @@ class TestProcessChargeWompiError:
 
         with patch.object(
             services.wompi_service,
-            "charge_card",
+            "charge_payment_source",
             side_effect=RuntimeError("Wompi connection error"),
         ):
             payment = services.process_charge(tenant)
@@ -266,3 +267,65 @@ class TestApplyCancellation:
         # active=True a propósito: TenantMiddleware seguiría resolviendo el
         # tenant, y TrialExpiredMiddleware bloquea solo las escrituras.
         assert tenant.active is True
+
+
+class TestProcessChargeDailyIdempotency:
+    """Una cola con copias de `charge_single_tenant` no cobra la tarjeta varias
+    veces el mismo día: un rechazo deja `next_billing_date` vencida y cada copia
+    seguía siendo elegible."""
+
+    def _due(self):
+        tenant = _tenant(
+            billing_status="past_due", next_billing_date=timezone.localdate() - timedelta(days=1)
+        )
+        _payment_method(tenant)
+        return tenant
+
+    def test_three_copies_with_a_declined_card_charge_once(self):
+        tenant = self._due()
+
+        with _wompi_returns("DECLINED") as charge:
+            first = services.process_charge(tenant)
+            second = services.process_charge(tenant)
+            third = services.process_charge(tenant)
+
+        assert charge.call_count == 1
+        assert first.pk == second.pk == third.pk
+        assert Payment.objects.filter(tenant=tenant).count() == 1
+
+    def test_three_copies_with_a_wompi_error_charge_once(self):
+        tenant = self._due()
+
+        with patch.object(
+            services.wompi_service, "charge_payment_source", side_effect=RuntimeError("boom")
+        ) as charge:
+            for _ in range(3):
+                services.process_charge(tenant)
+
+        assert charge.call_count == 1
+        assert Payment.objects.filter(tenant=tenant, status=Payment.Status.ERROR).count() == 1
+
+    def test_retries_on_the_next_day(self):
+        tenant = self._due()
+
+        with _wompi_returns("DECLINED"):
+            services.process_charge(tenant)
+        # El intento de ayer no bloquea el de hoy.
+        Payment.objects.filter(tenant=tenant).update(created_at=timezone.now() - timedelta(days=1))
+
+        with _wompi_returns("APPROVED") as charge:
+            payment = services.process_charge(tenant)
+
+        charge.assert_called_once()
+        assert payment.status == Payment.Status.APPROVED
+
+    def test_charge_single_tenant_copies_do_not_recharge(self):
+        from billing import tasks
+
+        tenant = self._due()
+
+        with _wompi_returns("DECLINED") as charge:
+            results = [tasks.charge_single_tenant(str(tenant.id)) for _ in range(3)]
+
+        assert charge.call_count == 1
+        assert {r["status"] for r in results} == {Payment.Status.DECLINED}

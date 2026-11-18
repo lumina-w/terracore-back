@@ -11,7 +11,7 @@ USERS_URL = "/api/v1/auth/users/"
 COMPANIES_URL = "/api/v1/auth/companies/"
 ME_URL = "/api/v1/auth/users/me/"
 
-DIRECTORY_FIELDS = {"id", "code", "full_name", "role", "position", "is_active"}
+DIRECTORY_FIELDS = {"id", "code", "full_name", "role", "position", "is_active", "avatar"}
 
 
 def _client(user):
@@ -68,7 +68,7 @@ class TestUserListing:
 
         resp = _client(admin).get(USERS_URL)
 
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.data
         row = next(u for u in resp.data["results"] if u["email"] == "admin@equipo.com")
         assert row["phone"] == "3001112233"
         assert row["documento"] == "1032000000"
@@ -79,7 +79,7 @@ class TestUserListing:
 
         resp = _client(user).get(USERS_URL)
 
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.data
         assert len(resp.data["results"]) == 4
         for row in resp.data["results"]:
             assert set(row) == DIRECTORY_FIELDS
@@ -145,7 +145,11 @@ class TestMe:
 
         resp = _client(admin).patch(
             ME_URL,
-            {"farm_name": "Hacienda Nueva", "nombre_legal": "Hacienda Nueva SAS", "nit": "900999"},
+            {
+                "farm_name": "Hacienda Nueva",
+                "nombre_legal": "Hacienda Nueva SAS",
+                "nit": "900000999-7",
+            },
             format="json",
         )
 
@@ -154,7 +158,7 @@ class TestMe:
         company = tenant.companies.order_by("created_at").first()
         assert tenant.name == "Hacienda Nueva"
         assert company.nombre_legal == "Hacienda Nueva SAS"
-        assert company.nit == "900999"
+        assert company.nit == "900000999-7"
 
     def test_blank_nombre_legal_keeps_the_current_one(self, team):
         tenant, admin, *_ = team
@@ -190,6 +194,10 @@ class TestCreateUser:
                 "full_name": "Nuevo Operario",
                 "email": "nuevo@equipo.com",
                 "role": "operator",
+                "phone": "+57 3001234567",
+                "position": "Operario",
+                "documento_tipo": "CC",
+                "documento": "1032000000",
                 "date_joined": "2026-01-15",
             },
             format="json",
@@ -198,6 +206,30 @@ class TestCreateUser:
         assert resp.status_code == 201
         assert resp.data["invitation_sent"] in (True, False)
         assert resp.data["user"]["date_joined"].startswith("2026-01-15")
+
+
+class TestUpdateUserRequiredFields:
+    @pytest.mark.parametrize(
+        "field", ["full_name", "phone", "position", "documento_tipo", "documento"]
+    )
+    def test_blanking_a_required_field_is_rejected(self, team, field):
+        _, admin, _, _, vet = team
+
+        resp = _client(admin).patch(f"{USERS_URL}{vet.id}/", {field: "  "}, format="json")
+
+        assert resp.status_code == 400
+        assert field in resp.data["errors"]
+
+    def test_legacy_user_with_empty_profile_can_still_be_deactivated(self, team):
+        _, admin, operator, *_ = team
+
+        resp = _client(admin).patch(
+            f"{USERS_URL}{operator.id}/", {"is_active": False}, format="json"
+        )
+
+        assert resp.status_code == 200
+        operator.refresh_from_db()
+        assert operator.is_active is False
 
 
 class TestColaboradorOnSemilla:
@@ -209,6 +241,8 @@ class TestColaboradorOnSemilla:
         )
         return tenant, admin
 
+    # Checks a field the test client would otherwise fill in.
+    @pytest.mark.no_default_costs
     def test_create_without_role_does_not_make_a_colaborador(self, semilla):
         _, admin = semilla
 

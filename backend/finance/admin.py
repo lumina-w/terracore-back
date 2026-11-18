@@ -16,6 +16,7 @@ from .models import (
 class FinancialStatementAdmin(ReadOnlyModelAdmin):
     list_display = (
         "tenant",
+        "facility",
         "period_start",
         "period_end",
         "period_type",
