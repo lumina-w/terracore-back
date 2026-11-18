@@ -11,7 +11,7 @@ histórico que se lista, el consolidado o el de una sede: ver
 from calendar import monthrange
 from decimal import Decimal
 
-from django.db.models import Case, DecimalField, F, Q, Sum, When
+from django.db.models import DecimalField, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -24,10 +24,11 @@ from facilities.services import (
     scope_to_permitted_facilities,
 )
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply, Tool
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 from production.models import ProductionBatch
 
-from .models import FinancialStatement, LossRecord, LoteCost, Purchase
+from . import ledger
+from .models import Expense, FinancialStatement, LossRecord, LoteCost, Payment, Purchase, Sale
 
 _ZERO = Decimal("0")
 _DEC = DecimalField(max_digits=16, decimal_places=2)
@@ -58,91 +59,144 @@ _METHODOLOGY = (
     (
         "ingresos_mes",
         "semilla",
-        "Ingresos del mes",
-        "Suma de dos partes. Producción: cantidad x precio de venta de los lotes del mes "
-        "(un lote con precio 0 no suma). Animales: el valor de venta de los animales "
-        "vendidos con fecha de salida en el mes.",
+        "Ingresos del período",
+        "Suma de las ventas registradas con fecha en el período, a su precio real "
+        "(cantidad x precio unitario), más el valor de venta de los animales vendidos con "
+        "fecha de salida en el período. El precio de venta de un lote es un estimado: no "
+        "cuenta como ingreso.",
     ),
     (
         "gastos.animales",
         "semilla",
         "Compra de animales",
         "Suma del precio de compra de los animales cuya fecha de adquisición cae en el "
-        "mes. Un animal sin fecha de adquisición no cuenta. Un animal que nació en la "
+        "período. Un animal sin fecha de adquisición no cuenta. Un animal que nació en la "
         "finca y se registró con precio 0 no suma.",
     ),
     (
         "gastos.insumos",
         "semilla",
-        "Gasto en insumos",
-        {
-            "semilla": (
-                "Lo que pagaste cuando entró stock: cantidad x costo unitario del insumo "
-                "al crearlo (inventario inicial) y en cada entrada posterior, en el mes "
-                "en que se registró. Gastar o consumir el insumo en un lote o una vacuna "
-                "no lo vuelve a contar. Una entrada se devuelve restando si la inviertes."
-            ),
-            "profesional": (
-                "Total de las compras del mes, sin contar las canceladas. Las entradas de "
-                "stock no se suman aparte para no contar dos veces lo mismo que compraste."
-            ),
-        },
+        "Insumos consumidos",
+        "Insumos que salieron del stock en el período sin ir a un lote ni a un evento de "
+        "salud, a su costo unitario. Comprarlos no es un gasto: es un pago, y lo que "
+        "consume un lote entra en su costo.",
     ),
     (
         "gastos_salud_mes",
         "semilla",
         "Gastos de salud",
-        "Suma del costo de tratamiento de los registros de vacunación aplicados en el mes.",
+        "Suma del costo de los eventos de salud del período: los insumos consumidos más "
+        "el costo extra escrito en cada evento.",
     ),
     (
         "gastos.salud",
         "semilla",
         "Gastos de salud",
-        "Suma del costo de tratamiento de los registros de vacunación aplicados en el mes. "
-        "Si usaste un insumo del inventario, no repitas su costo aquí: ya se contó al "
-        "entrar el stock.",
+        "Suma del costo de los eventos de salud del período: los insumos consumidos más "
+        "el costo extra escrito en cada evento. Los honorarios y otros gastos ligados a un "
+        "evento cuentan en su propia categoría, una sola vez.",
     ),
     (
         "gastos.cultivos",
         "semilla",
         "Gastos de cultivos",
         "Costo de siembra + costo de mantenimiento de los cultivos cuya fecha de siembra "
-        "cae en el mes. Se reconoce completo en el mes de siembra, aunque el ciclo dure más.",
+        "cae en el período. Se reconoce completo en el mes de siembra, aunque el ciclo "
+        "dure más.",
     ),
     (
         "gastos.produccion",
         "semilla",
-        "Costos de producción",
-        "Suma del costo adicional registrado en los lotes de producción del mes (sin los "
-        "insumos, que ya se contaron al entrar el stock). Un lote con costo 0 no suma.",
+        "Costo de lo vendido",
+        "Costo de las unidades vendidas en el período, al costo por unidad de su lote. "
+        "El costo de un lote son los insumos que consumió, su costo adicional y los "
+        "gastos ligados a él (por ejemplo, un jornal de cosecha).",
+    ),
+    (
+        "gastos.personal",
+        "semilla",
+        "Gastos de personal",
+        "Salarios, jornales y pagos a contratistas con fecha en el período que no están "
+        "ligados a un lote. Las horas registradas no suman aparte: el pago ya cuenta aquí.",
+    ),
+    (
+        "gastos.otros",
+        "semilla",
+        "Otros gastos",
+        "Servicios veterinarios, diagnóstico, transporte, hospitalización y gastos "
+        "generales con fecha en el período que no están ligados a un lote.",
     ),
     (
         "gastos.total",
         "semilla",
         "Total de gastos",
         {
-            "semilla": "Compra de animales + insumos + salud + cultivos + producción.",
+            "semilla": (
+                "Compra de animales + insumos + salud + cultivos + costo de lo vendido + "
+                "personal + otros gastos."
+            ),
             "profesional": (
-                "Compra de animales + insumos + salud + cultivos + producción + "
-                "mantenimiento de herramientas."
+                "Compra de animales + insumos + salud + cultivos + costo de lo vendido + "
+                "personal + otros gastos + mantenimiento de herramientas."
             ),
             "enterprise": (
-                "Compra de animales + insumos + salud + cultivos + producción + "
-                "mantenimiento de herramientas + pérdidas."
+                "Compra de animales + insumos + salud + cultivos + costo de lo vendido + "
+                "personal + otros gastos + mantenimiento de herramientas + pérdidas."
             ),
         },
     ),
     (
         "utilidad_estimada",
         "semilla",
-        "Utilidad estimada",
-        "Ingresos del mes menos el total de gastos del mes.",
+        "Resultado de la operación",
+        "Ingresos del período menos el total de gastos del período.",
+    ),
+    (
+        "caja.cobros",
+        "semilla",
+        "Cobros",
+        "Abonos y pagos recibidos de ventas con fecha en el período, más la venta de los "
+        "animales que salieron en el período.",
+    ),
+    (
+        "caja.pagos",
+        "semilla",
+        "Pagos",
+        {
+            "semilla": "Pagos de gastos con fecha en el período, parciales o totales.",
+            "profesional": "Pagos de gastos y compras con fecha en el período, parciales o totales.",
+        },
+    ),
+    (
+        "caja.neto",
+        "semilla",
+        "Movimiento de caja",
+        "Cobros menos pagos del período. No es el resultado: una venta sin cobrar suma al "
+        "resultado y no a la caja.",
+    ),
+    (
+        "saldos.por_cobrar",
+        "semilla",
+        "Por cobrar",
+        "Lo que falta cobrar de las ventas hasta el último día del período.",
+    ),
+    (
+        "saldos.por_pagar",
+        "semilla",
+        "Por pagar",
+        {
+            "semilla": "Lo que falta pagar de los gastos hasta el último día del período.",
+            "profesional": (
+                "Lo que falta pagar de los gastos y de las compras no canceladas hasta el último "
+                "día del período."
+            ),
+        },
     ),
     (
         "valor_inventario",
         "semilla",
         "Valor del inventario",
-        "Suma de cantidad x costo unitario de los insumos vigentes hoy, sin " "importar el mes.",
+        "Suma de cantidad x costo unitario de los insumos vigentes hoy, sin importar el mes.",
     ),
     (
         "valor_hato",
@@ -159,17 +213,40 @@ _METHODOLOGY = (
         "aplica en Profesional y Enterprise, que incluyen el módulo Herramientas.",
     ),
     (
+        "valor_produccion",
+        "semilla",
+        "Producción en stock",
+        "Costo de producción de las unidades disponibles hoy en lotes vigentes, "
+        "al costo por unidad de cada lote. Sin importar el mes.",
+    ),
+    (
         "patrimonio_estimado",
         "semilla",
         "Patrimonio estimado",
-        "Inventario + hato + herramientas (esta última solo si tu plan incluye " "Herramientas).",
+        {
+            "semilla": "Inventario + hato + producción en stock.",
+            "profesional": "Inventario + hato + producción en stock + herramientas.",
+        },
+    ),
+    (
+        "horas_trabajadas",
+        "semilla",
+        "Horas registradas",
+        "Suma de las horas trabajadas registradas en Producción y Salud Animal del período. "
+        "Es un dato informativo: no suma aparte en gastos.",
+    ),
+    (
+        "entradas_inventario",
+        "semilla",
+        "Entradas de inventario",
+        "Valor de las entradas de insumos al stock en el período. Es un dato "
+        "informativo: solo cuenta como gasto cuando el insumo se consume.",
     ),
     (
         "gastos.herramientas",
         "profesional",
         "Mantenimiento de herramientas",
-        "Suma del costo de mantenimiento de las herramientas cuyo último "
-        "mantenimiento fue en el mes.",
+        "Suma del costo de cada mantenimiento de herramientas registrado con fecha del mes.",
     ),
     (
         "perdidas",
@@ -181,13 +258,17 @@ _METHODOLOGY = (
         "costos_fijos",
         "enterprise",
         "Costos fijos",
-        "Todavía no hay una fuente de datos para costos fijos: se muestra en 0.",
+        "Lo que se paga aunque la producción cambie: salarios, gastos generales y "
+        "mantenimiento de herramientas del mes. Es una parte del total de gastos, "
+        "no se suma otra vez.",
     ),
     (
         "costos_variables",
         "enterprise",
         "Costos variables",
-        "Todavía no hay una fuente de datos para costos variables: se muestra en 0.",
+        "El resto de los gastos del mes, que suben o bajan con la producción "
+        "(animales, cultivos, salud, insumos, lotes, jornales y servicios), sin "
+        "las pérdidas. Es una parte del total de gastos, no se suma otra vez.",
     ),
 )
 
@@ -275,35 +356,6 @@ def _live(model, tenant):
     return model.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
 
 
-def _stock_entry_expenses(tenant, period_start, period_end, facility, user):
-    """Gasto en insumos de Semilla: lo pagado cuando entra stock.
-
-    Cada movimiento con `unit_cost` es dinero: una entrada (inventario inicial,
-    reposición) suma `cantidad x unit_cost` en el mes en que se registró, y la
-    inversión de una entrada con costo (salida con `unit_cost`) lo resta. Consumir el
-    insumo en un lote o una vacuna es una salida sin costo: no vuelve a ser gasto.
-    Un insumo borrado (suave) deja de contar, como en el resto del P&L.
-    """
-    amount = F("cantidad") * F("unit_cost")
-    movements = _scope(
-        StockMovement.objects.for_tenant(tenant).filter(
-            supply__deleted_at__isnull=True,
-            unit_cost__isnull=False,
-            created_at__date__range=(period_start, period_end),
-        ),
-        facility,
-        user,
-        field="supply__facility",
-    )
-    signed = Case(
-        When(tipo=StockMovement.Tipo.ENTRADA, then=amount),
-        When(tipo=StockMovement.Tipo.SALIDA, then=-amount),
-        default=_ZERO,
-        output_field=_DEC,
-    )
-    return _sum(movements, signed)
-
-
 def build_statement_data(tenant, period_start, period_end, plan_level, facility=None, user=None):
     """
     Calcula todos los campos del P&L para el período. Solo puebla el detalle
@@ -321,22 +373,16 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     )
     is_enterprise = plan_level == FinancialStatement.PlanLevel.ENTERPRISE
 
-    batches = _scope(
-        _live(ProductionBatch, tenant).filter(
-            date__range=(period_start, period_end), sale_price__isnull=False
-        ),
-        facility,
-        user,
+    # Revenue: only registered sales, at their real price, in the month of
+    # their date. The batch's `sale_price` is an estimate, never revenue.
+    sales = _scope(
+        _live(Sale, tenant).filter(date__range=(period_start, period_end)), facility, user
     )
-    production_revenue = _sum(batches, F("quantity") * F("sale_price"))
+    production_revenue = _sum(sales, "total")
     revenue_by_product = {
-        row["product_type"]: str(row["total"])
-        for row in batches.values("product_type").annotate(
-            total=Coalesce(
-                Sum(F("quantity") * F("sale_price"), output_field=_DEC),
-                _ZERO,
-                output_field=_DEC,
-            )
+        row["product"]: str(row["total_sum"])
+        for row in sales.values("product").annotate(
+            total_sum=Coalesce(Sum("total", output_field=_DEC), _ZERO, output_field=_DEC)
         )
     }
 
@@ -353,7 +399,9 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         "sale_value",
     )
     if animal_sales:
-        revenue_by_product["animales"] = str(animal_sales)
+        revenue_by_product["animales"] = str(
+            Decimal(revenue_by_product.get("animales", "0")) + animal_sales
+        )
     revenue_total = production_revenue + animal_sales
 
     # Compra de animales: el precio cuenta en el mes de la fecha de adquisición (el
@@ -378,27 +426,77 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         + Coalesce("maintenance_cost", _ZERO, output_field=_DEC),
     )
 
-    # Costos de producción: el costo adicional de los lotes del mes (los insumos ya
-    # se gastaron al entrar al stock). Cuenta desde Semilla.
-    production_costs = _sum(
+    # Cost of sales: the batch cost of the units sold in the month. A batch's
+    # supplies and linked expenses wait in its cost until it is sold.
+    production_costs = ledger.cost_of_sales(sales)
+
+    # Expenses not linked to a batch, in the month of their date.
+    expenses = _scope(
+        _live(Expense, tenant).filter(date__range=(period_start, period_end), batch__isnull=True),
+        facility,
+        user,
+    )
+    personnel_expenses = _sum(expenses.filter(category__in=Expense.PERSONNEL), "amount")
+    other_expenses = _sum(expenses.exclude(category__in=Expense.PERSONNEL), "amount")
+
+    # Health events take the facility the animal was in that day; the older
+    # records without one fall back to the animal's.
+    events = _live(VaccineRecord, tenant).filter(applied_at__date__range=(period_start, period_end))
+    if facility is not None:
+        events = events.filter(
+            Q(facility=facility) | Q(facility__isnull=True, animal__facility=facility)
+        )
+    allowed = permitted_facility_ids(user)
+    if allowed is not None:
+        events = events.filter(
+            Q(facility_id__in=allowed) | Q(facility__isnull=True, animal__facility_id__in=allowed)
+        )
+    health_expenses = ledger.health_expenses(events)
+
+    # Supplies consumed outside a batch or a health event, at their unit cost.
+    supply_expenses = ledger.consumption_expense(
         _scope(
-            _live(ProductionBatch, tenant).filter(
-                date__range=(period_start, period_end), cost__isnull=False
+            StockMovement.objects.for_tenant(tenant).filter(
+                created_at__date__range=(period_start, period_end)
             ),
             facility,
             user,
-        ),
-        "cost",
+            field="supply__facility",
+        )
     )
 
-    # La vacuna hereda la sede del animal: no tiene una propia (ver dashboard).
-    vaccines = _scope(
-        _live(VaccineRecord, tenant).filter(applied_at__date__range=(period_start, period_end)),
+    # Cash: collections minus payments of the month. An animal sold on exit is
+    # collected on its exit date.
+    payments = _scope(
+        ledger.live_payments(
+            Payment.objects.for_tenant(tenant).filter(date__range=(period_start, period_end))
+        ),
         facility,
         user,
-        field="animal__facility",
     )
-    health_expenses = _sum(vaccines, "treatment_cost")
+    cash_in = _sum(payments.filter(direction=Payment.Direction.COBRO), "amount") + animal_sales
+    cash_out = _sum(payments.filter(direction=Payment.Direction.PAGO), "amount")
+
+    # Balances still owed at the end of the period.
+    receivable = ledger.outstanding(
+        _scope(_live(Sale, tenant).filter(date__lte=period_end), facility, user),
+        "sale",
+        "total",
+        until=period_end,
+    )
+    payable = ledger.outstanding(
+        _scope(_live(Expense, tenant).filter(date__lte=period_end), facility, user),
+        "expense",
+        "amount",
+        until=period_end,
+    ) + ledger.outstanding(
+        ledger.payable_purchases(
+            _scope(_live(Purchase, tenant).filter(date__lte=period_end), facility, user)
+        ),
+        "purchase",
+        "total_amount",
+        until=period_end,
+    )
 
     # Patrimonio: valuación actual del stock, no acotada al período.
     inventory_value = _sum(
@@ -422,7 +520,12 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         ),
         "purchase_price",
     )
-    estimated_equity = inventory_value + tools_value + livestock_value
+    # Same definition as the summary's `patrimonio_estimado` (see `_METHODOLOGY`):
+    # the persisted row and `/finance/summary/` must report the same equity.
+    production_stock_value = _production_stock_value(
+        _scope(_live(ProductionBatch, tenant), facility, user)
+    )
+    estimated_equity = inventory_value + tools_value + livestock_value + production_stock_value
 
     data = {
         "period_start": period_start,
@@ -438,8 +541,14 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         "tools_value": tools_value,
         "livestock_value": livestock_value,
         "estimated_equity": estimated_equity,
-        "supply_expenses": _stock_entry_expenses(tenant, period_start, period_end, facility, user),
+        "supply_expenses": supply_expenses,
         "production_costs": production_costs,
+        "personnel_expenses": personnel_expenses,
+        "other_expenses": other_expenses,
+        "cash_in": cash_in,
+        "cash_out": cash_out,
+        "receivable": receivable,
+        "payable": payable,
         "tool_expenses": _ZERO,
         "fixed_costs": _ZERO,
         "variable_costs": _ZERO,
@@ -448,27 +557,18 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     }
 
     if is_pro:
-        # En Profesional+ el gasto en insumos son las compras del período
-        # (Purchase.total_amount): las entradas de stock no se suman aparte para no
-        # contar dos veces lo mismo.
-        purchases = _scope(
-            _live(Purchase, tenant)
-            .filter(date__range=(period_start, period_end))
-            .exclude(status=Purchase.Status.CANCELADA),
-            facility,
-            user,
-        )
-        data["supply_expenses"] = _sum(purchases, "total_amount")
+        # Every maintenance counts in the period it happened, not only a tool's last one.
         data["tool_expenses"] = _sum(
             _scope(
-                _live(Tool, tenant).filter(
-                    last_maintenance__range=(period_start, period_end),
-                    maintenance_cost__isnull=False,
+                _live(ToolMaintenance, tenant).filter(
+                    date__range=(period_start, period_end),
+                    tool__deleted_at__isnull=True,
                 ),
                 facility,
                 user,
+                field="tool__facility",
             ),
-            "maintenance_cost",
+            "cost",
         )
 
     if is_enterprise:
@@ -480,8 +580,15 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
             ),
             "estimated_value",
         )
-        # fixed_costs / variable_costs no tienen fuente de datos todavía
-        # (no hay modelo de estructura de costos). Quedan en 0, editables a futuro.
+        salaries = _sum(expenses.filter(category=Expense.Category.SALARIO), "amount")
+        general = _sum(expenses.filter(category=Expense.Category.GENERAL), "amount")
+        # Strings: it is stored in a JSONField, which does not take Decimal.
+        data["cost_structure"] = {
+            "salarios": str(salaries),
+            "gastos_generales": str(general),
+            "mantenimiento_herramientas": str(data["tool_expenses"]),
+        }
+        data["fixed_costs"] = salaries + general + data["tool_expenses"]
 
     expenses_total = (
         data["animal_expenses"]
@@ -489,14 +596,76 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         + data["health_expenses"]
         + data["supply_expenses"]
         + data["production_costs"]
+        + data["personnel_expenses"]
+        + data["other_expenses"]
         + data["tool_expenses"]
-        + data["fixed_costs"]
-        + data["variable_costs"]
         + data["loss_total"]
     )
     data["expenses_total"] = expenses_total
+    if is_enterprise:
+        # Fixed and variable split the expenses (losses apart); they are not added again.
+        data["variable_costs"] = expenses_total - data["fixed_costs"] - data["loss_total"]
     data["net_profit"] = revenue_total - expenses_total
     return data
+
+
+def _production_stock_value(batches):
+    """Production cost of the units still available today in the given batches."""
+    value = _ZERO
+    for batch in batches:
+        if (batch.quantity or 0) <= 0:
+            continue
+        avail = ledger.available_quantity(batch)
+        if avail > 0:
+            value += avail * ledger.batch_unit_cost(batch)
+    return ledger.money(value)
+
+
+def summary_extra_metrics(tenant, period_start, period_end, facility=None, user=None):
+    """Métricas adicionales del Resumen para Semilla que no alteran el P&L persistido."""
+    batches = _scope(_live(ProductionBatch, tenant), facility, user)
+    production_stock_value = _production_stock_value(batches)
+
+    production_hours = _sum(
+        batches.filter(date__range=(period_start, period_end)),
+        "hours_worked",
+    )
+    health_events = _live(VaccineRecord, tenant).filter(
+        applied_at__date__range=(period_start, period_end)
+    )
+    if facility is not None:
+        health_events = health_events.filter(
+            Q(facility=facility) | Q(facility__isnull=True, animal__facility=facility)
+        )
+    allowed = permitted_facility_ids(user)
+    if allowed is not None:
+        health_events = health_events.filter(
+            Q(facility_id__in=allowed) | Q(facility__isnull=True, animal__facility_id__in=allowed)
+        )
+    # Both operational modules are the source of work: manual finance logs are
+    # reconciliation records and must not be added here a second time.
+    hours_worked = production_hours + _sum(health_events, "hours_worked")
+
+    inventory_entries = _sum(
+        _scope(
+            StockMovement.objects.for_tenant(tenant).filter(
+                tipo=StockMovement.Tipo.ENTRADA,
+                supply__deleted_at__isnull=True,
+                created_at__date__range=(period_start, period_end),
+            ),
+            facility,
+            user,
+            field="supply__facility",
+        ),
+        F("cantidad")
+        * Coalesce("unit_cost", "applied_unit_cost", "supply__unit_cost", _ZERO, output_field=_DEC),
+    )
+
+    return {
+        "valor_produccion": ledger.money(production_stock_value),
+        "horas_trabajadas": hours_worked,
+        "entradas_inventario": ledger.money(inventory_entries),
+    }
 
 
 def generate_statement(
@@ -646,7 +815,9 @@ def deny_unreadable_statement(user):
 
 
 def _supplies_cost(batch):
-    """Suma quantity × unit_cost de cada insumo en supplies_used (JSON)."""
+    """Suma quantity × unit_cost de cada insumo en supplies_used (JSON), al costo
+    aplicado al consumir (`unit_cost` de la línea) o, en líneas anteriores, al
+    costo actual del insumo."""
     items = [item for item in (batch.supplies_used or []) if isinstance(item, dict)]
 
     # Resolve every referenced supply in one query instead of one per item. The
@@ -670,10 +841,12 @@ def _supplies_cost(batch):
             qty = Decimal(str(item.get("quantity") or 0))
         except TypeError, ValueError:
             continue
+        # The cost frozen on the line when it was consumed wins; the supply's
+        # current cost only prices a line saved before costs were frozen.
         supply_id = item.get("supply_id")
-        unit_cost = unit_costs.get(str(supply_id)) if supply_id else None
-        if unit_cost is None:
-            unit_cost = item.get("unit_cost")
+        unit_cost = item.get("unit_cost")
+        if unit_cost is None and supply_id:
+            unit_cost = unit_costs.get(str(supply_id))
         if unit_cost is None:
             continue
         total += qty * Decimal(str(unit_cost))
@@ -681,22 +854,28 @@ def _supplies_cost(batch):
 
 
 def compute_lote_cost(batch):
-    """Devuelve el dict de campos calculados para un ProductionBatch."""
+    """Devuelve el dict de campos calculados para un ProductionBatch.
+
+    Batch cost = supplies consumed + the expenses linked to it (personnel in
+    `labor_cost`, the rest plus `batch.cost` in `other_cost`). Revenue is what
+    its sales brought in; until something is sold, the projected price
+    (`sale_price`) stands in so the over-budget alert still has a reference.
+    """
+    from .ledger import batch_expenses
+
     supplies_cost = _supplies_cost(batch)
-    # health_cost queda en 0: no hay relación en el modelo entre VaccineRecord y
-    # ProductionBatch (los animales se vacunan, los lotes se producen), así que no
-    # se puede imputar costo de salud a un lote. Editable a futuro si se crea el vínculo.
+    # Sin vínculo entre un evento de salud y un lote: los animales se atienden,
+    # los lotes se producen.
     health_cost = _ZERO
-    labor_cost = _ZERO  # sin tarifa por hora definida: `hours_worked` es solo informativo
-    # El costo adicional que se escribe en el lote (`batch.cost`: mano de obra,
-    # transporte...) va en `other_cost`; los insumos van en `supplies_cost`. Es la
-    # misma base que el P&L (`production_costs`) más el consumo de insumos, que el
-    # P&L ya gastó al entrar el stock.
-    other_cost = Decimal(str(batch.cost)) if batch.cost is not None else _ZERO
+    linked_personnel, linked_other = batch_expenses(batch) if batch.pk else (_ZERO, _ZERO)
+    labor_cost = linked_personnel
+    other_cost = (Decimal(str(batch.cost)) if batch.cost is not None else _ZERO) + linked_other
     total_cost = supplies_cost + labor_cost + health_cost + other_cost
 
     revenue = _ZERO
-    if batch.sale_price is not None and batch.quantity is not None:
+    if batch.pk:
+        revenue = _sum(batch.sales.filter(deleted_at__isnull=True), "total")
+    if not revenue and batch.sale_price is not None and batch.quantity is not None:
         revenue = Decimal(str(batch.quantity)) * Decimal(str(batch.sale_price))
 
     margin = revenue - total_cost
@@ -734,7 +913,7 @@ def generate_lote_cost(batch):
 def crop_profitability(tenant, facility=None, user=None):
     """Una fila por cultivo vigente: lo que dejó el cultivo menos lo que costó.
 
-    - `ingresos`: cantidad x precio de venta de los lotes de producción vigentes que
+    - `ingresos`: las ventas registradas de los lotes de producción vigentes que
       apuntan al cultivo (`ProductionBatch.crop`), de toda la vida del cultivo.
     - `costos`: costo de siembra + costo de mantenimiento + insumos consumidos en esos
       lotes (`supplies_used`, a su costo unitario). Los insumos son un costo
@@ -749,14 +928,21 @@ def crop_profitability(tenant, facility=None, user=None):
     for batch in batches:
         batches_by_crop.setdefault(batch.crop_id, []).append(batch)
 
+    # Revenue: the registered sales of the crop's batches, at their real price.
+    sales_by_batch = {
+        row["batch_id"]: row["t"]
+        for row in _live(Sale, tenant)
+        .filter(batch__crop_id__in=[c.pk for c in crops])
+        .values("batch_id")
+        .annotate(t=Sum("total"))
+    }
     rows = []
     for crop in crops:
         linked = batches_by_crop.get(crop.pk, [])
         revenue = _ZERO
         supplies = _ZERO
         for batch in linked:
-            if batch.sale_price is not None and batch.quantity is not None:
-                revenue += Decimal(str(batch.quantity)) * Decimal(str(batch.sale_price))
+            revenue += sales_by_batch.get(batch.pk) or _ZERO
             supplies += _supplies_cost(batch)
         planting = crop.planting_cost or _ZERO
         maintenance = crop.maintenance_cost or _ZERO
@@ -776,6 +962,55 @@ def crop_profitability(tenant, facility=None, user=None):
                 "total_cost": costs,
                 "profit": profit,
                 "margin_pct": margin_pct,
+            }
+        )
+    return rows
+
+
+# ── Rentabilidad por animal ───────────────────────────────────────────────
+
+
+def animal_profitability(tenant, facility=None, user=None):
+    """Una fila por animal vendido, con sus costos de compra y salud.
+
+    La producción del animal y su alimentación no entran: esos registros no se
+    vinculan a un animal individual. Es el mismo contrato que usa el cálculo
+    local para mantener disponibles las cifras fuera de línea.
+    """
+    animals = (
+        _scope(_live(Animal, tenant), facility, user)
+        .filter(exit_reason=Animal.ExitReason.VENTA)
+        .order_by("-exited_at", "code")
+    )
+    events = list(
+        _live(VaccineRecord, tenant).filter(animal_id__in=[animal.pk for animal in animals])
+    )
+    event_costs = ledger.health_event_costs(events)
+    health_by_animal = {}
+    for event in events:
+        health_by_animal[event.animal_id] = (
+            health_by_animal.get(event.animal_id, _ZERO) + event_costs[event.pk]["direct"]
+        )
+    rows = []
+    for animal in animals:
+        revenue = animal.sale_value or _ZERO
+        purchase = animal.purchase_price or _ZERO
+        health = health_by_animal.get(animal.pk, _ZERO)
+        total = purchase + health
+        profit = revenue - total
+        rows.append(
+            {
+                "animal": animal,
+                "revenue": revenue,
+                "purchase_cost": purchase,
+                "health_cost": health,
+                "total_cost": total,
+                "profit": profit,
+                "margin_pct": (
+                    (profit / revenue * Decimal("100")).quantize(Decimal("0.01"))
+                    if revenue > _ZERO
+                    else None
+                ),
             }
         )
     return rows

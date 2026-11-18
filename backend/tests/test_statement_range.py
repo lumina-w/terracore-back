@@ -76,7 +76,7 @@ def _seed(plan):
             tenant=tenant,
             facility=fac,
             code=f"C{i}",
-            type="maiz",
+            type="cereales",
             area_hectares=1,
             planting_date=day,
             planting_cost=100 + i,

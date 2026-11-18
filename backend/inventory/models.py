@@ -2,6 +2,7 @@ import uuid
 
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower
 
 from core.mixins import SyncFieldsMixin
 from core.models import Tenant
@@ -39,17 +40,41 @@ class Supply(SyncFieldsMixin, models.Model):
     min_quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     unit = models.CharField(max_length=50)
     supplier = models.CharField(max_length=255, blank=True)
+    # Lugar dentro de la sede (bodega, estante). Obligatorio al crear (serializer).
+    location = models.CharField(max_length=255, blank=True, default="")
     last_purchase = models.DateField(null=True, blank=True)
     unit_cost = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True, help_text="Costo por unidad (COP)"
     )
     nota = models.TextField(blank=True, default="")
+    # Presentation equivalence: how much of `content_unit` one `unit` holds
+    # (1 caja = 200 ml). A vaccine or medication bought in boxes and applied in ml
+    # needs it so the dose can be discounted in the stock's own unit
+    # (`inventory.units.dose_to_stock`). Empty when the stock is kept in the
+    # dose's unit.
+    content_per_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        help_text="Contenido de cada unidad del stock, en content_unit (1 caja = 200 ml)",
+    )
+    content_unit = models.CharField(max_length=20, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 
     class Meta:
         db_table = "supplies"
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "facility",
+                condition=models.Q(deleted_at__isnull=True),
+                name="supply_facility_name_live_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -104,6 +129,18 @@ class StockMovement(models.Model):
         blank=True,
         help_text="Costo por unidad pagado en este movimiento; solo si es un gasto (COP)",
     )
+    # Cost per unit charged to what consumed the supply (a production batch), frozen
+    # when the consumption is recorded: a later price change does not move it.
+    # Unlike `unit_cost` it is not an expense of its own.
+    applied_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # The batch that consumed (or returned) the stock, when there is one.
+    batch = models.ForeignKey(
+        "production.ProductionBatch",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
@@ -156,12 +193,56 @@ class Tool(SyncFieldsMixin, models.Model):
         blank=True,
         help_text="Costo de último mantenimiento (COP)",
     )
+    created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()
 
     class Meta:
         db_table = "tools"
         ordering = ["name"]
+        constraints = [
+            # Like Animal: a deleted tool frees its code, and a tool with no code
+            # (the field is optional) never collides.
+            models.UniqueConstraint(
+                fields=["tenant", "code"],
+                condition=models.Q(deleted_at__isnull=True) & ~models.Q(code=""),
+                name="tool_tenant_code_live_uniq",
+            ),
+        ]
 
     def __str__(self):
         return self.name
+
+
+class ToolMaintenance(SyncFieldsMixin, models.Model):
+    """One maintenance of a tool: its date and cost (Profesional and above).
+
+    Every maintenance stays, so the tool expense of Finanzas counts each one in
+    the period it happened. `Tool.last_maintenance` and `Tool.maintenance_cost`
+    remain as the summary of the latest live one (`refresh_tool_summary`).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="tool_maintenances")
+    tool = models.ForeignKey(Tool, on_delete=models.CASCADE, related_name="maintenances")
+    date = models.DateField()
+    cost = models.DecimalField(max_digits=12, decimal_places=2, help_text="Costo (COP)")
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = TenantManager()
+
+    class Meta:
+        db_table = "tool_maintenances"
+        ordering = ["-date", "-created_at"]
+        indexes = [models.Index(fields=["tenant", "date"], name="tool_maint_tenant_date_idx")]
+
+    def __str__(self):
+        return f"{self.tool_id} {self.date}"

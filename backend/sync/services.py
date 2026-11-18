@@ -26,7 +26,7 @@ from core.audit import log_action
 from core.models import Tenant
 from crops.models import Crop
 from crops.services import reconcile_code
-from facilities.models import Facility
+from facilities.models import Facility, Location
 from facilities.services import (
     FACILITY_REQUIRED_CODE,
     FACILITY_REQUIRED_MSG,
@@ -34,12 +34,13 @@ from facilities.services import (
     permitted_facility_ids,
     scope_to_permitted_facilities,
 )
-from finance.models import LossRecord, Purchase, Supplier
+from finance.models import Expense, LossRecord, Payment, Purchase, Sale, Supplier, Worker, WorkLog
 from health.models import VaccineRecord
-from health.services import discount_vaccine_stock, return_vaccine_stock
-from inventory.models import StockMovement, Supply, Tool
+from health.services import apply_health_event, return_vaccine_supply, undo_health_event
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.services import refresh_tool_summary
 from notifications.activity import activity_batch, current_batch
-from production.models import ProductionBatch
+from production.models import BatchMovement, ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
     consume_supply_for_batch,
@@ -52,24 +53,40 @@ from production.services import (
 from .serializers import (
     AnimalSyncSerializer,
     AnimalSyncWriteSerializer,
+    BatchMovementSyncSerializer,
+    BatchMovementSyncWriteSerializer,
     CropSyncSerializer,
     CropSyncWriteSerializer,
+    ExpenseSyncSerializer,
+    ExpenseSyncWriteSerializer,
     FacilitySyncSerializer,
     FacilitySyncWriteSerializer,
+    LocationSyncSerializer,
+    LocationSyncWriteSerializer,
     LossRecordSyncSerializer,
     LossRecordSyncWriteSerializer,
+    PaymentSyncSerializer,
+    PaymentSyncWriteSerializer,
     ProductionBatchSyncSerializer,
     ProductionBatchSyncWriteSerializer,
     PurchaseSyncSerializer,
     PurchaseSyncWriteSerializer,
+    SaleSyncSerializer,
+    SaleSyncWriteSerializer,
     SupplierSyncSerializer,
     SupplierSyncWriteSerializer,
     SupplySyncSerializer,
     SupplySyncWriteSerializer,
+    ToolMaintenanceSyncSerializer,
+    ToolMaintenanceSyncWriteSerializer,
     ToolSyncSerializer,
     ToolSyncWriteSerializer,
     VaccineRecordSyncSerializer,
     VaccineRecordSyncWriteSerializer,
+    WorkerSyncSerializer,
+    WorkerSyncWriteSerializer,
+    WorkLogSyncSerializer,
+    WorkLogSyncWriteSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,34 +123,23 @@ def _plain_quantity(value):
 
 
 def _discount_vaccine_stock(ctx, record):
-    """Lo mismo que el create REST de vacunas (`discount_vaccine_stock`): el
-    insumo aplicado (`supply_used`) y la dosis se descuentan al crear el
-    registro, con sus movimientos de salida, en el savepoint del alta. Sin stock
-    para `supply_used`, `ValidationError` sobre `quantity_used` y el registro
-    tampoco se crea, ni se descuenta la dosis.
-
-    La dosis nunca bloquea: si su insumo no alcanza, el registro se acepta, no
-    se descuenta nada por ella y el push lo dice en `warnings`, que es el
-    `dose_decreased` del create REST. Un historial importado sin conexión
-    (`skip_dose_discount`) no descuenta la dosis.
-
-    Solo corre al crear: un push reenviado encuentra el id y entra como update,
-    así que nada se descuenta dos veces."""
-    skip_dose = getattr(record, "skip_dose_discount", False)
-    _supply, dose = discount_vaccine_stock(
-        ctx.tenant, record, ctx.user, discount_dose=not skip_dose
-    )
+    """Lo mismo que el create REST de vacunas: el insumo aplicado se descuenta al
+    crear el registro, con su movimiento de salida. Sin stock, `ValidationError`
+    sobre `quantity_used` y el registro tampoco se crea. Also the product dose,
+    the next-dose link and a status change (`apply_health_event`)."""
+    _, dose = apply_health_event(ctx.tenant, record, ctx.user)
     if dose and dose.get("reason") == "insufficient_stock":
+        event = "El tratamiento" if record.event_type == "tratamiento" else "La vacunación"
         ctx.warnings.append(
             {
                 "model": "vaccine_records",
                 "id": str(record.pk),
                 "code": DOSE_NOT_DISCOUNTED_CODE,
                 "detail": (
-                    f"La vacunación se registró, pero la dosis no se descontó de "
+                    f"{event} se registró, pero la dosis no se descontó de "
                     f"'{dose['supply_name']}': tienes {_plain_quantity(dose['available'])} "
-                    f"{dose['unit']} y la dosis usa {_plain_quantity(dose['requested'])} "
-                    f"{dose['unit']}. Ajusta el stock en Insumos."
+                    f"{dose['unit']} y la dosis usa "
+                    f"{_plain_quantity(dose['requested'])} {dose['unit']}. Ajusta el stock en Insumos."
                 ),
                 "dose_decreased": dose,
             }
@@ -158,7 +164,8 @@ def _return_vaccine_stock(ctx, record):
     `_apply_record` la llama con el registro bloqueado y todavía vivo: un
     segundo borrado del mismo registro lo encuentra ya borrado y se acepta sin
     devolver otra vez."""
-    return_vaccine_stock(ctx.tenant, record, ctx.user)
+    return_vaccine_supply(ctx.tenant, record, ctx.user)
+    undo_health_event(ctx.tenant, record, ctx.user)
 
 
 def _consume_batch_supplies(ctx, batch):
@@ -205,6 +212,8 @@ def _settle_batch_supplies(ctx, batch, validated):
     había. Un push reenviado no mueve nada: o llega con la `version` de antes y
     es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
     diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    if batch.voided_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado: ya no se puede editar."]})
     if "supplies_used" in validated:
         settle_batch_supplies(
             ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
@@ -218,8 +227,43 @@ def _return_batch_supplies(ctx, batch):
 
     `_apply_record` la llama con el lote bloqueado y todavía vivo: un segundo
     borrado del mismo lote lo encuentra ya borrado y se acepta sin devolver
-    otra vez, y uno con `version` vieja es un conflicto que no llega aquí."""
-    return_batch_supplies(ctx.tenant, batch, ctx.user)
+    otra vez, y uno con `version` vieja es un conflicto que no llega aquí. Un
+    lote anulado ya devolvió sus insumos."""
+    if batch.voided_at is None:
+        return_batch_supplies(ctx.tenant, batch, ctx.user)
+
+
+def _rename_location_everywhere(ctx, location, validated):
+    """Renaming or moving a place offline renames or moves its records, as REST does."""
+    from facilities.services import apply_location_change
+
+    apply_location_change(location, validated.get("name"), validated.get("facility"))
+
+
+def _check_batch_movement(ctx, movement):
+    """The same rules as `record_batch_movement` for an exit or an adjustment
+    pushed offline: the batch is not voided, an exit fits in what is left and an
+    adjustment does not leave it below zero. Then the batch status follows."""
+    from finance.ledger import available_quantity
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.select_for_update().get(pk=movement.batch_id)
+    if batch.voided_at is not None or batch.deleted_at is not None:
+        raise ValidationError({"detail": ["El lote está anulado o eliminado: no admite salidas."]})
+    if available_quantity(batch) < 0:
+        raise ValidationError(
+            {"quantity": [f"La salida supera lo que queda del lote {batch.batch_code}."]}
+        )
+    refresh_batch_status(batch)
+
+
+def _refresh_movement_batch(ctx, movement):
+    from production.services import refresh_batch_status
+
+    batch = ProductionBatch.objects.filter(pk=movement.batch_id).first()
+    if batch is not None and batch.deleted_at is None:
+        # The movement row is still live here: the status follows once it is gone.
+        transaction.on_commit(lambda: refresh_batch_status(batch))
 
 
 def _stock_decimal(record, name):
@@ -481,6 +525,16 @@ SYNC_MODELS = (
         create_guard=_facility_limit_rejection,
         after_delete=_drop_facility_permissions,
     ),
+    # A place goes after its facility and before the records that name it.
+    SyncModel(
+        key="locations",
+        model=Location,
+        read_serializer=LocationSyncSerializer,
+        write_serializer=LocationSyncWriteSerializer,
+        audit_name="Location",
+        duplicate_error={"name": ["Ya existe una ubicación con ese nombre en esta sede."]},
+        before_update=_rename_location_everywhere,
+    ),
     SyncModel(
         key="animals",
         model=Animal,
@@ -504,7 +558,7 @@ SYNC_MODELS = (
         read_serializer=SupplySyncSerializer,
         write_serializer=SupplySyncWriteSerializer,
         audit_name="Supply",
-        duplicate_error={"code": ["Ya existe un insumo con este código."]},
+        duplicate_error={"name": ["Ya existe un insumo con ese nombre en esta sede."]},
         after_create=_record_initial_stock,
         after_update=_apply_offline_stock,
         stale_update=_apply_stale_stock,
@@ -518,6 +572,24 @@ SYNC_MODELS = (
         audit_name="Tool",
         duplicate_error={"code": ["Ya existe una herramienta con este código."]},
         allowed_plans=_PROFESSIONAL_PLANS,
+    ),
+    # After its tool. Each change moves the tool's last maintenance and cost, the
+    # same as the REST endpoint does.
+    SyncModel(
+        key="tool_maintenances",
+        model=ToolMaintenance,
+        read_serializer=ToolMaintenanceSyncSerializer,
+        write_serializer=ToolMaintenanceSyncWriteSerializer,
+        audit_name="ToolMaintenance",
+        duplicate_error={"detail": ["No se pudo guardar este mantenimiento."]},
+        facility_field="tool__facility",
+        creator_field="created_by",
+        allowed_plans=_PROFESSIONAL_PLANS,
+        after_create=lambda ctx, maintenance: refresh_tool_summary(maintenance.tool),
+        after_update=lambda ctx, maintenance, record: refresh_tool_summary(maintenance.tool),
+        after_delete=lambda ctx, maintenance: transaction.on_commit(
+            lambda: refresh_tool_summary(maintenance.tool)
+        ),
     ),
     SyncModel(
         key="suppliers",
@@ -537,9 +609,22 @@ SYNC_MODELS = (
         audit_name="ProductionBatch",
         duplicate_error={"batch_code": ["Ya existe un lote con este código."]},
         has_responsible=True,
+        prefetch=("animals",),
         after_create=_consume_batch_supplies,
         before_update=_settle_batch_supplies,
         after_delete=_return_batch_supplies,
+    ),
+    SyncModel(
+        key="batch_movements",
+        model=BatchMovement,
+        read_serializer=BatchMovementSyncSerializer,
+        write_serializer=BatchMovementSyncWriteSerializer,
+        audit_name="BatchMovement",
+        duplicate_error={"detail": ["No se pudo guardar esta salida."]},
+        facility_field="batch__facility",
+        creator_field="created_by",
+        after_create=_check_batch_movement,
+        after_delete=_refresh_movement_batch,
     ),
     SyncModel(
         key="vaccine_records",
@@ -561,9 +646,55 @@ SYNC_MODELS = (
         write_serializer=PurchaseSyncWriteSerializer,
         audit_name="Purchase",
         duplicate_error={"detail": ["No se pudo guardar esta compra."]},
-        allowed_plans=_PROFESSIONAL_PLANS,
         creator_field="created_by",
         prefetch=("items",),
+        allowed_plans=_PROFESSIONAL_PLANS,
+    ),
+    # Semilla money records. A worker goes before what names it, and a payment
+    # after the sale, expense or purchase it settles.
+    SyncModel(
+        key="workers",
+        model=Worker,
+        read_serializer=WorkerSyncSerializer,
+        write_serializer=WorkerSyncWriteSerializer,
+        audit_name="Worker",
+        duplicate_error={"detail": ["No se pudo guardar este trabajador."]},
+    ),
+    SyncModel(
+        key="sales",
+        model=Sale,
+        read_serializer=SaleSyncSerializer,
+        write_serializer=SaleSyncWriteSerializer,
+        audit_name="Sale",
+        duplicate_error={"detail": ["No se pudo guardar esta venta."]},
+        creator_field="created_by",
+    ),
+    SyncModel(
+        key="expenses",
+        model=Expense,
+        read_serializer=ExpenseSyncSerializer,
+        write_serializer=ExpenseSyncWriteSerializer,
+        audit_name="Expense",
+        duplicate_error={"detail": ["No se pudo guardar este gasto."]},
+        creator_field="created_by",
+        prefetch=("health_events",),
+    ),
+    SyncModel(
+        key="work_logs",
+        model=WorkLog,
+        read_serializer=WorkLogSyncSerializer,
+        write_serializer=WorkLogSyncWriteSerializer,
+        audit_name="WorkLog",
+        duplicate_error={"detail": ["No se pudo guardar este registro de horas."]},
+    ),
+    SyncModel(
+        key="payments",
+        model=Payment,
+        read_serializer=PaymentSyncSerializer,
+        write_serializer=PaymentSyncWriteSerializer,
+        audit_name="Payment",
+        duplicate_error={"detail": ["No se pudo guardar este pago."]},
+        creator_field="created_by",
     ),
     SyncModel(
         key="losses",

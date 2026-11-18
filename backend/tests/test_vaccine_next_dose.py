@@ -31,7 +31,11 @@ def world(db):
     tenant = Tenant.objects.create(name="Finca Vacunas", plan="semilla")
     facility = Facility.objects.create(tenant=tenant, name="Sede")
     admin = User.objects.create_user(
-        email="a@vac.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="a@vac.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     animal = Animal.objects.create(
         tenant=tenant,
@@ -48,7 +52,7 @@ def world(db):
     client = APIClient()
     token = CustomTokenObtainPairSerializer.get_token(admin)
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
-    return {"tenant": tenant, "animal": animal, "client": client}
+    return {"tenant": tenant, "animal": animal, "client": client, "admin": admin}
 
 
 def _record(w, days, applied=False, result="exitoso", **extra):
@@ -64,6 +68,14 @@ def _record(w, days, applied=False, result="exitoso", **extra):
     )
 
 
+def _event_fields(w):
+    return {
+        "event_type": "vacunacion",
+        "responsible": str(w["admin"].id),
+        "hours_worked": "1",
+    }
+
+
 def _body(w, **extra):
     return {
         "animal": str(w["animal"].id),
@@ -74,6 +86,7 @@ def _body(w, **extra):
         "dose": "2",
         "unit": "ml",
         "treatment_cost": "0",
+        **_event_fields(w),
         **extra,
     }
 
@@ -165,6 +178,7 @@ class TestAppliedAtAndResult:
             "dose": "1",
             "unit": "ml",
             "treatment_cost": "0",
+            **_event_fields(world),
         }
         resp = world["client"].post(f"{URL}import/", {"records": [row]}, format="json")
         assert resp.status_code == 400
@@ -197,7 +211,7 @@ class TestAppliedAtAndResult:
 
 @pytest.mark.django_db
 class TestImportColumn:
-    def _row(self, **extra):
+    def _row(self, w, **extra):
         return {
             "animal_code": "A",
             "vaccine_name": "Aftosa",
@@ -207,12 +221,17 @@ class TestImportColumn:
             "dose": "1",
             "unit": "ml",
             "treatment_cost": "0",
+            **_event_fields(w),
             **extra,
         }
 
     def test_sí_no_and_default(self, world):
         c = world["client"]
-        rows = [self._row(next_dose_applied="Sí"), self._row(next_dose_applied="No"), self._row()]
+        rows = [
+            self._row(world, next_dose_applied="Sí"),
+            self._row(world, next_dose_applied="No"),
+            self._row(world),
+        ]
         resp = c.post(f"{URL}import/", {"records": rows}, format="json")
         assert resp.status_code == 201, resp.data
         flags = sorted(VaccineRecord.objects.values_list("next_dose_applied", flat=True))
@@ -220,14 +239,24 @@ class TestImportColumn:
 
     def test_invalid_value_is_a_readable_error(self, world):
         resp = world["client"].post(
-            f"{URL}import/", {"records": [self._row(next_dose_applied="tal vez")]}, format="json"
+            f"{URL}import/",
+            {"records": [self._row(world, next_dose_applied="tal vez")]},
+            format="json",
         )
         assert resp.status_code == 400
         assert "Sí o No" in resp.data["errors"][0]["fields"]["next_dose_applied"][0]
 
+    def test_notes_travel_in_the_import(self, world):
+        resp = world["client"].post(
+            f"{URL}import/", {"records": [self._row(world, notes="Lote de marzo")]}, format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert VaccineRecord.objects.get().notes == "Lote de marzo"
+
     def test_template_has_the_column(self, world):
         body = world["client"].get(f"{URL}import-template/").content.decode()
-        assert body.splitlines()[0].endswith("next_dose_applied")
+        header = body.splitlines()[0].split(",")
+        assert "next_dose_applied" in header and "notes" in header
 
 
 @pytest.mark.django_db
@@ -269,6 +298,7 @@ class TestDoseDecimals:
             "dose": "0.1255",
             "unit": "ml",
             "treatment_cost": "0",
+            **_event_fields(world),
         }
         assert c.post(f"{URL}import/", {"records": [row]}, format="json").status_code == 400
         record = {
@@ -279,3 +309,43 @@ class TestDoseDecimals:
         resp = c.post("/api/v1/sync/", {"vaccine_records": [record]}, format="json")
         assert resp.data["accepted"] == []
         assert "dose" in resp.data["rejected"][0]["errors"]
+
+
+@pytest.mark.django_db
+class TestNotesAndNextDoseTime:
+    def _payload(self, w, **extra):
+        return {
+            "animal": str(w["animal"].id),
+            "vaccine_name": "Aftosa",
+            "applied_at": timezone.now().isoformat(),
+            "expires_at": str(TODAY + timedelta(days=30)),
+            "dose": "2",
+            "unit": "ml",
+            "result": "exitoso",
+            "treatment_cost": "0",
+            **_event_fields(w),
+            **extra,
+        }
+
+    def test_saves_notes_and_the_next_dose_time(self, world):
+        resp = world["client"].post(
+            URL, self._payload(world, notes="Tras el ordeño", expires_time="07:30"), format="json"
+        )
+        assert resp.status_code == 201, resp.data
+        assert resp.data["notes"] == "Tras el ordeño"
+        assert resp.data["expires_time"] == "07:30:00"
+
+    def test_both_are_optional(self, world):
+        resp = world["client"].post(URL, self._payload(world), format="json")
+        assert resp.status_code == 201, resp.data
+        assert resp.data["notes"] == ""
+        assert resp.data["expires_time"] is None
+
+    def test_time_does_not_change_the_due_state(self, world):
+        rec = _record(world, -1, expires_time="23:59")
+        assert rec.is_expired is True
+
+    def test_notes_are_capped(self, world):
+        resp = world["client"].post(URL, self._payload(world, notes="x" * 501), format="json")
+        assert resp.status_code == 400
+        assert "notes" in resp.data["errors"]

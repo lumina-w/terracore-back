@@ -11,6 +11,7 @@ from core.permissions import IsAdminOrOperator, IsAdminRole, IsProfessionalOrEnt
 from notifications.models import Notification
 
 from .models import ExportRequest
+from .services import self_approved_export
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,12 @@ class ExportRequestView(APIView):
                 status=400,
             )
 
+        # A Profesional or Enterprise administrator needs nobody's approval: the request is
+        # born approved and no administrator is notified.
+        approved = self_approved_export(request.tenant, request.user, module, row_count)
+        if approved is not None:
+            return Response({"id": str(approved.id), "approved": True}, status=201)
+
         export_req = ExportRequest.objects.create(
             tenant=request.tenant,
             requested_by=request.user,
@@ -116,7 +123,7 @@ class ExportRequestView(APIView):
                 "Error al notificar admins por solicitud de exportación %s", export_req.id
             )
 
-        return Response({"id": str(export_req.id)}, status=201)
+        return Response({"id": str(export_req.id), "approved": False}, status=201)
 
 
 @extend_schema(tags=["Exports"])
@@ -202,6 +209,12 @@ class ExportCheckView(APIView):
             .order_by("-approved_at")
             .first()
         )
+
+        # The client asks this before downloading: an export that needs no
+        # approval (a Profesional or Enterprise administrator) gets its approved row here, so
+        # the client downloads right away with no request step.
+        if export_req is None:
+            export_req = self_approved_export(request.tenant, request.user, module)
 
         if export_req:
             return Response({"approved": True, "id": str(export_req.id)})

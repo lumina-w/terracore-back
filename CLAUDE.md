@@ -53,7 +53,9 @@ Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit
 `tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
 
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
-que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`.
+que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`. Toda prueba tiene fecha
+de fin: `Tenant.save` la abre (`core.models.TRIAL_DAYS`) y la restricción
+`tenant_trial_has_end_date` rechaza `billing_status="trial"` con `trial_ends_at` nulo.
 `FinancialStatement.PlanLevel` es otro concepto: la foto del nivel de detalle con que se
 generó cada P&L.
 
@@ -158,12 +160,18 @@ de una cuenta sin confirmar reenvía el código de confirmación. Detalle en `do
 
 ## Perfil de usuario
 
-`User.documento_tipo` (`CC` / `CE`, vacío en usuarios anteriores) acompaña a `documento`;
+`User.documento_tipo` (`CC` / `CE` / `PA` / `PPT` / `PEP` / `DIE`, vacío en usuarios anteriores) acompaña a `documento`;
 el registro exige el tipo si viene el documento y valida el formato por tipo. `phone` se
 escribe `+<indicativo> <número>` (`+57 3001234567`). Nombre, empresa, cargo y dirección
 pasan por los validadores de `core/validators.py` (letras Unicode con tildes, ñ y la
 puntuación de cada campo; sin símbolos de inyección). En `/me/` y usuarios solo se valida
-lo que cambia, para no romper a los usuarios con datos anteriores. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
+lo que cambia, para no romper a los usuarios con datos anteriores. El NIT, opcional, lleva el dígito de
+verificación de la DIAN (`core/validators.py::validate_nit`). La foto de perfil solo cambia por
+`POST/DELETE /auth/users/me/avatar/` (`accounts/avatar.py`: 2 MB, tipo por contenido, recodificada a WEBP
+sin metadatos, nombre aleatorio); en el resto de serializers `avatar` es de solo lectura. La verificación
+opcional de identidad y NIT (`/auth/verification/`, `accounts/verification.py`, `VerificationRequest`) guarda
+los documentos en `PRIVATE_MEDIA_ROOT` (volumen solo de `web`, nunca bajo `/media/`), el staff la revisa a
+mano en `/lw-console/` y revisar borra los archivos. `farm_name` de `/me/` es vacío solo mientras `Tenant.name_is_provisional` (marca puesta por el
 alta con Google, apagada al guardar un nombre real; el nombre en sí puede ser cualquiera). Invitar un usuario es atómico: si el correo no sale (invitar o reenviar acceso), `400` con
 `invitation_email_failed` y no queda usuario ni token (timeout `INVITATION_EMAIL_TIMEOUT`, 5 s). `POST /auth/google/`
 devuelve además `profile` (userinfo + teléfono best-effort de la People API). Detalle en
@@ -191,8 +199,12 @@ registra token ni número completo), la lógica en `notifications/services.py`
 transitorios). Todo se configura por entorno (`WHATSAPP_*`) y falla cerrado. Las preferencias
 son `NotificationPreference` (opt-in explícito, apagado por defecto, ligado al teléfono
 autorizado) y se exponen en `/notifications/preferences/`. Una notificación nueva con alerta
-debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Detalle en `docs/API.md` y
-`docs/DEPLOYMENT.md § WhatsApp notifications`.
+debe pasar por `notify_admins` o llamar a `dispatch_whatsapp`. Los estados de entrega llegan por el
+webhook público `/notifications/whatsapp/webhook/` (reto con `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, firma
+`X-Hub-Signature-256` con `WHATSAPP_APP_SECRET`; sin ellos falla cerrado). Las mismas alertas salen
+también por Web Push a la PWA instalada (`notifications/webpush.py`, `WebPushSubscription`, tarea
+`send_webpush_notification`, `WEBPUSH_*`; `notify_admins` llama a `dispatch_webpush`). Detalle en
+`docs/API.md` y `docs/DEPLOYMENT.md § WhatsApp notifications`.
 
 **Destinatarios por sede.** `notify_admins`, `activity.emit` y `_notify_tenant_admins` exigen
 `facility_id` (sin valor por defecto): la sede del registro del que habla el evento (`None` si no
@@ -264,8 +276,9 @@ siguen nullable, no hay migración de datos y un registro anterior con `null` se
 animales `purchase_price` y `acquired_at`; insumos `unit_cost`; herramientas `purchase_cost` y
 `maintenance_cost`; salud `treatment_cost`; producción `cost` y `sale_price`. Un campo de costo nuevo
 usa esa clase. En los tests, `backend/conftest.py` añade `0` (o la fecha de hoy) a las altas, importes
-y registros nuevos de `/sync/` que no lo traen; un test de la propia regla lo apaga con
-`pytestmark = pytest.mark.no_default_costs`. Detalle en `docs/API.md § Costos obligatorios al crear`.
+y registros nuevos de `/sync/` que no lo traen (también los obligatorios de sedes, usuarios y eventos de
+salud; el usuario que publica un evento sin cargo queda como Veterinario y responsable); un test de la
+propia regla lo apaga con `pytestmark = pytest.mark.no_default_costs`. Detalle en `docs/API.md § Costos obligatorios al crear`.
 
 ## Campos obligatorios al crear y cantidades decimales
 
@@ -306,6 +319,31 @@ consumo, mueven `updated_at` del insumo y no su `version`. Un camino nuevo que c
 borre un lote pasa por `settle_batch_supplies`; el cliente nunca ajusta el stock de un lote a mano. No
 existe restaurar un lote borrado. Detalle en `docs/API.md § Editar y borrar: el stock sigue al lote`.
 
+## Producción: rama, origen y existencias
+
+Un `ProductionBatch` tiene `branch` (`pecuaria`/`agricola`), `product_type` (fija el prefijo del ID
+`PREFIJO-NNN`, `production.models.next_batch_code`) y `product` (texto libre). El catálogo de tipos,
+ramas y qué animales o ciclos sirven para cada producto vive en `production/catalog.py`; los tipos
+anteriores (`huevo`, `miel`...) se aceptan al escribir (`LEGACY_TYPES`).
+
+- **Origen** (`production.services.validate_batch_origin`, desde el serializer, así que vale por
+  REST, importe y `/sync/`): pecuario = `animals` compatibles, en la sede y la ubicación del lote en
+  su fecha (`Animal.location_on`); agrícola = un `crop` de la sede que da ese tipo, del que el lote
+  toma sede y ubicación. Los lotes anteriores sin origen se editan sin él. En los tests,
+  `conftest.py` crea un animal o un ciclo compatible para las altas que no traen origen;
+  `pytest.mark.no_default_origin` lo apaga.
+- **Existencias**: `status` es derivado (`refresh_batch_status`): `agotado` cuando
+  `finance.ledger.available_quantity` (cantidad menos ventas y salidas, más ajustes) llega a 0,
+  `anulado` con `voided_at`. Las salidas y ajustes son `BatchMovement` (`record_batch_movement`;
+  una venta es un `finance.Sale`). Anular (`void_batch`) devuelve los insumos y se niega con ventas o
+  gastos vinculados; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
+- **Costo aplicado**: al consumir, cada línea de `supplies_used` guarda el `unit_cost` del insumo
+  (`stamp_applied_costs`) y el `StockMovement` lo guarda en `applied_unit_cost` con su `batch`.
+  `finance.services._supplies_cost` usa ese valor congelado primero.
+- **Ubicaciones**: `facilities.Location` es el catálogo por sede; los registros guardan la ubicación
+  como texto y `rename_location` renombra ese texto en todos (con `.update()`, para que
+  `Animal.save()` no lo registre como traslado).
+
 ## Salud animal: dos fechas, dos estados
 
 `VaccineRecord` describe la dosis **ya aplicada** (`applied_at`, nunca futura, comparada con la fecha local
@@ -317,79 +355,70 @@ dosis** (`expires_at`, nombre histórico de la columna; estado `next_dose_applie
 vencidas o por vencer pasa por ahí. La migración `0012_vaccinerecord_next_dose_applied` marca como
 aplicadas (confirmado por el dueño) las próximas dosis pasadas de registros `exitoso`.
 
-`expires_at` no puede ser anterior al día de `applied_at` (fechas locales de Bogotá, el mismo día vale):
-`400` en `errors.expires_at`, por REST, importe y `/sync/` (`VaccineRecordSerializer._check_next_dose_date`).
-Solo se valida lo que cambia: un registro anterior que ya incumple la regla se edita mientras no cambie
-ninguna de las dos fechas (reenviar las mismas no cuenta).
+`VaccineRecord` es además el **historial de eventos de salud** (`event_type`: vacunación, tratamiento,
+revisión, cambio de estado); el nombre del modelo y de la tabla es histórico. `expires_at` es opcional. Todo
+lo que crear un evento hace además de guardar la fila (descontar el producto convertido a la unidad del
+stock con `inventory.units.dose_to_stock`, enlazar la próxima dosis pendiente, aplicar un cambio de
+estado) vive en `health.services.apply_health_event`, y lo que borrar deshace en `undo_health_event`:
+REST y `/sync/` llaman a las mismas. El `responsible` de un evento es un usuario del tenant con cargo
+(`position`) "Veterinario", comparado sin espacios ni mayúsculas (`validate_responsible`, que cubre REST,
+importe y `/sync/`); un registro anterior con otro responsable se edita mientras no lo cambie. Un no-admin
+queda como responsable de lo que crea, así que sin ese cargo no puede registrar eventos. La sede y la ubicación del evento salen del historial
+`animals.AnimalLocation` en su fecha (`Animal.location_on`), que `Animal.save()` mantiene solo.
 
-**Avisos de próxima dosis** (`notifications/services.py`, `manage.py runscheduler`): `_notificar_dosis_proximas`
-(22:00, `vacuna_hoy`, próxima dosis mañana, un aviso por registro y fecha) y `_notificar_vacunas_vencidas`
-(00:01, `vacuna_vencida`, próxima dosis pasada). Los dos leen `VaccineRecord` con
-`get_filtered_vaccine_records` y dejan fuera el registro borrado, el animal borrado y el que ya no está en
-el hato (`Animal.in_herd_q`, la regla del Panel y de Finanzas). La política del vencido vive solo en
-`_vencidas_ya_avisadas`: se repite cada día mientras la próxima dosis siga sin marcarse como aplicada, un
-aviso por registro y por día, sin tope de antigüedad (decisión de la dueña, 2026-11-12). No la cambies en
-otro sitio.
+## Finanzas de Semilla (resultado, caja y saldos)
 
-## Stock de una vacunación: `supply_used` y la dosis
+`finance/services.py::build_statement_data` calcula, en todos los planes, tres cifras que no se
+mezclan (`finance/ledger.py` tiene las reglas):
 
-El servidor es el dueño de lo que una vacunación mueve en el inventario, por REST y por `/sync/`, en la
-transacción del alta (`health.services.discount_vaccine_stock`) y en la del borrado
-(`return_vaccine_stock`). El cliente nunca ajusta un insumo por una vacunación.
+- **Resultado**: ingresos = solo las ventas registradas (`Sale.total` en el mes de `date`) + venta
+  de animales (`Animal.sale_value` en el mes de `exited_at`). El `sale_price` de un lote es un
+  estimado y nunca es ingreso. Gastos por categoría: `animales` (`purchase_price` en el mes de
+  `acquired_at`), `insumos` (consumo fuera de un lote o de un evento de salud, al `unit_cost` del
+  insumo), `salud` (`VaccineRecord.total_cost`: insumo consumido + costo extra), `cultivos`
+  (`planting_cost` + `maintenance_cost` en el mes de `planting_date`), `produccion` = **costo de lo
+  vendido** (unidades vendidas x costo por unidad del lote), `personal` y `otros` (`Expense` sin
+  lote, por categoría). Profesional+ suma `herramientas` (cada `ToolMaintenance` con fecha del mes,
+  no solo el último de cada herramienta) y Enterprise `perdidas`. Enterprise reparte el total en
+  `costos_fijos` (salarios + gastos generales + herramientas) y `costos_variables` (el resto, sin
+  pérdidas); no se suman otra vez.
+- **Caja**: cobros (`Payment` `cobro` + venta de animales) menos pagos (`Payment` `pago`) del mes.
+- **Saldos** al último día del período: por cobrar (ventas) y por pagar (gastos y compras no
+  canceladas), nunca negativos por registro.
 
-- **Descuento explícito**: `supply_used` por `quantity_used` (`discount_vaccine_supply`). Sin stock, `400`
-  y el registro no se crea.
-- **Dosis** (`discount_vaccine_dose`): `dose` sale del insumo de categoría `Vacuna` cuyo nombre es
-  exactamente `vaccine_name` (`match_dose_supply`: vivo, de una sede permitida del usuario; gana el de la
-  sede del animal, luego el de menor `code`, luego el de menor id). Nunca el mismo insumo dos veces: si
-  coincide con `supply_used`, solo vale el explícito. Sin stock NO bloquea: el registro se guarda, no se
-  descuenta nada y la respuesta lo dice (`dose_decreased.discounted = false`; en el push, `warnings`).
-- Lo descontado queda en el registro (`quantity_used`, y `dose_supply` + `dose_quantity_used`, de solo
-  lectura) y es lo que el borrado devuelve. Editar `vaccine_name` o `dose` no mueve el stock.
-- Movimientos "Vacuna registrada" con `unit_cost` en `null`. El consumo mueve `updated_at` del insumo; la
-  devolución, también su `version`. Repetir una escritura no mueve nada: el alta reenviada por `/sync/`
-  entra como update y un borrado repetido encuentra la fila ya borrada.
-- El importe de historiales no descuenta nada: el REST no llama al servicio y el hecho sin conexión manda
-  `skip_dose_discount` en cada fila del push.
+Reglas que no se rompen:
 
-Detalle en `docs/API.md § Descuento de la dosis`.
-
-## Finanzas de Semilla (ingresos, gastos por categoría, utilidad)
-
-`finance/services.py::build_statement_data` calcula, en todos los planes, ingresos (producción +
-venta de animales: `Animal.sale_value` en el mes de `exited_at`) y gastos por categoría: `animales`
-(`purchase_price` en el mes de `acquired_at`), `insumos`, `salud`, `cultivos` (`planting_cost` +
-`maintenance_cost` completos en el mes de `planting_date`) y `produccion` (`ProductionBatch.cost`
-por `date`); Profesional+ suma `herramientas` (y Enterprise `perdidas`). Reglas que no se rompen:
-
-- **Insumos = lo pagado cuando entra stock**, no el consumo. `StockMovement.unit_cost` es el costo por
-  unidad pagado en ese movimiento (entradas: inventario inicial, `adjust-stock` entrada, ajuste
-  offline; la inversión de una entrada con costo lleva el mismo valor en la salida y resta). Los
-  consumos (lote, vacuna) y sus devoluciones (editar o borrar el lote, borrar la vacuna) quedan en
-  `null`: no son un gasto nuevo ni lo deshacen. En Profesional+ el gasto de insumos
-  son las `Purchase`, no las entradas de stock (para no contar dos veces). Un movimiento que mueva
-  dinero nuevo debe fijar `unit_cost`.
+- **Comprar no es gasto, es pago.** Una `Purchase` recibida o pagada deja una entrada de stock por
+  línea con insumo (`PurchaseItem.stock_movement`, `ledger.receive_purchase`) y sus líneas ya no
+  cambian; marcarla pagada registra el `Payment` de lo que falte. Lo que un lote consume y los
+  `Expense` ligados a él son su costo, que llega al resultado al venderse. El consumo de un lote o
+  de una vacuna (`reason` "Producción registrada" / "Vacuna registrada") no es gasto de insumos.
+- **Venta de un lote**: no puede pasar de `ledger.available_quantity` (cantidad del lote menos sus
+  ventas vivas). Un `Payment` va ligado a una sola venta, gasto o compra; su `direction` y `facility`
+  salen de ese registro y no pasa del saldo pendiente.
+- **Personal**: `Worker` es quien cuesta dinero; `responsible` es quien hizo o anotó la actividad.
+  Al crearlo, `user` es obligatorio (usuario activo del tenant; la columna sigue nullable para los
+  anteriores). Un `WorkLog` o un `Expense` de personal exige un trabajador con cuenta activa y horas
+  (`hours_worked > 0`) de esa cuenta en Producción o Salud en la misma sede
+  (`finance/serializers.py::_validate_personnel_worker`, REST y `/sync/`). `WorkLog` solo registra horas: el pago cuenta una vez, como
+  `Expense` de personal. Un `Expense` ligado a varios eventos de salud se reparte entre ellos para su
+  costo directo (`ledger.health_event_costs`).
+- **Detalle de cada total**: `GET /finance/summary/detail/?figure=` lista los registros detrás de una
+  cifra (`ledger.detail_rows`), con el mismo período y alcance que `/summary/`.
 - **Salida de animales**: no se borran, se editan con `exit_reason` / `sale_value` / `exited_at`
   (`animals/serializers.py`); `DELETE` es solo para registros cargados por error y quita la venta de
   las cifras. `valor_hato` solo cuenta los que siguen en el hato (sin salida y no `fallecido`).
-- **Costo por lote** (`compute_lote_cost`): `other_cost` = `batch.cost`, `supplies_cost` = insumos
-  consumidos; el P&L suma `batch.cost` (misma base) y no vuelve a contar los insumos.
-- **Histórico consolidado y por sede**: `FinancialStatement.facility` (`null` = consolidado, que es lo
-  que son todas las filas anteriores a la columna; una sede = el P&L de esa sede) con dos únicos
-  parciales por período, uno por caso. `GET /finance/statements/` sin `?facility=` lista y regenera
-  solo el consolidado; con `?facility=` lista y regenera solo el mes en curso de esa sede. El
-  histórico de una sede empieza el mes en que se lista por primera vez. Las sedes no tienen que sumar
-  el consolidado (un registro sin sede solo cuenta ahí). El permiso vive en
-  `finance.services.statement_history_scope` y va antes de calcular o guardar: un usuario acotado
-  recibe el histórico de cada sede suya y nunca el consolidado (`403`). `generate_statement(persist=True)`
-  calcula con la sede entera a la vista, sin el recorte de `user`. Un camino nuevo que lea o guarde
-  statements pasa por `statement_history_scope` y `statement_history_rows`, o mezcla los dos historiales.
+- **Costo por lote** (`compute_lote_cost`; el ranking `/finance/batch-costs/` es Profesional+, igual que Compras y Proveedores): `supplies_cost` = insumos consumidos,
+  `labor_cost` = `Expense` de personal ligados al lote, `other_cost` = `batch.cost` + los demás
+  `Expense` ligados; `revenue` = sus ventas (o `quantity x sale_price` mientras no tenga). Una
+  `Sale` o un `Expense` con lote recalculan su `LoteCost` (`finance/signals.py`).
 - **Histórico por rango**: `GET /finance/statements/range/` (`StatementRangeView`) llama a
   `generate_statement(persist=False)` con las mismas reglas de plan y alcance que `/statements/`
   (consolidado sin `?facility=`, que un usuario acotado no recibe; de una sede con `?facility=`, para
   quien puede verla); máx. 366 días y `end <= hoy`. Patrimonio
   siempre es de hoy (`equity_as_of`). No persiste jamás.
-- **Rentabilidad por cultivo** (`crop_profitability`, `GET /finance/crop-profitability/`, Semilla+).
+- **Rentabilidad por cultivo y por animal** (`crop_profitability`, `GET /finance/crop-profitability/`; `GET /finance/animal-profitability/`): Profesional+, como el costo por lote; Semilla, también en prueba, recibe `403`. En la de cultivo cada fila lleva `close_reason`, `closed_at` y `loss_cause`.
+- **Cierre de ciclo de cultivos**: no se borran, se editan con `close_reason` / `closed_at` (`crops/serializers.py`); `status` es de solo lectura y lo deriva el cierre; `DELETE` es solo para registros cargados por error.
 - Los textos de `_METHODOLOGY` (`calculo`) explican cada cifra en español sencillo; una regla que
   cambia con el plan usa `{nivel: texto}`. Cambia la fórmula y el texto juntos.
 
@@ -438,19 +467,19 @@ la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.
 ```
 backend/
   core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
-  accounts/      # User, PasswordResetToken, EmailConfirmationToken; auth + user management
-  animals/       # Animal
-  crops/         # Crop; mismo patrón que animals/ (código único por tenant, borrado suave, import CSV)
-  inventory/     # Supply, Tool
-  production/    # ProductionBatch (filtro ?category_group=ganaderia|cultivos; FK opcional a Crop)
-  health/        # VaccineRecord (+ Vacuna/RegistroVacunacion/DosisVacunacion: solo quedan los modelos, sus tablas y sus migraciones, intactos; ningún código los lee ni los escribe. Borrarlos necesita un conteo de filas en producción)
+  accounts/      # User, PasswordResetToken, EmailConfirmationToken, LoginLocation, VerificationRequest; auth + user management, foto de perfil (avatar.py), verificación (verification.py)
+  animals/       # Animal, AnimalLocation (historial de ubicaciones)
+  crops/         # Crop; mismo patrón que animals/ (código único entre los vigentes del tenant, borrado suave, import CSV)
+  inventory/     # Supply, Tool, ToolMaintenance, StockMovement; units.py (conversión de dosis a la unidad del stock)
+  production/    # ProductionBatch (rama, origen en animales o un ciclo de Crop, existencias) y BatchMovement (salidas y ajustes); catalog.py: tipos y compatibilidad
+  health/        # VaccineRecord = evento de salud tipado (+ Vacuna/RegistroVacunacion/DosisVacunacion: deprecados, sin ruta en el router, modelos y tablas intactos)
   dashboard/     # métricas agregadas (solo lectura, sin modelos propios)
-  finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem; CRUD por plan
-  facilities/    # Facility, UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
+  finance/       # FinancialStatement, LoteCost, LossRecord, Supplier, Purchase, PurchaseItem, Worker, Expense, WorkLog, Sale, Payment (ledger.py: resultado, caja y saldos); CRUD por plan
+  facilities/    # Facility, Location (catálogo de ubicaciones por sede), UserFacilityPermission (autoriza: recorta todo listado con sede, salvo al rol admin, que ve todas; el primer acceso marca `User.facility_access_restricted` y retirar la última sede deja al usuario sin ninguna, no con todas); tope por plan en core/plan_limits.py
   billing/       # Tenant (billing_status, cancelación programada 30 días), PaymentMethod (fuente de pago de Wompi), Payment; cliente HTTP de Wompi (wompi_service.py), webhook y consulta periódica de cobros PENDING
-  notifications/ # Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
-  exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan
-  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, animals, crops, supplies, tools, suppliers, production_batches, vaccine_records, purchases con items anidados, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
+  notifications/ # NotificationPreference, WebPushSubscription (webpush.py), Notification (copia por destinatario, también para el autor, con event_id común); registro genérico en signals.py (SPECS) + activity.py (activity_batch: una importación CSV se resume en una entrada y un push de /sync/ en una por modelo, verbo y sede); destinatarios recortados por la sede del registro (`facility_id` obligatorio, `services.event_recipients`); borrado suave = *_deleted
+  exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan; el Admin de Profesional o Enterprise exporta sin aprobación (services.self_approved_export)
+  sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, locations, animals, crops, supplies, tools, suppliers, production_batches, batch_movements, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
 ```
 
@@ -688,7 +717,7 @@ de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. So
 ## Seguridad — Reglas Críticas
 
 1. Ningún endpoint devuelve datos sin validar `tenant_id`
-2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`, y `logout` (se autentica con el propio refresh token, que pone en blacklist).
+2. JWT requerido en todos los endpoints salvo los de `AllowAny`: `login`, `register`, `confirm-email`, `refresh`, `google`, `forgot-password`, `reset-password`, `waitlist`, `health-check`, el webhook de WhatsApp (`notifications/whatsapp/webhook/`, validado por firma), y `logout` (se autentica con el propio refresh token, que pone en blacklist).
    `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
    `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
    de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.

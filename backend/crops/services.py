@@ -11,6 +11,8 @@ from .models import Crop
 ALLOWED_ORDERING = {
     "code",
     "-code",
+    "name",
+    "-name",
     "type",
     "-type",
     "variety",
@@ -21,6 +23,8 @@ ALLOWED_ORDERING = {
     "-planting_date",
     "status",
     "-status",
+    "closed_at",
+    "-closed_at",
     "created_at",
     "-created_at",
 }
@@ -34,7 +38,11 @@ def get_filtered_crops(tenant, params, user=None) -> object:
     search = params.get("search", "").strip()
     if search:
         qs = qs.filter(
-            Q(code__icontains=search) | Q(variety__icontains=search) | Q(note__icontains=search)
+            Q(code__icontains=search)
+            | Q(name__icontains=search)
+            | Q(variety__icontains=search)
+            | Q(location__icontains=search)
+            | Q(note__icontains=search)
         )
 
     # ── facility ──────────────────────────────────────────────────────────────
@@ -63,6 +71,15 @@ def get_filtered_crops(tenant, params, user=None) -> object:
                 {"detail": f"Estado inválido: {invalid}. Opciones: {valid_statuses}."}
             )
         qs = qs.filter(status__in=statuses)
+
+    # ── closed (cierre de ciclo) ──────────────────────────────────────────────
+    # `?closed=false` deja solo los cultivos con el ciclo abierto; `true`, solo los
+    # cerrados. Sin el parámetro, todos (como `?exited=` en Animales).
+    closed = params.get("closed")
+    if closed == "true":
+        qs = qs.filter(close_reason__isnull=False)
+    elif closed == "false":
+        qs = qs.filter(close_reason__isnull=True)
 
     # ── planting_date ─────────────────────────────────────────────────────────
     # El formato se valida antes de tocar la base: una fecha basura filtrada
@@ -121,10 +138,9 @@ def reconcile_code(tenant, code) -> str:
     el tenant se devuelve tal cual; si no, el siguiente número libre con el mismo
     prefijo y ancho (`CUL-001` ocupado -> `CUL-002`, o el siguiente al más alto
     que exista). Un código sin número final recibe el sufijo `-2`, `-3`, ...
-    Cuenta también los cultivos con borrado suave: `unique_together` no mira
-    `deleted_at`, así que su código sigue ocupado.
+    Solo cuentan los cultivos vigentes: uno con borrado suave libera su código.
     """
-    taken = Crop.objects.filter(tenant=tenant)
+    taken = Crop.objects.filter(tenant=tenant, deleted_at__isnull=True)
     if not taken.filter(code=code).exists():
         return code
     match = _TRAILING_NUMBER.match(code)

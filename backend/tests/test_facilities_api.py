@@ -45,11 +45,23 @@ def _rows(data):
     return data["results"] if isinstance(data, dict) else data
 
 
+def _facility_body(name):
+    return {"name": name, "type": "farm", "address": "Vereda Central", "is_active": True}
+
+
 @pytest.mark.django_db
 class TestFacilityEndpoint:
+    # Checks a field the test client would otherwise fill in.
+    @pytest.mark.no_default_costs
+    def test_address_is_required(self):
+        _, user = _user(Tenant.Plan.PROFESIONAL)
+        resp = _api(user).post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        assert resp.status_code == 400
+        assert "address" in resp.data["errors"]
+
     def test_admin_creates_facility(self):
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
-        resp = _api(user).post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("Finca 1"), format="json")
         assert resp.status_code == 201
         assert Facility.objects.for_tenant(tenant).count() == 1
 
@@ -79,8 +91,8 @@ class TestFacilityEndpoint:
 
     def test_duplicate_name_returns_400(self):
         _, user = _user(Tenant.Plan.PROFESIONAL)
-        _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
-        resp = _api(user).post(FACILITIES_URL, {"name": "Dup"}, format="json")
+        _api(user).post(FACILITIES_URL, _facility_body("Dup"), format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("Dup"), format="json")
         assert resp.status_code == 400
         assert resp.data["errors"]["name"] == [
             "Ya existe una sede con este nombre. Usa otro nombre."
@@ -106,7 +118,7 @@ class TestFacilityEndpoint:
         sur = Facility.objects.create(tenant=tenant, name="Sur")
         resp = _api(user).put(
             f"{FACILITIES_URL}{sur.id}/",
-            {"name": "Norte", "type": "farm", "address": "", "is_active": True},
+            {"name": "Norte", "type": "farm", "address": "Vereda Central", "is_active": True},
             format="json",
         )
         assert resp.status_code == 400
@@ -126,7 +138,7 @@ class TestFacilityEndpoint:
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         old = Facility.objects.create(tenant=tenant, name="Vieja")
         old.soft_delete()
-        resp = _api(user).post(FACILITIES_URL, {"name": "Vieja"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("Vieja"), format="json")
         assert resp.status_code == 201
         assert resp.data["id"] != str(old.id)
         # La borrada sigue en la tabla, fuera del listado.
@@ -137,10 +149,10 @@ class TestFacilityEndpoint:
     def test_delete_then_recreate_through_the_api(self):
         _, user = _user(Tenant.Plan.PROFESIONAL)
         api = _api(user)
-        first = api.post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        first = api.post(FACILITIES_URL, _facility_body("Finca 1"), format="json")
         assert first.status_code == 201
         assert api.delete(f"{FACILITIES_URL}{first.data['id']}/").status_code == 204
-        again = api.post(FACILITIES_URL, {"name": "Finca 1"}, format="json")
+        again = api.post(FACILITIES_URL, _facility_body("Finca 1"), format="json")
         assert again.status_code == 201
 
     def test_recreated_name_is_still_taken_among_live_facilities(self):
@@ -148,7 +160,7 @@ class TestFacilityEndpoint:
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         Facility.objects.create(tenant=tenant, name="Vieja").soft_delete()
         Facility.objects.create(tenant=tenant, name="Vieja")
-        resp = _api(user).post(FACILITIES_URL, {"name": "Vieja"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("Vieja"), format="json")
         assert resp.status_code == 400
         assert resp.data["errors"]["name"] == [
             "Ya existe una sede con este nombre. Usa otro nombre."
@@ -158,7 +170,7 @@ class TestFacilityEndpoint:
         tenant_a, _ = _user(Tenant.Plan.PROFESIONAL)
         _tenant_b, user_b = _user(Tenant.Plan.PROFESIONAL)
         Facility.objects.create(tenant=tenant_a, name="Norte")
-        resp = _api(user_b).post(FACILITIES_URL, {"name": "Norte"}, format="json")
+        resp = _api(user_b).post(FACILITIES_URL, _facility_body("Norte"), format="json")
         assert resp.status_code == 201
 
     def test_patch_keeping_own_name_is_ok(self):
@@ -199,8 +211,10 @@ class TestFacilityEndpoint:
     # ── Tope por plan ────────────────────────────────────────────────
     def test_semilla_limit_one(self):
         tenant, user = _user(Tenant.Plan.SEMILLA)
-        assert _api(user).post(FACILITIES_URL, {"name": "F1"}, format="json").status_code == 201
-        resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
+        assert (
+            _api(user).post(FACILITIES_URL, _facility_body("F1"), format="json").status_code == 201
+        )
+        resp = _api(user).post(FACILITIES_URL, _facility_body("F2"), format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 1
         assert resp.data["current_count"] == 1
@@ -212,14 +226,14 @@ class TestFacilityEndpoint:
         # la borrada (soft-delete) lo libera.
         tenant, user = _user(Tenant.Plan.SEMILLA)
         Facility.objects.create(tenant=tenant, name="F1", is_active=False)
-        resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("F2"), format="json")
         assert resp.status_code == 400
         assert resp.data["current_count"] == 1
 
     def test_semilla_trial_limit_one(self):
         tenant, user = _user(Tenant.Plan.SEMILLA, trial=True)
-        _api(user).post(FACILITIES_URL, {"name": "F1"}, format="json")
-        resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
+        _api(user).post(FACILITIES_URL, _facility_body("F1"), format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("F2"), format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 1
 
@@ -227,9 +241,10 @@ class TestFacilityEndpoint:
         tenant, user = _user(Tenant.Plan.PROFESIONAL)
         for i in range(5):
             assert (
-                _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
+                _api(user).post(FACILITIES_URL, _facility_body(f"F{i}"), format="json").status_code
+                == 201
             )
-        resp = _api(user).post(FACILITIES_URL, {"name": "F6"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("F6"), format="json")
         assert resp.status_code == 400
         assert resp.data["limit"] == 5
         assert resp.data["plan"] == "PROFESIONAL"
@@ -239,7 +254,8 @@ class TestFacilityEndpoint:
         tenant, user = _user(Tenant.Plan.ENTERPRISE)
         for i in range(7):
             assert (
-                _api(user).post(FACILITIES_URL, {"name": f"F{i}"}, format="json").status_code == 201
+                _api(user).post(FACILITIES_URL, _facility_body(f"F{i}"), format="json").status_code
+                == 201
             )
         assert Facility.objects.for_tenant(tenant).count() == 7
 
@@ -247,7 +263,7 @@ class TestFacilityEndpoint:
         tenant, user = _user(Tenant.Plan.SEMILLA)
         f = Facility.objects.create(tenant=tenant, name="F1")
         f.soft_delete()
-        resp = _api(user).post(FACILITIES_URL, {"name": "F2"}, format="json")
+        resp = _api(user).post(FACILITIES_URL, _facility_body("F2"), format="json")
         assert resp.status_code == 201
 
     # ── /sync/ no es una puerta trasera para el tope ─────────────────

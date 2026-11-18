@@ -747,3 +747,62 @@ class TestBulkDeleteFacilityScope:
         assert resp.status_code == 200
         assert resp.data["deleted_count"] == 1
         assert Animal.objects.get(pk=animal_in_a.pk).deleted_at is not None
+
+
+# ── A deleted animal frees its code ───────────────────────────────────────────
+
+
+@pytest.mark.django_db
+class TestDeletedAnimalFreesItsCode:
+    def test_create_reuses_the_code_of_a_deleted_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        gone = _make_animal(tenant, "BOV-001")
+        assert _client(user).delete(f"{ANIMALS_URL}{gone.id}/").status_code == 204
+
+        resp = _client(user).post(ANIMALS_URL, _full_payload(code="BOV-001"), format="json")
+
+        assert resp.status_code == 201
+        assert Animal.objects.filter(tenant=tenant, code="BOV-001").count() == 2
+        assert (
+            Animal.objects.filter(tenant=tenant, code="BOV-001", deleted_at__isnull=True).count()
+            == 1
+        )
+
+    def test_import_reuses_the_code_of_a_deleted_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        _make_animal(tenant, "IMP1").soft_delete()
+
+        resp = _client(user).post(IMPORT_URL, {"records": [_import_payload()]}, format="json")
+
+        assert resp.status_code == 201
+        assert resp.data["created"] == 1
+
+    def test_update_to_the_code_of_a_deleted_animal_reuses_it(self, tenant_admin):
+        tenant, user = tenant_admin
+        _make_animal(tenant, "BOV-001").soft_delete()
+        animal = _make_animal(tenant, "BOV-002")
+
+        resp = _client(user).patch(f"{ANIMALS_URL}{animal.id}/", {"code": "BOV-001"}, format="json")
+
+        assert resp.status_code == 200
+        animal.refresh_from_db()
+        assert animal.code == "BOV-001"
+
+    def test_two_live_animals_still_cannot_share_a_code(self, tenant_admin):
+        tenant, user = tenant_admin
+        _make_animal(tenant, "BOV-001").soft_delete()
+        _make_animal(tenant, "BOV-001")
+
+        resp = _client(user).post(ANIMALS_URL, _full_payload(code="BOV-001"), format="json")
+
+        assert resp.status_code == 400
+        assert "code" in resp.data["errors"]
+
+    def test_import_still_flags_the_code_of_a_live_animal(self, tenant_admin):
+        tenant, user = tenant_admin
+        _make_animal(tenant, "IMP1")
+
+        resp = _client(user).post(IMPORT_URL, {"records": [_import_payload()]}, format="json")
+
+        assert resp.status_code == 400
+        assert "code" in resp.data["errors"][0]["fields"]

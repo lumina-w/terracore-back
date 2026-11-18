@@ -1,5 +1,6 @@
 import base64
 import json
+import uuid
 
 import pytest
 import requests
@@ -203,13 +204,22 @@ def _cost_defaults():
 
     today = timezone.localdate().isoformat()
     return {
-        "animals": {"acquired_at": today},
-        "crops": {"planting_cost": "0", "maintenance_cost": "0", "variety": "Criolla"},
+        "animals": {"acquired_at": today, "sex": "hembra", "purposes": ["reproduccion"]},
+        "crops": {
+            "planting_cost": "0",
+            "maintenance_cost": "0",
+            "name": "Cultivo de pruebas",
+            "variety": "Criolla",
+            "location": "Lote de pruebas",
+        },
         "supplies": {
             "unit_cost": "0",
             "quantity": "0",
             "min_quantity": "0",
-            "supplier": "Proveedor de pruebas",
+            # Empty: from Profesional a supplier must exist in Finanzas
+            # (`SupplySerializer.validate_supplier`), and most tests are not about that.
+            "supplier": "",
+            "location": "Bodega de pruebas",
             "last_purchase": today,
         },
         "tools": {"purchase_cost": "0", "maintenance_cost": "0", "last_maintenance": today},
@@ -219,9 +229,11 @@ def _cost_defaults():
             "dose": "1",
             "unit": "ml",
             "result": "exitoso",
+            "event_type": "vacunacion",
+            "hours_worked": "0",
         },
         "suppliers": {
-            "nit": "900000000",
+            "nit": "900000000-5",
             "contact_name": "Contacto",
             "phone": "3000000000",
             "email": "proveedor@example.com",
@@ -229,6 +241,15 @@ def _cost_defaults():
         },
         "purchases": {"invoice_number": "F-0001"},
         "losses": {"quantity": "1"},
+        "facilities": {"type": "farm", "address": "Vereda de pruebas", "is_active": True},
+        "users": {
+            "full_name": "Usuario de pruebas",
+            "role": "operator",
+            "phone": "+57 3000000000",
+            "position": "Operario",
+            "documento_tipo": "CC",
+            "documento": "1000000000",
+        },
     }
 
 
@@ -242,6 +263,8 @@ _COST_CREATE_PATHS = {
     "/api/v1/finance/suppliers/": "suppliers",
     "/api/v1/finance/purchases/": "purchases",
     "/api/v1/finance/losses/": "losses",
+    "/api/v1/facilities/": "facilities",
+    "/api/v1/auth/users/": "users",
 }
 _COST_IMPORT_PATHS = {path + "import/": key for path, key in _COST_CREATE_PATHS.items()}
 
@@ -263,19 +286,56 @@ def _fill(record, defaults):
     return filled
 
 
-def _with_default_costs(path, data):
+def _actor_id_of(client):
+    forced = getattr(getattr(client, "handler", None), "_force_user", None)
+    if forced is not None:
+        return getattr(forced, "pk", None)
+    header = getattr(client, "_credentials", {}).get("HTTP_AUTHORIZATION", "")
+    if not header.startswith("Bearer "):
+        return None
+    try:
+        payload = header.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload)).get("user_id")
+    except IndexError, ValueError:
+        return None
+
+
+def _cost_defaults_for(client, wants_health):
+    # The responsible of a health event must have the job title Veterinario. A
+    # test that does not care about it posts as a user with no job title: that
+    # user becomes the vet and the default responsible, so no extra user shows up
+    # in counts or notifications. A user with another job title is left alone.
+    defaults = _cost_defaults()
+    actor_id = _actor_id_of(client) if wants_health else None
+    if actor_id:
+        User.objects.filter(pk=actor_id, position="").update(position="Veterinario")
+        defaults["vaccine_records"] = {
+            **defaults["vaccine_records"],
+            "responsible": str(actor_id),
+        }
+    return defaults
+
+
+def _with_default_costs(client, path, data):
     if not isinstance(data, dict):
         return data
     base = path.split("?")[0]
     if base in _COST_CREATE_PATHS:
-        return _fill(data, _cost_defaults()[_COST_CREATE_PATHS[base]])
+        return _fill(
+            data,
+            _cost_defaults_for(client, _COST_CREATE_PATHS[base] == "vaccine_records")[
+                _COST_CREATE_PATHS[base]
+            ],
+        )
     if base in _COST_IMPORT_PATHS and isinstance(data.get("records"), list):
-        defaults = _cost_defaults()[_COST_IMPORT_PATHS[base]]
+        key = _COST_IMPORT_PATHS[base]
+        defaults = _cost_defaults_for(client, key == "vaccine_records")[key]
         return {**data, "records": [_fill(r, defaults) for r in data["records"]]}
     if base == _SYNC_PATH:
         from sync.services import SYNC_MODELS
 
-        defaults_by_key = _cost_defaults()
+        defaults_by_key = _cost_defaults_for(client, bool(data.get("vaccine_records")))
         out = dict(data)
         for spec in SYNC_MODELS:
             if spec.key not in defaults_by_key or not isinstance(out.get(spec.key), list):
@@ -336,7 +396,7 @@ def _default_costs_on_creates(request, monkeypatch):
     original = APIClient.post
 
     def post(self, path, data=None, *args, **kwargs):
-        return original(self, path, _with_default_costs(path, data), *args, **kwargs)
+        return original(self, path, _with_default_costs(self, path, data), *args, **kwargs)
 
     monkeypatch.setattr(APIClient, "post", post)
 
@@ -349,5 +409,119 @@ def _default_facility_on_creates(request, monkeypatch):
 
     def post(self, path, data=None, *args, **kwargs):
         return original(self, path, _with_default_facility(self, path, data), *args, **kwargs)
+
+    monkeypatch.setattr(APIClient, "post", post)
+
+
+# ── Origen por defecto de los lotes de producción ──────────────────────────────
+#
+# Un lote pecuario exige al menos un animal compatible en su sede y ubicación, y uno
+# agrícola su ciclo de cultivo (`production.services.validate_batch_origin`). Como
+# con la sede y los costos, la mayoría de los tests de lotes no trata de eso: el
+# `APIClient.post` crea un animal (o un cultivo) compatible y lo vincula a las altas,
+# filas de importe y registros nuevos de `/sync/` que no traen `animals` ni `crop`.
+# Los tests de la propia regla lo apagan con `pytestmark = pytest.mark.no_default_origin`.
+
+_TEST_PLACE = "Lote de pruebas"
+_BATCH_CREATE_PATH = "/api/v1/production/batches/"
+
+
+def _default_origin(tenant_id, record):
+    from animals.models import Animal
+    from crops.models import Crop
+    from production.catalog import AGRICOLA, type_branch
+    from production.models import LEGACY_TYPES
+
+    if not isinstance(record, dict) or record.get("deleted_at"):
+        return record
+    if "animals" in record or record.get("crop"):
+        return record
+    product_type = record.get("product_type")
+    product_type = LEGACY_TYPES.get(product_type, (product_type, ""))[0]
+    branch = record.get("branch") or type_branch(product_type)
+    if record.get("product_type") == "cultivo":
+        branch = AGRICOLA
+    facility_id = record.get("facility") or _default_facility_id(tenant_id)
+    if branch == AGRICOLA:
+        crop_types = {
+            "frutas": "frutales",
+            "cafe_cacao": "bebidas",
+            "forrajes": "forrajeros",
+        }
+        crop = Crop.objects.create(
+            tenant_id=tenant_id,
+            facility_id=facility_id,
+            code=f"TST-{uuid.uuid4().hex[:8]}",
+            type=crop_types.get(product_type, product_type if product_type != "otro" else "otro"),
+            name="Cultivo de pruebas",
+            variety="Criolla",
+            location=_TEST_PLACE,
+            area_hectares="100",
+            planting_date="2000-01-01",
+            planting_cost="0",
+            maintenance_cost="0",
+        )
+        return {**record, "crop": str(crop.pk)}
+    if product_type == "apicolas":
+        return {"location": _TEST_PLACE, **record}
+    kinds = {
+        "huevos": ("avicola", "gallina"),
+        "fibras": ("ovino", ""),
+    }
+    animal_type, species = kinds.get(product_type, ("bovino", ""))
+    animal = Animal.objects.create(
+        tenant_id=tenant_id,
+        facility_id=facility_id,
+        code=f"TST-{uuid.uuid4().hex[:8]}",
+        name="Animal de pruebas",
+        type=animal_type,
+        species=species,
+        breed="Criolla",
+        sex="hembra",
+        birth_date="2000-01-01",
+        acquired_at="2000-01-01",
+        weight_kg="100",
+        location=record.get("location") or _TEST_PLACE,
+        purchase_price="0",
+    )
+    return {"location": _TEST_PLACE, **record, "animals": [str(animal.pk)]}
+
+
+def _with_default_origin(client, path, data):
+    if not isinstance(data, dict):
+        return data
+    base = path.split("?")[0]
+    tenant_id = _tenant_id_of(client)
+    if tenant_id is None:
+        return data
+    if base == _BATCH_CREATE_PATH:
+        return _default_origin(tenant_id, data)
+    if base == _BATCH_CREATE_PATH + "import/" and isinstance(data.get("records"), list):
+        return {**data, "records": [_default_origin(tenant_id, r) for r in data["records"]]}
+    if base == _SYNC_PATH and isinstance(data.get("production_batches"), list):
+        from production.models import ProductionBatch
+
+        records = []
+        for r in data["production_batches"]:
+            try:
+                new = (
+                    isinstance(r, dict)
+                    and not ProductionBatch.objects.filter(pk=r.get("id")).exists()
+                )
+            except ValidationError, ValueError:
+                new = False
+            records.append(_default_origin(tenant_id, r) if new else r)
+        return {**data, "production_batches": records}
+    return data
+
+
+@pytest.fixture(autouse=True)
+def _default_origin_on_creates(request, monkeypatch):
+    if request.node.get_closest_marker("no_default_origin"):
+        return
+    original = APIClient.post
+
+    def post(self, path, data=None, *args, **kwargs):
+        return original(self, path, _with_default_origin(self, path, data), *args, **kwargs)
 
     monkeypatch.setattr(APIClient, "post", post)

@@ -37,7 +37,11 @@ def _client(user):
 def tenant_admin(db):
     tenant = Tenant.objects.create(name="FincaExcel", plan="profesional")
     admin = User.objects.create_user(
-        email="admin@excel.com", password="pass1234", tenant=tenant, role=User.Role.ADMIN
+        email="admin@excel.com",
+        password="pass1234",
+        tenant=tenant,
+        role=User.Role.ADMIN,
+        position="Veterinario",
     )
     return tenant, admin
 
@@ -46,14 +50,14 @@ def tenant_admin(db):
 # añaden al final cuando el encabezado no las trae (se reconoce el módulo por una
 # columna propia).
 _DEFAULT_COLUMNS = {
-    "birth_date": {"acquired_at": date(2023, 1, 1)},
+    "birth_date": {"acquired_at": date(2023, 1, 1), "purposes": "reproduccion"},
     "planting_date": {"planting_cost": 0, "maintenance_cost": 0},
     "vaccine_name": {"treatment_cost": 0, "dose": 1, "unit": "ml", "result": "exitoso"},
     "category": {
         "unit_cost": 0,
         "quantity": 1,
         "min_quantity": 0,
-        "supplier": "Agro",
+        "supplier": "",
         "last_purchase": date(2026, 1, 1),
     },
 }
@@ -88,8 +92,8 @@ def _post(user, url, upload):
     return _client(user).post(url, {"file": upload}, format="multipart")
 
 
-ANIMAL_HEADER = ["code", "name", "type", "breed", "birth_date", "weight_kg", "health_status"]
-ANIMAL_ROW = ["XL-1", "Lola", "bovino", "Holstein", date(2021, 3, 10), 450.5, "sano"]
+ANIMAL_HEADER = ["code", "name", "type", "breed", "birth_date", "weight_kg", "health_status", "sex"]
+ANIMAL_ROW = ["XL-1", "Lola", "bovino", "Holstein", date(2021, 3, 10), 450.5, "sano", "hembra"]
 
 
 # ── Contrato: igual que JSON ──────────────────────────────────────────────────
@@ -101,7 +105,18 @@ def test_xlsx_creates_animals_like_the_json_import(tenant_admin):
         [
             [*ANIMAL_HEADER, "location", "purchase_price"],
             [*ANIMAL_ROW, "Establo", 1500000],
-            ["XL-2", "Pepa", "porcino", "Duroc", date(2022, 1, 5), 120, "sano", "Corral", 800000],
+            [
+                "XL-2",
+                "Pepa",
+                "porcino",
+                "Duroc",
+                date(2022, 1, 5),
+                120,
+                "sano",
+                "macho",
+                "Corral",
+                800000,
+            ],
         ]
     )
 
@@ -121,7 +136,18 @@ def test_xlsx_row_errors_use_the_same_validation_response(tenant_admin):
         [
             [*ANIMAL_HEADER, "location", "purchase_price"],
             [*ANIMAL_ROW, "Establo", 1500000],
-            ["XL-2", "Pepa", "perro", "Duroc", date(2022, 1, 5), 120, "sano", "Corral", 1000],
+            [
+                "XL-2",
+                "Pepa",
+                "perro",
+                "Duroc",
+                date(2022, 1, 5),
+                120,
+                "sano",
+                "macho",
+                "Corral",
+                1000,
+            ],
         ]
     )
 
@@ -149,10 +175,11 @@ def test_xlsx_crops_and_empty_rows_and_numeric_cells(tenant_admin):
     tenant, admin = tenant_admin
     upload = _xlsx(
         [
-            ["code", "type", "variety", "area_hectares", "planting_date", "status"],
-            [1001, "platano", "Hartón", 2.5, date(2025, 1, 15), "activo"],
-            [None, None, None, None, None, None],
-            ["CUL-2", "platano", "Criolla", 3, date(2025, 2, 1), None],
+            ["code", "type", "name", "variety", "location", "area_hectares", "planting_date"],
+            [1001, "Frutales", "Banano", "Hartón", "Lote 1", 2.5, date(2025, 1, 15)],
+            [None, None, None, None, None, None, None],
+            # Old species label and no name: the alias sets both.
+            ["CUL-2", "Plátano", None, "Criolla", "Lote 2", 3, date(2025, 2, 1)],
         ]
     )
 
@@ -160,7 +187,11 @@ def test_xlsx_crops_and_empty_rows_and_numeric_cells(tenant_admin):
 
     assert response.status_code == 201, response.data
     assert response.data["created"] == 2
-    assert Crop.objects.filter(tenant=tenant, code="1001").exists()
+    rows = Crop.objects.filter(tenant=tenant).values_list("code", "type", "name", "location")
+    assert set(rows) == {
+        ("1001", "frutales", "Banano", "Lote 1"),
+        ("CUL-2", "frutales", "Plátano", "Lote 2"),
+    }
 
 
 def test_xlsx_health_accepts_animal_code_column(tenant_admin):
@@ -177,8 +208,30 @@ def test_xlsx_health_accepts_animal_code_column(tenant_admin):
     )
     upload = _xlsx(
         [
-            ["animal_code", "vaccine_name", "applied_at", "expires_at", "dose", "unit", "result"],
-            ["ANI-001", "Aftosa", date(2025, 3, 14), date(2026, 3, 14), 2, "ml", "exitoso"],
+            [
+                "animal_code",
+                "vaccine_name",
+                "applied_at",
+                "expires_at",
+                "dose",
+                "unit",
+                "result",
+                "event_type",
+                "responsible",
+                "hours_worked",
+            ],
+            [
+                "ANI-001",
+                "Aftosa",
+                date(2025, 3, 14),
+                date(2026, 3, 14),
+                2,
+                "ml",
+                "exitoso",
+                "vacunacion",
+                str(admin.id),
+                1,
+            ],
         ]
     )
 
@@ -340,3 +393,97 @@ def test_formulas_are_not_evaluated():
     # openpyxl in data_only mode returns the cached value; a file that was never
     # calculated has none, so the cell comes back empty and never as a result.
     assert records == []
+
+
+def test_xlsx_accepts_spanish_template_headers_across_modules(tenant_admin):
+    from facilities.models import Facility
+
+    tenant, admin = tenant_admin
+    sede = Facility.objects.create(tenant=tenant, name="Sede Norte", type="finca")
+    # From Profesional the supply's Proveedor must be a supplier of Finanzas.
+    from finance.models import Supplier
+
+    Supplier.objects.create(tenant=tenant, name="AgroInsumos")
+
+    animals_upload = _xlsx(
+        [
+            [
+                "ID",
+                "Nombre",
+                "Tipo",
+                "Raza",
+                "Sexo",
+                "Peso",
+                "Ubicación",
+                "Sede",
+                "Salud",
+                "Nacimiento",
+                "Precio adq.",
+                "Fecha adq.",
+                "Finalidad",
+                "Notas",
+            ],
+            [
+                "BOV-010",
+                "Canela",
+                "Bovino",
+                "Jersey",
+                "Hembra",
+                420,
+                "Potrero 1",
+                "Sede Norte",
+                "Saludable",
+                date(2022, 5, 10),
+                1800000,
+                date(2023, 6, 1),
+                "Leche, Reproduccion",
+                "Lote principal",
+            ],
+        ]
+    )
+    res_animals = _post(admin, ANIMALS_URL, animals_upload)
+    assert res_animals.status_code == 201, res_animals.data
+    animal = Animal.objects.get(tenant=tenant, code="BOV-010")
+    # One "Finalidad" cell carries several purposes, split on the comma.
+    assert animal.purposes == ["leche", "reproduccion"]
+    assert animal.facility_id == sede.pk
+    assert animal.health_status == "sano"
+    assert animal.sex == "hembra"
+
+    supplies_upload = _xlsx(
+        [
+            [
+                "ID",
+                "Nombre",
+                "Tipo",
+                "Proveedor",
+                "Cantidad",
+                "Unidad",
+                "Mínimo",
+                "Ubicación",
+                "Sede",
+                "Última compra",
+                "Costo unit.",
+                "Notas",
+            ],
+            [
+                "ALI-010",
+                "Sal Mineralizada",
+                "Alimento",
+                "AgroInsumos",
+                25,
+                "kg",
+                5,
+                "Bodega 1",
+                "Sede Norte",
+                date(2026, 2, 1),
+                12000,
+                "Sin humedad",
+            ],
+        ]
+    )
+    res_supplies = _post(admin, SUPPLIES_URL, supplies_upload)
+    assert res_supplies.status_code == 201, res_supplies.data
+    supply = Supply.objects.get(tenant=tenant, name="Sal Mineralizada")
+    assert supply.facility_id == sede.pk
+    assert supply.category == "alimento"

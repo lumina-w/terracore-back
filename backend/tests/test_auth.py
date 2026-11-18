@@ -8,6 +8,7 @@ from core.models import Tenant
 LOGIN_URL = "/api/v1/auth/login/"
 REFRESH_URL = "/api/v1/auth/refresh/"
 LOGOUT_URL = "/api/v1/auth/logout/"
+LOGIN_LOCATION_URL = "/api/v1/auth/login-locations/"
 
 
 @pytest.mark.django_db
@@ -72,6 +73,43 @@ class TestLogout:
         resp = APIClient().post(REFRESH_URL, {"refresh": refresh_token})
 
         assert resp.status_code == 401
+
+
+@pytest.mark.django_db
+class TestLoginLocation:
+    def _login(self, email):
+        tenant = Tenant.objects.create(name=f"Tenant {email}")
+        user = User.objects.create_user(email=email, password="pass1234", tenant=tenant)
+        login = APIClient().post(LOGIN_URL, {"email": email, "password": "pass1234"})
+        return user, login.data["refresh"]
+
+    def test_saves_authorized_rounded_location(self, users, auth_client):
+        user, *_ = users
+        response = auth_client(user).post(
+            LOGIN_LOCATION_URL,
+            {"latitude": "6.25", "longitude": "-75.57", "accuracy_meters": 850},
+        )
+
+        assert response.status_code == 201
+        location = user.login_locations.get()
+        assert str(location.latitude) == "6.25"
+        assert str(location.longitude) == "-75.57"
+        assert location.accuracy_meters == 850
+        assert location.tenant_id == user.tenant_id
+
+    def test_rejects_out_of_range_coordinates(self, users, auth_client):
+        user, *_ = users
+        response = auth_client(user).post(
+            LOGIN_LOCATION_URL,
+            {"latitude": "91.00", "longitude": "-75.57"},
+        )
+
+        assert response.status_code == 400
+
+    def test_requires_a_session(self):
+        response = APIClient().post(LOGIN_LOCATION_URL, {"latitude": "6.25", "longitude": "-75.57"})
+
+        assert response.status_code == 401
 
     def test_logout_works_with_an_expired_access_token(self):
         """El cliente cierra sesión cuando el access ya venció: el refresh es la
@@ -179,6 +217,7 @@ _REGISTER_BASE = {
     "password": "ValidPass1!",
     "full_name": "Test User",
     "farm_name": "Finca Test",
+    "accept_terms": True,
 }
 
 
@@ -211,7 +250,7 @@ class TestDocumentoUnique:
             "documento": "22222222",
         }
         resp = APIClient().post(REGISTER_URL, payload, format="json")
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_empty_documento_skips_validation(self, mailoutbox):
         self._existing_user_with_doc("33333333")
@@ -236,9 +275,9 @@ class TestNitUnique:
 
     def test_unique_nit_accepted(self, mailoutbox):
         self._tenant_with_nit("900000001")
-        payload = {**_REGISTER_BASE, "email": "nit2@test.com", "nit": "900000002"}
+        payload = {**_REGISTER_BASE, "email": "nit2@test.com", "nit": "900000002-1"}
         resp = APIClient().post(REGISTER_URL, payload, format="json")
-        assert resp.status_code == 201
+        assert resp.status_code == 201, resp.data
 
     def test_empty_nit_accepted(self, mailoutbox):
         payload = {**_REGISTER_BASE, "email": "nonit@test.com", "nit": ""}

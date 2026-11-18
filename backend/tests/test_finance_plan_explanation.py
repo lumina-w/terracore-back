@@ -41,7 +41,7 @@ class TestSummaryByPlan:
         assert data["patrimonio_estimado"] == 0.0
         assert "valor_herramientas" not in data["calculo"]
         assert "gastos.herramientas" not in data["calculo"]
-        assert "entró stock" in data["calculo"]["gastos.insumos"]["formula"]
+        assert "Comprarlos no es un gasto" in data["calculo"]["gastos.insumos"]["formula"]
 
     def test_profesional_counts_tools(self):
         data = _admin("profesional").get(SUMMARY_URL).data

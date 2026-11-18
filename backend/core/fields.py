@@ -156,7 +156,11 @@ class RequiredOnCreateDateField(_RequiredOnCreateMixin, serializers.DateField):
 
 
 def _is_blank(value):
-    return value is None or (isinstance(value, str) and not value.strip())
+    return (
+        value is None
+        or (isinstance(value, str) and not value.strip())
+        or (isinstance(value, (list, tuple, set, dict)) and len(value) == 0)
+    )
 
 
 class RequiredFieldsOnCreateMixin:

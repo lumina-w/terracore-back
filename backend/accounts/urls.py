@@ -7,8 +7,10 @@ from .views import (
     ConfirmEmailView,
     ForgotPasswordView,
     GoogleOAuthView,
+    LoginLocationView,
     LoginView,
     LogoutView,
+    MeAvatarView,
     MeView,
     RefreshView,
     RegisterView,
@@ -17,10 +19,12 @@ from .views import (
     UserDetailView,
     UserListCreateView,
     UserResetPasswordView,
+    VerificationView,
 )
 
 urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
+    path("login-locations/", LoginLocationView.as_view(), name="auth-login-location"),
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
@@ -31,6 +35,8 @@ urlpatterns = [
     path("reset-password/", ResetPasswordView.as_view(), name="reset-password"),
     path("users/", UserListCreateView.as_view(), name="user-list-create"),
     path("users/me/", MeView.as_view(), name="user-me"),
+    path("users/me/avatar/", MeAvatarView.as_view(), name="user-me-avatar"),
+    path("verification/", VerificationView.as_view(), name="tenant-verification"),
     path("users/me/change-password/", ChangePasswordView.as_view(), name="user-change-password"),
     path("users/me/accept-terms/", AcceptTermsView.as_view(), name="user-accept-terms"),
     path("users/<uuid:pk>/", UserDetailView.as_view(), name="user-detail"),

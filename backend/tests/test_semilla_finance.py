@@ -15,7 +15,7 @@ from core.models import Tenant
 from facilities.models import Facility
 from finance.models import LoteCost
 from finance.services import current_month_bounds
-from inventory.models import StockMovement, Supply
+from inventory.models import StockMovement
 
 SUMMARY = "/api/v1/finance/summary/"
 CROP_PROFIT = "/api/v1/finance/crop-profitability/"
@@ -60,7 +60,12 @@ def farm(db):
 
     # Animales: A1 vivo comprado este mes; A2 comprado el mes pasado y vendido hoy;
     # A3 comprado el mes pasado y muerto hoy.
-    a1 = client.post("/api/v1/animals/", _animal(facility, "A1", 1_000_000, FIRST), format="json")
+    # A1 feeds the milk batch below, so it needs a dairy purpose.
+    a1 = client.post(
+        "/api/v1/animals/",
+        _animal(facility, "A1", 1_000_000, FIRST, purposes=["leche"]),
+        format="json",
+    )
     a2 = client.post(
         "/api/v1/animals/", _animal(facility, "A2", 400_000, LAST_MONTH), format="json"
     )
@@ -86,7 +91,7 @@ def farm(db):
         "/api/v1/crops/",
         {
             "code": "C1",
-            "type": "maiz",
+            "type": "cereales",
             "area_hectares": "2",
             "planting_date": FIRST.isoformat(),
             "facility": fid,
@@ -100,7 +105,7 @@ def farm(db):
         "/api/v1/crops/",
         {
             "code": "C0",
-            "type": "maiz",
+            "type": "cereales",
             "area_hectares": "1",
             "planting_date": LAST_MONTH.isoformat(),
             "facility": fid,
@@ -131,7 +136,10 @@ def farm(db):
         "/api/v1/health/vaccines/",
         {
             "animal": a1.data["id"],
+            "event_type": "vacunacion",
             "vaccine_name": "Aftosa",
+            "responsible": str(User.objects.get(tenant=tenant).id),
+            "hours_worked": "0",
             "applied_at": timezone.now().isoformat(),
             "expires_at": (TODAY + timedelta(days=300)).isoformat(),
             "treatment_cost": "25000",
@@ -150,6 +158,9 @@ def farm(db):
             "quantity": "100",
             "unit": "L",
             "facility": fid,
+            # The milk came from A1, which was in the Potrero that day.
+            "animals": [a1.data["id"]],
+            "location": "Potrero",
             "cost": "30000",
             "sale_price": "2000",
             "supplies_used": [
@@ -159,6 +170,20 @@ def farm(db):
         format="json",
     )
     assert batch.status_code == 201, batch.data
+    # Revenue is the registered sale of the whole batch: 100 L x 2000 = 200.000.
+    sale = client.post(
+        "/api/v1/finance/sales/",
+        {
+            "date": TODAY.isoformat(),
+            "facility": fid,
+            "batch": batch.data["id"],
+            "product": "leche",
+            "quantity": "100",
+            "unit_price": "2000",
+        },
+        format="json",
+    )
+    assert sale.status_code == 201, sale.data
     return {
         "tenant": tenant,
         "facility": facility,
@@ -179,15 +204,22 @@ class TestSemillaSummary:
         assert data["ingresos_animales"] == 700_000.0
         assert data["ingresos_mes"] == 900_000.0
         assert data["ingresos_detalle"]["animales"] == 700_000.0
+        # Buying the supply is not an expense; the batch's cost (1 kg of salt at
+        # 1500 + 30.000) reaches the result as the cost of its 100 units sold.
         assert data["gastos"] == {
             "animales": 1_000_000.0,
-            "insumos": 15_000.0,
+            "insumos": 0.0,
             "salud": 25_000.0,
             "cultivos": 700_000.0,
-            "produccion": 30_000.0,
-            "total": 1_770_000.0,
+            "produccion": 31_500.0,
+            "personal": 0.0,
+            "otros": 0.0,
+            "total": 1_756_500.0,
         }
-        assert data["utilidad_estimada"] == 900_000.0 - 1_770_000.0
+        assert data["utilidad_estimada"] == 900_000.0 - 1_756_500.0
+        # The batch sale was not collected: cash only has the animal sold on exit.
+        assert data["caja"] == {"cobros": 700_000.0, "pagos": 0.0, "neto": 700_000.0}
+        assert data["saldos"] == {"por_cobrar": 200_000.0, "por_pagar": 0.0}
         assert data["gastos_salud_mes"] == 25_000.0
         # Patrimonio: el stock que queda (9 kg x 1500) + solo el animal que sigue en el hato.
         assert data["valor_inventario"] == 13_500.0
@@ -195,31 +227,29 @@ class TestSemillaSummary:
         assert data["patrimonio_estimado"] == 1_013_500.0
         assert data["herramientas_aplica"] is False
 
-    def test_consuming_stock_is_not_an_expense(self, farm):
+    def test_batch_consumption_is_cost_not_a_supply_expense(self, farm):
         movements = StockMovement.objects.filter(supply_id=farm["supply"])
         consumption = movements.get(reason=StockMovement.StockReason.PRODUCCION_REGISTRADA)
         assert consumption.unit_cost is None
         data = farm["client"].get(SUMMARY).data
-        assert data["gastos"]["insumos"] == 15_000.0
+        assert data["gastos"]["insumos"] == 0.0
 
-    def test_stock_entries_and_their_reversal(self, farm):
+    def test_stock_entries_are_not_expenses_and_general_consumption_is(self, farm):
         client = farm["client"]
         url = f"/api/v1/inventory/supplies/{farm['supply']}/adjust-stock/"
         entry = client.post(url, {"tipo": "entrada", "cantidad": "4"}, format="json")
         assert entry.status_code == 200
         assert entry.data["movement"]["unit_cost"] == "1500.00"
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 21_000.0
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 0.0
+        # Consuming 2 kg outside a batch or a health event is an expense.
         client.post(url, {"tipo": "salida", "cantidad": "2"}, format="json")
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 21_000.0
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 3_000.0
         rev = client.post(
             f"/api/v1/inventory/movements/{entry.data['movement']['id']}/reverse/", format="json"
         )
         assert rev.status_code == 201, rev.data
-        assert client.get(SUMMARY).data["gastos"]["insumos"] == 15_000.0
-
-    def test_later_cost_change_does_not_rewrite_past_entries(self, farm):
-        Supply.objects.filter(pk=farm["supply"]).update(unit_cost=Decimal("9999"))
-        assert farm["client"].get(SUMMARY).data["gastos"]["insumos"] == 15_000.0
+        # Reversing an entry (an exit with its own cost) is not consumption.
+        assert client.get(SUMMARY).data["gastos"]["insumos"] == 3_000.0
 
     def test_deleting_an_animal_removes_its_sale_and_purchase(self, farm):
         sold = farm["animals"][1]
@@ -239,10 +269,10 @@ class TestSemillaSummary:
             "utilidad_estimada",
         ):
             assert calculo[key]["formula"], key
-        assert "entró stock" in calculo["gastos.insumos"]["formula"]
+        assert "Comprarlos no es un gasto" in calculo["gastos.insumos"]["formula"]
         assert "gastos.herramientas" not in calculo
 
-    def test_profesional_keeps_purchases_as_supply_expense(self, db):
+    def test_profesional_counts_supplies_like_semilla(self, db):
         tenant, facility, client = _client("profesional")
         client.post(
             "/api/v1/inventory/supplies/",
@@ -263,12 +293,13 @@ class TestSemillaSummary:
             "salud",
             "cultivos",
             "produccion",
+            "personal",
+            "otros",
             "herramientas",
             "total",
         }
-        # Sin compras: las entradas de stock no se suman para no contar dos veces.
+        # The initial stock is an asset, not an expense.
         assert data["gastos"]["insumos"] == 0.0
-        assert "compras" in data["calculo"]["gastos.insumos"]["formula"]
 
     def test_statement_persists_new_categories(self, farm):
         client = farm["client"]
@@ -278,9 +309,11 @@ class TestSemillaSummary:
         assert float(row["animal_expenses"]) == 1_000_000.0
         assert float(row["crop_expenses"]) == 700_000.0
         assert float(row["animal_sales"]) == 700_000.0
-        assert float(row["supply_expenses"]) == 15_000.0
-        assert float(row["production_costs"]) == 30_000.0
-        assert float(row["expenses_total"]) == 1_770_000.0
+        assert float(row["supply_expenses"]) == 0.0
+        assert float(row["production_costs"]) == 31_500.0
+        assert float(row["receivable"]) == 200_000.0
+        assert float(row["cash_in"]) == 700_000.0
+        assert float(row["expenses_total"]) == 1_756_500.0
 
 
 @pytest.mark.django_db
@@ -300,6 +333,64 @@ class TestAnimalExit:
         resp = self._patch(farm, a1, body)
         assert resp.status_code == 400
         assert "sale_value" in resp.data["errors"]
+
+    def test_other_reason_requires_a_note(self, farm):
+        a1 = farm["animals"][0]
+        body = {"exit_reason": "otro", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, body)
+        assert resp.status_code == 400
+        assert "exit_note" in resp.data["errors"]
+        resp = self._patch(farm, a1, {**body, "exit_note": "Se donó a la vereda"})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["exit_note"] == "Se donó a la vereda"
+
+    def test_any_reason_keeps_its_note_and_revert_clears_it(self, farm):
+        a1 = farm["animals"][0]
+        body = {"exit_reason": "otro", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        self._patch(farm, a1, {**body, "exit_note": "Se donó"})
+        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": "Rayo"})
+        assert resp.data["exit_note"] == "Rayo"
+        resp = self._patch(farm, a1, {**body, "exit_reason": "muerte", "exit_note": ""})
+        assert resp.status_code == 200, resp.data
+        self._patch(farm, a1, {**body, "exit_note": "Se donó"})
+        resp = self._patch(farm, a1, {"exit_reason": None})
+        assert resp.data["exit_note"] == ""
+
+    def test_editing_an_old_other_exit_without_note_still_saves(self, farm):
+        a1 = Animal.objects.get(pk=farm["animals"][0])
+        Animal.objects.filter(pk=a1.pk).update(
+            exit_reason="otro", sale_value=0, exited_at=TODAY, exit_note=""
+        )
+        resp = self._patch(farm, a1.pk, {"weight_kg": "300"})
+        assert resp.status_code == 200, resp.data
+
+    def test_fallecido_only_comes_with_a_death_exit(self, farm):
+        a1 = farm["animals"][0]
+        resp = self._patch(farm, a1, {"health_status": "fallecido"})
+        assert resp.status_code == 400
+        assert "health_status" in resp.data["errors"]
+        body = {"exit_reason": "muerte", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, {**body, "health_status": "fallecido"})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["health_status"] == "fallecido"
+
+    def test_an_old_fallecido_animal_still_saves_other_edits(self, farm):
+        a1 = Animal.objects.get(pk=farm["animals"][0])
+        Animal.objects.filter(pk=a1.pk).update(health_status="fallecido")
+        resp = self._patch(farm, a1.pk, {"health_status": "fallecido", "weight_kg": "310"})
+        assert resp.status_code == 200, resp.data
+
+    def test_reverting_a_death_gives_back_the_previous_health(self, farm):
+        a1 = farm["animals"][0]
+        self._patch(farm, a1, {"health_status": "enfermo"})
+        body = {"exit_reason": "muerte", "sale_value": "0", "exited_at": TODAY.isoformat()}
+        resp = self._patch(farm, a1, body)
+        assert resp.data["health_status"] == "fallecido"
+        assert resp.data["health_before_exit"] == "enfermo"
+        resp = self._patch(farm, a1, {"exit_reason": None})
+        assert resp.status_code == 200, resp.data
+        assert resp.data["health_status"] == "enfermo"
+        assert resp.data["health_before_exit"] == ""
 
     def test_exit_before_acquisition_is_refused(self, farm):
         a2 = farm["animals"][1]
@@ -378,6 +469,22 @@ class TestLoteCostAndCropProfitability:
             format="json",
         )
         assert resp.status_code == 201, resp.data
+        sold = c.post(
+            "/api/v1/finance/sales/",
+            {
+                "date": TODAY.isoformat(),
+                "facility": str(farm["facility"].id),
+                "batch": resp.data["id"],
+                "product": "Maíz",
+                "quantity": "100",
+                "unit_price": "20000",
+            },
+            format="json",
+        )
+        assert sold.status_code == 201, sold.data
+        # Rentabilidad is not sold on Semilla: refused there, served from Profesional.
+        assert c.get(CROP_PROFIT).status_code == 403
+        Tenant.objects.filter(pk=farm["tenant"].pk).update(plan="profesional")
         data = c.get(CROP_PROFIT).data
         row = next(r for r in data["results"] if r["code"] == "C1")
         assert row["ingresos"] == 2_000_000.0

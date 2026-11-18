@@ -670,8 +670,8 @@ class TestFinanceFollows:
         assert LoteCost.objects.get(batch=batch).supplies_cost == Decimal("100")
 
     def test_returns_are_neither_income_nor_expense(self, admin, tenant, site):
-        """El gasto en insumos de Semilla es lo pagado al entrar el stock. Editar
-        y borrar el lote mueve stock, no dinero: la cifra no cambia."""
+        """Lo que un lote consume entra en su costo, no en el gasto en insumos.
+        Editar y borrar el lote mueve stock, no dinero: la cifra no cambia."""
         # Por REST, como en la app: el alta deja su "Inventario inicial" con costo.
         resp = _client(admin).post(
             "/api/v1/inventory/supplies/",
@@ -696,7 +696,7 @@ class TestFinanceFollows:
             return data["gastos"], data["ingresos_mes"]
 
         before = summary()
-        assert before[0]["insumos"] == 1000.0
+        assert before[0]["insumos"] == 0.0
 
         _patch(admin, batch, supplies_used=[_line(sal, 1)])
         assert summary() == before

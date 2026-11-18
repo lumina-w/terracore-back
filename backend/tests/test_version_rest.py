@@ -28,11 +28,21 @@ from animals.serializers import AnimalSerializer
 from core.mixins import SyncFieldsMixin, VersionedUpdateMixin
 from core.models import Tenant
 from crops.models import Crop
-from facilities.models import Facility
-from finance.models import LossRecord, Purchase, PurchaseItem, Supplier
+from facilities.models import Facility, Location
+from finance.models import (
+    Expense,
+    LossRecord,
+    Payment,
+    Purchase,
+    PurchaseItem,
+    Sale,
+    Supplier,
+    Worker,
+    WorkLog,
+)
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply, Tool
-from production.models import ProductionBatch
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
+from production.models import BatchMovement, ProductionBatch
 
 pytestmark = pytest.mark.django_db
 
@@ -97,7 +107,7 @@ def _crop(tenant):
     return Crop.objects.create(
         tenant=tenant,
         code=f"C-{_tag()}",
-        type="cacao",
+        type="bebidas",
         area_hectares=Decimal("2.50"),
         planting_date=date(2025, 1, 1),
     )
@@ -115,6 +125,12 @@ def _supply(tenant):
 
 def _tool(tenant):
     return Tool.objects.create(tenant=tenant, name="Pala")
+
+
+def _tool_maintenance(tenant):
+    return ToolMaintenance.objects.create(
+        tenant=tenant, tool=_tool(tenant), date=date(2026, 1, 10), cost=Decimal("1000")
+    )
 
 
 def _batch(tenant):
@@ -169,6 +185,11 @@ CASES = {
     "facility": ("/api/v1/facilities/", _facility, {"address": "Vereda El Roble"}),
     "supply": (SUPPLIES_URL, _supply, {"nota": "Bodega 2"}),
     "tool": ("/api/v1/inventory/tools/", _tool, {"notes": "Mango nuevo"}),
+    "tool_maintenance": (
+        "/api/v1/inventory/tool-maintenances/",
+        _tool_maintenance,
+        {"notes": "Afilado"},
+    ),
     "batch": ("/api/v1/production/batches/", _batch, {"notes": "Ordeño de la mañana"}),
     "vaccine": ("/api/v1/health/vaccines/", _vaccine, {"result": "exitoso"}),
     "supplier": ("/api/v1/finance/suppliers/", _supplier, {"phone": "3001234567"}),
@@ -285,11 +306,19 @@ def test_every_routed_update_of_a_synced_model_bumps_version():
         Facility,
         Supply,
         Tool,
+        ToolMaintenance,
         ProductionBatch,
         VaccineRecord,
         Supplier,
         Purchase,
         LossRecord,
+        Worker,
+        Expense,
+        WorkLog,
+        Sale,
+        Payment,
+        Location,
+        BatchMovement,
     }
 
 

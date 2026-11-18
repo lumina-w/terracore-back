@@ -157,7 +157,7 @@ class TestSingleEvent:
         assert resp.status_code == 201
 
         (own,) = _notes(world["scoped"])
-        assert own.read is True
+        assert own.read is False
         for name in ("boss", "owner", "free"):
             assert len(_notes(world[name], T.ANIMAL_CREATED)) == 1, name
 
@@ -168,8 +168,8 @@ class TestSingleEvent:
         for name in ("boss", "owner", "free"):
             messages = " ".join(n.message for n in _notes(world[name], T.ANIMAL_CREATED))
             assert "AN-A" in messages and "AN-B" in messages, name
-        # El autor conserva su copia, ya leída; la de los demás nace sin leer.
-        assert all(n.read for n in _notes(world["boss"]))
+        # Todas las copias nacen sin leer, también la del autor, hasta que se abren.
+        assert not any(n.read for n in _notes(world["boss"]))
         assert not any(n.read for n in _notes(world["owner"]))
 
     def test_record_without_facility_skips_the_scoped_operator(self, world, as_boss):
@@ -330,7 +330,7 @@ class TestRecipientRule:
         scoped = world["scoped"]
         notify_admins(world["tenant"], scoped, T.ANIMAL_CREATED, "msg", facility_id=world["b"].pk)
         (own,) = _notes(scoped)
-        assert own.read is True
+        assert own.read is False
         notify_admins(
             world["tenant"],
             scoped,
@@ -353,9 +353,12 @@ class TestRecipientRule:
         assert Notification.objects.count() == 0
 
     def test_every_model_with_a_facility_column_is_scoped_by_it(self):
+        # A health event's `facility` records where the animal was that day, not
+        # its scope: the list and its notices follow the animal's facility.
+        historical = {"vaccine_record"}
         for spec in signals.SPECS:
             has_column = any(f.name == "facility" for f in spec.model._meta.get_fields())
-            if has_column:
+            if has_column and spec.key not in historical:
                 assert spec.facility is signals._own_facility, spec.key
 
 
