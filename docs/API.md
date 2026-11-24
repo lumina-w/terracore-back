@@ -1618,9 +1618,9 @@ es la "próxima dosis") y su estado `next_dose_applied` (bool, por defecto `fals
 - Una próxima dosis ya aplicada (`next_dose_applied: true`) se ignora, esté o no pasada su fecha.
 
 **Filtros del listado:** `facility`, `expired=true` (vencidas), `due_soon=true` (por vencer en los
-próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `animal_id`. El Panel
-(`vaccines_expired`, `vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen
-las mismas reglas.
+próximos 30 días), ambos con las reglas de arriba, sin mirar `result` y solo sobre animales
+activos en el hato (`Animal.in_herd_q`); `animal_id`. El Panel (`vaccines_expired`,
+`vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen las mismas reglas.
 
 **Vaccine record fields:** `id`, `code`, `event_type` (solo al crear), `dose`, `unit`, `animal`,
 `vaccine_name` (vacuna o medicamento; vacío en revisión y cambio de estado), `applied_at`,
