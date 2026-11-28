@@ -43,9 +43,13 @@ from notifications.activity import activity_batch, current_batch
 from production.models import BatchMovement, ProductionBatch
 from production.services import (
     BatchInsufficientSuppliesError,
+    apply_batch_void,
     consume_supply_for_batch,
+    ensure_batch_quantity_fits,
+    ensure_movement_deletable,
     get_consumable_supply,
     group_insufficient_supplies,
+    refresh_batch_status,
     return_batch_supplies,
     settle_batch_supplies,
 )
@@ -101,11 +105,9 @@ _DELETE_ROLES = frozenset({"admin"})
 # Sedes: `IsAdminRole | IsSafeMethodOnly` en `FacilityViewSet`, solo admin escribe.
 _ADMIN_ONLY = frozenset({"admin"})
 
-# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`
-# y `PurchaseViewSet`.
+# Mismo corte que `IsProfessionalOrEnterprise` en `ToolViewSet`, `SupplierViewSet`,
+# `PurchaseViewSet` y `LossRecordViewSet`.
 _PROFESSIONAL_PLANS = frozenset({Tenant.Plan.PROFESIONAL, Tenant.Plan.ENTERPRISE})
-# Mismo corte que `IsEnterprise` en `LossRecordViewSet`.
-_ENTERPRISE_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
 
 _FIELD_ERROR_SUMMARY = (
     "Hay errores en los campos enviados. Revisa la información e intenta de nuevo."
@@ -177,7 +179,17 @@ def _consume_batch_supplies(ctx, batch):
     (`group_insufficient_supplies`, la suma de sus líneas, no cada una por
     separado) antes de descontar nada. Sin stock, `ValidationError` con la
     forma del Caso 3 (`detail` + `insufficient_supplies`): el savepoint
-    deshace el lote y lo ya descontado."""
+    deshace el lote y lo ya descontado.
+
+    Un lote creado y anulado sin conexión llega ya con `voided_at`: no consume
+    nada (lo habría devuelto en el mismo instante) y queda `anulado`."""
+    if batch.voided_at is not None:
+        if ctx.role != "admin":
+            raise ValidationError({"detail": ["Solo Admin puede anular un lote."]})
+        batch.void_reason = (batch.void_reason or "").strip()
+        batch.status = ProductionBatch.Status.ANULADO
+        batch.save(update_fields=["void_reason", "status", "updated_at"])
+        return
     supply_items = []
     for item in batch.supplies_used or []:
         supply_id = item.get("supply_id") if isinstance(item, dict) else None
@@ -212,8 +224,29 @@ def _settle_batch_supplies(ctx, batch, validated):
     había. Un push reenviado no mueve nada: o llega con la `version` de antes y
     es un conflicto, que no pasa por aquí, o lo guardado ya es lo que trae y la
     diferencia es cero. Un update sin `supplies_used` no toca el stock."""
+    voiding = bool(validated.get("voided_at"))
     if batch.voided_at is not None:
         raise ValidationError({"detail": ["El lote está anulado: ya no se puede editar."]})
+    if voiding:
+        # Same as REST `POST .../void/`: admin only, and everything else the
+        # queued copy carries stays as stored (its lines are kept for
+        # traceability and give their stock back here, not by difference).
+        if ctx.role != "admin":
+            raise ValidationError({"detail": ["Solo Admin puede anular un lote."]})
+        apply_batch_void(
+            ctx.tenant,
+            ctx.user,
+            batch,
+            validated.get("void_reason", ""),
+            voided_at=validated["voided_at"],
+        )
+        for name in list(validated):
+            validated.pop(name)
+        return
+    validated.pop("voided_at", None)
+    validated.pop("void_reason", None)
+    if "quantity" in validated:
+        ensure_batch_quantity_fits(batch, validated["quantity"])
     if "supplies_used" in validated:
         settle_batch_supplies(
             ctx.tenant, ctx.user, batch, batch.supplies_used, validated["supplies_used"]
@@ -258,10 +291,13 @@ def _check_batch_movement(ctx, movement):
 
 
 def _refresh_movement_batch(ctx, movement):
+    """The same rule as the REST delete (`delete_batch_movement`): a positive
+    adjustment whose units were already used cannot be deleted."""
     from production.services import refresh_batch_status
 
-    batch = ProductionBatch.objects.filter(pk=movement.batch_id).first()
+    batch = ProductionBatch.objects.select_for_update().filter(pk=movement.batch_id).first()
     if batch is not None and batch.deleted_at is None:
+        ensure_movement_deletable(batch, movement)
         # The movement row is still live here: the status follows once it is gone.
         transaction.on_commit(lambda: refresh_batch_status(batch))
 
@@ -612,6 +648,7 @@ SYNC_MODELS = (
         prefetch=("animals",),
         after_create=_consume_batch_supplies,
         before_update=_settle_batch_supplies,
+        after_update=lambda ctx, batch, record: refresh_batch_status(batch),
         after_delete=_return_batch_supplies,
     ),
     SyncModel(
@@ -703,7 +740,7 @@ SYNC_MODELS = (
         write_serializer=LossRecordSyncWriteSerializer,
         audit_name="LossRecord",
         duplicate_error={"detail": ["No se pudo guardar esta pérdida."]},
-        allowed_plans=_ENTERPRISE_PLANS,
+        allowed_plans=_PROFESSIONAL_PLANS,
         creator_field="recorded_by",
     ),
 )
@@ -982,6 +1019,18 @@ def _facility_rejection(ctx, spec, validated, instance):
         animal = validated.get("animal", getattr(instance, "animal", None))
         facility_id = getattr(animal, "facility_id", None)
         field_name, message = "animal", "No tienes acceso a la sede de este animal."
+    elif spec.facility_field == "batch__facility":
+        batch = validated.get("batch", getattr(instance, "batch", None))
+        facility_id = getattr(batch, "facility_id", None)
+        field_name, message = "batch", "No tienes acceso a la sede de este lote."
+        if facility_id is None:
+            return _Rejection(message, {field_name: [message]})
+    elif spec.facility_field == "tool__facility":
+        tool = validated.get("tool", getattr(instance, "tool", None))
+        facility_id = getattr(tool, "facility_id", None)
+        field_name, message = "tool", "No tienes acceso a la sede de esta herramienta."
+        if facility_id is None:
+            return _Rejection(message, {field_name: [message]})
     else:
         facility = validated.get("facility", getattr(instance, "facility", None))
         facility_id = getattr(facility, "pk", None)
@@ -1010,12 +1059,12 @@ def _save(ctx, spec, serializer, record_id, *, created, record=None, **kwargs):
     except IntegrityError:
         _discard_activity(batch, mark)
         del ctx.warnings[warned:]
-        logger.exception("Sync push: duplicate %s %s", spec.key, record_id)
+        logger.error("Sync push: duplicate %s %s", spec.key, record_id)
         return None, _Rejection(_FIELD_ERROR_SUMMARY, spec.duplicate_error)
     except ValidationError as exc:
         _discard_activity(batch, mark)
         del ctx.warnings[warned:]
-        logger.exception("Sync push: %s %s refused while saving", spec.key, record_id)
+        logger.error("Sync push: %s %s refused while saving", spec.key, record_id)
         return None, _validation_rejection(exc.detail)
     return obj, None
 
@@ -1033,7 +1082,7 @@ def _apply_stale(ctx, spec, record, instance, record_id):
         with transaction.atomic():
             spec.stale_update(ctx, instance, record)
     except ValidationError as exc:
-        logger.exception("Sync push: stale %s %s refused", spec.key, record_id)
+        logger.error("Sync push: stale %s %s refused", spec.key, record_id)
         return _validation_rejection(exc.detail)
     return None
 
@@ -1131,7 +1180,7 @@ def _apply_record(ctx, spec, record, record_id, outcome):
         if rejection.code:
             entry["code"] = rejection.code
         outcome.rejected.append(entry)
-        logger.warning("Sync push rejected %s %s: %s", spec.key, record_id, rejection.detail)
+        logger.warning("Sync push rejected %s %s", spec.key, record_id)
 
     client_version = _parse_version(record.get("version", 1))
     client_deleted = bool(record.get("deleted_at"))
@@ -1174,7 +1223,12 @@ def _apply_record(ctx, spec, record, record_id, outcome):
             outcome.conflicts.append(spec.read_serializer(instance).data)
             return
         if spec.after_delete:
-            spec.after_delete(ctx, instance)
+            try:
+                with transaction.atomic():
+                    spec.after_delete(ctx, instance)
+            except ValidationError as exc:
+                reject(_validation_rejection(exc.detail), instance)
+                return
         instance.soft_delete()
         log_action(ctx.user, "DELETE", spec.audit_name, instance.pk)
         outcome.accepted.append(str(record_id))
@@ -1263,7 +1317,7 @@ def _apply_all(ctx, data, outcome):
             try:
                 record_id = uuid.UUID(str(raw_id))
             except ValueError:
-                logger.exception("Sync push: invalid id for %s: %r", spec.key, raw_id)
+                logger.warning("Sync push: invalid id for %s", spec.key)
                 outcome.rejected.append(
                     {
                         "model": spec.key,
@@ -1282,4 +1336,4 @@ def _apply_all(ctx, data, outcome):
             except Exception:
                 _discard_activity(batch, mark)
                 del ctx.warnings[warned:]
-                logger.exception("Sync push error for %s %s", spec.key, record_id)
+                logger.error("Sync push error for %s %s", spec.key, record_id)

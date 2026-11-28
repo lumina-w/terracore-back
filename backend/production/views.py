@@ -7,13 +7,18 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from core.spreadsheet import import_records
-from facilities.services import apply_import_facility, scope_to_permitted_facilities
+from core.spreadsheet import BoundedImportJSONParser, import_records
+from facilities.services import (
+    apply_import_facility,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 from inventory.models import Supply
 from inventory.services import IMPORT_ROW_ERROR
 
@@ -77,6 +82,7 @@ logger = logging.getLogger(__name__)
     destroy=extend_schema(tags=["Production"]),
 )
 class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = ProductionBatchSerializer
     permission_classes = [
         IsAuthenticated,
@@ -190,6 +196,7 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="bulk-delete",
+        throttle_scope="bulk_operation",
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_delete(self, request):
@@ -235,6 +242,8 @@ class ProductionBatchViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
@@ -330,6 +339,9 @@ class BatchMovementViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             deleted_at__isnull=True, batch__deleted_at__isnull=True
         )
         qs = scope_to_permitted_facilities(qs, self.request.user, field="batch__facility")
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(batch__facility=facility)
         if self.request.query_params.get("batch"):
             qs = qs.filter(batch_id=self.request.query_params["batch"])
         return qs.select_related("batch")

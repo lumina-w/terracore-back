@@ -97,7 +97,7 @@ def world(db):
             planting_date=date(2025, 3, 1),
             facility=facility,
         )
-        ProductionBatch.objects.create(
+        batch = ProductionBatch.objects.create(
             tenant=tenant,
             batch_code=f"LT-{tag}",
             product_type="leche",
@@ -110,6 +110,7 @@ def world(db):
         Sale.objects.create(
             tenant=tenant,
             facility=facility,
+            batch=batch,
             date=date.today().replace(day=1),
             product="leche",
             quantity=Decimal("100.00"),

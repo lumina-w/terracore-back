@@ -482,6 +482,7 @@ class TestDecimalQuantities:
             tenant=world["tenant"],
             code="V2",
             name="V",
+            facility=world["facility"],
             type="bovino",
             breed="x",
             birth_date=date(2024, 1, 1),

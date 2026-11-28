@@ -11,8 +11,9 @@ from core.fields import (
     TenantScopedPrimaryKeyRelatedField,
 )
 from core.validators import validate_not_future
+from facilities.services import ensure_facility_permitted
 
-from .models import Animal
+from .models import Animal, format_animal_age
 
 EXIT_FIELDS = ("exit_reason", "sale_value", "exited_at")
 EXIT_SALE_VALUE_REQUIRED = (
@@ -24,6 +25,20 @@ EXIT_REASON_REQUIRED = "Indica el motivo de salida del animal."
 EXIT_ONLY_SALE_HAS_VALUE = "Solo una venta tiene valor de venta: escribe 0."
 EXIT_NOTE_REQUIRED = "Describe el motivo de la salida cuando eliges Otro."
 DEATH_ONLY_BY_EXIT = "Para registrar una muerte usa Dar de baja con el motivo Muerte."
+ADMIN_ONLY_IMMUTABLE_FIELDS = (
+    "code",
+    "type",
+    "species",
+    "breed",
+    "sex",
+    "birth_date",
+    "mother",
+    "purchase_price",
+    "acquired_at",
+)
+ADMIN_ONLY_IMMUTABLE_ERROR = (
+    "Solo un administrador puede modificar este dato después de registrar el animal."
+)
 
 
 class PurposesField(serializers.ListField):
@@ -84,6 +99,8 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
         error_messages={"min_value": "El valor de venta no puede ser negativo."},
     )
 
+    age = serializers.SerializerMethodField()
+
     class Meta:
         model = Animal
         fields = [
@@ -97,6 +114,7 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "purposes",
             "mother",
             "birth_date",
+            "age",
             "weight_kg",
             "health_status",
             "location",
@@ -112,7 +130,10 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             "created_at",
             "version",
         ]
-        read_only_fields = ["id", "created_at", "version"]
+        read_only_fields = ["id", "age", "created_at", "version"]
+
+    def get_age(self, obj):
+        return format_animal_age(obj.birth_date) or obj.age
 
     def to_internal_value(self, data):
         # Un CSV con las columnas de salida vacías manda "" en un animal que sigue en
@@ -141,10 +162,35 @@ class AnimalSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
         return list(dict.fromkeys(value))
 
     def validate(self, attrs):
+        if self.instance is not None:
+            request = self.context.get("request")
+            user = getattr(request, "user", None)
+            if request is not None and getattr(user, "role", None) != "admin":
+                immutable_errors = {}
+                for field in ADMIN_ONLY_IMMUTABLE_FIELDS:
+                    if field not in attrs:
+                        continue
+                    current = getattr(self.instance, field)
+                    if current is not None and current != "" and attrs[field] != current:
+                        immutable_errors[field] = ADMIN_ONLY_IMMUTABLE_ERROR
+                if immutable_errors:
+                    raise serializers.ValidationError(immutable_errors)
+
         birth_date = self._merged(attrs, "birth_date")
         acquired_at = self._merged(attrs, "acquired_at")
         mother = attrs.get("mother")
+        if mother is None and "mother" not in attrs and "facility" in attrs:
+            mother = getattr(self.instance, "mother", None)
         if mother is not None:
+            request = self.context.get("request")
+            ensure_facility_permitted(request.user, mother.facility_id, allow_unassigned=False)
+            facility = self._merged(attrs, "facility")
+            if mother.facility_id is not None and mother.facility_id != getattr(
+                facility, "pk", None
+            ):
+                raise serializers.ValidationError(
+                    {"mother": "La madre debe pertenecer a la misma sede."}
+                )
             if self.instance is not None and mother.pk == self.instance.pk:
                 raise serializers.ValidationError({"mother": "Un animal no es su propia madre."})
             calf_type = self._merged(attrs, "type")

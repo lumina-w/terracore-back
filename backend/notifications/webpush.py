@@ -6,11 +6,14 @@ token VAPID. Nunca escribe llaves privadas ni endpoints completos en los logs.
 """
 
 import base64
+import ipaddress
 import json
 import logging
 import os
+import socket
 import struct
 import time
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 import jwt
@@ -20,10 +23,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
+from requests.adapters import HTTPAdapter
+from urllib3 import HTTPSConnectionPool
 
 logger = logging.getLogger(__name__)
 
-_TIMEOUT_SECONDS = 10
+_TIMEOUT_SECONDS = 5
 _DEFAULT_TTL = 86400
 _RECORD_SIZE = 4096
 
@@ -40,6 +45,90 @@ class WebPushError(Exception):
         self.retryable = retryable
         self.gone = gone
         self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class PushDestination:
+    url: str
+    hostname: str
+    address: str
+
+
+def validate_push_endpoint(endpoint: str) -> PushDestination:
+    message = "El endpoint de la suscripción no es válido."
+    ep = (endpoint or "").strip()
+    try:
+        parsed = urlparse(ep)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        raise ValueError(message) from None
+    if (
+        len(ep) > 1024
+        or parsed.scheme != "https"
+        or not host
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or parsed.fragment
+        or host.endswith(".")
+        or any(c.isspace() or ord(c) < 32 for c in ep)
+    ):
+        raise ValueError(message)
+    host = host.lower()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(message)
+    if host == "localhost" or host.endswith(".localhost"):
+        raise ValueError(message)
+    allowed = False
+    for entry in settings.WEBPUSH_ALLOWED_HOSTS:
+        pattern = entry.strip().lower()
+        if pattern.startswith("*."):
+            allowed |= host.endswith(pattern[1:]) and host != pattern[2:]
+        else:
+            allowed |= host == pattern
+    if not allowed:
+        raise ValueError(message)
+    try:
+        answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(answer[4][0]) for answer in answers]
+    except OSError, ValueError, TypeError, IndexError:
+        raise ValueError(message) from None
+    if not addresses or any(
+        not address.is_global
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_private
+        or address.is_unspecified
+        for address in addresses
+    ):
+        raise ValueError(message)
+    return PushDestination(ep, host, str(addresses[0]))
+
+
+class PinnedPushAdapter(HTTPAdapter):
+    def __init__(self, destination):
+        super().__init__()
+        self.pool = HTTPSConnectionPool(
+            destination.address,
+            port=443,
+            assert_hostname=destination.hostname,
+            server_hostname=destination.hostname,
+        )
+
+    def get_connection_with_tls_context(self, request, verify, proxies=None, cert=None):
+        return self.pool
+
+    def close(self):
+        self.pool.close()
+        super().close()
 
 
 def b64url_encode(data: bytes) -> str:
@@ -85,10 +174,7 @@ def _load_vapid_private_key(raw_key: str):
 
 def validate_subscription_keys(endpoint: str, p256dh: str, auth: str) -> tuple[str, str, str]:
     """Valida el `endpoint` HTTPS y las llaves `p256dh` y `auth` del navegador."""
-    ep = (endpoint or "").strip()
-    parsed = urlparse(ep)
-    if parsed.scheme != "https" or not parsed.netloc or len(ep) > 1024:
-        raise ValueError("El endpoint de la suscripción no es una URL HTTPS válida.")
+    ep = validate_push_endpoint(endpoint).url
     try:
         pub_bytes = b64url_decode(p256dh)
         ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), pub_bytes)
@@ -173,6 +259,11 @@ def send_webpush(endpoint: str, p256dh: str, auth: str, payload: dict, ttl: int 
     if not is_configured():
         raise WebPushError("Web Push no está configurado.", retryable=False)
 
+    try:
+        destination = validate_push_endpoint(endpoint)
+    except ValueError:
+        raise WebPushError("Endpoint de suscripción inválido.", retryable=False) from None
+
     plaintext = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     body = encrypt_payload(plaintext, p256dh, auth)
     headers = {
@@ -180,9 +271,19 @@ def send_webpush(endpoint: str, p256dh: str, auth: str, payload: dict, ttl: int 
         "Content-Encoding": "aes128gcm",
         "Content-Type": "application/octet-stream",
         "TTL": str(ttl),
+        "Host": urlparse(destination.url).netloc,
     }
     try:
-        response = requests.post(endpoint, data=body, headers=headers, timeout=_TIMEOUT_SECONDS)
+        with requests.Session() as session:
+            session.trust_env = False
+            session.mount("https://", PinnedPushAdapter(destination))
+            response = session.post(
+                destination.url,
+                data=body,
+                headers=headers,
+                timeout=_TIMEOUT_SECONDS,
+                allow_redirects=False,
+            )
     except requests.RequestException as exc:
         raise WebPushError(
             f"Error de red al enviar Web Push ({type(exc).__name__}).",
@@ -196,7 +297,7 @@ def send_webpush(endpoint: str, p256dh: str, auth: str, payload: dict, ttl: int 
             gone=True,
             status_code=response.status_code,
         )
-    if response.status_code >= 400:
+    if response.status_code >= 300:
         retryable = response.status_code == 429 or response.status_code >= 500
         raise WebPushError(
             f"Servicio Web Push respondió {response.status_code}.",

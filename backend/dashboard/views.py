@@ -29,6 +29,7 @@ from .services import get_dashboard_metrics
     },
 )
 class DashboardView(APIView):
+    throttle_scope = "costly_read"
     permission_classes = [
         IsAuthenticated,
         IsAdminRole | IsOperatorOrAbove | IsSafeMethodOnly,
