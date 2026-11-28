@@ -1070,7 +1070,7 @@ def test_loss_crear_editar_borrar_offline_solo_enterprise():
 
 @pytest.mark.django_db
 def test_loss_otros_planes_no_entran_ni_salen():
-    tenant, admin = _world(plan=Tenant.Plan.PROFESIONAL)
+    tenant, admin = _world(plan=Tenant.Plan.SEMILLA)
     LossRecord.objects.create(
         tenant=tenant, cause="clima", estimated_value=Decimal("1"), occurred_at=TODAY
     )
@@ -1079,6 +1079,15 @@ def test_loss_otros_planes_no_entran_ni_salen():
     assert rej["detail"] == "Este módulo no está disponible en tu plan." and rej["record"] is None
     assert _client(admin).get("/api/v1/finance/losses/").status_code == 403
     assert _pull(admin)["losses"] == []
+
+
+@pytest.mark.django_db
+def test_loss_profesional_entra_y_sale():
+    tenant, admin = _world(plan=Tenant.Plan.PROFESIONAL)
+    data = _push(admin, {"losses": [_loss_record()]})
+    assert data["rejected"] == [] and len(data["accepted"]) == 1
+    assert _client(admin).get("/api/v1/finance/losses/").status_code == 200
+    assert len(_pull(admin)["losses"]) == 1
 
 
 @pytest.mark.django_db

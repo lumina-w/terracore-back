@@ -1,9 +1,4 @@
-"""Los errores al enviar correos de cuenta se registran sin el email del usuario.
-
-`logger.exception` escribía la dirección en el mensaje (confirmación, reenvío,
-recuperación de contraseña, invitación). Ahora usa el id del usuario, o nada
-donde el servicio solo recibe el email, y el traceback se conserva.
-"""
+"""Account email failures are logged without personal data or exception text."""
 
 import logging
 import smtplib
@@ -44,9 +39,8 @@ def _send_fails(error):
 
 def _assert_logged_without_email(caplog, logger_name, email=EMAIL):
     records = [r for r in caplog.records if r.name == logger_name]
-    # Sigue siendo `logger.exception`: nivel error y con el traceback.
     assert records, f"sin registros de {logger_name}"
-    assert all(r.levelno == logging.ERROR and r.exc_info for r in records)
+    assert all(r.levelno == logging.ERROR and not r.exc_info for r in records)
     assert email not in caplog.text
     assert all(email not in r.getMessage() for r in caplog.records)
 

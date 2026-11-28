@@ -1,6 +1,7 @@
 """Web Push (PWA instalada): VAPID ES256, cifrado aes128gcm (RFC 8291), suscripción y envío."""
 
 import os
+import socket
 import struct
 from unittest.mock import MagicMock, patch
 
@@ -35,6 +36,13 @@ WP_SETTINGS = {
     "WEBPUSH_VAPID_PRIVATE_KEY": VAPID_PRV,
     "WEBPUSH_VAPID_SUBJECT": "mailto:noreply@terracoreapp.co",
 }
+
+
+@pytest.fixture(autouse=True)
+def public_push_dns():
+    answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))]
+    with patch("notifications.webpush.socket.getaddrinfo", return_value=answer):
+        yield
 
 
 def _client(user):
@@ -222,7 +230,7 @@ def test_send_webpush_and_prune_gone_subscriptions(farm, django_capture_on_commi
         resp.status_code = 410 if url.endswith("/gone") else 201
         return resp
 
-    with patch("notifications.webpush.requests.post", side_effect=fake_post) as post:
+    with patch("notifications.webpush.requests.Session.post", side_effect=fake_post) as post:
         assert services.send_webpush_for(note.pk) == "sent"
         assert post.call_count == 2
         # Idempotente: no se reenvía

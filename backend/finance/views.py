@@ -1,7 +1,8 @@
 from datetime import datetime
+from decimal import Decimal
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Sum
 from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -13,9 +14,9 @@ from rest_framework.views import APIView
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
+from core.pagination import FlexiblePageNumberPagination
 from core.permissions import (
     IsAdminRole,
-    IsEnterprise,
     IsOperatorOrAbove,
     IsProfessionalOrEnterprise,
     IsSafeMethodOnly,
@@ -82,10 +83,12 @@ class FinanceSummaryView(APIView):
     """
     P&L del mes en curso, calculado on-demand (no persiste): un GET nunca
     escribe. El histórico persistido vive en /statements/. El payload escala
-    según el plan: trial/semilla ven el bloque básico + patrimonio; profesional
-    añade el desglose de gastos; enterprise añade costos fijos/variables y
-    pérdidas.
+    según el plan: semilla ve el bloque básico, el desglose de gastos por
+    categoría y el patrimonio; profesional añade herramientas y pérdidas;
+    enterprise añade costos fijos/variables.
     """
+
+    throttle_scope = "costly_read"
 
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
 
@@ -112,6 +115,18 @@ class FinanceSummaryView(APIView):
         extra = summary_extra_metrics(
             tenant, period_start, period_end, facility=facility, user=request.user
         )
+        lot_sales = Sale.objects.for_tenant(tenant).filter(
+            deleted_at__isnull=True, date__range=(period_start, period_end), batch__isnull=False
+        )
+        lot_sales = scope_to_permitted_facilities(lot_sales, request.user)
+        if facility is not None:
+            lot_sales = lot_sales.filter(facility=facility)
+        pecuaria_sales = (
+            lot_sales.filter(batch__branch="pecuaria").aggregate(total=Sum("total"))["total"] or 0
+        )
+        agricola_sales = (
+            lot_sales.filter(batch__branch="agricola").aggregate(total=Sum("total"))["total"] or 0
+        )
 
         payload = {
             "mes": month_label(period_start),
@@ -120,8 +135,17 @@ class FinanceSummaryView(APIView):
             "plan_level": level,
             "facility": str(facility.id) if facility else None,
             "ingresos_mes": _f(stmt.revenue_total),
-            # `ingresos_mes` = producción + venta de animales.
-            "ingresos_produccion": _f(stmt.revenue_total - stmt.animal_sales),
+            # `ingresos_mes` includes sales of production lots, animals, supplies and tools.
+            "ingresos_insumos": _f(stmt.revenue_by_product.get("insumos", 0)),
+            "ingresos_herramientas": _f(stmt.revenue_by_product.get("herramientas", 0)),
+            "ingresos_produccion": _f(
+                stmt.revenue_total
+                - stmt.animal_sales
+                - Decimal(str(stmt.revenue_by_product.get("insumos", 0)))
+                - Decimal(str(stmt.revenue_by_product.get("herramientas", 0)))
+            ),
+            "ingresos_lotes_pecuarios": _f(pecuaria_sales),
+            "ingresos_lotes_agricolas": _f(agricola_sales),
             "ingresos_animales": _f(stmt.animal_sales),
             "ingresos_detalle": {k: float(v) for k, v in stmt.revenue_by_product.items()},
             "gastos_salud_mes": _f(stmt.health_expenses),
@@ -153,13 +177,13 @@ class FinanceSummaryView(APIView):
             FinancialStatement.PlanLevel.ENTERPRISE,
         ):
             gastos["herramientas"] = _f(stmt.tool_expenses)
+            payload["perdidas"] = _f(stmt.loss_total)
         gastos["total"] = _f(stmt.expenses_total)
         payload["gastos"] = gastos
 
         if level == FinancialStatement.PlanLevel.ENTERPRISE:
             payload["costos_fijos"] = _f(stmt.fixed_costs)
             payload["costos_variables"] = _f(stmt.variable_costs)
-            payload["perdidas"] = _f(stmt.loss_total)
 
         # Three figures that never mix: the result above, the cash movement and
         # the balances still owed at the end of the period.
@@ -205,6 +229,8 @@ class SummaryDetailView(APIView):
     period (`?start=&end=`, the current month by default) and facility scope.
     Each row names its model and id so the client can open the source record."""
 
+    throttle_scope = "costly_read"
+
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
 
     @extend_schema(tags=["Finance"])
@@ -241,6 +267,8 @@ class SummaryDetailView(APIView):
             return scope_to_permitted_facilities(qs, user, field)
 
         rows = detail_rows(figure, scoped, period_start, period_end)
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(rows, request, view=self)
         return Response(
             {
                 "figure": figure,
@@ -248,7 +276,9 @@ class SummaryDetailView(APIView):
                 "period_end": period_end.isoformat(),
                 "count": len(rows),
                 "total": round(sum(r["amount"] for r in rows), 2),
-                "results": rows,
+                "results": page,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
             }
         )
 
@@ -256,6 +286,8 @@ class SummaryDetailView(APIView):
 class CropProfitabilityView(APIView):
     """Rentabilidad por cultivo, disponible desde Profesional y acotada por sede igual
     que el resumen. Solo lectura. Fórmula en `finance.services.crop_profitability`."""
+
+    throttle_scope = "costly_read"
 
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
@@ -266,6 +298,8 @@ class CropProfitabilityView(APIView):
             raise PermissionDenied("Tenant no identificado.")
         facility = resolve_facility(tenant, request.query_params)
         rows = crop_profitability(tenant, facility=facility, user=request.user)
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(rows, request, view=self)
         results = [
             {
                 "crop": str(row["crop"].pk),
@@ -290,13 +324,15 @@ class CropProfitabilityView(APIView):
                 "utilidad": _f(row["profit"]),
                 "margen_pct": None if row["margin_pct"] is None else _f(row["margin_pct"]),
             }
-            for row in rows
+            for row in page
         ]
         return Response(
             {
                 "facility": str(facility.id) if facility else None,
-                "count": len(results),
+                "count": len(rows),
                 "results": results,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
                 "calculo": (
                     "Ingresos: las ventas registradas de los lotes de producción ligados "
                     "al cultivo. Costos: siembra + mantenimiento + insumos consumidos en esos "
@@ -309,6 +345,8 @@ class CropProfitabilityView(APIView):
 class AnimalProfitabilityView(APIView):
     """Rentabilidad de animales vendidos, disponible desde Profesional."""
 
+    throttle_scope = "costly_read"
+
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise]
 
     @extend_schema(tags=["Finance"])
@@ -318,6 +356,8 @@ class AnimalProfitabilityView(APIView):
             raise PermissionDenied("Tenant no identificado.")
         facility = resolve_facility(tenant, request.query_params)
         rows = animal_profitability(tenant, facility=facility, user=request.user)
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(rows, request, view=self)
         results = [
             {
                 "animal": str(row["animal"].pk),
@@ -339,13 +379,15 @@ class AnimalProfitabilityView(APIView):
                 "utilidad": _f(row["profit"]),
                 "margen_pct": None if row["margin_pct"] is None else _f(row["margin_pct"]),
             }
-            for row in rows
+            for row in page
         ]
         return Response(
             {
                 "facility": str(facility.id) if facility else None,
-                "count": len(results),
+                "count": len(rows),
                 "results": results,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
                 "calculo": (
                     "Solo animales vendidos. Ingresos: el valor de venta. Costos: el precio "
                     "de compra más insumos, costo extra y gastos vinculados de sus eventos de salud."
@@ -378,6 +420,8 @@ class StatementRangeView(APIView):
     rol y alcance que `/finance/statements/`: sin `?facility=` es el consolidado, que un
     usuario acotado a sedes no recibe, y con `?facility=` es el de esa sede, para quien
     puede verla (`statement_history_scope`)."""
+
+    throttle_scope = "costly_read"
 
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
 
@@ -435,6 +479,7 @@ class FinancialStatementViewSet(viewsets.ReadOnlyModelViewSet):
     cada una de las suyas y nunca el consolidado.
     """
 
+    throttle_scope = "costly_read"
     serializer_class = FinancialStatementSerializer
     permission_classes = [IsAuthenticated, IsSemillaOrAbove]
     queryset = FinancialStatement.objects.none()
@@ -526,6 +571,12 @@ class _TenantSoftDeleteViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             raise PermissionDenied("Tenant no identificado.")
         return tenant
 
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        log_action(
+            self.request.user, "UPDATE", type(serializer.instance).__name__, serializer.instance.pk
+        )
+
     def perform_destroy(self, instance):
         log_action(self.request.user, "DELETE", type(instance).__name__, instance.pk)
         instance.soft_delete()
@@ -616,14 +667,13 @@ class PurchaseViewSet(_TenantSoftDeleteViewSet):
 )
 class LossRecordViewSet(_TenantSoftDeleteViewSet):
     serializer_class = LossRecordSerializer
-    permission_classes = [IsAuthenticated, IsEnterprise, _WRITE_PERMS]
+    permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, _WRITE_PERMS]
     queryset = LossRecord.objects.none()
 
     def get_queryset(self):
         tenant = self._tenant()
         qs = (
-            LossRecord.objects.for_tenant(tenant)
-            .filter(deleted_at__isnull=True)
+            LossRecord.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
             # LossRecordSerializer exposes recorded_by.full_name; without this
             # the list view issues one extra query per row.
             .select_related("recorded_by")

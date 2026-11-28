@@ -50,7 +50,7 @@ expone: el cliente lo lee en `GET /api/v1/billing/status/`.
 Los topes de usuarios y sedes viven en `core/plan_limits.py` (Semilla 5/1, Profesional 10/5,
 Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit_reached"`,
 `resource` y `next_plan`, y `GET /billing/status/` los publica en `limits` junto con
-`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
+`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante). The refresh token only travels as the HttpOnly cookie `tc_refresh` (`accounts/cookies.py`); a cookie-based `refresh/` or `logout/` needs the `X-TerraCore-Auth: 1` header (`docs/API.md § Refresh token cookie`).
 
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`. Toda prueba tiene fecha
@@ -232,7 +232,7 @@ resume ni se cuenta, sale una por registro.
 
 `CACHES["default"]` (`config/settings/base.py`) es Redis con el backend de Django
 (`django.core.cache.backends.redis.RedisCache`, sin `django-redis`). Ahí viven los contadores de
-`ScopedRateThrottle` (los `throttle_scope` de `accounts/views.py` y `billing/views.py`) y el de
+`ScopedRateThrottle` (including auth, billing, import, export, sync, bulk and report scopes) y el de
 reenvíos por correo de `ResendConfirmationView`: son uno solo para los workers de gunicorn y
 sobreviven a un deploy. Antes no había `CACHES`, Django usaba una caché por proceso y cada worker
 contaba por su lado.
@@ -256,10 +256,10 @@ contaba por su lado.
 - **Sin Redis**: `test.py` (y `ci.py`) usan `LocMemCache` siempre, y `local.py` también salvo
   que se defina `CACHE_URL`.
 - **Redis caído**: un endpoint con `throttle_scope` responde `500` con el contrato de errores
-  (`detail`, sin traza; el error queda en el log con `logger.exception`) y la vista no se ejecuta:
+  (`detail`, sin traza; the log records the exception type without its message) y la vista no se ejecuta:
   falla cerrado. Tarda como mucho los timeouts de `OPTIONS` (2 s de conexión, 2 s de lectura) y se
-  recupera solo cuando Redis vuelve. Los endpoints sin `throttle_scope` (los de negocio,
-  `/health/`, `refresh`) no tocan la caché.
+  recupera solo cuando Redis vuelve. Endpoints without `throttle_scope`, including
+  `/health/` and `refresh`, do not access the cache.
 
 Un uso nuevo de `django.core.cache` queda en Redis y hace que su endpoint dependa de él: no lo
 metas en un endpoint de negocio sin decidir qué pasa cuando Redis no responde. Detalle en
@@ -335,8 +335,8 @@ anteriores (`huevo`, `miel`...) se aceptan al escribir (`LEGACY_TYPES`).
 - **Existencias**: `status` es derivado (`refresh_batch_status`): `agotado` cuando
   `finance.ledger.available_quantity` (cantidad menos ventas y salidas, más ajustes) llega a 0,
   `anulado` con `voided_at`. Las salidas y ajustes son `BatchMovement` (`record_batch_movement`;
-  una venta es un `finance.Sale`). Anular (`void_batch`) devuelve los insumos y se niega con ventas o
-  gastos vinculados; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
+  una venta es un `finance.Sale`). Ningún camino deja el saldo bajo 0: tampoco borrar un ajuste positivo ya usado (`ensure_movement_deletable`) ni bajar la cantidad del lote (`ensure_batch_quantity_fits`). Anular (`void_batch`, y por `/sync/` un update con `voided_at`) borra sus ventas
+  y gastos vinculados con sus pagos y devuelve los insumos; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
 - **Costo aplicado**: al consumir, cada línea de `supplies_used` guarda el `unit_cost` del insumo
   (`stamp_applied_costs`) y el `StockMovement` lo guarda en `applied_unit_cost` con su `batch`.
   `finance.services._supplies_cost` usa ese valor congelado primero.
@@ -466,7 +466,7 @@ la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.
 
 ```
 backend/
-  core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
+  core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit (AuditEvent: append-only trail with IP, `log_action`), validators
   accounts/      # User, PasswordResetToken, EmailConfirmationToken, LoginLocation, VerificationRequest; auth + user management, foto de perfil (avatar.py), verificación (verification.py)
   animals/       # Animal, AnimalLocation (historial de ubicaciones)
   crops/         # Crop; mismo patrón que animals/ (código único entre los vigentes del tenant, borrado suave, import CSV)
@@ -695,7 +695,7 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 - ✅ "tienes", "debes", "inicia", "revisa"
 - ❌ "tenés", "debés", "iniciá", "revisá"
 
-**`logger.exception` obligatorio** en todo `except` que no re-lance la excepción.
+**Logging:** handled exceptions are logged without tracebacks when they may contain credentials or provider responses.
 
 **Restricción de plan**: `ModuleNotAvailableError` (`core/permissions.py`) sale como `403` con el
 motivo en `detail` y, al mismo nivel, `code: "module_not_available"`, `current_plan`,

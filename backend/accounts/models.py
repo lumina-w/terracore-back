@@ -96,6 +96,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         max_length=3, choices=DocumentType.choices, blank=True, default=""
     )
     documento = models.CharField(max_length=50, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     date_joined = models.DateTimeField(default=timezone.now)

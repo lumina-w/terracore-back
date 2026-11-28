@@ -26,7 +26,6 @@ from animals.models import Animal
 from core.models import Tenant
 from facilities.models import Facility, UserFacilityPermission
 from health.models import VaccineRecord
-from health.services import match_dose_supply
 from inventory.models import StockMovement, Supply
 from notifications.models import Notification
 
@@ -321,30 +320,15 @@ class TestMatch:
         assert _stock(own) == Decimal("8")
         assert _stock(other) == Decimal("10")
 
-    def test_out_of_the_animal_facility_the_lowest_code_wins(self, world):
-        second = _supply(world, facility="b", code="IN-200")
-        first = _supply(world, facility=None, code="IN-100")
+    def test_a_supply_outside_the_animal_facility_is_never_used(self, world):
+        other = _supply(world, facility="b", code="IN-200")
+        unassigned = _supply(world, facility=None, code="IN-100")
 
         resp = _create(world)
 
-        assert resp.data["dose_decreased"]["supply_id"] == str(first.pk)
-        assert _stock(second) == Decimal("10")
-
-    def test_two_in_the_same_facility_resolve_by_code_then_id(self, world):
-        from facilities.models import Facility
-
-        world["c"] = Facility.objects.create(tenant=world["tenant"], name="Sede C")
-        supplies = [
-            _supply(world, facility="b", code="IN-5"),
-            _supply(world, facility=None, code="IN-5"),
-            _supply(world, facility="c", code="IN-5"),
-        ]
-        lowest = min(supplies, key=lambda s: str(s.pk))
-        record = VaccineRecord(
-            tenant=world["tenant"], animal=world["animal"], vaccine_name="Aftosa"
-        )
-
-        assert match_dose_supply(world["tenant"], record, world["admin"]) == lowest
+        assert "dose_decreased" not in resp.data
+        assert _stock(other) == Decimal("10")
+        assert _stock(unassigned) == Decimal("10")
 
     def test_stock_does_not_decide_the_match(self, world):
         empty = _supply(world, facility="a", quantity="0")

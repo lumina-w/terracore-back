@@ -273,6 +273,105 @@ class TestStock:
         batch.refresh_from_db()
         assert batch.status == "disponible"
 
+    def _adjust(self, farm, batch, quantity):
+        return farm["client"].post(
+            MOVEMENTS,
+            {
+                "batch": str(batch.pk),
+                "kind": "ajuste",
+                "reason_detail": "Conteo físico",
+                "quantity": str(quantity),
+                "date": "2026-05-04",
+            },
+            format="json",
+        )
+
+    def test_an_adjustment_does_not_need_a_reason(self, farm):
+        resp = self._adjust(farm, self._batch(farm), 3)
+        assert resp.status_code == 201, resp.data
+        assert resp.data["reason"] == "correccion"
+
+    def test_an_exit_still_needs_its_reason(self, farm):
+        batch = self._batch(farm)
+        resp = farm["client"].post(
+            MOVEMENTS,
+            {"batch": str(batch.pk), "kind": "salida", "quantity": "1", "date": "2026-05-04"},
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert "reason" in resp.data["errors"]
+
+    def test_a_used_positive_adjustment_cannot_be_deleted(self, farm):
+        batch = self._batch(farm)
+        adjustment = self._adjust(farm, batch, 10).data["id"]
+        assert self._exit(farm, batch, 130).status_code == 201
+
+        resp = farm["client"].delete(f"{MOVEMENTS}{adjustment}/")
+
+        assert resp.status_code == 400
+        assert "ajuste" in resp.data["detail"]
+        assert BatchMovement.objects.get(pk=adjustment).deleted_at is None
+        batch.refresh_from_db()
+        assert available_quantity(batch) == 0
+
+    def test_an_unused_positive_adjustment_can_be_deleted(self, farm):
+        batch = self._batch(farm)
+        adjustment = self._adjust(farm, batch, 10).data["id"]
+        assert self._exit(farm, batch, 120).status_code == 201
+
+        assert farm["client"].delete(f"{MOVEMENTS}{adjustment}/").status_code == 204
+        batch.refresh_from_db()
+        assert available_quantity(batch) == 0
+        assert batch.status == "agotado"
+
+    def test_a_negative_adjustment_can_always_be_deleted(self, farm):
+        batch = self._batch(farm)
+        adjustment = self._adjust(farm, batch, -20).data["id"]
+        assert self._exit(farm, batch, 100).status_code == 201
+
+        assert farm["client"].delete(f"{MOVEMENTS}{adjustment}/").status_code == 204
+        batch.refresh_from_db()
+        assert available_quantity(batch) == Decimal("20")
+
+    def test_sync_refuses_deleting_a_used_positive_adjustment(self, farm):
+        batch = self._batch(farm)
+        adjustment = BatchMovement.objects.get(pk=self._adjust(farm, batch, 10).data["id"])
+        assert self._exit(farm, batch, 130).status_code == 201
+
+        resp = farm["client"].post(
+            "/api/v1/sync/",
+            {
+                "batch_movements": [
+                    {
+                        "id": str(adjustment.pk),
+                        "version": adjustment.version,
+                        "deleted_at": "2026-05-05T12:00:00Z",
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.content
+        rejected = resp.json()["rejected"]
+        assert [r["id"] for r in rejected] == [str(adjustment.pk)]
+        assert "ajuste" in rejected[0]["detail"]
+        adjustment.refresh_from_db()
+        assert adjustment.deleted_at is None
+
+    def test_the_batch_quantity_cannot_go_below_what_was_used(self, farm):
+        batch = self._batch(farm)
+        assert self._exit(farm, batch, 100).status_code == 201
+
+        too_low = farm["client"].patch(f"{BATCHES}{batch.pk}/", {"quantity": "90"}, format="json")
+        assert too_low.status_code == 400
+        assert "quantity" in too_low.data["errors"]
+
+        exact = farm["client"].patch(f"{BATCHES}{batch.pk}/", {"quantity": "100"}, format="json")
+        assert exact.status_code == 200, exact.data
+        batch.refresh_from_db()
+        assert batch.status == "agotado"
+
     def test_a_sale_counts_with_the_exits(self, farm):
         from finance.models import Sale
 
@@ -324,11 +423,11 @@ class TestStock:
         supply.refresh_from_db()
         assert supply.quantity == Decimal("50")
 
-    def test_a_batch_with_sales_cannot_be_voided(self, farm):
-        from finance.models import Sale
+    def test_voiding_deletes_its_sales_expenses_and_their_payments(self, farm):
+        from finance.models import Expense, Payment, Sale
 
         batch = self._batch(farm)
-        Sale.objects.create(
+        sale = Sale.objects.create(
             tenant=farm["tenant"],
             facility=farm["facility"],
             batch=batch,
@@ -338,7 +437,50 @@ class TestStock:
             unit_price=Decimal("500"),
             total=Decimal("5000"),
         )
-        assert farm["client"].post(f"{BATCHES}{batch.pk}/void/", {}).status_code == 400
+        expense = Expense.objects.create(
+            tenant=farm["tenant"],
+            facility=farm["facility"],
+            batch=batch,
+            date="2026-05-04",
+            category="otros",
+            description="Empaque",
+            amount=Decimal("2000"),
+        )
+        collected = Payment.objects.create(
+            tenant=farm["tenant"],
+            facility=farm["facility"],
+            sale=sale,
+            direction="cobro",
+            date="2026-05-04",
+            amount=Decimal("1000"),
+        )
+        paid = Payment.objects.create(
+            tenant=farm["tenant"],
+            facility=farm["facility"],
+            expense=expense,
+            direction="pago",
+            date="2026-05-04",
+            amount=Decimal("2000"),
+        )
+        other = Sale.objects.create(
+            tenant=farm["tenant"],
+            facility=farm["facility"],
+            date="2026-05-04",
+            product="Otro",
+            quantity=Decimal("1"),
+            unit_price=Decimal("1"),
+            total=Decimal("1"),
+        )
+
+        resp = farm["client"].post(f"{BATCHES}{batch.pk}/void/", {"reason": "Duplicado"})
+
+        assert resp.status_code == 200, resp.data
+        assert resp.data["status"] == "anulado"
+        for record in (sale, expense, collected, paid):
+            record.refresh_from_db()
+            assert record.deleted_at is not None
+        other.refresh_from_db()
+        assert other.deleted_at is None
 
     def test_only_an_admin_can_void_a_batch(self, farm):
         batch = self._batch(farm)

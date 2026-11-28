@@ -12,6 +12,8 @@ from .services import apply_push, build_pull
 class SyncView(APIView):
     """Pull y push offline. La lógica vive en `sync/services.py`."""
 
+    throttle_scope = "sync"
+
     permission_classes = [IsAuthenticated]
 
     def _tenant(self, request):
@@ -40,7 +42,7 @@ class SyncView(APIView):
         description=(
             "A lo sumo 500 filas por modelo. Si hay más, la respuesta trae "
             "`<key>_has_more` y `<key>_cursor`; repite el pull con `<key>_cursor`. "
-            "`tools`, `suppliers` y `purchases` son Profesional+ y `losses` Enterprise: "
+            "`tools`, `suppliers`, `purchases` y `losses` son Profesional+: "
             "en un plan que no los abre viajan como `[]`."
         ),
     )

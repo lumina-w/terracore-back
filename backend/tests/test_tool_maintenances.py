@@ -159,10 +159,11 @@ class TestEnterpriseCostStructure:
         assert data["fixed_costs"] == Decimal("10350")
         assert data["variable_costs"] == Decimal("40")
         assert data["expenses_total"] == Decimal("10397")
-        assert data["cost_structure"] == {
-            "salarios": "300",
-            "gastos_generales": "50",
-            "mantenimiento_herramientas": "10000",
+        # Compared as amounts: Postgres keeps the column scale ("10000.00"), SQLite does not.
+        assert {k: Decimal(v) for k, v in data["cost_structure"].items()} == {
+            "salarios": Decimal("300"),
+            "gastos_generales": Decimal("50"),
+            "mantenimiento_herramientas": Decimal("10000"),
         }
 
     def test_profesional_keeps_them_at_zero(self):
@@ -206,8 +207,8 @@ class TestSummaryDetailForToolsAndLosses:
         assert resp.status_code == 200
         assert resp.data["total"] == 7
 
-    def test_losses_are_refused_below_enterprise(self):
-        _, user = _user()
+    def test_losses_are_refused_on_semilla(self):
+        _, user = _user(plan="semilla")
         assert _client(user).get(DETAIL_URL, {"figure": "perdidas"}).status_code == 403
 
     def test_tools_are_refused_on_semilla(self):

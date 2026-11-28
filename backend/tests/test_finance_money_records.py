@@ -105,7 +105,7 @@ def pro_farm(db):
 
 def test_revenue_comes_only_from_registered_sales(farm):
     tenant, facility, client = farm
-    _batch(tenant, facility)  # its sale_price is an estimate, never revenue
+    batch = _batch(tenant, facility)  # its sale_price is an estimate, never revenue
     summary = client.get(f"{BASE}/summary/").data
     assert summary["ingresos_mes"] == 0.0
 
@@ -116,6 +116,7 @@ def test_revenue_comes_only_from_registered_sales(farm):
             "date": TODAY.isoformat(),
             "facility": str(facility.id),
             "product": "Queso",
+            "batch": str(batch.id),
             "quantity": "4",
             "unit_price": "25000",
         },
@@ -208,6 +209,7 @@ def test_sale_from_batch_uses_its_available_quantity_and_brings_cost_of_sales(fa
 
 def test_partial_collection_and_payment_drive_cash_and_balances(farm):
     tenant, facility, client = farm
+    batch = _batch(tenant, facility)
     sale = _post(
         client,
         "sales",
@@ -215,11 +217,12 @@ def test_partial_collection_and_payment_drive_cash_and_balances(farm):
             "date": TODAY.isoformat(),
             "facility": str(facility.id),
             "product": "Queso",
+            "batch": str(batch.id),
             "quantity": "10",
             "unit_price": "10000",
         },
     )
-    worker = _eligible_worker(tenant, facility, client, "mayordomo@farm.test")
+    worker = _eligible_worker(tenant, facility, client, "mayordomo@farm.test", batch=batch)
     expense = _post(
         client,
         "expenses",
@@ -248,7 +251,9 @@ def test_partial_collection_and_payment_drive_cash_and_balances(farm):
     assert over.status_code == 400
 
     summary = client.get(f"{BASE}/summary/").data
-    assert summary["utilidad_estimada"] == 20000.0
+    # 100000 sold - 80000 personnel - 5000 cost of sales (10 of 100 units of a 50000 batch).
+    assert summary["gastos"]["produccion"] == 5000.0
+    assert summary["utilidad_estimada"] == 15000.0
     assert summary["gastos"]["personal"] == 80000.0
     assert summary["caja"] == {"cobros": 30000.0, "pagos": 50000.0, "neto": -20000.0}
     assert summary["saldos"] == {"por_cobrar": 70000.0, "por_pagar": 30000.0}
@@ -265,6 +270,7 @@ def test_partial_collection_and_payment_drive_cash_and_balances(farm):
 
 def test_payment_takes_direction_and_facility_from_its_record(farm):
     tenant, facility, client = farm
+    batch = _batch(tenant, facility)
     sale = _post(
         client,
         "sales",
@@ -272,6 +278,7 @@ def test_payment_takes_direction_and_facility_from_its_record(farm):
             "date": TODAY.isoformat(),
             "facility": str(facility.id),
             "product": "Queso",
+            "batch": str(batch.id),
             "quantity": "1",
             "unit_price": "5000",
         },

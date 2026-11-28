@@ -1148,3 +1148,73 @@ class TestSyncDelete:
             (SALIDA, Decimal("3.5")),
             (ENTRADA, Decimal("7.5")),
         ]
+
+
+class TestSyncVoid:
+    """Anular sin conexión: el dispositivo encola un update con `voided_at` y
+    el push hace lo mismo que `POST .../void/`."""
+
+    def _sale(self, tenant, site, batch):
+        from finance.models import Sale
+
+        return Sale.objects.create(
+            tenant=tenant,
+            facility=site,
+            batch=batch,
+            date="2026-01-11",
+            product="Leche",
+            quantity=Decimal("2"),
+            unit_price=Decimal("100"),
+            total=Decimal("200"),
+        )
+
+    def test_an_offline_void_returns_stock_and_deletes_its_sales(self, admin, tenant, site):
+        sal = _supply(tenant, site, "10")
+        batch = _sync_batch(admin, site, [_line(sal, 4)])
+        sale = self._sale(tenant, site, batch)
+        batch.refresh_from_db()
+
+        data = _push(
+            admin,
+            production_batches=[
+                {
+                    "id": str(batch.pk),
+                    "voided_at": "2026-01-12",
+                    "void_reason": "Duplicado",
+                    "supplies_used": [_line(sal, 4)],
+                    "version": batch.version,
+                }
+            ],
+        )
+
+        assert data["accepted"] == [str(batch.pk)], data
+        batch.refresh_from_db()
+        assert (batch.status, batch.void_reason) == ("anulado", "Duplicado")
+        assert str(batch.voided_at) == "2026-01-12"
+        assert _stock(sal) == Decimal("10")
+        sale.refresh_from_db()
+        assert sale.deleted_at is not None
+
+    def test_only_an_admin_voids_offline(self, admin, operator, tenant, site):
+        batch = _sync_batch(admin, site, [])
+
+        data = _push(
+            operator,
+            production_batches=[
+                {"id": str(batch.pk), "voided_at": "2026-01-12", "version": batch.version}
+            ],
+        )
+
+        assert _rejected(data, batch.pk)
+        batch.refresh_from_db()
+        assert batch.voided_at is None
+
+    def test_created_and_voided_offline_consumes_nothing(self, admin, tenant, site):
+        sal = _supply(tenant, site, "10")
+
+        batch = _sync_batch(
+            admin, site, [_line(sal, 4)], voided_at="2026-01-12", void_reason="Error"
+        )
+
+        assert batch.status == "anulado"
+        assert _stock(sal) == Decimal("10")
