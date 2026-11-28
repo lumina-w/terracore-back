@@ -15,13 +15,43 @@ from notifications.middleware import get_current_user
 from notifications.models import Notification, notify_admins
 from production.models import ProductionBatch
 
-from .models import FinancialStatement
+from .models import FinancialStatement, Worker
 from .services import generate_lote_cost, tenant_plan_level
 
 _ALERT_LEVELS = (
     FinancialStatement.PlanLevel.PROFESIONAL,
     FinancialStatement.PlanLevel.ENTERPRISE,
 )
+
+
+@receiver(post_save, sender="accounts.User", dispatch_uid="finance_sync_worker_profile")
+def sync_worker_profile(sender, instance, raw=False, **kwargs):
+    """Cada cuenta de una finca tiene una ficha única en Personal.
+
+    Personal conserva sus datos operativos (sede, pago y notas), mientras que
+    los datos de identidad y el estado siguen la cuenta de Usuarios.
+    """
+    if raw or instance.tenant_id is None:
+        return
+
+    defaults = {
+        "tenant_id": instance.tenant_id,
+        "name": instance.full_name,
+        "document": instance.documento,
+        "phone": instance.phone,
+        "is_active": instance.is_active,
+    }
+    worker, created = Worker.objects.get_or_create(user_id=instance.pk, defaults=defaults)
+    if created:
+        return
+
+    changed = []
+    for field, value in defaults.items():
+        if getattr(worker, field) != value:
+            setattr(worker, field, value)
+            changed.append(field)
+    if changed:
+        worker.save(update_fields=changed)
 
 
 @receiver(post_save, sender=ProductionBatch)

@@ -317,10 +317,20 @@ class TestDashboardScope:
 
 
 def _sale(tenant, facility, quantity, unit_price):
-    """A registered sale: the only source of revenue."""
+    """A registered sale of a batch: the only source of revenue."""
+    batch = ProductionBatch.objects.create(
+        tenant=tenant,
+        facility=facility,
+        date=date.today(),
+        batch_code=f"L-{ProductionBatch.objects.filter(tenant=tenant).count() + 1}",
+        product_type="leche",
+        quantity=Decimal(quantity),
+        unit="L",
+    )
     return Sale.objects.create(
         tenant=tenant,
         facility=facility,
+        batch=batch,
         date=date.today(),
         product="leche",
         quantity=Decimal(quantity),

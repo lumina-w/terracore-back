@@ -170,7 +170,8 @@ def test_plan_dependent_fields_match_the_statement_list():
         out[plan] = set(resp.data)
     assert {"animal_expenses", "crop_expenses", "animal_sales", "supply_expenses"} <= out["semilla"]
     assert "tool_expenses" not in out["semilla"] and "loss_total" not in out["semilla"]
-    assert "tool_expenses" in out["profesional"] and "loss_total" not in out["profesional"]
+    assert {"tool_expenses", "loss_total"} <= out["profesional"]
+    assert "fixed_costs" not in out["profesional"]
     assert {"tool_expenses", "loss_total", "fixed_costs"} <= out["enterprise"]
     assert out["semilla"] < out["profesional"] < out["enterprise"]
 

@@ -15,7 +15,7 @@ Hay dos familias y no se mezclan:
 
 from rest_framework import serializers
 
-from animals.models import Animal
+from animals.models import Animal, format_animal_age
 from animals.serializers import AnimalSerializer
 from core.fields import TenantScopedPrimaryKeyRelatedField
 from crops.models import Crop
@@ -66,10 +66,15 @@ class _SyncMeta:
 
 
 class AnimalSyncSerializer(serializers.ModelSerializer):
+    age = serializers.SerializerMethodField()
+
     class Meta(_SyncMeta):
         model = Animal
         fields = "__all__"
-        read_only_fields = ("tenant",)
+        read_only_fields = ("tenant", "age")
+
+    def get_age(self, obj):
+        return format_animal_age(obj.birth_date) or obj.age
 
 
 class SupplySyncSerializer(serializers.ModelSerializer):
@@ -216,7 +221,16 @@ class ToolMaintenanceSyncWriteSerializer(ToolMaintenanceSerializer):
 
 
 class ProductionBatchSyncWriteSerializer(ProductionBatchSerializer):
-    pass
+    """Writable `voided_at`/`void_reason`, unlike REST (which voids through
+    `POST .../void/`): a void made offline arrives as an update that sets
+    them, and `_settle_batch_supplies` turns it into `apply_batch_void`."""
+
+    class Meta(ProductionBatchSerializer.Meta):
+        read_only_fields = [
+            f
+            for f in ProductionBatchSerializer.Meta.read_only_fields
+            if f not in ("voided_at", "void_reason")
+        ]
 
 
 class VaccineRecordSyncWriteSerializer(VaccineRecordSerializer):

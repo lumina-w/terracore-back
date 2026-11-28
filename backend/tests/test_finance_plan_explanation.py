@@ -50,7 +50,9 @@ class TestSummaryByPlan:
         assert data["patrimonio_estimado"] == 500000.0
         assert "valor_herramientas" in data["calculo"]
         assert "gastos.insumos" in data["calculo"]
-        assert "perdidas" not in data["calculo"]
+        assert "perdidas" in data["calculo"]
+        assert "perdidas" in data
+        assert "costos_fijos" not in data["calculo"] and "costos_fijos" not in data
 
     def test_enterprise_explains_everything(self):
         data = _admin("enterprise").get(SUMMARY_URL).data

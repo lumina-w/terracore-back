@@ -16,6 +16,7 @@ Seguridad (el archivo lo sube el usuario):
   guardó, nunca evalúa fórmulas, y `keep_vba=False`, `keep_links=False`.
 """
 
+import io
 import logging
 import re
 import unicodedata
@@ -23,9 +24,12 @@ import uuid
 import zipfile
 from datetime import date, datetime, time
 from decimal import Decimal
+from xml.etree.ElementTree import ParseError, iterparse
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import JSONParser
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,16 @@ MAX_XLSX_BYTES = 5 * 1024 * 1024
 MAX_XLSX_UNPACKED_BYTES = 50 * 1024 * 1024
 MAX_IMPORT_ROWS = 5000
 MAX_IMPORT_COLUMNS = 50
+MAX_IMPORT_JSON_BYTES = MAX_XLSX_BYTES
+
+
+class BoundedImportJSONParser(JSONParser):
+    def parse(self, stream, media_type=None, parser_context=None):
+        data = stream.read(MAX_IMPORT_JSON_BYTES + 1)
+        if len(data) > MAX_IMPORT_JSON_BYTES:
+            _refuse(f"La importación supera {MAX_IMPORT_JSON_BYTES // (1024 * 1024)} MB.")
+        return super().parse(io.BytesIO(data), media_type, parser_context)
+
 
 # Cabeceras en español de las plantillas exportadas por el frontend (comparadas sin
 # mayúsculas, tildes, espacios, puntos, guiones ni guiones bajos). Cada clave
@@ -174,6 +188,13 @@ def _refuse(message):
     raise ValidationError({"detail": message})
 
 
+def _refuse_xlsx_rows():
+    _refuse(
+        f"El archivo tiene más de {MAX_IMPORT_ROWS} filas. "
+        "Divídelo en varios archivos e impórtalos por separado."
+    )
+
+
 def _check_container(upload):
     """Valida por contenido que sea un .xlsx sin macros y de tamaño razonable."""
     if upload.size > MAX_XLSX_BYTES:
@@ -222,6 +243,39 @@ def _cell_text(value):
     return str(value).strip()
 
 
+def _check_sheet_limits(sheet):
+    row_number = 0
+    rows_seen = 0
+    cells = 0
+    try:
+        with sheet._get_source() as source:
+            for event, element in iterparse(source, events=("start", "end")):
+                tag = element.tag.rsplit("}", 1)[-1]
+                if event == "start" and tag == "row":
+                    rows_seen += 1
+                    row_number = int(element.get("r", row_number + 1))
+                    cells = 0
+                    if row_number > MAX_IMPORT_ROWS + 1 or rows_seen > MAX_IMPORT_ROWS + 1:
+                        _refuse_xlsx_rows()
+                elif event == "start" and tag == "c":
+                    cells += 1
+                    coordinate = element.get("r")
+                    if coordinate:
+                        column, row = coordinate_from_string(coordinate)
+                        cells = max(cells, column_index_from_string(column))
+                        if row > MAX_IMPORT_ROWS + 1:
+                            _refuse_xlsx_rows()
+                    if cells > MAX_IMPORT_COLUMNS:
+                        _refuse(
+                            f"La importación supera el límite de {MAX_IMPORT_COLUMNS} columnas."
+                        )
+                if event == "end":
+                    element.clear()
+    except ParseError, ValueError, TypeError:
+        _refuse("El archivo de Excel está dañado.")
+    sheet.reset_dimensions()
+
+
 def read_xlsx_records(upload, allowed_columns):
     """Convierte la primera hoja de un .xlsx en una lista de dicts.
 
@@ -244,6 +298,11 @@ def read_xlsx_records(upload, allowed_columns):
         sheet = workbook.worksheets[0] if workbook.worksheets else None
         if sheet is None:
             _refuse("El archivo de Excel no tiene hojas.")
+        if sheet.max_column and sheet.max_column > MAX_IMPORT_COLUMNS:
+            _refuse(f"La importación supera el límite de {MAX_IMPORT_COLUMNS} columnas.")
+        if sheet.max_row and sheet.max_row > MAX_IMPORT_ROWS + 1:
+            _refuse_xlsx_rows()
+        _check_sheet_limits(sheet)
 
         rows = sheet.iter_rows(values_only=True)
         header_row = next(rows, None)
@@ -289,7 +348,11 @@ def read_xlsx_records(upload, allowed_columns):
             _refuse("El archivo está vacío o sin datos.")
 
         records = []
-        for raw in rows:
+        for index, raw in enumerate(rows, start=1):
+            if index > MAX_IMPORT_ROWS:
+                _refuse_xlsx_rows()
+            if len(raw) > MAX_IMPORT_COLUMNS:
+                _refuse(f"La importación supera el límite de {MAX_IMPORT_COLUMNS} columnas.")
             record = {}
             for target_col, value in zip(resolved_headers, raw, strict=False):
                 text = _cell_text(value)
@@ -298,10 +361,7 @@ def read_xlsx_records(upload, allowed_columns):
             if not record:
                 continue
             if len(records) >= MAX_IMPORT_ROWS:
-                _refuse(
-                    f"El archivo tiene más de {MAX_IMPORT_ROWS} filas. "
-                    "Divídelo en varios archivos e impórtalos por separado."
-                )
+                _refuse_xlsx_rows()
             records.append(record)
         return records
     finally:
@@ -369,4 +429,8 @@ def import_records(request, serializer, extra_columns=()):
         records = request.data.get("records", [])
     if not isinstance(records, list) or not records:
         _refuse("Se requiere una lista de registros.")
+    if len(records) > MAX_IMPORT_ROWS:
+        _refuse(f"La importación supera el límite de {MAX_IMPORT_ROWS} filas.")
+    if any(isinstance(row, dict) and len(row) > MAX_IMPORT_COLUMNS for row in records):
+        _refuse(f"La importación supera el límite de {MAX_IMPORT_COLUMNS} columnas.")
     return records

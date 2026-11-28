@@ -52,3 +52,6 @@ LOGGING = {
 }
 
 SELLABLE_PLANS = config("SELLABLE_PLANS", cast=Csv(), default="semilla,profesional,enterprise")
+
+# The Vite dev server runs on plain http://localhost.
+REFRESH_COOKIE = {**REFRESH_COOKIE, "SECURE": False}  # noqa: F405

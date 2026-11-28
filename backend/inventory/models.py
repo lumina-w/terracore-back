@@ -105,6 +105,7 @@ class StockMovement(models.Model):
         AJUSTE_MANUAL = "Ajuste manual"
         VACUNA_REGISTRADA = "Vacuna registrada"
         PRODUCCION_REGISTRADA = "Producción registrada"
+        VENTA = "Venta"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="stock_movements")
@@ -133,6 +134,10 @@ class StockMovement(models.Model):
     # when the consumption is recorded: a later price change does not move it.
     # Unlike `unit_cost` it is not an expense of its own.
     applied_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    sale_date = models.DateField(null=True, blank=True)
+    sale_unit_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    sale_total = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    sale_customer = models.CharField(max_length=255, blank=True, default="")
     # The batch that consumed (or returned) the stock, when there is one.
     batch = models.ForeignKey(
         "production.ProductionBatch",
@@ -159,6 +164,11 @@ class StockMovement(models.Model):
 
 
 class Tool(SyncFieldsMixin, models.Model):
+    class ExitReason(models.TextChoices):
+        VENTA = "venta", "Venta"
+        BAJA = "baja", "Baja"
+        OTRO = "otro", "Otro"
+
     class Condition(models.TextChoices):
         BUENO = "bueno", "Bueno"
         REGULAR = "regular", "Regular"
@@ -193,6 +203,12 @@ class Tool(SyncFieldsMixin, models.Model):
         blank=True,
         help_text="Costo de último mantenimiento (COP)",
     )
+    exit_reason = models.CharField(  # noqa: DJ001
+        max_length=20, choices=ExitReason.choices, null=True, blank=True
+    )
+    exited_at = models.DateField(null=True, blank=True)
+    sale_value = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    exit_note = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = TenantManager()

@@ -392,7 +392,7 @@ class WompiWebhookView(APIView):
         try:
             payment = Payment.objects.select_related("tenant").get(wompi_reference=reference)
         except Payment.DoesNotExist:
-            logger.warning("Wompi webhook: payment not found for reference %s", reference)
+            logger.warning("Wompi webhook: payment not found")
             return Response({"detail": "Pago no encontrado."}, status=200)
 
         services.apply_wompi_transaction(payment, wompi_status, wompi_tx_id)

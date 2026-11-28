@@ -7,6 +7,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,7 +15,7 @@ from rest_framework.views import APIView
 from animals.models import Animal
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from core.spreadsheet import import_records
+from core.spreadsheet import BoundedImportJSONParser, import_records
 from facilities.models import Facility
 from notifications.activity import activity_batch
 
@@ -204,6 +205,7 @@ def _format_import_errors(serializer_errors, record):
     destroy=extend_schema(tags=["Health"]),
 )
 class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = VaccineRecordSerializer
     permission_classes = [
         IsAuthenticated,
@@ -270,6 +272,7 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["get"],
         url_path="import-template",
+        throttle_scope="export",
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def import_template(self, request):
@@ -285,6 +288,8 @@ class VaccineRecordViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):

@@ -170,10 +170,28 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
     def validate_email(self, value):
-        # Minúsculas, igual que confirmación, reenvío, login y recuperación.
-        value = User.objects.normalize_email(value)
-        if User.objects.by_email(value).exists():
-            raise serializers.ValidationError("Ya existe un usuario con ese email.")
+        return User.objects.normalize_email(value)
+
+    def validate_referral_code(self, value):
+        from billing.services import REFERRAL_INVALID_MSG
+        from core.models import ReferralCode
+
+        code = (value or "").strip().upper()
+        if code and not ReferralCode.objects.filter(code=code, is_active=True).exists():
+            raise serializers.ValidationError(REFERRAL_INVALID_MSG)
+        return value
+
+    def validate_license_code(self, value):
+        from billing.models import LicenseCode
+        from billing.services import PlanNotSellable, plan_is_sellable
+
+        code = value.strip().upper()
+        if code:
+            license_code = LicenseCode.objects.filter(code=code, is_used=False).first()
+            if license_code is None:
+                raise serializers.ValidationError("Código de licencia inválido o ya utilizado.")
+            if not plan_is_sellable(license_code.plan):
+                raise serializers.ValidationError(PlanNotSellable.detail)
         return value
 
     def validate(self, attrs):
@@ -457,7 +475,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 "Error de conexión al contactar Google. Verifica tu red."
             ) from None
         except http_requests.exceptions.RequestException:
-            logger.exception("Google OAuth request to %s failed", url)
+            logger.error("Google OAuth request failed")
             raise serializers.ValidationError(
                 "Error al contactar Google. Intenta de nuevo."
             ) from None
@@ -481,7 +499,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
         try:
             token_info = info.json()
         except ValueError:
-            logger.exception("Google tokeninfo endpoint returned invalid JSON")
+            logger.error("Google tokeninfo endpoint returned invalid JSON")
             raise serializers.ValidationError(
                 "Error al validar el token. Intenta de nuevo."
             ) from None
@@ -516,7 +534,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 data = response.json()
                 userinfo = data if isinstance(data, dict) else {}
             except ValueError:
-                logger.exception("Google userinfo endpoint returned invalid JSON")
+                logger.error("Google userinfo endpoint returned invalid JSON")
 
         profile = {
             "name": _google_str(userinfo.get("name")),
@@ -557,7 +575,7 @@ class GoogleOAuthSerializer(serializers.Serializer):
                 if phone:
                     return phone
         except Exception:
-            logger.exception("Google People API: no se pudo leer el teléfono")
+            logger.error("Google People API: could not read the phone number")
         return None
 
     def create(self, validated_data):
