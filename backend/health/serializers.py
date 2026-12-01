@@ -30,6 +30,9 @@ User = get_user_model()
 NEXT_DOSE_BEFORE_APPLIED_MSG = (
     "La fecha de la próxima dosis no puede ser anterior a la fecha de aplicación."
 )
+AFTER_ANIMAL_EXIT_MSG = (
+    "La fecha del evento no puede ser posterior al día en que el animal salió del hato ({day})."
+)
 
 
 # The responsible of a health event is a user whose job title is "Veterinario"
@@ -419,7 +422,39 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
                 {"supply_used": "Requerido cuando se especifica quantity_used."}
             )
         self._check_next_dose_date(data)
+        self._check_not_after_exit(data)
         return data
+
+    def _check_not_after_exit(self, data):
+        """Un animal que salió del hato (venta, muerte u otro) admite eventos con
+        fecha hasta el día de su salida (`exited_at`), nunca después. Se compara la
+        fecha local de `applied_at`, como en `validate_applied_at`.
+
+        Corre por REST, por importe y por `/sync/`. En un update solo se comprueba
+        si cambia la fecha o el animal: un registro anterior a la regla sigue editable.
+        """
+        instance = self.instance
+        animal = data.get("animal", getattr(instance, "animal", None))
+        applied_at = data.get("applied_at", getattr(instance, "applied_at", None))
+        if animal is None or applied_at is None or animal.exited_at is None:
+            return
+        applied_day = timezone.localtime(applied_at).date()
+        if instance is not None:
+            unchanged = (
+                applied_day == timezone.localtime(instance.applied_at).date()
+                and animal.pk == instance.animal_id
+            )
+            if unchanged:
+                return
+        if applied_day > animal.exited_at:
+            raise serializers.ValidationError(
+                {
+                    "applied_at": serializers.ErrorDetail(
+                        AFTER_ANIMAL_EXIT_MSG.format(day=animal.exited_at.isoformat()),
+                        code="after_animal_exit",
+                    )
+                }
+            )
 
     def _check_next_dose_date(self, data):
         """La próxima dosis (`expires_at`) no puede ser anterior al día en que se
