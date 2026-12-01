@@ -596,10 +596,8 @@ Flujo `dev -> stg -> main`. Todo trabajo nuevo parte de `dev`, nunca de `stg` ni
 head `dev`, base `main` only accepts head `stg`, and any base other than `dev`/`stg`/`main`
 fails. With base `dev` it accepts any head branch name.
 
-La default branch del repo es `dev` (GitHub settings, no está en el repo). No es cosmético:
-Dependabot lee `.github/dependabot.yml` de la default branch y abre sus PRs contra ella, así
-que con `dev` por defecto sus PRs nacen con base válida. Cambiarla a `main` volvería a abrirlos
-contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `stg`.
+La default branch del repo es `dev` (GitHub settings, no está en el repo). El repo no usa
+Dependabot: las dependencias se actualizan con PRs normales a `dev`.
 
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
@@ -616,11 +614,6 @@ pip-audit are informational and never required. The `pytest` check comes from th
 
 Since nobody can push to `dev`, bring `stg`/`main` back into `dev` through a temporary branch
 cut from `dev` with them merged in, opened as a PR against `dev`.
-
-Los PRs de Dependabot corren con el almacén de secrets de Dependabot, no con el de Actions: un
-secret que solo exista en Actions les llega vacío. `GITLEAKS_LICENSE` tiene que estar en ambos,
-porque `gitleaks / Secret scan (gitleaks)` es required y `enforce_admins` impide saltárselo — sin él ningún
-PR de Dependabot se puede mergear.
 
 `dev`, `stg` y `main` tienen historia disjunta entre sí (no son fast-forward unas de otras) —
 es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas sin pedir confirmación primero.
