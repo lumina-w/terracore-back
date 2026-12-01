@@ -104,6 +104,10 @@ jobs:
           set -euo pipefail
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
           install -d -m 700 "$DOCKER_CONFIG"
+          # Keep the login in this file: the VPS has docker-credential-pass
+          # installed but no initialized store, and Docker picks it by default.
+          # An empty credHelpers entry makes ghcr.io use the plain file store.
+          printf '{"credHelpers":{"ghcr.io":""}}\n' > "$DOCKER_CONFIG/config.json"
           echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
