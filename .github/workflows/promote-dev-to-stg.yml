@@ -21,6 +21,6 @@ jobs:
   promote:
     uses: lumina-w/agents/.github/workflows/shared-promote-dev-to-stg.yml@v4
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
     secrets:
       PROMOTE_TOKEN: ${{ secrets.PROMOTE_TOKEN }}
