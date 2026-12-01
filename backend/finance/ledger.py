@@ -21,10 +21,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db import transaction
 from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import Coalesce
+from rest_framework.exceptions import ValidationError
 
 from core.audit import log_action
+from facilities.services import ensure_facility_permitted
 from health.models import VaccineRecord
-from inventory.models import StockMovement, Supply, ToolMaintenance
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 
 from .models import Expense, LossRecord, Payment, Purchase, Sale
 
@@ -236,6 +238,11 @@ def receive_purchase(purchase, user):
             supply__isnull=False, stock_movement__isnull=True
         ):
             supply = Supply.objects.select_for_update().get(pk=item.supply_id)
+            if supply.tenant_id != purchase.tenant_id or (
+                supply.facility_id is not None and supply.facility_id != purchase.facility_id
+            ):
+                raise ValidationError({"items": "El insumo debe pertenecer a la misma sede."})
+            ensure_facility_permitted(user, supply.facility_id, allow_unassigned=False)
             before = supply.quantity
             after = before + item.quantity
             supply.quantity = after
@@ -302,11 +309,23 @@ def detail_rows(figure, scoped, period_start, period_end):
     sales = scoped(
         Sale.objects.filter(deleted_at__isnull=True, date__range=(period_start, period_end))
     )
-    if figure == "ventas":
+    if figure in (
+        "ventas",
+        "lotes_vendidos",
+        "lotes_pecuarios_vendidos",
+        "lotes_agricolas_vendidos",
+    ):
+        sales = sales.filter(batch__isnull=False)
+        if figure == "lotes_pecuarios_vendidos":
+            sales = sales.filter(batch__branch="pecuaria")
+        elif figure == "lotes_agricolas_vendidos":
+            sales = sales.filter(batch__branch="agricola")
         rows = [
             _row("sale", s, s.date, s.product, s.total, customer=s.customer)
             for s in sales.order_by("-date")
         ]
+        if figure in ("lotes_vendidos", "lotes_pecuarios_vendidos", "lotes_agricolas_vendidos"):
+            return rows
         animals = scoped(
             Animal.objects.filter(
                 deleted_at__isnull=True,
@@ -319,6 +338,30 @@ def detail_rows(figure, scoped, period_start, period_end):
             for a in animals
         ]
         return rows
+    if figure == "insumos_vendidos":
+        qs = scoped(
+            StockMovement.objects.filter(
+                reason=StockMovement.StockReason.VENTA,
+                sale_date__range=(period_start, period_end),
+            ),
+            "supply__facility",
+        ).select_related("supply")
+        return [
+            _row("supply", m.supply, m.sale_date, f"Venta de insumo: {m.supply.name}", m.sale_total)
+            for m in qs.order_by("-sale_date")
+        ]
+    if figure == "herramientas_vendidas":
+        qs = scoped(
+            Tool.objects.filter(
+                deleted_at__isnull=True,
+                exit_reason=Tool.ExitReason.VENTA,
+                exited_at__range=(period_start, period_end),
+            )
+        )
+        return [
+            _row("tool", t, t.exited_at, f"Venta de herramienta: {t.name}", t.sale_value)
+            for t in qs.order_by("-exited_at")
+        ]
     if figure == "costo_ventas":
         rows = []
         for s in sales.filter(batch__isnull=False).select_related("batch"):
@@ -535,6 +578,11 @@ def _parent_label(obj, model):
 
 DETAIL_FIGURES = (
     "ventas",
+    "lotes_vendidos",
+    "lotes_pecuarios_vendidos",
+    "lotes_agricolas_vendidos",
+    "insumos_vendidos",
+    "herramientas_vendidas",
     "animales_vendidos",
     "compra_animales",
     "cultivos",
@@ -552,4 +600,8 @@ DETAIL_FIGURES = (
 )
 
 # The figures that only exist from a plan up; the rest are on every plan.
-DETAIL_FIGURE_MIN_LEVEL = {"herramientas": "profesional", "perdidas": "enterprise"}
+DETAIL_FIGURE_MIN_LEVEL = {
+    "herramientas": "profesional",
+    "herramientas_vendidas": "profesional",
+    "perdidas": "profesional",
+}

@@ -12,7 +12,13 @@ from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
 
 from .models import Facility, Location, UserFacilityPermission
 from .serializers import FacilitySerializer, LocationSerializer, UserFacilityPermissionSerializer
-from .services import delete_facility, save_facility, save_location, scope_to_permitted_facilities
+from .services import (
+    delete_facility,
+    resolve_facility,
+    save_facility,
+    save_location,
+    scope_to_permitted_facilities,
+)
 
 # Tope de sedes por plan: vive en `core.plan_limits` (semilla 1, profesional 5,
 # enterprise sin límite). Se re-exporta aquí porque los tests y otros módulos lo
@@ -130,10 +136,13 @@ class LocationViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         tenant = self.request.tenant
         if tenant is None:
             raise PermissionDenied("Tenant no identificado.")
-        qs = Location.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
+        qs = Location.objects.for_tenant(tenant).filter(
+            deleted_at__isnull=True, facility__deleted_at__isnull=True
+        )
         qs = scope_to_permitted_facilities(qs, self.request.user)
-        if self.request.query_params.get("facility"):
-            qs = qs.filter(facility_id=self.request.query_params["facility"])
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
         return qs
 
     def perform_create(self, serializer):

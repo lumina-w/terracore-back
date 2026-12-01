@@ -10,6 +10,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
+from core.audit import log_action
+from core.pagination import FlexiblePageNumberPagination
 
 from . import whatsapp
 from .labels import MODULE_LABELS
@@ -220,21 +222,19 @@ class NotificationListView(APIView):
                 .select_related("actor")
                 .order_by("-created_at")
             )
-            return Response(
-                {
-                    "count": qs.count(),
-                    "notifications": NotificationSerializer(qs, many=True).data,
-                }
-            )
-
-        qs = _user_notifications_qs(request.user, request.tenant)
-
-        unread_count = qs.filter(read=False).count()
-
+            count = qs.count()
+        else:
+            qs = _user_notifications_qs(request.user, request.tenant)
+            count = qs.filter(read=False).count()
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(qs, request, view=self)
         return Response(
             {
-                "count": unread_count,
-                "notifications": NotificationSerializer(qs, many=True).data,
+                "count": count,
+                "total": paginator.page.paginator.count,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+                "notifications": NotificationSerializer(page, many=True).data,
             }
         )
 
@@ -246,10 +246,22 @@ class NotificationRecentView(APIView):
     def get(self, request):
         qs = _user_notifications_qs(request.user, request.tenant)
         unread_count = qs.filter(read=False).count()
-        data = NotificationSerializer(qs[:10], many=True).data
+        paginator = FlexiblePageNumberPagination()
+        paginator.page_size = 10
+        paginator.max_page_size = 10
+        page = paginator.paginate_queryset(qs, request, view=self)
+        data = NotificationSerializer(page, many=True).data
         # `count` es el tamaño de `results` (máx. 10) y se conserva por compatibilidad;
         # `unread_count` es el total real de no leídas del usuario.
-        return Response({"results": data, "count": len(data), "unread_count": unread_count})
+        return Response(
+            {
+                "results": data,
+                "count": len(data),
+                "unread_count": unread_count,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+            }
+        )
 
 
 @extend_schema(tags=["Notifications"])
@@ -316,8 +328,24 @@ class NotificationDetailView(APIView):
         return Response(status=204)
 
 
+def _export_was_approved(tenant, user, module) -> bool:
+    from exports.models import ExportRequest
+    from exports.services import needs_approval
+
+    if not needs_approval(tenant, user):
+        return True
+    return ExportRequest.objects.filter(
+        tenant=tenant,
+        requested_by=user,
+        module=module,
+        status__in=[ExportRequest.Status.APPROVED, ExportRequest.Status.CONSUMED],
+        approved_at__gte=timezone.now() - timedelta(days=1),
+    ).exists()
+
+
 @extend_schema(tags=["Notifications"])
 class LogCsvActivityView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -377,6 +405,16 @@ class LogCsvActivityView(APIView):
             return Response({"detail": "Actividad ya registrada."}, status=200)
 
         if action == "exportacion":
+            log_action(
+                user,
+                "EXPORT",
+                label,
+                detail={
+                    "module": module,
+                    "row_count": row_count,
+                    "approved": _export_was_approved(request.tenant, user, module),
+                },
+            )
             ntype = Notification.Type.CSV_EXPORT_COMPLETADO
             titulo = f"Exportación CSV: {label}"
             message = f"{actor_name} exportó {row_count} filas de {label}"

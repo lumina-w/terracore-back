@@ -65,14 +65,16 @@ class TestRegister:
         APIClient().post(f"{BASE}/register/", self.PAYLOAD, format="json")
         again = {**self.PAYLOAD, "email": "nueva.persona@EXAMPLE.com"}
         resp = APIClient().post(f"{BASE}/register/", again, format="json")
-        assert resp.status_code == 400
-        assert "email" in resp.data["errors"]
+        # Detected without revealing it (no user enumeration): no second account,
+        # the same answer as a new email.
+        assert resp.status_code == 201
+        assert User.objects.filter(email__iexact="nueva.persona@example.com").count() == 1
 
     def test_duplicate_of_a_legacy_mixed_case_account_is_detected(self):
         _legacy_user("Ana.Ruiz@Example.com")
         payload = {**self.PAYLOAD, "email": "ana.ruiz@example.com"}
         resp = APIClient().post(f"{BASE}/register/", payload, format="json")
-        assert resp.status_code == 400
+        assert resp.status_code == 201
         assert User.objects.filter(email__iexact="ana.ruiz@example.com").count() == 1
 
 

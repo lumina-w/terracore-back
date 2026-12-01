@@ -305,7 +305,7 @@ def void_payment_source_best_effort(tenant, payment_source_id) -> None:
     try:
         wompi_service.void_payment_source(payment_source_id)
     except Exception:
-        logger.exception(
+        logger.error(
             "No se pudo anular en Wompi la fuente de pago %s del tenant %s",
             payment_source_id,
             tenant.id,
@@ -832,8 +832,8 @@ def process_charge(tenant) -> Payment:
         )
         payment.delete()
         raise
-    except Exception as exc:
-        logger.exception("Wompi charge failed for tenant %s: %s", tenant.id, exc)
+    except Exception:
+        logger.error("Wompi charge failed for tenant %s", tenant.id)
         payment.status = Payment.Status.ERROR
         payment.save(update_fields=["status", "updated_at"])
         mark_charge_failed(tenant)
@@ -997,11 +997,11 @@ def sync_pending_payments() -> dict:
         except wompi_service.WompiIntegrationError:
             # Sin llave o con la llave rechazada no va a responder ninguna:
             # `wompi_service` ya dejó el log crítico.
-            logger.exception("sync_pending_payments: Wompi sin configurar, se detiene la corrida")
+            logger.error("sync_pending_payments: Wompi is not configured")
             result["failed"] += 1
             break
         except Exception as exc:
-            logger.exception(
+            logger.error(
                 "sync_pending_payments: no se pudo consultar la transacción %s del cobro %s",
                 payment.wompi_transaction_id,
                 payment.wompi_reference,

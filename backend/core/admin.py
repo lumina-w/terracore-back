@@ -4,7 +4,7 @@ from django.db.models import Count, Max, Sum
 
 from billing.wompi_service import PLAN_AMOUNTS_CENTS
 
-from .models import ReferralCode, Tenant
+from .models import AuditEvent, ReferralCode, Tenant
 
 # Monthly price per plan, taken from what Wompi charges so the console estimate
 # cannot drift from the price the customer pays.
@@ -156,3 +156,28 @@ class ReferralCodeAdmin(admin.ModelAdmin):
     def deactivate_codes(self, request, queryset):
         updated = queryset.update(is_active=False)
         self.message_user(request, f"{updated} código(s) desactivado(s).")
+
+
+@admin.register(AuditEvent)
+class AuditEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "created_at",
+        "action",
+        "model_name",
+        "object_id",
+        "user_email",
+        "ip_address",
+        "tenant",
+    )
+    list_filter = ("action", "model_name")
+    search_fields = ("user_email", "object_id")
+    readonly_fields = [f.name for f in AuditEvent._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

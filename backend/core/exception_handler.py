@@ -160,7 +160,7 @@ def custom_exception_handler(exc, context):
     """Normalize every DRF exception into a consistent JSON shape."""
     response = drf_exception_handler(exc, context)
     if response is None:
-        logger.exception("Unhandled exception in API view", exc_info=exc)
+        logger.error("Unhandled exception in API view (%s)", type(exc).__name__)
         return Response(
             {"detail": INTERNAL_ERROR_MSG},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,

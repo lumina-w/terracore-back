@@ -38,14 +38,14 @@ def charge_single_tenant(tenant_id):
     except wompi_service.WompiIntegrationError:
         # process_charge no tocó al tenant: `next_billing_date` sigue vencida y
         # el dispatcher de mañana lo trae de nuevo.
-        logger.exception(
+        logger.error(
             "[%s] charge_single_tenant: tenant %s sin cobrar por un fallo de integración",
             wompi_service.MISCONFIGURED_LOG_MARKER,
             tenant_id,
         )
         return {"tenant_id": str(tenant_id), "status": WOMPI_INTEGRATION_ERROR_STATUS}
     except Exception:
-        logger.exception("charge_single_tenant: failed for tenant %s", tenant_id)
+        logger.error("charge_single_tenant: failed for tenant %s", tenant_id)
         return {"tenant_id": str(tenant_id), "status": "error"}
 
     return {"tenant_id": str(tenant_id), "status": payment.status}
@@ -96,14 +96,14 @@ def process_expired_trial(tenant_id):
         except wompi_service.WompiIntegrationError:
             # El tenant sigue en `trial` con la prueba vencida, así que el
             # check_expired_trials de mañana lo trae de nuevo.
-            logger.exception(
+            logger.error(
                 "[%s] process_expired_trial: tenant %s sin cobrar por un fallo de integración",
                 wompi_service.MISCONFIGURED_LOG_MARKER,
                 tenant_id,
             )
             return {"tenant_id": str(tenant_id), "status": WOMPI_INTEGRATION_ERROR_STATUS}
         except Exception:
-            logger.exception("process_expired_trial: charge failed for tenant %s", tenant_id)
+            logger.error("process_expired_trial: charge failed for tenant %s", tenant_id)
             return {"tenant_id": str(tenant_id), "status": "error"}
         return {"tenant_id": str(tenant_id), "status": payment.status}
 

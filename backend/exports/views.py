@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
+from core.audit import log_action
 from core.permissions import IsAdminOrOperator, IsAdminRole, IsProfessionalOrEnterprise
 from notifications.models import Notification
 
@@ -79,6 +80,7 @@ def _notify_requester(tenant, admin, export_request, approved: bool):
 
 @extend_schema(tags=["Exports"])
 class ExportRequestView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminOrOperator]
 
     def post(self, request):
@@ -106,6 +108,13 @@ class ExportRequestView(APIView):
         # born approved and no administrator is notified.
         approved = self_approved_export(request.tenant, request.user, module, row_count)
         if approved is not None:
+            log_action(
+                request.user,
+                "EXPORT_REQUEST",
+                "ExportRequest",
+                approved.pk,
+                detail={"module": module, "self_approved": True},
+            )
             return Response({"id": str(approved.id), "approved": True}, status=201)
 
         export_req = ExportRequest.objects.create(
@@ -114,6 +123,13 @@ class ExportRequestView(APIView):
             module=module,
             row_count=row_count,
             status=ExportRequest.Status.PENDING,
+        )
+        log_action(
+            request.user,
+            "EXPORT_REQUEST",
+            "ExportRequest",
+            export_req.pk,
+            detail={"module": module},
         )
 
         try:
@@ -128,6 +144,7 @@ class ExportRequestView(APIView):
 
 @extend_schema(tags=["Exports"])
 class ExportApproveView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
     def patch(self, request, pk):
@@ -147,6 +164,13 @@ class ExportApproveView(APIView):
         export_req.status = ExportRequest.Status.APPROVED
         export_req.approved_at = timezone.now()
         export_req.save(update_fields=["status", "approved_at"])
+        log_action(
+            request.user,
+            "EXPORT_APPROVE",
+            "ExportRequest",
+            export_req.pk,
+            detail={"module": export_req.module},
+        )
 
         try:
             _notify_requester(request.tenant, request.user, export_req, approved=True)
@@ -158,6 +182,7 @@ class ExportApproveView(APIView):
 
 @extend_schema(tags=["Exports"])
 class ExportRejectView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole]
 
     def patch(self, request, pk):
@@ -176,6 +201,13 @@ class ExportRejectView(APIView):
 
         export_req.status = ExportRequest.Status.REJECTED
         export_req.save(update_fields=["status"])
+        log_action(
+            request.user,
+            "EXPORT_REJECT",
+            "ExportRequest",
+            export_req.pk,
+            detail={"module": export_req.module},
+        )
 
         try:
             _notify_requester(request.tenant, request.user, export_req, approved=False)
@@ -187,6 +219,7 @@ class ExportRejectView(APIView):
 
 @extend_schema(tags=["Exports"])
 class ExportCheckView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminOrOperator]
 
     def get(self, request):
@@ -223,20 +256,19 @@ class ExportCheckView(APIView):
 
 @extend_schema(tags=["Exports"])
 class ExportConsumeView(APIView):
+    throttle_scope = "export"
     permission_classes = [IsAuthenticated, IsProfessionalOrEnterprise, IsAdminOrOperator]
 
     def post(self, request, pk):
-        try:
-            export_req = ExportRequest.objects.get(
-                pk=pk,
-                tenant=request.tenant,
-                requested_by=request.user,
-                status=ExportRequest.Status.APPROVED,
-            )
-        except ExportRequest.DoesNotExist:
+        # Conditional UPDATE: two concurrent consumes of one approval cannot both succeed.
+        consumed = ExportRequest.objects.filter(
+            pk=pk,
+            tenant=request.tenant,
+            requested_by=request.user,
+            status=ExportRequest.Status.APPROVED,
+        ).update(status=ExportRequest.Status.CONSUMED)
+        if not consumed:
             return Response({"detail": "Solicitud no encontrada o ya consumida."}, status=404)
-
-        export_req.status = ExportRequest.Status.CONSUMED
-        export_req.save(update_fields=["status"])
+        log_action(request.user, "EXPORT_CONSUME", "ExportRequest", pk)
 
         return Response({"detail": "Exportación consumida."})
