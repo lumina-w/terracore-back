@@ -25,5 +25,5 @@ jobs:
       actions: read
       contents: read
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       language: python
