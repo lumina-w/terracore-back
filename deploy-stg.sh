@@ -112,9 +112,8 @@ git fetch origin stg
 git reset --hard "${DEPLOY_SHA:-origin/stg}"
 
 if [ "$FIRST_DEPLOY" = "1" ]; then
-  echo "[2/4] First deploy: pulling every image and building nginx..."
-  "${DC[@]}" pull db redis front web scheduler celery celery-beat
-  "${DC[@]}" build nginx
+  echo "[2/4] First deploy: pulling every image..."
+  "${DC[@]}" pull db redis front web scheduler celery celery-beat nginx
   set_env_var "$ENV_FILE" BACK_IMAGE_TAG_STG "$BACK_DIGEST"
 
   echo "[3/4] Bringing up the full stack..."
@@ -142,8 +141,8 @@ else
   # the stg database. Staging data is disposable by design.
   # web, scheduler, celery and celery-beat run the same image, pulled from GHCR by
   # digest, so the workers always run the code and the worker command (-Q) of the
-  # image being deployed. nginx is the only image still built on this host: it only
-  # copies a config file.
+  # image being deployed. nginx is the official image pinned by digest; nothing is
+  # built on this host.
   echo "[2/4] Image to deploy..."
   if [ -n "$PREV_DIGEST" ]; then
     echo "      serving now:  $PREV_DIGEST"
@@ -156,8 +155,7 @@ else
   # in to GHCR as this user, a digest that does not exist) aborts via set -e with the
   # stack untouched.
   echo "[3/4] Pulling the image and restarting containers..."
-  "${DC[@]}" pull web scheduler celery celery-beat
-  "${DC[@]}" build nginx
+  "${DC[@]}" pull web scheduler celery celery-beat nginx
 
   "${DC[@]}" up -d --no-deps db
   sleep 10
@@ -169,20 +167,17 @@ else
   # app on an image whose migration did not run.
   set_env_var "$ENV_FILE" BACK_IMAGE_TAG_STG "$BACK_DIGEST"
 
-  PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-stg-nginx 2>/dev/null || true)"
-  NEW_NGINX_IMAGE="$("${DC[@]}" images -q nginx 2>/dev/null || true)"
-
   "${DC[@]}" up -d --no-deps web scheduler celery celery-beat
 
-  if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
-    echo "      nginx image changed, restarting nginx too"
-    "${DC[@]}" up -d --no-deps --build nginx
-  else
-    # A running nginx resolves web once, when it loads its config. web was just
-    # recreated (new address possible), so reload nginx to resolve it again.
-    echo "      nginx image unchanged, reloading it to resolve web again"
-    "${DC[@]}" exec -T nginx sh -c 'nginx -t && nginx -s reload'
-  fi
+  # `up -d` recreates nginx only when its definition changed (image digest,
+  # ports, mounts, networks) and leaves it running otherwise. The old check
+  # compared the running image with `compose images`, which reports that same
+  # container, so a change of ports or mounts was never applied. Then reload
+  # in every case: a running nginx resolves web once, when it loads its
+  # config, and web was just recreated (new address possible). The config is
+  # mounted as a directory, so the reload also picks up the checked-out one.
+  "${DC[@]}" up -d --no-deps nginx
+  "${DC[@]}" exec -T nginx sh -c 'nginx -t && nginx -s reload'
 
   echo "[4/4] Restart complete."
 fi
