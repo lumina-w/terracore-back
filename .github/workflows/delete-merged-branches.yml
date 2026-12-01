@@ -24,5 +24,5 @@ jobs:
   sweep:
     uses: lumina-w/agents/.github/workflows/delete-merged-branches.yml@v4
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       dry_run: ${{ inputs.dry_run || false }}

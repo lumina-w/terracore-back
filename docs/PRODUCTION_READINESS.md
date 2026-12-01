@@ -226,8 +226,10 @@ Status as of 2026-10-01 (the application items of § 4, § 6 and § 8 were updat
 
 ## 6. Deploy path
 
-- [x] `deploy` and `gh-runner` are logged in to GHCR (2026-09-30). Both can pull the
-  private packages.
+- [x] `deploy` is logged in to GHCR (2026-09-30) and can pull the private packages.
+  `gh-runner` keeps no login: `deploy-on-dispatch.yml` logs in per job with its
+  `GITHUB_TOKEN` (`packages: read`), which needs the `terracore-front` package to
+  grant `terracore-back`'s Actions Read access.
 - [x] `gh-runner` permissions match DEPLOYMENT.md § Runner permissions (verified
   2026-09-30). The first front dispatch to production without the old extra ACL
   entries is still untested.

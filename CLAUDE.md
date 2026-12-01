@@ -560,6 +560,9 @@ fijado al commit del build (`DEPLOY_SHA`). Los scripts registran el digest en
 `BACK_IMAGE_TAG_STG` (`.env.stg`) / `BACK_IMAGE_TAG` (`.env`) solo después de migrar, y el VPS
 ya no construye la imagen de la app (solo nginx). El usuario `deploy` del VPS necesita
 `docker login ghcr.io` con un token de solo lectura de paquetes.
+`gh-runner` no guarda ningún login: `deploy-on-dispatch.yml` entra a GHCR con el
+`GITHUB_TOKEN` del job (`packages: read`) en un `DOCKER_CONFIG` temporal y lo borra al final, así
+que el paquete `terracore-front` tiene que dar acceso Read a los Actions de `terracore-back`.
 El check `ci / Docker build (backend)` construye `web` y `nginx` con `backend/docker-compose.ci.yml`
 (solo CI, inputs `compose-file` / `compose-services` de `ci.yml`): los compose de stg y prod ya no
 tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
