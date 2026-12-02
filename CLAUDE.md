@@ -567,27 +567,18 @@ El check `ci / Docker build (backend)` construye `web` y `nginx` con `backend/do
 (solo CI, inputs `compose-file` / `compose-services` de `ci.yml`): los compose de stg y prod ya no
 tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 
-## CI — runner efímero `[self-hosted, build, lumina-w]`
+## CI runner: GitHub-hosted `ubuntu-latest`
 
-Los jobs de CI/automatización corren en runners JIT efímeros de la org `lumina-w` sobre el
-build VPS (VPS A): un listener (`gha-listener-lumina-w.service`, usuario de sistema
-`gha-runner`, Docker rootless) registra un runner de un solo uso por job dentro de un
-contenedor `--rm` sin volúmenes, sin el socket de Docker del host y con `cap-drop ALL` +
-`no-new-privileges`. Un job a la vez: los jobs de todos los repos de la org hacen fila. No es
-el runner `terracore-vps` del VPS de producción (ese solo va en `deploy-on-dispatch.yml`).
+Los jobs de CI y automatización de este repo (y de todos los repos de apps, `*-back` y `*-front`)
+corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/agents` lo
+reciben con `runner-label: ubuntu-latest`. Solo los repos `*-docs` y `*-page` siguen en el runner
+efímero de la org `[self-hosted, build, lumina-w]`, que corre un job a la vez para toda la org:
+un job de app ahí haría fila detrás de ellos (y se bloquea cuando un job espera checks que
+necesitan el mismo runner).
 
-Los workflows compartidos de `lumina-w/agents` reciben el runner por su input
-`runner-label: '["self-hosted", "build", "lumina-w"]'`.
-
-| Migrado a `[self-hosted, build, lumina-w]` | Sigue en `ubuntu-latest` | Por qué |
-|---|---|---|
-| `ci.yml` → `gitleaks`; `commit-lint.yml`; `promote-dev-to-stg.yml`; `automerge-dev.yml`, `delete-merged-branches.yml`, `claude.yml` | `ci.yml` → `lint-and-test`; `cd-*.yml` → `test` | Usan `services:` (Postgres) y el runner efímero no tiene daemon Docker |
-| | `cd-*.yml` → `image` | Construye la imagen de la app: necesita daemon Docker |
-| `codeql.yml`, `security.yml`, `pr-title.yml`, `validate-pr-base.yml` | `ci.yml` → `docker-build` | Build de imagen: pendiente del diseño con kaniko (build sin daemon Docker) |
-| `deploy-on-dispatch.yml` → `validate` | `cd-*.yml` → `deploy` | Llevan las llaves SSH de producción/staging; no se mueven al build VPS sin decisión explícita |
-
-Un job nuevo solo puede ir al runner efímero si no necesita Docker (`services:`,
-`container:`, actions que hacen `docker run`, builds de imagen) ni `sudo`/`apt-get`.
+La única excepción es el job `deploy` de `deploy-on-dispatch.yml`, que corre en `terracore-vps`
+(el runner del VPS de producción) porque despliega en el propio VPS; su job `validate` va en
+`ubuntu-latest` como el resto.
 
 ## Convención de Branches
 
