@@ -82,9 +82,9 @@ services:
 
   nginx:
     container_name: terracore-stg-nginx
-    build:
-      context: .
-      dockerfile: Dockerfile.nginx
+    # Same as prod: official image by digest, config mounted as a directory.
+    image: nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    command: ["nginx", "-c", "/etc/nginx/terracore/nginx.stg.conf", "-g", "daemon off;"]
     ports:
       # Published on every interface: Cloudflare reaches stg.terracoreapp.co at origin
       # port 2053 through an Origin Rule (2053 is one of the HTTPS ports Cloudflare
@@ -93,7 +93,7 @@ services:
       # deploy-stg.sh still checks health on 127.0.0.1:2053 with the stg Host header.
       - "2053:443"
     volumes:
-      - ./nginx/nginx.stg.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx:/etc/nginx/terracore:ro
       - /opt/terracore/certs/staging:/etc/nginx-certs/stg:ro
       - media_data_stg:/app/media:ro
     depends_on:

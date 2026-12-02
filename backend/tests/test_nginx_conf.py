@@ -51,10 +51,25 @@ def test_rate_limit_answers_429_with_a_json_detail(conf):
     assert "add_header" not in block
 
 
-def test_real_ip_is_only_trusted_from_cloudflare(conf):
+def read_conf(name):
+    return (NGINX_DIR / name).read_text()
+
+
+def test_stg_real_ip_is_only_trusted_from_cloudflare():
+    conf = read_conf("nginx.stg.conf")
     assert re.search(r"real_ip_header\s+CF-Connecting-IP;", conf)
     trusted = re.findall(r"set_real_ip_from\s+(\S+);", conf)
     assert "173.245.48.0/20" in trusted and "2400:cb00::/32" in trusted
     # Confiar en un rango propio o en todo permitiría falsificar la IP.
     for cidr in trusted:
         assert not cidr.startswith(("127.", "10.", "172.16.", "192.168.", "0.0.0.0"))
+
+
+def test_prod_real_ip_is_only_trusted_from_the_shared_edge():
+    # Prod sits behind the VPS shared edge, which sets X-Real-IP. Only the
+    # fixed subnet of the terracore-edge network may set it: trusting any other
+    # range would let a client forge its address.
+    conf = read_conf("nginx.prod.conf")
+    assert re.search(r"real_ip_header\s+X-Real-IP;", conf)
+    assert re.search(r"real_ip_recursive\s+off;", conf)
+    assert re.findall(r"set_real_ip_from\s+(\S+);", conf) == ["172.30.10.0/24"]

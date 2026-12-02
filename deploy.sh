@@ -6,9 +6,12 @@ BACKEND="$REPO/backend"
 COMPOSE="$BACKEND/docker-compose.prod.yml"
 ENV_FILE="$BACKEND/.env"
 
-# Health check target. Goes through nginx on loopback so SSL and the reverse
-# proxy are exercised without depending on external DNS.
-HEALTH_HOST="terracoreapp.co"
+# Health check target. Checked inside the nginx container on its plain :80,
+# so the reverse proxy is exercised without depending on the shared edge
+# (which owns 80/443 and may be down or not yet up during a cutover) or on
+# external DNS. The Host must be the server_name: any other host gets the
+# edge's catch-all.
+HEALTH_HOST="app.terracoreapp.co"
 HEALTH_PATH="/api/v1/health/"
 HEALTH_RETRIES=30
 HEALTH_INTERVAL=5
@@ -112,10 +115,17 @@ echo "[1/5] Pulling backend..."
 git fetch origin main
 git reset --hard "${DEPLOY_SHA:-origin/main}"
 
+# nginx joins terracore-edge, an external network root creates once with a
+# fixed subnet (docs/DEPLOYMENT.md § Shared edge). Fail here, with production
+# untouched, rather than in the middle of `up`.
+if ! docker network inspect terracore-edge >/dev/null 2>&1; then
+  echo "❌ Docker network terracore-edge does not exist (see docs/DEPLOYMENT.md § Shared edge)." >&2
+  exit 1
+fi
+
 if [ "$FIRST_DEPLOY" = "1" ]; then
-  echo "[2/5] First deploy: pulling every image and building nginx..."
-  docker compose -f "$COMPOSE" pull db redis front web scheduler celery celery-beat
-  docker compose -f "$COMPOSE" build nginx
+  echo "[2/5] First deploy: pulling every image..."
+  docker compose -f "$COMPOSE" pull db redis front web scheduler celery celery-beat nginx
   set_env_var "$ENV_FILE" BACK_IMAGE_TAG "$BACK_DIGEST"
 
   echo "[3/5] First deploy has nothing to back up yet, skipping."
@@ -155,11 +165,10 @@ else
   # Pull while the old stack is still serving traffic. A failure here (no network,
   # not logged in to GHCR as this user, a digest that does not exist) aborts the
   # deploy via set -e with production untouched. web, scheduler, celery and
-  # celery-beat run the same image (see docker-compose.prod.yml). nginx is the only
-  # image still built on this host: it only copies a config file.
+  # celery-beat run the same image (see docker-compose.prod.yml). nginx is the
+  # official image pinned by digest; nothing is built on this host.
   echo "[3/5] Pulling the image (old stack still serving)..."
-  docker compose -f "$COMPOSE" pull web scheduler celery celery-beat
-  docker compose -f "$COMPOSE" build nginx
+  docker compose -f "$COMPOSE" pull web scheduler celery celery-beat nginx
 
   # Migrations are destructive and irreversible. Take a dump first, while the
   # current db container is still up. Set SKIP_PRE_MIGRATION_BACKUP=1 to
@@ -184,33 +193,30 @@ else
 
   # Targeted restart: web plus the Celery workers and the scheduler come down so
   # they pick up the pulled image and the current .env; nginx only when
-  # its image actually changed. db, redis and front keep running untouched.
+  # its definition changed. db, redis and front keep running untouched.
   # Recreating celery/celery-beat/scheduler interrupts any in-flight task, but
   # queued work stays in Redis and is redelivered on restart, and this is the
   # only way these containers stop running a stale image/.env after a deploy
   # (`docker restart` would not reload the env file).
-  PREV_NGINX_IMAGE="$(docker inspect --format '{{.Image}}' terracore-nginx 2>/dev/null || true)"
-  NEW_NGINX_IMAGE="$(docker compose -f "$COMPOSE" images -q nginx 2>/dev/null || true)"
-
   docker compose -f "$COMPOSE" up -d --no-deps web scheduler celery celery-beat
 
-  if [ -z "$PREV_NGINX_IMAGE" ] || [ "$PREV_NGINX_IMAGE" != "$NEW_NGINX_IMAGE" ]; then
-    echo "      nginx image changed, restarting nginx too"
-    docker compose -f "$COMPOSE" up -d --no-deps --build nginx
-  else
-    # A running nginx resolves web once, when it loads its config. web was just
-    # recreated (new address possible), so reload nginx to resolve it again.
-    echo "      nginx image unchanged, reloading it to resolve web again"
-    docker compose -f "$COMPOSE" exec -T nginx sh -c 'nginx -t && nginx -s reload'
-  fi
+  # `up -d` recreates nginx only when its definition changed (image digest,
+  # ports, mounts, networks) and leaves it running otherwise. The old check
+  # compared the running image with `compose images`, which reports that same
+  # container, so a change of ports or mounts was never applied. Then reload
+  # in every case: a running nginx resolves web once, when it loads its
+  # config, and web was just recreated (new address possible). The config is
+  # mounted as a directory, so the reload also picks up the checked-out one.
+  docker compose -f "$COMPOSE" up -d --no-deps nginx
+  docker compose -f "$COMPOSE" exec -T nginx sh -c 'nginx -t && nginx -s reload'
 fi
 
 echo "Waiting for the service to answer..."
 attempt=1
 while [ "$attempt" -le "$HEALTH_RETRIES" ]; do
-  if curl -fsS -k --max-time 5 \
-       -H "Host: $HEALTH_HOST" \
-       "https://127.0.0.1$HEALTH_PATH" >/dev/null 2>&1; then
+  if docker compose -f "$COMPOSE" exec -T nginx \
+       wget -q -T 5 -O /dev/null --header "Host: $HEALTH_HOST" \
+       "http://127.0.0.1$HEALTH_PATH" >/dev/null 2>&1; then
     echo "✅ Deploy complete — health check passed after ${attempt} attempt(s)."
     exit 0
   fi
