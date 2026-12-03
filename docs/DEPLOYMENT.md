@@ -1186,6 +1186,37 @@ sudo certbot renew --cert-name app.terracoreapp.co --dry-run
 sudo certbot renew --cert-name app.terracoreapp.co --force-renewal   # reloads nginx via the hook
 ```
 
+## Shared edge
+
+Production no longer publishes 80/443. The VPS runs a neutral reverse proxy,
+`shared-edge` (`/opt/shared-edge`, its own compose project, official nginx image by
+digest, owned by root), which serves every product on the host: it terminates TLS,
+answers ACME challenges, redirects HTTP to HTTPS, resolves `CF-Connecting-IP` and
+rejects unknown hosts (444 / TLS handshake rejected). It proxies
+`app.terracoreapp.co` to `terracore-production-nginx:80` on the `terracore-edge`
+network. Staging is not behind the edge: it keeps `2053:443` and its own certificate.
+
+- **Network.** `terracore-edge` is created once by root with a fixed subnet and is
+  `external` in `docker-compose.prod.yml`. `deploy.sh` stops before touching anything
+  if it is missing:
+  `docker network create --subnet 172.30.10.0/24 terracore-edge`
+- **Real client IP.** `nginx.prod.conf` trusts `X-Real-IP` only from
+  `172.30.10.0/24`; the edge always overwrites that header. If the subnet changes,
+  both must change together. Without it every request comes from the edge: login
+  rate limits are shared and the private-range allow lists of `/console/` and
+  `/lw-console/` let the internet in.
+- **Health check.** `deploy.sh` checks `/api/v1/health/` inside the nginx container
+  on plain :80 with `Host: app.terracoreapp.co`, so a deploy does not depend on the
+  edge being up.
+- **Certificate.** `app.terracoreapp.co` renews by webroot `/opt/shared-edge/acme`
+  with the deploy hook `docker exec shared-edge nginx -s reload`. The production
+  nginx no longer mounts `/etc/letsencrypt` or `/opt/terracore/acme`, and the
+  "SSL renewal" steps above that name `terracore-nginx` apply only to the setup
+  before the edge.
+- **Cutover and rollback.** See `/home/deploy/vps-coordination/shared-edge-proposal.md`.
+  Record the deployed sha before the window; rollback is `docker compose -p
+  shared-edge down` plus re-running the production CD on that sha.
+
 ## Container Architecture
 
 ```

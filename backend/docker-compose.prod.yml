@@ -83,20 +83,23 @@ services:
 
   nginx:
     container_name: terracore-nginx
-    build:
-      context: .
-      dockerfile: Dockerfile.nginx
-    ports:
-      - "80:80"
-      - "443:443"
+    # Official image pinned by digest: the VPS only pulls images, it never
+    # builds them (Dockerfile.nginx is left for docker-compose.ci.yml). The
+    # config is mounted as a directory, not as a single file: a single-file bind
+    # keeps the old inode after `git reset --hard`, so a reload would not see
+    # the new config.
+    image: nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
+    command: ["nginx", "-c", "/etc/nginx/terracore/nginx.prod.conf", "-g", "daemon off;"]
+    # No published ports: the shared edge (/opt/shared-edge) owns 80/443 and
+    # reaches this container on terracore-edge.
     volumes:
-      - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
-      # Webroot certbot writes the HTTP-01 challenges to when it renews the
-      # certificate (docs/DEPLOYMENT.md § SSL renewal). The directory must exist
-      # on the host: Docker would create it owned by root otherwise.
-      - /opt/terracore/acme:/var/www/certbot:ro
+      - ./nginx:/etc/nginx/terracore:ro
       - media_data:/app/media:ro
+    networks:
+      default:
+      terracore-edge:
+        aliases:
+          - terracore-production-nginx
     depends_on:
       web:
         condition: service_healthy
@@ -178,3 +181,8 @@ volumes:
 networks:
   default:
     name: terracore_prod_net
+  # Created once by root with a fixed subnet (172.30.10.0/24), which
+  # nginx.prod.conf trusts for X-Real-IP. External so `compose down` never
+  # tries to remove it while the edge is attached.
+  terracore-edge:
+    external: true
