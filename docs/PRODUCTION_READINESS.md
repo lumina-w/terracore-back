@@ -306,9 +306,9 @@ the founder decides which ones close before the first customer.
   answers it from the default server. Confirm how the apex is routed in Cloudflare
   before touching the `server_name` list.
 
-The product items still pending are listed in [ROADMAP.md](ROADMAP.md).
+The product items still pending are listed in [roadmap-2026-12-03.md](roadmap-2026-12-03.md).
 
-Details and file references: `open-findings-2026-09-30.md` in `terracore-docs`.
+Details and file references: `docs/products/terracore/open-findings-2026-10-04.md` in `lumina-w/luminaw-os`.
 
 ## 9. The day (sequence, not for now)
 

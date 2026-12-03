@@ -1142,7 +1142,7 @@ Rollback, while the old volumes are untouched: stop and remove the new container
 (`docker compose -f backend/docker-compose.prod.yml down`, without `-v`) and
 redeploy the previous `main` commit with its own compose file, which still uses
 `backend_postgres_data` and `backend_media_data` (see the manual rollback runbook
-in `terracore-docs`). With an empty start, anything created in the new stack after the
+in `lumina-w/luminaw-os`, `docs/products/terracore/rollback-main-2026-09-26.md`). With an empty start, anything created in the new stack after the
 move (sign-ups, payments) is not in those volumes and is lost on a rollback.
 
 Staging has been isolated since it was created, but its TLS files used to live in
