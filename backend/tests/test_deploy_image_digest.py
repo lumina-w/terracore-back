@@ -233,11 +233,12 @@ def test_redeploy_pulls_the_image_and_never_builds_it(stack):
     pull = next(i for i, c in enumerate(calls) if " pull " in f" {c} ")
     up_web = next(i for i, c in enumerate(calls) if "up -d --no-deps web" in c)
     assert pull < up_web
-    assert "web scheduler celery celery-beat" in calls[pull]
-    builds = [c for c in calls if " build " in f" {c} "]
-    assert builds, "nginx is still built on the host"
-    assert all(c.endswith(" build nginx") for c in builds), builds
-    assert not any("--build web" in c or "--build scheduler" in c for c in calls)
+    assert "web scheduler celery celery-beat nginx" in calls[pull]
+    # nginx is the official image pinned by digest: nothing is built on the host.
+    assert not any(" build " in f" {c} " or "--build" in c for c in calls), calls
+    up_nginx = next(i for i, c in enumerate(calls) if "up -d --no-deps nginx" in c)
+    reload = next(i for i, c in enumerate(calls) if "nginx -s reload" in c)
+    assert up_web < up_nginx < reload
 
 
 def test_every_compose_call_sees_the_new_digest(stack):
@@ -286,10 +287,15 @@ def test_failed_pull_touches_nothing(stack):
     assert "backup" not in lines
 
 
+def fail_health_check():
+    # stg checks with curl on the host; prod with wget inside the nginx container.
+    return {"curl_fail": True, "fail_on": "wget"}
+
+
 def test_failed_health_check_prints_the_rollback_command(stack):
     write_env(stack, f"{stack['var']}={OLD}\n")
 
-    result, _, _ = run(stack, NEW, curl_fail=True)
+    result, _, _ = run(stack, NEW, **fail_health_check())
 
     assert result.returncode == 1
     assert f"{stack['script']} {OLD}" in result.stderr
@@ -298,7 +304,7 @@ def test_failed_health_check_prints_the_rollback_command(stack):
 def test_no_rollback_hint_when_redeploying_the_same_digest(stack):
     write_env(stack, f"{stack['var']}={OLD}\n")
 
-    result, _, _ = run(stack, OLD, curl_fail=True)
+    result, _, _ = run(stack, OLD, **fail_health_check())
 
     assert result.returncode == 1
     assert "Rollback" not in result.stderr
