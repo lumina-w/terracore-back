@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "sync",
     "console",
     "drf_spectacular",
+    "drf_spectacular_sidecar",
     "django_apscheduler",
     "django_celery_beat",
     "django_celery_results",
@@ -171,6 +172,14 @@ SPECTACULAR_SETTINGS = {
         "notifications.authentication.JWTAuthenticationWithUser",
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # Integration routes between Lúmina W services (/internal/...) are not part
+    # of the product API and never appear in the served schema.
+    "PREPROCESSING_HOOKS": ["core.openapi.exclude_internal_endpoints"],
+    # Swagger UI and ReDoc assets come from drf-spectacular-sidecar through
+    # /static/, never from a CDN: the nginx CSP allows only 'self' scripts.
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
     "SCHEMA_PATH_PREFIX": "/api/v1",
     "COMPONENT_SPLIT_REQUEST": True,
     "SORT_OPERATIONS": False,
