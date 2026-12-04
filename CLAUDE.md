@@ -715,6 +715,8 @@ de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. So
    `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
    `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
    de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.
+   Swagger UI and ReDoc assets are self-hosted (`drf-spectacular-sidecar`, no CDN), and
+   `/internal/` routes never appear in the served schema (`core/openapi.py`).
 3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción

@@ -10,8 +10,8 @@
 
 Last updated: 2026-11-17
 
-[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
-[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
+[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://app.terracoreapp.co/api/v1/schema/)
+[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://app.terracoreapp.co/api/v1/docs/)
 [![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/terracore-front)
 
 ## Table of Contents
@@ -89,6 +89,7 @@ Last updated: 2026-11-17
   - ReDoc at `/api/v1/redoc/`
   - OpenAPI 3 schema at `/api/v1/schema/`
   - Staff only (`is_staff`): log in at `/lw-console/` first, or send a staff JWT
+  - Assets self-hosted with `drf-spectacular-sidecar` (no CDN); `/internal/` routes are excluded from the schema
 
 ## Quick Start
 
