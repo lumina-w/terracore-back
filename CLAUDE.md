@@ -492,7 +492,7 @@ terracore-back/
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -607,8 +607,9 @@ resolves. `gate` needs every job in that reusable workflow, so it is the one to 
 required once `lumina-w/agents`' repo-sync workflow manages this list (see `rules/flow.json` in
 `@lumina-w/dev-standards`); the two others are kept required here in the meantime, since that
 workflow does not exist yet. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
-pip-audit are informational and never required. The `pytest` check comes from the CD workflows
-(push only), not from PRs: never mark it as required.
+pip-audit are informational and never required. Since `ci.yml` sets `test-image-target: dev`,
+lint and tests run in `ci / Lint & test (in image)` and `ci / Lint & test (pytest)` reports as
+skipped; `ci / gate` covers both. The CD workflows no longer run pytest.
 
 Since nobody can push to `dev`, bring `stg`/`main` back into `dev` through a temporary branch
 cut from `dev` with them merged in, opened as a PR against `dev`.
@@ -650,6 +651,7 @@ es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas
 | Migraciones pendientes | `python manage.py makemigrations --check --dry-run` |
 | Dev server | `make dev` |
 | Auditoría de dependencias | `pip-audit --requirement requirements/base.txt --strict` |
+| Lockfiles | `pip-compile --allow-unsafe --generate-hashes --strip-extras --output-file=base.txt base.in` (y lo mismo con `dev.in` → `dev.txt`), desde `backend/requirements/` con Python 3.14 |
 
 No hay typecheck configurado (sin mypy/django-stubs en `requirements/`) — `ruff` + el
 Django system check cubren ese rol. No inventes un paso de typecheck que no existe.
@@ -761,8 +763,8 @@ Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch 
 - Modificar modelos sin migración
 - Eliminar campos existentes sin instrucción explícita
 - Cambiar la estrategia de multitenancy
-- Instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto;
-  `local.txt` solo hace `-r base.txt`)
+- Instalar dependencias sin declararlas en `backend/requirements/base.in` (runtime) o `dev.in`
+  (tests y tooling) y recompilar los lockfiles con hashes (`base.txt`, `dev.txt`)
 - Escribir lógica de negocio en views ni en serializers
 - Crear endpoints que omitan el filtro de `tenant_id`
 

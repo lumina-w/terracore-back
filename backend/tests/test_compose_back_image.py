@@ -1,6 +1,6 @@
 """The deployed compose files run the backend image CD pushed to GHCR, never a local build.
 
-web, scheduler, celery and celery-beat share one image (the same Dockerfile.prod, only
+web, scheduler, celery and celery-beat share one image (the runtime stage of the same Dockerfile, only
 the command differs). It is referenced by digest through a variable the deploy scripts
 write to the env file, and the variable is required: without it compose stops instead of
 starting a stale or empty image reference.
@@ -58,7 +58,8 @@ def test_docker_build_context_leaves_every_env_file_out():
 def test_ci_compose_builds_the_dockerfiles_that_ship():
     services = _load("docker-compose.ci.yml")["services"]
 
-    assert services["web"]["build"]["dockerfile"] == "Dockerfile.prod"
+    assert services["web"]["build"]["dockerfile"] == "Dockerfile"
+    assert services["web"]["build"]["target"] == "runtime"
     assert services["nginx"]["build"]["dockerfile"] == "Dockerfile.nginx"
 
 
