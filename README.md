@@ -392,8 +392,8 @@ terracore-back/
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
 │   │                           # merge-commit auto-merge armed; required checks gate it
 │   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
-│   │                           # push to GHCR), then deploy job (SSH to Hostinger,
-│   │                           # deploy-stg.sh <digest>)
+│   │                           # push to GHCR), then deploy job (terracore-vps
+│   │                           # runner, deploy-stg.sh <digest>)
 │   ├── cd-production.yml       # push to main: same three jobs, deploy.sh <digest>
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
