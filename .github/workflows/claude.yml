@@ -23,6 +23,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      packages: read
       id-token: write
       actions: read
     secrets: inherit
