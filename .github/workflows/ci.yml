@@ -26,6 +26,10 @@ jobs:
       # runner. Same PostgreSQL major as docker-compose.prod.yml.
       test-image-target: dev
       postgres-image: postgres:16-alpine
+      # The suite takes about 23 minutes in the image against the PostgreSQL
+      # service container (about 14 on the runner's own PostgreSQL), so the
+      # default 20 minutes cancels it.
+      timeout-minutes-test: 35
 
   gitleaks:
     uses: lumina-w/agents/.github/workflows/shared-gitleaks.yml@v4
