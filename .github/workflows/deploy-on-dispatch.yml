@@ -73,7 +73,7 @@ jobs:
     # Azure included, with no rule visible in the VPS's own firewall or in
     # Hostinger's panel). Running the job on the VPS itself needs no inbound
     # connection at all - the runner only dials out to github.com.
-    runs-on: [self-hosted, terracore-vps]
+    runs-on: [terracore-vps]
     timeout-minutes: 15
     # packages: read lets this job's GITHUB_TOKEN pull the private
     # terracore-front image (the package must grant this repo's Actions Read).
