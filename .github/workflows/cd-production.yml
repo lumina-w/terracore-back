@@ -157,12 +157,16 @@ jobs:
   deploy:
     name: Deploy to Production
     needs: [test, image]
-    runs-on: ubuntu-latest
+    # Persistent runner on the VPS (group terracore-deploy), which only admits
+    # the allowlisted workflows of this repo: no pull request reaches it.
+    # GitHub-hosted runners can't reach the VPS over SSH, and on the VPS the
+    # job needs no inbound connection at all.
+    runs-on: [terracore-vps]
     # deploy.sh: image pull + backup + migrations + health wait.
     timeout-minutes: 25
 
-    # Ata el job al GitHub Environment "production": sus secrets/vars y sus
-    # reglas de proteccion aplican a este job, y el deploy queda registrado ahi.
+    # Ata el job al GitHub Environment "production": sus secrets/vars y sus reglas
+    # de proteccion aplican a este job, y el deploy queda registrado ahi.
     environment: production
 
     concurrency:
@@ -170,38 +174,12 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - uses: actions/checkout@v7
-
-      # Imprime solo el fingerprint SHA256 de la llave que este run va a usar,
-      # nunca la llave. Sirve para contrastarlo contra las llaves autorizadas
-      # en ~deploy/.ssh/authorized_keys del VPS cuando un deploy falla por auth.
-      - name: SSH key fingerprint (diagnostico)
+      # gh-runner cannot write the checkouts: the only thing it may run is the
+      # deploy entry point, as deploy (deploy/runner/sudoers). It resets the
+      # checkout to the commit the image was built from, refuses a commit that
+      # is not on the branch, and runs the deploy script with that digest.
+      - name: Deploy on the VPS
         env:
-          SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${SSH_KEY:-}" ]]; then
-            echo "::error::El secret HOSTINGER_SSH_KEY esta vacio o no existe"
-            exit 1
-          fi
-          umask 077
-          key_file="$(mktemp)"
-          trap 'rm -f "$key_file"' EXIT
-          printf '%s\n' "$SSH_KEY" > "$key_file"
-          echo "Fingerprint de HOSTINGER_SSH_KEY:"
-          ssh-keygen -lf "$key_file"
-
-      - name: Deploy to Hostinger
-        uses: appleboy/ssh-action@master
-        with:
-          host: 77.37.49.224
-          username: deploy
-          key: ${{ secrets.HOSTINGER_SSH_KEY }}
-          envs: TERRACORE_REPO_PATH,BACK_IMAGE_DIGEST,DEPLOY_SHA
-          # The checkout goes to the commit the image was built from (not whatever
-          # origin/main is by now) and deploy.sh pulls that image by digest.
-          script: bash -c 'cd "${TERRACORE_REPO_PATH:?TERRACORE_REPO_PATH no esta definida}" && git fetch origin main && git reset --hard "$DEPLOY_SHA" && bash deploy.sh "$BACK_IMAGE_DIGEST"'
-        env:
-          TERRACORE_REPO_PATH: ${{ vars.TERRACORE_REPO_PATH }}
           BACK_IMAGE_DIGEST: ${{ needs.image.outputs.digest }}
           DEPLOY_SHA: ${{ github.sha }}
+        run: sudo -n -u deploy /usr/local/sbin/terracore-deploy prod "$DEPLOY_SHA" "$BACK_IMAGE_DIGEST"

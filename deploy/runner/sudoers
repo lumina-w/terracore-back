@@ -1,0 +1,4 @@
+# /etc/sudoers.d/terracore-deploy (root:root, 0440). Check it with
+# visudo -cf before installing (docs/DEPLOYMENT.md, "Deploy runner").
+# The terracore-vps runner may run the deploy entry point as deploy, nothing else.
+gh-runner ALL=(deploy) NOPASSWD: /usr/local/sbin/terracore-deploy
