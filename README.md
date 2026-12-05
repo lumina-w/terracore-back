@@ -10,8 +10,8 @@
 
 Last updated: 2026-11-17
 
-[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://terracoreapp.co/api/v1/schema/)
-[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://terracoreapp.co/api/v1/docs/)
+[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://app.terracoreapp.co/api/v1/schema/)
+[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://app.terracoreapp.co/api/v1/docs/)
 [![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/terracore-front)
 
 ## Table of Contents
@@ -89,6 +89,7 @@ Last updated: 2026-11-17
   - ReDoc at `/api/v1/redoc/`
   - OpenAPI 3 schema at `/api/v1/schema/`
   - Staff only (`is_staff`): log in at `/lw-console/` first, or send a staff JWT
+  - Assets self-hosted with `drf-spectacular-sidecar` (no CDN); `/internal/` routes are excluded from the schema
 
 ## Quick Start
 
@@ -389,10 +390,10 @@ terracore-back/
 │   │                           # pass (needs a PROMOTE_TOKEN repo secret)
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
-│   │                           # squash auto-merge armed; required checks still gate it
+│   │                           # merge-commit auto-merge armed; required checks gate it
 │   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
-│   │                           # push to GHCR), then deploy job (SSH to Hostinger,
-│   │                           # deploy-stg.sh <digest>)
+│   │                           # push to GHCR), then deploy job (terracore-vps
+│   │                           # runner, deploy-stg.sh <digest>)
 │   ├── cd-production.yml       # push to main: same three jobs, deploy.sh <digest>
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
