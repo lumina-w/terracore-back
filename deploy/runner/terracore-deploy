@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Entry point of the CD deploy job on the terracore-vps runner.
+#
+# The runner user (gh-runner) cannot write the checkouts, which belong to
+# deploy. A sudoers rule (deploy/runner/sudoers) lets it run only this script,
+# as deploy:
+#   sudo -n -u deploy /usr/local/sbin/terracore-deploy <stg|prod> <commit sha> <sha256:digest>
+# The script resets the environment's checkout to the commit and runs
+# deploy-stg.sh or deploy.sh there with the image digest. It refuses a commit
+# that is not on the environment's branch, so the runner can only deploy what
+# reached stg or main.
+#
+# Installed by root (docs/DEPLOYMENT.md, "Deploy runner"). TERRACORE_ROOT is
+# for tests only; sudo resets the environment, so it cannot be set from a job.
+set -euo pipefail
+
+usage="usage: terracore-deploy <stg|prod> <40-hex commit sha> <sha256:64-hex digest>"
+[ $# -eq 3 ] || { echo "$usage" >&2; exit 2; }
+ENVIRONMENT="$1" SHA="$2" DIGEST="$3"
+
+case "$ENVIRONMENT" in
+  stg) LONG=staging BRANCH=stg SCRIPT=deploy-stg.sh PATH_VAR=TERRACORE_STG_REPO_PATH ;;
+  prod) LONG=production BRANCH=main SCRIPT=deploy.sh PATH_VAR=TERRACORE_REPO_PATH ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "$usage" >&2; exit 2; }
+[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$usage" >&2; exit 2; }
+
+CHECKOUT="${TERRACORE_ROOT:-/opt/terracore}/$LONG"
+cd "$CHECKOUT"
+git fetch -q origin "$BRANCH"
+git merge-base --is-ancestor "$SHA" "origin/$BRANCH" \
+  || { echo "commit $SHA is not on origin/$BRANCH" >&2; exit 1; }
+# Reset before running the script so the deploy script of that commit runs,
+# not the one left over from the previous deploy.
+git reset -q --hard "$SHA"
+export "$PATH_VAR=$CHECKOUT" DEPLOY_SHA="$SHA"
+exec bash "$SCRIPT" "$DIGEST"

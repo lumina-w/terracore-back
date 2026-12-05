@@ -20,7 +20,7 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | Caché | Redis 7, el mismo de Celery en otra base de datos (`RedisCache` de Django): contadores de throttling comunes a todos los workers |
 | Scheduler | Celery Beat (`django_celery_beat`, tareas de billing: las diarias y `poll_pending_payments` cada 10 min) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
-| CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
+| CI/CD | GitHub Actions (pytest + pip-audit; deploy from the `terracore-vps` runner on the VPS) |
 
 ## Multitenancy
 
@@ -490,8 +490,9 @@ terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
-  deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then SSH deploy by digest), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
+  deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -503,8 +504,8 @@ Environment correspondiente.
 
 | Workflow | Job con `environment:` | Environment | Llave SSH | Runner |
 |---|---|---|---|---|
-| `cd-staging.yml` | `deploy` | `staging` | `HOSTINGER_SSH_KEY_STG` | `ubuntu-latest` (hosted) |
-| `cd-production.yml` | `deploy` | `production` | `HOSTINGER_SSH_KEY` | `ubuntu-latest` (hosted) |
+| `cd-staging.yml` | `deploy` | `staging` | ninguna | `[terracore-vps]` |
+| `cd-production.yml` | `deploy` | `production` | ninguna | `[terracore-vps]` |
 | `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[terracore-vps]` |
 
 `deploy-on-dispatch.yml` corre en un runner self-hosted registrado en el propio VPS
@@ -517,21 +518,26 @@ solo necesita salida hacia github.com, no conexión entrante, así que evita el 
 completo. Since 2026-12-04 `terracore-vps` is an organization-level runner in the runner group
 `terracore-deploy` (systemd unit `actions.runner.lumina-w.terracore-vps.service`, same user and
 directory, `/home/gh-runner/actions-runner`), which admits only `deploy-on-dispatch.yml` on `dev`,
-`stg` and `main`: see `docs/runner-standard.md` in `lumina-w/engineering-standards`.
-`cd-staging.yml`/`cd-production.yml` siguen en `ubuntu-latest` con SSH porque
-corren sobre el propio checkout del repo (no reciben un `client_payload` externo) y no se han
-migrado.
+`stg` and `main`, `cd-staging.yml` on `stg` and `cd-production.yml` on `main`: see
+`docs/runner-standard.md` in `lumina-w/engineering-standards`.
+The `deploy` job of `cd-staging.yml`/`cd-production.yml` runs there too, but `gh-runner` cannot
+write the checkouts (they belong to `deploy`): it runs only
+`sudo -n -u deploy /usr/local/sbin/terracore-deploy <stg|prod> <sha> <digest>`
+(`deploy/runner/terracore-deploy`, allowed by `deploy/runner/sudoers`). The entry point refuses a
+commit that is not on `origin/stg` / `origin/main`, resets the checkout to it and runs
+`deploy-stg.sh` / `deploy.sh` with the digest. Install steps in `docs/DEPLOYMENT.md § Deploy runner`.
+Their `test` and `image` jobs stay on `ubuntu-latest`.
 
 **`gh-runner` en el grupo `docker` equivale a acceso root sobre el VPS** (Docker no aísla al
-usuario que puede hablarle sin sudo). Por eso el runner `terracore-vps` va **solo** en el job
-`deploy` de `deploy-on-dispatch.yml`, que únicamente dispara el propio `repository_dispatch`
+usuario que puede hablarle sin sudo). Por eso el runner `terracore-vps` va **solo** en los jobs
+`deploy` de `deploy-on-dispatch.yml` (que únicamente dispara el propio `repository_dispatch`
 de terracore-front o un `workflow_dispatch` manual de alguien con acceso de escritura a este
-repo. Nunca lo pongas en `ci.yml` ni en ningún job que corra sobre `pull_request`: un PR
+repo) y de `cd-staging.yml`/`cd-production.yml` (push a `stg`/`main`). Nunca lo pongas en `ci.yml` ni en ningún job que corra sobre `pull_request`: un PR
 externo con ese runner ganaría control del VPS de producción.
 
-Staging y producción siguen usando llaves distintas en los otros dos workflows:
-`HOSTINGER_SSH_KEY_STG` para staging y `HOSTINGER_SSH_KEY` para producción. Ambas son
-secrets de Actions a nivel de repo.
+No workflow uses SSH anymore. The repo secrets `HOSTINGER_SSH_KEY_STG` and `HOSTINGER_SSH_KEY`
+are unused and wait for the owner to delete them, with their keys in
+`~deploy/.ssh/authorized_keys`, once a staging and a production deploy have gone through the runner.
 
 `deploy-on-dispatch.yml` está partido en dos jobs porque `environment:` no admite
 expresiones que dependan de pasos del propio job — el valor tiene que venir de `needs`:
@@ -550,16 +556,11 @@ expresiones que dependan de pasos del propio job — el valor tiene que venir de
   un dispatch del front y un push directo a `stg`/`main` nunca corran a la vez contra la
   misma ruta del VPS.
 
-`cd-staging.yml`/`cd-production.yml` siguen corriendo antes un step **SSH key fingerprint
-(diagnóstico)** que imprime solo el fingerprint SHA256 (`ssh-keygen -lf`) de la llave que ese
-run va a usar, nunca la llave — útil cuando un deploy por SSH falla por auth. No aplica a
-`deploy-on-dispatch.yml`, que ya no usa SSH.
-
 `ci.yml` no despliega ni publica imagen, solo hace un build de comprobación, así que no hay
 Environment ni llave SSH que declarar ahí. La imagen del backend la construye, escanea (Trivy)
 y publica en GHCR el job `image` de `cd-staging.yml` / `cd-production.yml` (tag `stg-<sha>` /
 `main-<sha>`), sin `environment:` porque el build no usa secrets. El job `deploy` baja esa imagen
-en el VPS por digest: SSH a `deploy-stg.sh <digest>` / `deploy.sh <digest>`, con el checkout
+en el VPS por digest: `terracore-deploy` corre `deploy-stg.sh <digest>` / `deploy.sh <digest>`, con el checkout
 fijado al commit del build (`DEPLOY_SHA`). Los scripts registran el digest en
 `BACK_IMAGE_TAG_STG` (`.env.stg`) / `BACK_IMAGE_TAG` (`.env`) solo después de migrar, y el VPS
 ya no construye la imagen de la app (solo nginx). El usuario `deploy` del VPS necesita
@@ -580,9 +581,9 @@ efímero de la org `[self-hosted, build, lumina-w]`, que corre un job a la vez p
 un job de app ahí haría fila detrás de ellos (y se bloquea cuando un job espera checks que
 necesitan el mismo runner).
 
-La única excepción es el job `deploy` de `deploy-on-dispatch.yml`, que corre en `terracore-vps`
-(el runner del VPS de producción) porque despliega en el propio VPS; su job `validate` va en
-`ubuntu-latest` como el resto.
+The only exception is the `deploy` job of `deploy-on-dispatch.yml`, `cd-staging.yml` and
+`cd-production.yml`, which runs on `terracore-vps` (the production VPS runner) because it deploys
+on that VPS; every other job of those workflows runs on `ubuntu-latest`.
 
 ## Convención de Branches
 

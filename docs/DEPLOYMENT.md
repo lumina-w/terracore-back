@@ -305,18 +305,39 @@ Push to `main` runs `.github/workflows/cd-production.yml` in three jobs:
 2. `image`: builds `backend/Dockerfile.prod`, scans the image with Trivy (fails on
    a fixable CRITICAL) and pushes `ghcr.io/lumina-w/terracore-back` tagged
    `main-<commit sha>`. The digest goes to the job outputs and to the run summary.
-3. `deploy`: SSH-executes `deploy.sh <digest>` from the repo path
-   (`TERRACORE_REPO_PATH` GitHub Actions variable, required, no default), with
-   the checkout reset to the commit the image was built from (`DEPLOY_SHA`).
+3. `deploy`: runs on the `terracore-vps` runner and calls
+   `sudo -n -u deploy /usr/local/sbin/terracore-deploy prod <sha> <digest>`, which
+   resets `/opt/terracore/production` to the commit the image was built from
+   (`DEPLOY_SHA`, refused if it is not on `origin/main`) and runs `deploy.sh <digest>`
+   there (see "Deploy runner" below).
 
 Push to `stg` runs the equivalent `.github/workflows/cd-staging.yml`
-(`stg-<commit sha>`), whose `deploy` job SSH-executes `deploy-stg.sh <digest>`
-from `TERRACORE_STG_REPO_PATH`. A red `image` job (for example a fixable CRITICAL
+(`stg-<commit sha>`), whose `deploy` job runs `terracore-deploy stg`, which runs `deploy-stg.sh <digest>`
+in `/opt/terracore/staging`. A red `image` job (for example a fixable CRITICAL
 in Trivy) stops the deploy before it reaches the VPS. `deploy-stg.sh` passes
 `backend/.env.stg` to every `docker compose` call as `--env-file`, since
 `docker-compose.stg.yml` interpolates `DB_*`, `FRONT_IMAGE_TAG_STG` and
 `BACK_IMAGE_TAG_STG` from it. The script stops before touching Docker if that file
 is missing or `FRONT_IMAGE_TAG_STG` is empty.
+
+### Deploy runner
+
+The `deploy` job of both CD workflows runs on `terracore-vps` (system user
+`gh-runner`), which cannot write the checkouts under `/opt/terracore`. The only
+thing it runs is the entry point `deploy/runner/terracore-deploy`, as `deploy`,
+through a sudoers rule. The entry point validates its arguments, refuses a commit
+that is not on the environment's branch and runs the deploy script of that commit.
+
+Setup, as root on the VPS, from an up-to-date checkout:
+
+1. `install -o root -g root -m 0755 deploy/runner/terracore-deploy /usr/local/sbin/terracore-deploy`
+2. `visudo -cf deploy/runner/sudoers && install -o root -g root -m 0440 deploy/runner/sudoers /etc/sudoers.d/terracore-deploy`
+3. `sudo -u gh-runner sudo -n -l` lists only `/usr/local/sbin/terracore-deploy` as `deploy`.
+4. The runner group `terracore-deploy` allows `cd-staging.yml@refs/heads/stg` and
+   `cd-production.yml@refs/heads/main`.
+
+Reinstall the entry point after any change to `deploy/runner/`. Tests:
+`bash deploy/tests/runner/terracore-deploy.test.sh` (CI job `deploy-runner`).
 
 The image is deployed by digest, like the front: `BACK_IMAGE_TAG` in `backend/.env`
 (production) and `BACK_IMAGE_TAG_STG` in `backend/.env.stg` (staging) hold the
