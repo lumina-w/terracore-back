@@ -107,7 +107,7 @@ cd terracore-back/backend
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements/base.txt
+pip install --require-hashes -r requirements/dev.txt
 ```
 
 ### 2. Configure environment
@@ -358,13 +358,13 @@ terracore-back/
 │   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
 │   ├── requirements/
-│   │   ├── base.txt
-│   │   └── local.txt
+│   │   ├── base.in / base.txt  # runtime deps; base.txt is the hashed pip-compile lockfile
+│   │   └── dev.in / dev.txt    # tests and tooling on top of base (dev image stage)
 │   ├── docker-compose.yml      # Local dev (db + web + redis + celery)
 │   ├── docker-compose.prod.yml # Production (db, web, scheduler, nginx,
 │   │                           #             redis, celery, celery-beat)
 │   ├── docker-compose.stg.yml  # Staging, isolated network/volumes/containers
-│   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
+│   ├── Dockerfile (stages deps/dev/build/runtime) / Dockerfile.nginx
 │   └── manage.py
 ├── docs/
 │   ├── API.md
@@ -391,10 +391,10 @@ terracore-back/
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
 │   │                           # merge-commit auto-merge armed; required checks gate it
-│   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
+│   ├── cd-staging.yml          # push to stg: image job (build, Trivy scan,
 │   │                           # push to GHCR), then deploy job (terracore-vps
 │   │                           # runner, deploy-stg.sh <digest>)
-│   ├── cd-production.yml       # push to main: same three jobs, deploy.sh <digest>
+│   ├── cd-production.yml       # push to main: same two jobs, deploy.sh <digest>
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
 │                               # and runs docker compose up -d for that stack.

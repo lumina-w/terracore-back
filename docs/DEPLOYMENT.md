@@ -299,13 +299,14 @@ curl https://terracoreapp.co/api/v1/health/
 
 ### Deploy updates (automated via GitHub Actions)
 
-Push to `main` runs `.github/workflows/cd-production.yml` in three jobs:
+Push to `main` runs `.github/workflows/cd-production.yml` in two jobs (tests already
+ran on the pull request, inside the `dev` image stage):
 
-1. `test`: `pytest`.
-2. `image`: builds `backend/Dockerfile.prod`, scans the image with Trivy (fails on
+1. `image`: builds the `runtime` stage of `backend/Dockerfile` with the BuildKit layer
+   cache, scans the image with Trivy (fails on
    a fixable CRITICAL) and pushes `ghcr.io/lumina-w/terracore-back` tagged
    `main-<commit sha>`. The digest goes to the job outputs and to the run summary.
-3. `deploy`: runs on the `terracore-vps` runner and calls
+2. `deploy`: runs on the `terracore-vps` runner and calls
    `sudo -n -u deploy /usr/local/sbin/terracore-deploy prod <sha> <digest>`, which
    resets `/opt/terracore/production` to the commit the image was built from
    (`DEPLOY_SHA`, refused if it is not on `origin/main`) and runs `deploy.sh <digest>`
@@ -617,7 +618,7 @@ logger, writing to the container's stdout, one line per record:
   and above, `billing` and `celery` included. `ERROR` always gets there,
   tracebacks included (`logger.exception` and unhandled 500s).
 - `django.request` is set to `ERROR`: only 5xx responses are logged, not every
-  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile.prod`)
+  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile`)
   already prints one line per request in `web`.
 - Celery keeps that handler (`CELERY_WORKER_HIJACK_ROOT_LOGGER = False`), so
   `celery` and `celery-beat` use the same format; `-l info` in the compose
