@@ -505,7 +505,7 @@ Environment correspondiente.
 |---|---|---|---|---|
 | `cd-staging.yml` | `deploy` | `staging` | `HOSTINGER_SSH_KEY_STG` | `ubuntu-latest` (hosted) |
 | `cd-production.yml` | `deploy` | `production` | `HOSTINGER_SSH_KEY` | `ubuntu-latest` (hosted) |
-| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[self-hosted, terracore-vps]` |
+| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[terracore-vps]` |
 
 `deploy-on-dispatch.yml` corre en un runner self-hosted registrado en el propio VPS
 (usuario de sistema `gh-runner`, en el grupo `docker`) en vez de en un runner hosted de
@@ -514,7 +514,11 @@ IP de proveedores cloud (Azure, donde corren los runners hosted), sin ninguna re
 ni en el firewall del propio VPS ni en el panel de Hostinger — así que un runner hosted nunca
 lograba conectar (`dial tcp ...: i/o timeout`, reproducible al 100%). El runner self-hosted
 solo necesita salida hacia github.com, no conexión entrante, así que evita el problema por
-completo. `cd-staging.yml`/`cd-production.yml` siguen en `ubuntu-latest` con SSH porque
+completo. Since 2026-12-04 `terracore-vps` is an organization-level runner in the runner group
+`terracore-deploy` (systemd unit `actions.runner.lumina-w.terracore-vps.service`, same user and
+directory, `/home/gh-runner/actions-runner`), which admits only `deploy-on-dispatch.yml` on `dev`,
+`stg` and `main`: see `docs/runner-standard.md` in `lumina-w/engineering-standards`.
+`cd-staging.yml`/`cd-production.yml` siguen en `ubuntu-latest` con SSH porque
 corren sobre el propio checkout del repo (no reciben un `client_payload` externo) y no se han
 migrado.
 
