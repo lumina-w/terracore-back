@@ -390,7 +390,7 @@ terracore-back/
 │   │                           # pass (needs a PROMOTE_TOKEN repo secret)
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
-│   │                           # squash auto-merge armed; required checks still gate it
+│   │                           # merge-commit auto-merge armed; required checks gate it
 │   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
 │   │                           # push to GHCR), then deploy job (SSH to Hostinger,
 │   │                           # deploy-stg.sh <digest>)
