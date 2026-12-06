@@ -16,8 +16,8 @@ on:
 
 jobs:
   analyze:
-    uses: lumina-w/agents/.github/workflows/shared-codeql.yml@v4
-    # Lógica en lumina-w/agents (shared-codeql.yml). security-events: write es
+    uses: lumina-w/engineering-standards/.github/workflows/shared-codeql.yml@v0.14.0
+    # Lógica en lumina-w/engineering-standards (shared-codeql.yml). security-events: write es
     # lo único imprescindible para publicar los resultados en Code scanning;
     # los otros dos los pide la propia action.
     permissions:
