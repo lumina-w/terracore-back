@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   pr-title:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-pr-title.yml@v0.31.0
+    uses: lumina-w/engineering-standards/.github/workflows/shared-pr-title.yml@v0.32.0
     with:
       runner-label: ubuntu-latest
       install-dependencies: true
