@@ -1,0 +1,13 @@
+{% extends "drf_spectacular/redoc.html" %}
+{% comment %}
+The stock template pulls Montserrat and Roboto from Google Fonts. The docs are
+served with a 'self'-only policy and no CDN, so ReDoc falls back to system fonts.
+{% endcomment %}
+{% block head %}
+    <title>{{ title|default:"Redoc" }}</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      body { margin: 0; padding: 0; }
+    </style>
+{% endblock head %}

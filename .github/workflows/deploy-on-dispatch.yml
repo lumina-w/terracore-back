@@ -73,7 +73,7 @@ jobs:
     # Azure included, with no rule visible in the VPS's own firewall or in
     # Hostinger's panel). Running the job on the VPS itself needs no inbound
     # connection at all - the runner only dials out to github.com.
-    runs-on: [self-hosted, terracore-vps]
+    runs-on: [terracore-vps]
     timeout-minutes: 15
     # packages: read lets this job's GITHUB_TOKEN pull the private
     # terracore-front image (the package must grant this repo's Actions Read).
@@ -97,15 +97,24 @@ jobs:
     steps:
       # Read-only GHCR login with this job's GITHUB_TOKEN, in a per-job Docker
       # config: no registry credential persists on the VPS after the job.
+      # The credential is written into config.json instead of using
+      # `docker login`: with an empty config, docker falls back to the host's
+      # docker-credential-pass helper, which is installed on the VPS but has
+      # no initialized store, and the login fails. A config that already
+      # holds "auths" skips that fallback.
       - name: Log in to GHCR (read-only, job-scoped)
         env:
+          GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          umask 077
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
           install -d -m 700 "$DOCKER_CONFIG"
+          auth="$(printf '%s:%s' "$GHCR_USER" "$GHCR_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' "$auth" > "$DOCKER_CONFIG/config.json"
           echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       # No SSH hop anymore: this step runs directly on the VPS as the
       # gh-runner service user (member of the docker group), so it edits the

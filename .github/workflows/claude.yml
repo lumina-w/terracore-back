@@ -23,6 +23,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      packages: read
       id-token: write
       actions: read
     secrets: inherit
@@ -31,8 +32,8 @@ jobs:
       docs_repo: terracore-docs
       toolchain: python
       python_version: "3.14"
-      python_cache_path: backend/requirements/base.txt
-      install_command: pip install -r backend/requirements/base.txt "ruff==0.16.0" black
+      python_cache_path: backend/requirements/dev.txt
+      install_command: pip install -r backend/requirements/dev.txt
       env_vars: |
         DJANGO_SETTINGS_MODULE=config.settings.test
       verify_commands: |

@@ -297,6 +297,16 @@ Access is restricted to internal staff (`is_staff`, DRF `IsAdminUser`), set by
 staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
 `/lw-console/` (through the SSH tunnel in production) and open the docs on the same host.
 
+They are served by this backend on the app domain of each environment, never on a landing:
+`https://app.terracoreapp.co/api/v1/docs/` in production and
+`https://stg.terracoreapp.co/api/v1/docs/` in staging (`nginx.prod.conf` and
+`nginx.stg.conf` proxy all three paths to `web`). Swagger UI and ReDoc load their assets from
+`/static/drf_spectacular_sidecar/` (`drf-spectacular-sidecar`, `SWAGGER_UI_DIST`/`REDOC_DIST`
+set to `SIDECAR`), never from a CDN; ReDoc uses `core/templates/core/redoc.html`, which drops
+the Google Fonts link of the stock template. Service-to-service routes under `/internal/`
+are removed from the served schema by `core.openapi.exclude_internal_endpoints`
+(`PREPROCESSING_HOOKS`). `tests/test_api_docs_access.py` covers all of the above.
+
 ---
 
 ## Endpoints

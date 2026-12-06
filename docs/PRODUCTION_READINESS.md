@@ -139,9 +139,9 @@ Status as of 2026-10-01 (the application items of § 4, § 6 and § 8 were updat
 - [ ] `terracore-front` repository secrets for the production build:
   `VITE_API_URL=https://terracoreapp.co/api/v1`, `VITE_GOOGLE_OAUTH_CLIENT_ID`,
   `VITE_WOMPI_PUBLIC_KEY` (a `pub_prod_` key) and `VITE_WOMPI_BASE_URL`.
-- [ ] `HOSTINGER_SSH_KEY` works for `deploy` on the VPS (the CD run prints the
-  fingerprint of the key it uses) and `TERRACORE_BACK_DISPATCH_TOKEN` of the front
-  is valid.
+- [ ] `/usr/local/sbin/terracore-deploy` and `/etc/sudoers.d/terracore-deploy` are
+  installed from the current `deploy/runner/` (`docs/DEPLOYMENT.md § Deploy runner`) and
+  `TERRACORE_BACK_DISPATCH_TOKEN` of the front is valid.
 - [ ] The Google OAuth client lists `https://app.terracoreapp.co` as an authorized
   JavaScript origin.
 
