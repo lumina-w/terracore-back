@@ -492,7 +492,7 @@ terracore-back/
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v5`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/engineering-standards` workflows at `@v0.14.0`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -575,7 +575,7 @@ tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 ## CI runner: GitHub-hosted `ubuntu-latest`
 
 Los jobs de CI y automatización de este repo (y de todos los repos de apps, `*-back` y `*-front`)
-corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/agents` lo
+corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/engineering-standards` lo
 reciben con `runner-label: ubuntu-latest`. Solo los repos `*-docs` y `*-page` siguen en el runner
 efímero de la org `[self-hosted, build, lumina-w]`, que corre un job a la vez para toda la org:
 un job de app ahí haría fila detrás de ellos (y se bloquea cuando un job espera checks que
@@ -601,10 +601,10 @@ Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`:
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
 `validate-base / PR base must follow dev -> stg -> main`, `ci / Lint & test (pytest)`, `ci / Docker build (backend)`,
 `ci / gate`, `gitleaks / Secret scan (gitleaks)`. Since `ci.yml`'s `ci` job calls
-`lumina-w/agents`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
+`lumina-w/engineering-standards`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
 `<job name>`; a required-checks list still carrying the pre-migration bare names never
 resolves. `gate` needs every job in that reusable workflow, so it is the one to actually mark
-required once `lumina-w/agents`' repo-sync workflow manages this list (see `rules/flow.json` in
+required once `lumina-w/engineering-standards`' repo-sync workflow manages this list (see `rules/flow.json` in
 `@lumina-w/dev-standards`); the two others are kept required here in the meantime, since that
 workflow does not exist yet. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
 pip-audit are informational and never required. Since `ci.yml` sets `test-image-target: dev`,

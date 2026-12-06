@@ -1,6 +1,6 @@
 name: Promote dev to stg
 
-# Thin caller. Logic in lumina-w/agents (shared-promote-dev-to-stg.yml).
+# Thin caller. Logic in lumina-w/engineering-standards (shared-promote-dev-to-stg.yml).
 # Opens (or reuses) the dev -> stg PR, waits for the required checks and merges it.
 on:
   schedule:
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   promote:
-    uses: lumina-w/agents/.github/workflows/shared-promote-dev-to-stg.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-promote-dev-to-stg.yml@v0.14.0
     with:
       runner-label: ubuntu-latest
     secrets:

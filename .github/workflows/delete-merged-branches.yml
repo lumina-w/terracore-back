@@ -1,6 +1,6 @@
 name: Delete merged branches
 
-# Thin caller. Logic in lumina-w/agents (delete-merged-branches.yml).
+# Thin caller. Logic in lumina-w/engineering-standards (delete-merged-branches.yml).
 on:
   schedule:
     # Every 12 hours (UTC), away from the 10:00 UTC promotion run.
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   sweep:
-    uses: lumina-w/agents/.github/workflows/delete-merged-branches.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/delete-merged-branches.yml@v0.14.0
     with:
       runner-label: ubuntu-latest
       dry_run: ${{ inputs.dry_run || false }}
