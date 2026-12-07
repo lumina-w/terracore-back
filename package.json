@@ -2,6 +2,6 @@
   "name": "terracore-back",
   "private": true,
   "devDependencies": {
-    "@lumina-w/dev-standards": "github:lumina-w/dev-standards#v0.6.0"
+    "@lumina-w/dev-standards": "github:lumina-w/dev-standards#v0.9.0"
   }
 }
