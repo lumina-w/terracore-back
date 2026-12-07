@@ -4,7 +4,7 @@ name: PR title
 # PRs are merged with a merge commit whose message carries the PR title, so
 # the title is checked with the same .commitlintrc.json as every commit.
 # The config extends @lumina-w/dev-standards/commitlint, installed with npm ci
-# and the read-only DEV_STANDARDS_DEPLOY_KEY (see commit-lint.yml).
+# (see commit-lint.yml).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
