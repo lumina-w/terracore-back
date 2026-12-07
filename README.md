@@ -387,7 +387,7 @@ terracore-back/
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
 │   ├── promote-dev-to-stg.yml  # daily dev -> stg PR, merged once required checks
-│   │                           # pass (needs a PROMOTE_TOKEN repo secret)
+│   │                           # pass (as the lumina-w-automerge App)
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
 │   │                           # merge-commit auto-merge armed; required checks gate it
