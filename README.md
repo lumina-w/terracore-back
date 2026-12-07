@@ -370,7 +370,7 @@ terracore-back/
 │   ├── API.md
 │   ├── DEPLOYMENT.md
 │   ├── PRODUCTION_READINESS.md
-│   └── ROADMAP.md
+│   └── roadmap-2026-12-03.md
 ├── agents.md                   # Rules of conduct for the coding agent
 ├── ops/
 │   ├── backup-all.sh           # cron entry point: db + media

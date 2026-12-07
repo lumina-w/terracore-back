@@ -488,7 +488,7 @@ backend/
 ```
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
-  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), roadmap-2026-12-03.md (pendientes)
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
