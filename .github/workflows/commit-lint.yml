@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   commitlint:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-commitlint.yml@v1.10.0
+    uses: lumina-w/engineering-standards/.github/workflows/shared-commitlint.yml@v1.12.0
     with:
       runner-label: ubuntu-latest
       install-dependencies: true
