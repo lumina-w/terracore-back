@@ -242,6 +242,14 @@ starts. After adding or renaming a heading in a Markdown file, the agent
 regenerates its table of contents with `docs_toc.py --fix`
 ([Documentation Standard](/docs/engineering-standard/documentation-standard.md)).
 
+- Before opening the PR it runs `docs_check.py --enforce` and fixes every
+  error: broken links and anchors, variables missing from `.env.example` or
+  from the docs, commands that do not exist.
+- It never links a URL a reader cannot open; staff-only URLs go in code
+  formatting.
+- It writes for scanning: tables for values that share fields, numbered
+  lists for steps, bullets for rules, paragraphs of at most 6 lines.
+
 ## Asking for confirmation
 
 The agent asks the human operating it before anything hard to reverse or
