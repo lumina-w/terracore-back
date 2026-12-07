@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>lumina-w/engineering-standards//configs/renovate/default.json#v1.11.1"],
+  "pip-compile": {
+    "managerFilePatterns": ["/(^|/)backend/requirements/(base|dev)\\.txt$/"]
+  },
+  "packageRules": [
+    {
+      "description": "django-celery-beat 2.9.0 requires Django<6.1, so a 6.1 bump makes requirements/base.txt unresolvable and breaks every CD run. Drop once a django-celery-beat release supports Django 6.1",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["django", "Django"],
+      "allowedVersions": "<6.1"
+    },
+    {
+      "description": "redis-py is the Celery broker transport and kombu[redis] declares >=6.4.0,<9.0.0; past that the worker exits with VersionMismatch (tests/test_celery_broker_versions.py)",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["redis"],
+      "allowedVersions": "<9"
+    },
+    {
+      "description": "The Python base image is also pinned by the workflows; a major or minor bump is coordinated by hand so CI and production run the same version",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    }
+  ]
+}

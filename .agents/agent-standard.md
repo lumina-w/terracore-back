@@ -16,6 +16,7 @@ stricter than this file, it applies to the owner's sessions only.
 ## Contents
 
 <!-- toc -->
+
 - [How a repository carries it](#how-a-repository-carries-it)
 - [Language and writing](#language-and-writing)
 - [Before the first change](#before-the-first-change)
@@ -31,18 +32,19 @@ stricter than this file, it applies to the owner's sessions only.
 - [Asking for confirmation](#asking-for-confirmation)
 - [How it is enforced](#how-it-is-enforced)
 - [Setting up a collaborator's machine](#setting-up-a-collaborators-machine)
+
 <!-- tocstop -->
 
 ## How a repository carries it
 
 Every product repository has, committed:
 
-| File | Read by | What it holds |
-|---|---|---|
-| `AGENTS.md` | Codex, Cursor, Copilot, Gemini and most other agents | Pointer to this standard plus the repo's own commands, architecture and constraints. |
-| `.agents/agent-standard.md` | Every agent, through `AGENTS.md` | Byte-for-byte copy of this file. Never edited in the repo: change it here, then recopy. |
-| `CLAUDE.md` | Claude Code | Imports `@AGENTS.md`, so Claude reads the same text, plus `@.claude/shared-git-flow.md`. |
-| `.claude/settings.json` | Claude Code | Registers the layer 2 hooks of this package, written by `setup.sh --claude`. |
+| File                        | Read by                                              | What it holds                                                                            |
+| --------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `AGENTS.md`                 | Codex, Cursor, Copilot, Gemini and most other agents | Pointer to this standard plus the repo's own commands, architecture and constraints.     |
+| `.agents/agent-standard.md` | Every agent, through `AGENTS.md`                     | Byte-for-byte copy of this file. Never edited in the repo: change it here, then recopy.  |
+| `CLAUDE.md`                 | Claude Code                                          | Imports `@AGENTS.md`, so Claude reads the same text, plus `@.claude/shared-git-flow.md`. |
+| `.claude/settings.json`     | Claude Code                                          | Registers the layer 2 hooks of this package, written by `setup.sh --claude`.             |
 
 Templates for `AGENTS.md` and `CLAUDE.md` are in `templates/agents/`.
 
@@ -137,8 +139,9 @@ repo's `AGENTS.md` gives) and from then on everything runs in it:
   `uv sync` or language runtime on the host, not even for the editor (the
   editor attaches through `.devcontainer/devcontainer.json`).
 - Installing, adding a dependency, running tests, linters, migrations and
-  scripts all happen in the container (`docker compose run --rm <service>
-  <command>` or `docker compose exec`). A new dependency goes into the
+  scripts all happen in the container
+  (`docker compose run --rm <service> <command>` or `docker compose exec`).
+  A new dependency goes into the
   manifest and lockfile and is picked up by rebuilding the image.
 - Environment values come from `.env.local` (from `.env.example`), passed to
   Compose; they are never exported in the host shell.
@@ -242,6 +245,14 @@ starts. After adding or renaming a heading in a Markdown file, the agent
 regenerates its table of contents with `docs_toc.py --fix`
 ([Documentation Standard](/docs/engineering-standard/documentation-standard.md)).
 
+- Before opening the PR it runs `docs_check.py --enforce` and fixes every
+  error: broken links and anchors, variables missing from `.env.example` or
+  from the docs, commands that do not exist.
+- It never links a URL a reader cannot open; staff-only URLs go in code
+  formatting.
+- It writes for scanning: tables for values that share fields, numbered
+  lists for steps, bullets for rules, paragraphs of at most 6 lines.
+
 ## Asking for confirmation
 
 The agent asks the human operating it before anything hard to reverse or
@@ -254,11 +265,11 @@ collides, and stop.
 
 Rules in prose rely on the agent following them. These layers do not:
 
-| Layer | Where | Applies to | Can a person skip it |
-|---|---|---|---|
-| 1. Git hooks (`hooks/`) | Every clone where `setup.sh` ran | Any agent and any person | Yes, `--no-verify` or not running `setup.sh` |
-| 2. Claude Code hooks (`claude-hooks/`) | `.claude/settings.json` of the repo | Claude Code sessions | Yes, by editing local settings |
-| 3. CI and branch protection | GitHub | Everything that reaches the remote | No |
+| Layer                                  | Where                               | Applies to                         | Can a person skip it                         |
+| -------------------------------------- | ----------------------------------- | ---------------------------------- | -------------------------------------------- |
+| 1. Git hooks (`hooks/`)                | Every clone where `setup.sh` ran    | Any agent and any person           | Yes, `--no-verify` or not running `setup.sh` |
+| 2. Claude Code hooks (`claude-hooks/`) | `.claude/settings.json` of the repo | Claude Code sessions               | Yes, by editing local settings               |
+| 3. CI and branch protection            | GitHub                              | Everything that reaches the remote | No                                           |
 
 Layer 3 is the real gate: commit lint, PR title, PR base validation, required
 checks and protected branches reject what breaks the rules whatever tool
