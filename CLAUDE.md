@@ -489,6 +489,8 @@ backend/
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
+  CONTRIBUTING.md     # branches, commits and checks (the "Branches and commits" section is copied from engineering-standards)
+  renovate.json       # Renovate: engineering-standards preset + pip-compile + repo-specific version caps
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
@@ -593,9 +595,16 @@ head `dev`, base `main` only accepts head `stg`, and any base other than `dev`/`
 fails. With base `dev` it accepts any head branch name.
 
 La default branch del repo es `dev` (GitHub settings, no está en el repo). No es cosmético:
-Dependabot lee `.github/dependabot.yml` de la default branch y abre sus PRs contra ella, así
-que con `dev` por defecto sus PRs nacen con base válida. Cambiarla a `main` volvería a abrirlos
-contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `stg`.
+Renovate (y Dependabot mientras exista `.github/dependabot.yml`) lee su configuración de la
+default branch y abre sus PRs contra ella, así que con `dev` por defecto sus PRs nacen con base
+válida. Cambiarla a `main` volvería a abrirlos contra `main`, donde `validate-pr-base.yml` los
+rechaza porque el head no es `stg`.
+
+Las dependencias las actualiza Renovate con `renovate.json` (raíz): el preset de
+`lumina-w/engineering-standards` más el manager `pip-compile` sobre
+`backend/requirements/{base,dev}.txt` (recompila con hashes desde el comando del encabezado) y
+los topes del repo: Django `<6.1` (django-celery-beat 2.9.0), `redis` `<9` (kombu) y sin subir
+mayor ni menor de la imagen `python`. Un tope nuevo va en `packageRules` con su motivo.
 
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
