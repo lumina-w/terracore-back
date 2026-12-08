@@ -10,8 +10,7 @@ from core.fields import (
     RequiredOnCreateCostField,
 )
 from core.validators import validate_not_future
-
-from .models import Crop
+from crops.models import Crop
 
 CLOSE_DATE_REQUIRED = "La fecha de cierre es obligatoria cuando cierras el ciclo."
 CLOSE_REASON_REQUIRED = "Indica el motivo de cierre del ciclo."

@@ -2,8 +2,7 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from core.fields import PermittedFacilityField, TenantScopedPrimaryKeyRelatedField
-
-from .models import Facility, Location, UserFacilityPermission
+from facilities.models import Facility, Location, UserFacilityPermission
 
 User = get_user_model()
 
