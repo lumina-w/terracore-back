@@ -605,9 +605,9 @@ kombu==5.7.0 \
     #   -c base.txt
     #   -r base.in
     #   celery
-model-bakery==1.24.1 \
-    --hash=sha256:36e448446794b1a29f2bd247d76c1af990e38cb38e9e39870580f4d79899e6a7 \
-    --hash=sha256:58eae4ab3ed3504bbac965daf89626a034021233ad7bc81482aef75228cafb5c
+model-bakery==1.25.0 \
+    --hash=sha256:64b021c948f7da0ffdcd1629effcfde4235b75d23ccd939811e37c016d969a47 \
+    --hash=sha256:66c335a42c9759ecf50fd3e94a0ddd7a4e5110cc4ca2736cad9abb7615c7ba51
     # via -r dev.in
 mypy-extensions==1.2.0 \
     --hash=sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768 \
