@@ -299,24 +299,46 @@ curl https://terracoreapp.co/api/v1/health/
 
 ### Deploy updates (automated via GitHub Actions)
 
-Push to `main` runs `.github/workflows/cd-production.yml` in three jobs:
+Push to `main` runs `.github/workflows/cd-production.yml` in two jobs (tests already
+ran on the pull request, inside the `dev` image stage):
 
-1. `test`: `pytest`.
-2. `image`: builds `backend/Dockerfile.prod`, scans the image with Trivy (fails on
+1. `image`: builds the `runtime` stage of `backend/Dockerfile` with the BuildKit layer
+   cache, scans the image with Trivy (fails on
    a fixable CRITICAL) and pushes `ghcr.io/lumina-w/terracore-back` tagged
    `main-<commit sha>`. The digest goes to the job outputs and to the run summary.
-3. `deploy`: SSH-executes `deploy.sh <digest>` from the repo path
-   (`TERRACORE_REPO_PATH` GitHub Actions variable, required, no default), with
-   the checkout reset to the commit the image was built from (`DEPLOY_SHA`).
+2. `deploy`: runs on the `terracore-vps` runner and calls
+   `sudo -n -u deploy /usr/local/sbin/terracore-deploy prod <sha> <digest>`, which
+   resets `/opt/terracore/production` to the commit the image was built from
+   (`DEPLOY_SHA`, refused if it is not on `origin/main`) and runs `deploy.sh <digest>`
+   there (see "Deploy runner" below).
 
 Push to `stg` runs the equivalent `.github/workflows/cd-staging.yml`
-(`stg-<commit sha>`), whose `deploy` job SSH-executes `deploy-stg.sh <digest>`
-from `TERRACORE_STG_REPO_PATH`. A red `image` job (for example a fixable CRITICAL
+(`stg-<commit sha>`), whose `deploy` job runs `terracore-deploy stg`, which runs `deploy-stg.sh <digest>`
+in `/opt/terracore/staging`. A red `image` job (for example a fixable CRITICAL
 in Trivy) stops the deploy before it reaches the VPS. `deploy-stg.sh` passes
 `backend/.env.stg` to every `docker compose` call as `--env-file`, since
 `docker-compose.stg.yml` interpolates `DB_*`, `FRONT_IMAGE_TAG_STG` and
 `BACK_IMAGE_TAG_STG` from it. The script stops before touching Docker if that file
 is missing or `FRONT_IMAGE_TAG_STG` is empty.
+
+### Deploy runner
+
+The `deploy` job of both CD workflows runs on `terracore-vps` (system user
+`gh-runner`), which cannot write the checkouts under `/opt/terracore`. The only
+thing it runs is the entry point `deploy/runner/terracore-deploy`, as `deploy`,
+through a sudoers rule. The entry point validates its arguments, refuses a commit
+that is not on the environment's branch and runs the deploy script of that commit.
+
+Setup, as root on the VPS, from an up-to-date checkout:
+
+1. `install -o root -g root -m 0755 deploy/runner/terracore-deploy /usr/local/sbin/terracore-deploy`
+2. `visudo -cf deploy/runner/sudoers && install -o root -g root -m 0440 deploy/runner/sudoers /etc/sudoers.d/terracore-deploy`
+3. `sudo -u gh-runner sudo -n -l` lists only `/usr/local/sbin/terracore-deploy` as `deploy`.
+4. The runner group `terracore-deploy` allows `cd-staging.yml@refs/heads/stg` and
+   `cd-production.yml@refs/heads/main`.
+
+Reinstall the entry point after any change to `deploy/runner/`. Tests:
+`bash deploy/tests/runner/terracore-deploy.test.sh` (CI job `deploy-runner`).
 
 The image is deployed by digest, like the front: `BACK_IMAGE_TAG` in `backend/.env`
 (production) and `BACK_IMAGE_TAG_STG` in `backend/.env.stg` (staging) hold the
@@ -596,7 +618,7 @@ logger, writing to the container's stdout, one line per record:
   and above, `billing` and `celery` included. `ERROR` always gets there,
   tracebacks included (`logger.exception` and unhandled 500s).
 - `django.request` is set to `ERROR`: only 5xx responses are logged, not every
-  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile.prod`)
+  4xx. Gunicorn's own access log (`--access-logfile -` in `Dockerfile`)
   already prints one line per request in `web`.
 - Celery keeps that handler (`CELERY_WORKER_HIJACK_ROOT_LOGGER = False`), so
   `celery` and `celery-beat` use the same format; `-l info` in the compose
@@ -1185,6 +1207,37 @@ needed, with:
 sudo certbot renew --cert-name app.terracoreapp.co --dry-run
 sudo certbot renew --cert-name app.terracoreapp.co --force-renewal   # reloads nginx via the hook
 ```
+
+## Shared edge
+
+Production no longer publishes 80/443. The VPS runs a neutral reverse proxy,
+`shared-edge` (`/opt/shared-edge`, its own compose project, official nginx image by
+digest, owned by root), which serves every product on the host: it terminates TLS,
+answers ACME challenges, redirects HTTP to HTTPS, resolves `CF-Connecting-IP` and
+rejects unknown hosts (444 / TLS handshake rejected). It proxies
+`app.terracoreapp.co` to `terracore-production-nginx:80` on the `terracore-edge`
+network. Staging is not behind the edge: it keeps `2053:443` and its own certificate.
+
+- **Network.** `terracore-edge` is created once by root with a fixed subnet and is
+  `external` in `docker-compose.prod.yml`. `deploy.sh` stops before touching anything
+  if it is missing:
+  `docker network create --subnet 172.30.10.0/24 terracore-edge`
+- **Real client IP.** `nginx.prod.conf` trusts `X-Real-IP` only from
+  `172.30.10.0/24`; the edge always overwrites that header. If the subnet changes,
+  both must change together. Without it every request comes from the edge: login
+  rate limits are shared and the private-range allow lists of `/console/` and
+  `/lw-console/` let the internet in.
+- **Health check.** `deploy.sh` checks `/api/v1/health/` inside the nginx container
+  on plain :80 with `Host: app.terracoreapp.co`, so a deploy does not depend on the
+  edge being up.
+- **Certificate.** `app.terracoreapp.co` renews by webroot `/opt/shared-edge/acme`
+  with the deploy hook `docker exec shared-edge nginx -s reload`. The production
+  nginx no longer mounts `/etc/letsencrypt` or `/opt/terracore/acme`, and the
+  "SSL renewal" steps above that name `terracore-nginx` apply only to the setup
+  before the edge.
+- **Cutover and rollback.** See `/home/deploy/vps-coordination/shared-edge-proposal.md`.
+  Record the deployed sha before the window; rollback is `docker compose -p
+  shared-edge down` plus re-running the production CD on that sha.
 
 ## Container Architecture
 

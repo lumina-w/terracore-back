@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -33,19 +34,29 @@ def get_filtered_vaccine_records(tenant, params, user=None) -> object:
     qs = scope_to_permitted_facilities(qs, user, field="animal__facility")
     today = timezone.localdate()
 
-    # La vacuna no tiene sede propia: se filtra por la del animal, su única
-    # fuente de verdad (mismo criterio que el dashboard y el P&L).
     facility = resolve_facility(tenant, params)
+    is_booster_alert = params.get("expired") == "true" or params.get("due_soon") == "true"
     if facility is not None:
-        qs = qs.filter(animal__facility=facility)
+        if is_booster_alert:
+            # Active booster alerts follow the animal's current facility.
+            qs = qs.filter(animal__facility=facility)
+        else:
+            # Historical health records stay in the facility where they occurred,
+            # falling back to the animal's facility for legacy records without facility.
+            qs = qs.filter(
+                Q(facility=facility) | Q(facility__isnull=True, animal__facility=facility)
+            )
 
     if params.get("expired") == "true":
-        # Vencida: la próxima dosis ya pasó y no se aplicó. `result` no cuenta.
-        qs = qs.filter(expires_at__lt=today, next_dose_applied=False)
+        # Vencida: la próxima dosis ya pasó y no se aplicó, de animales en el hato.
+        qs = qs.filter(Animal.in_herd_q(prefix="animal__")).filter(
+            expires_at__lt=today, next_dose_applied=False
+        )
 
     if params.get("due_soon") == "true":
-        # Por vencer: la próxima dosis cae de hoy a 30 días y no se ha aplicado.
-        qs = qs.filter(
+        # Por vencer: la próxima dosis cae de hoy a 30 días y no se ha aplicado,
+        # solo de animales activos en el hato.
+        qs = qs.filter(Animal.in_herd_q(prefix="animal__")).filter(
             expires_at__gte=today,
             expires_at__lte=today + timedelta(days=30),
             next_dose_applied=False,
@@ -80,6 +91,10 @@ def match_dose_supply(tenant, record, user):
     if not candidates:
         return None
     animal_facility_id = record.animal.facility_id
+    if animal_facility_id is not None:
+        candidates = [s for s in candidates if s.facility_id == animal_facility_id]
+        if not candidates:
+            return None
     candidates.sort(
         key=lambda supply: (
             supply.facility_id != animal_facility_id,

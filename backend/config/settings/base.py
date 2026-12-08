@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "sync",
     "console",
     "drf_spectacular",
+    "drf_spectacular_sidecar",
     "django_apscheduler",
     "django_celery_beat",
     "django_celery_results",
@@ -55,6 +56,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "core.audit.AuditContextMiddleware",
     "core.middleware.TenantMiddleware",
     "core.middleware.TrialExpiredMiddleware",
     "notifications.middleware.CurrentUserMiddleware",
@@ -129,11 +131,7 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "core.exception_handler.custom_exception_handler",
     "DEFAULT_PAGINATION_CLASS": "core.pagination.FlexiblePageNumberPagination",
     "PAGE_SIZE": 50,
-    # ScopedRateThrottle solo actúa donde la vista declara throttle_scope, así
-    # que esto no toca los endpoints de negocio: cubre los públicos, que son
-    # los únicos que un atacante puede martillar sin credenciales. Los
-    # contadores viven en la caché `default` (CACHES, más abajo), compartida
-    # entre los workers de gunicorn.
+    # Scoped throttles share counters across workers through the default cache.
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.ScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "auth_login": "10/min",
@@ -147,6 +145,11 @@ REST_FRAMEWORK = {
         "profile_avatar": "20/hour",
         "profile_verification": "10/hour",
         "whatsapp_webhook": "300/min",
+        "bulk_import": "20/hour",
+        "export": "60/hour",
+        "sync": "120/min",
+        "bulk_operation": "30/hour",
+        "costly_read": "120/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -169,9 +172,29 @@ SPECTACULAR_SETTINGS = {
         "notifications.authentication.JWTAuthenticationWithUser",
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # Integration routes between Lúmina W services (/internal/...) are not part
+    # of the product API and never appear in the served schema.
+    "PREPROCESSING_HOOKS": ["core.openapi.exclude_internal_endpoints"],
+    # Swagger UI and ReDoc assets come from drf-spectacular-sidecar through
+    # /static/, never from a CDN: the nginx CSP allows only 'self' scripts.
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
     "SCHEMA_PATH_PREFIX": "/api/v1",
     "COMPONENT_SPLIT_REQUEST": True,
     "SORT_OPERATIONS": False,
+}
+
+from corsheaders.defaults import default_headers  # noqa: E402
+
+CORS_ALLOW_HEADERS = (*default_headers, "x-terracore-auth")
+
+# Refresh token cookie (accounts/cookies.py). Same origin everywhere, so Strict.
+REFRESH_COOKIE = {
+    "NAME": "tc_refresh",
+    "PATH": "/api/v1/auth/",
+    "SAMESITE": "Strict",
+    "SECURE": config("REFRESH_COOKIE_SECURE", default=True, cast=bool),
 }
 
 SIMPLE_JWT = {
@@ -283,6 +306,11 @@ WHATSAPP_APP_SECRET = config("WHATSAPP_APP_SECRET", default="")
 # Web Push (PWA instalada, RFC 8030 / 8291 / 8292). Sin `WEBPUSH_ENABLED` y las
 # llaves VAPID, no se envía nada (falla cerrado).
 WEBPUSH_ENABLED = config("WEBPUSH_ENABLED", cast=bool, default=False)
+WEBPUSH_ALLOWED_HOSTS = config(
+    "WEBPUSH_ALLOWED_HOSTS",
+    cast=Csv(),
+    default="fcm.googleapis.com,*.push.services.mozilla.com,*.notify.windows.com,web.push.apple.com",
+)
 WEBPUSH_VAPID_PUBLIC_KEY = config("WEBPUSH_VAPID_PUBLIC_KEY", default="")
 WEBPUSH_VAPID_PRIVATE_KEY = config("WEBPUSH_VAPID_PRIVATE_KEY", default="")
 WEBPUSH_VAPID_SUBJECT = config("WEBPUSH_VAPID_SUBJECT", default="mailto:noreply@terracoreapp.co")

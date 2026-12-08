@@ -13,6 +13,7 @@ from core.fields import (
 )
 from core.validators import validate_not_future
 from crops.models import Crop
+from facilities.services import ensure_facility_permitted
 
 from .catalog import AGRICOLA, PECUARIA, type_branch
 from .models import LEGACY_TYPES, BatchMovement, ProductionBatch
@@ -238,15 +239,27 @@ class BatchMovementSerializer(serializers.ModelSerializer):
             "version",
         ]
         read_only_fields = ["id", "created_by", "created_at", "version"]
+        # An adjustment's reason is always `correccion` (set in `validate`), so
+        # only an exit has to send it.
+        extra_kwargs = {"reason": {"required": False}}
 
     def validate_date(self, value):
         return validate_not_future(value, "La fecha de la salida")
+
+    def validate_batch(self, batch):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None:
+            ensure_facility_permitted(user, batch.facility_id, allow_unassigned=False)
+        return batch
 
     def validate(self, data):
         kind = data.get("kind", getattr(self.instance, "kind", None))
         reason = data.get("reason", getattr(self.instance, "reason", None))
         quantity = data.get("quantity", getattr(self.instance, "quantity", None))
         if kind == BatchMovement.Kind.SALIDA:
+            if not reason:
+                raise serializers.ValidationError({"reason": "Elige el motivo de la salida."})
             if reason == BatchMovement.Reason.CORRECCION:
                 raise serializers.ValidationError(
                     {"reason": "Una corrección se registra como ajuste de existencias."}

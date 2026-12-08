@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-from django.db import transaction
+from django.db import models, transaction
 from rest_framework.exceptions import ErrorDetail, NotFound, ValidationError
 
 from core.audit import log_action
@@ -142,6 +142,8 @@ def consume_supply_for_batch(tenant, supply, quantity, user, batch, unit_cost=No
     lo registraba cuando el front descontaba con `decrease-stock`. Debe
     llamarse dentro de `transaction.atomic()`.
     """
+    if supply.tenant_id != batch.tenant_id:
+        raise ValidationError({"supplies_used": "El insumo no existe en tu inventario."})
     info = decrease_supply_stock(tenant, supply, quantity, "produccion_registrada", user)
     cantidad = Decimal(str(quantity))
     cantidad_nueva = Decimal(str(info["remaining"]))
@@ -407,6 +409,8 @@ def update_batch(serializer, tenant, user):
         locked = _lock_live_batch(tenant, serializer.instance)
         if locked.voided_at is not None:
             raise ValidationError({"detail": "El lote está anulado: ya no se puede editar."})
+        if "quantity" in serializer.validated_data:
+            ensure_batch_quantity_fits(locked, serializer.validated_data["quantity"])
         if "supplies_used" in serializer.validated_data:
             settle_batch_supplies(
                 tenant,
@@ -416,7 +420,10 @@ def update_batch(serializer, tenant, user):
                 serializer.validated_data["supplies_used"],
             )
         serializer.instance = locked
-        return serializer.save(version=next_version())
+        saved = serializer.save(version=next_version())
+        if "quantity" in serializer.validated_data:
+            refresh_batch_status(saved)
+        return saved
 
 
 def return_batch_supplies(tenant, batch, user):
@@ -663,60 +670,106 @@ def record_batch_movement(tenant, user, batch, data):
     return movement
 
 
+def ensure_movement_deletable(batch, movement):
+    """Deleting a positive adjustment takes its units back out of the batch.
+    Refuse it when sales or exits already used them, or the balance would go
+    below zero. `batch` is the locked row and `movement` is still live."""
+    from finance.ledger import available_quantity
+
+    from .models import BatchMovement
+
+    if movement.kind != BatchMovement.Kind.AJUSTE or movement.quantity <= 0:
+        return
+    left = available_quantity(batch)
+    if left - movement.quantity < 0:
+        raise ValidationError(
+            {
+                "detail": (
+                    f"No puedes eliminar este ajuste: el lote solo tiene "
+                    f"{left.normalize():f} {batch.unit} y el ajuste sumó "
+                    f"{movement.quantity.normalize():f}. Elimina primero la venta o la "
+                    "salida que usó esas unidades."
+                )
+            }
+        )
+
+
+def ensure_batch_quantity_fits(batch, new_quantity):
+    """Lowering a batch's quantity cannot leave less than its sales and exits
+    already took. `batch` is the locked row, still with the stored quantity."""
+    from finance.ledger import available_quantity
+
+    if new_quantity is None:
+        return
+    used = Decimal(str(batch.quantity or 0)) - available_quantity(batch)
+    if Decimal(str(new_quantity)) < used:
+        raise ValidationError(
+            {
+                "quantity": [
+                    f"La cantidad no puede ser menor que lo ya vendido o sacado del lote "
+                    f"({used.normalize():f} {batch.unit})."
+                ]
+            }
+        )
+
+
 def delete_batch_movement(tenant, user, movement):
     with transaction.atomic():
+        locked = _lock_live_batch(tenant, movement.batch)
+        ensure_movement_deletable(locked, movement)
         movement.soft_delete()
-        refresh_batch_status(_lock_live_batch(tenant, movement.batch))
+        refresh_batch_status(locked)
         log_action(user, "DELETE", "BatchMovement", movement.pk)
 
 
 def void_batch(tenant, user, batch, reason):
-    """Mark a batch recorded by mistake as void: it returns its supplies to the
-    stock and its exits stop counting, and the record stays for traceability
-    (`supplies_used` keeps what it had consumed; nothing moves it again). A
-    batch with live sales or linked expenses cannot be voided: those records
-    carry money and are deleted (or moved) first."""
-    from django.utils import timezone
-
-    from finance.models import Expense, Sale
-
-    from .models import BatchMovement
-
+    """Mark a batch recorded by mistake as void (REST `POST .../void/`)."""
     with transaction.atomic():
         locked = _lock_live_batch(tenant, batch)
         if locked.voided_at is not None:
             raise ValidationError({"detail": "El lote ya está anulado."})
-        if Sale.objects.filter(batch=locked, deleted_at__isnull=True).exists():
-            raise ValidationError(
-                {"detail": "El lote tiene ventas registradas: elimínalas antes de anularlo."}
-            )
-        if Expense.objects.filter(batch=locked, deleted_at__isnull=True).exists():
-            raise ValidationError(
-                {
-                    "detail": (
-                        "El lote tiene gastos vinculados: elimínalos o desvincúlalos antes "
-                        "de anularlo."
-                    )
-                }
-            )
-        locked.voided_at = timezone.localdate()
-        settle_batch_supplies(tenant, user, locked, locked.supplies_used, [], deleting=True)
-        for movement in BatchMovement.objects.filter(batch=locked, deleted_at__isnull=True):
-            movement.soft_delete()
-        locked.void_reason = (reason or "").strip()
-        locked.status = ProductionBatch.Status.ANULADO
-        locked.version = next_version()
-        locked.save(
-            update_fields=[
-                "voided_at",
-                "void_reason",
-                "status",
-                "version",
-                "updated_at",
-            ]
-        )
+        apply_batch_void(tenant, user, locked, reason)
+        locked.save(update_fields=["voided_at", "void_reason", "status", "version", "updated_at"])
         log_action(user, "UPDATE", "ProductionBatch", locked.pk)
     return locked
+
+
+def apply_batch_void(tenant, user, batch, reason, *, voided_at=None):
+    """Undo everything a batch recorded by mistake brought: its live sales and
+    the expenses linked to it are deleted with their payments (they only exist
+    because of the batch), its supplies go back to the stock and its exits stop
+    counting. The record stays, marked `anulado`, for traceability
+    (`supplies_used` keeps what it had consumed; nothing moves it again).
+
+    `batch` is the locked, live, not yet voided row. The caller saves it: REST
+    (`void_batch`) with `update_fields`, `/sync/` through its serializer, so an
+    offline void lands with the same effects. The money records go first: their
+    soft delete refreshes the batch's status from another copy of the row, and
+    the final save of this one wins."""
+    from django.utils import timezone
+
+    from finance.models import Expense, Payment, Sale
+
+    from .models import BatchMovement
+
+    sales = list(Sale.objects.filter(batch=batch, deleted_at__isnull=True))
+    expenses = list(Expense.objects.filter(batch=batch, deleted_at__isnull=True))
+    payments = Payment.objects.filter(deleted_at__isnull=True).filter(
+        models.Q(sale__in=sales) | models.Q(expense__in=expenses)
+    )
+    for payment in payments:
+        payment.soft_delete()
+        log_action(user, "DELETE", "Payment", payment.pk)
+    for record in [*sales, *expenses]:
+        record.soft_delete()
+        log_action(user, "DELETE", type(record).__name__, record.pk)
+    settle_batch_supplies(tenant, user, batch, batch.supplies_used, [], deleting=True)
+    for movement in BatchMovement.objects.filter(batch=batch, deleted_at__isnull=True):
+        movement.soft_delete()
+    batch.voided_at = voided_at or timezone.localdate()
+    batch.void_reason = (reason or "").strip()[:255]
+    batch.status = ProductionBatch.Status.ANULADO
+    batch.version = next_version()
 
 
 def resolve_import_origin(tenant, record):
@@ -738,9 +791,11 @@ def resolve_import_origin(tenant, record):
     supplies_used = out.get("supplies_used")
     if isinstance(supplies_used, list):
         out["supplies_used"] = [
-            {k: v for k, v in item.items() if k not in ("supply_id", "unit_cost")}
-            if isinstance(item, dict)
-            else item
+            (
+                {k: v for k, v in item.items() if k not in ("supply_id", "unit_cost")}
+                if isinstance(item, dict)
+                else item
+            )
             for item in supplies_used
         ]
     animals = out.get("animals")

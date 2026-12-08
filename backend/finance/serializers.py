@@ -1,5 +1,6 @@
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -24,8 +25,8 @@ from .models import (
 from .services import plan_to_level
 
 # Campos que solo se exponen a partir de cierto nivel de plan.
-_PROFESIONAL_FIELDS = {"tool_expenses"}
-_ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "loss_total", "cost_structure"}
+_PROFESIONAL_FIELDS = {"tool_expenses", "loss_total"}
+_ENTERPRISE_FIELDS = {"fixed_costs", "variable_costs", "cost_structure"}
 
 _LEVEL_RANK = {
     FinancialStatement.PlanLevel.SEMILLA: 0,
@@ -164,9 +165,41 @@ def _validate_tenant_fk(serializer, value):
     return value
 
 
+def _validate_facility_references(serializer, attrs, fields):
+    facility = attrs.get("facility", getattr(serializer.instance, "facility", None))
+    facility_id = getattr(facility, "pk", None)
+    request = serializer.context.get("request")
+    for field in fields:
+        value = attrs.get(field, getattr(serializer.instance, field, None))
+        if hasattr(value, "all"):
+            value = value.all()
+        values = value if isinstance(value, (list, tuple)) else [value]
+        if hasattr(value, "model"):
+            values = value
+        for obj in values:
+            if obj is None:
+                continue
+            _validate_tenant_fk(serializer, obj)
+            linked_facility = getattr(obj, "facility_id", None)
+            if hasattr(obj, "animal_id"):
+                animal_facility = obj.animal.facility_id
+                ensure_facility_permitted(
+                    getattr(request, "user", None), animal_facility, allow_unassigned=False
+                )
+                if not hasattr(obj, "facility_id"):
+                    linked_facility = animal_facility
+            ensure_facility_permitted(
+                getattr(request, "user", None), linked_facility, allow_unassigned=False
+            )
+            if linked_facility is not None and linked_facility != facility_id:
+                raise serializers.ValidationError(
+                    {field: "El registro debe pertenecer a la misma sede."}
+                )
+
+
 class LossRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
-    # Opcionales a propósito: `description` (el texto libre de la pérdida, su "nota")
-    # y los vínculos `animal`, `batch` y `supply` (una pérdida apunta a uno o a ninguno).
+    # Opcionales a propósito: `description` (qué se perdió), `notes` (como en el resto
+    # de registros) y los vínculos `animal`, `batch` y `supply` (una pérdida apunta a uno o a ninguno).
     required_on_create = {"quantity": "La cantidad"}
     recorded_by_name = serializers.CharField(source="recorded_by.full_name", read_only=True)
     # Del tenant y dentro de las sedes del usuario (`PermittedFacilityField`): un
@@ -179,6 +212,7 @@ class LossRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeriali
             "id",
             "cause",
             "description",
+            "notes",
             "estimated_value",
             "occurred_at",
             "facility",
@@ -201,6 +235,10 @@ class LossRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeriali
 
     def validate_supply(self, value):
         return _validate_tenant_fk(self, value)
+
+    def validate(self, attrs):
+        _validate_facility_references(self, attrs, ("animal", "batch", "supply"))
+        return attrs
 
 
 class SupplierSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
@@ -324,6 +362,23 @@ class PurchaseSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerialize
             raise serializers.ValidationError("La compra debe tener al menos un ítem.")
         return value
 
+    def validate(self, attrs):
+        items = attrs.get("items")
+        if items is None and self.instance is not None:
+            items = [
+                {"supply": item.supply} for item in self.instance.items.select_related("supply")
+            ]
+        for item in items or []:
+            _validate_facility_references(
+                self,
+                {
+                    "facility": attrs.get("facility", getattr(self.instance, "facility", None)),
+                    "supply": item.get("supply"),
+                },
+                ("supply",),
+            )
+        return attrs
+
     def _sync_total(self, purchase):
         total = sum((item.subtotal for item in purchase.items.all()), Decimal("0"))
         purchase.total_amount = total
@@ -335,6 +390,7 @@ class PurchaseSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerialize
         ledger.receive_purchase(purchase, user)
         ledger.settle_paid_purchase(purchase, user, timezone.localdate())
 
+    @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items")
         purchase = Purchase.objects.create(**validated_data)
@@ -347,6 +403,7 @@ class PurchaseSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerialize
         self._receive(purchase)
         return purchase
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         items_data = validated_data.pop("items", None)
         if items_data is not None and ledger.received_items_locked(instance):
@@ -440,6 +497,23 @@ class WorkerSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer)
             raise serializers.ValidationError("El usuario de TerraCore debe estar activo.")
         return value
 
+    def create(self, validated_data):
+        """Configurar la ficha automática cuando el cliente aún usa POST.
+
+        Cada usuario ya llega con una ficha en Personal. Mantener este POST
+        idempotente evita duplicarla en clientes que todavía muestran
+        "Agregar trabajador".
+        """
+        user = validated_data["user"]
+        worker = Worker.objects.filter(user=user).first()
+        if worker is None:
+            return super().create(validated_data)
+
+        for field, value in validated_data.items():
+            setattr(worker, field, value)
+        worker.save()
+        return worker
+
 
 def _validate_personnel_worker(serializer, worker, facility):
     """The worker must be a current TerraCore user with source-module hours.
@@ -526,7 +600,12 @@ class ExpenseSerializer(serializers.ModelSerializer):
         return value
 
     def validate_worker(self, value):
-        return _validate_tenant_fk(self, value)
+        value = _validate_tenant_fk(self, value)
+        if value is not None:
+            ensure_facility_permitted(
+                self.context["request"].user, value.facility_id, allow_unassigned=False
+            )
+        return value
 
     def validate_supplier(self, value):
         return _validate_tenant_fk(self, value)
@@ -540,6 +619,7 @@ class ExpenseSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        _validate_facility_references(self, attrs, ("worker", "batch", "health_events"))
         category = attrs.get("category", getattr(self.instance, "category", None))
         worker = attrs.get("worker", getattr(self.instance, "worker", None))
         facility = attrs.get("facility", getattr(self.instance, "facility", None))
@@ -586,6 +666,10 @@ class WorkLogSerializer(serializers.ModelSerializer):
         return value
 
     def validate_worker(self, value):
+        _validate_tenant_fk(self, value)
+        ensure_facility_permitted(
+            self.context["request"].user, value.facility_id, allow_unassigned=False
+        )
         facility = self.initial_data.get("facility") if hasattr(self, "initial_data") else None
         if facility is None and self.instance is not None:
             facility = self.instance.facility_id
@@ -597,10 +681,14 @@ class WorkLogSerializer(serializers.ModelSerializer):
     def validate_health_event(self, value):
         return _validate_tenant_fk(self, value)
 
+    def validate(self, attrs):
+        _validate_facility_references(self, attrs, ("worker", "batch", "health_event"))
+        return attrs
+
 
 class SaleSerializer(serializers.ModelSerializer):
-    # Optional by design: `customer`, `batch` (not every sale comes from a batch),
-    # `unit` and `notes`.
+    # Optional by design: `customer`, `unit` and `notes`. Every new sale comes
+    # from a production batch; animals, supplies and tools have their own sale flows.
     facility = PermittedFacilityField()
     paid_amount = serializers.SerializerMethodField()
     outstanding = serializers.SerializerMethodField()
@@ -649,8 +737,13 @@ class SaleSerializer(serializers.ModelSerializer):
         return _validate_tenant_fk(self, value)
 
     def validate(self, attrs):
+        _validate_facility_references(self, attrs, ("batch",))
         batch = attrs.get("batch", getattr(self.instance, "batch", None))
         quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
+        if batch is None:
+            raise serializers.ValidationError(
+                {"batch": "Toda venta de producción debe estar asociada a un lote."}
+            )
         if batch is not None and quantity is not None:
             available = ledger.available_quantity(batch, exclude_sale=self.instance)
             if quantity > available:
@@ -732,7 +825,7 @@ class PaymentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({name: "La compra está cancelada."})
         request = self.context.get("request")
         if request is not None:
-            ensure_facility_permitted(request.user, parent.facility_id)
+            ensure_facility_permitted(request.user, parent.facility_id, allow_unassigned=False)
 
         owed_field = {"sale": "total", "expense": "amount", "purchase": "total_amount"}[name]
         others = parent.payments.filter(deleted_at__isnull=True)

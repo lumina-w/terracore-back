@@ -1,4 +1,4 @@
-"""schema/docs/redoc de drf-spectacular: solo personal interno (is_staff)."""
+"""drf-spectacular schema, Swagger UI and ReDoc: Lúmina W staff (is_staff) only."""
 
 import pytest
 from django.test import Client
@@ -54,3 +54,52 @@ class TestApiDocsAccess:
         user = User.objects.create_user(email="ops@docs.co", password="Pass1234!", is_staff=True)
         resp = _session_client(user).get(url)
         assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", DOC_URLS)
+def test_non_staff_session_rejected(url, tenant):
+    user = User.objects.create_user(
+        email="member@docs.co", password="Pass1234!", tenant=tenant, role="admin"
+    )
+    resp = _session_client(user).get(url)
+    assert resp.status_code == 403
+
+
+CDN_HOSTS = ("cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("url", ["/api/v1/docs/", "/api/v1/redoc/"])
+def test_docs_html_loads_assets_from_static_not_cdn(url):
+    user = User.objects.create_user(email="assets@docs.co", password="Pass1234!", is_staff=True)
+    resp = _session_client(user).get(url)
+    html = resp.content.decode()
+    assert resp.status_code == 200
+    assert not [host for host in CDN_HOSTS if host in html]
+    assert "/static/drf_spectacular_sidecar/" in html
+
+
+@pytest.mark.django_db
+def test_served_schema_has_no_internal_paths():
+    user = User.objects.create_user(email="paths@docs.co", password="Pass1234!", is_staff=True)
+    resp = _session_client(user).get("/api/v1/schema/", HTTP_ACCEPT="application/json")
+    paths = resp.json()["paths"]
+    assert paths
+    assert not [path for path in paths if "/internal/" in path]
+
+
+def test_internal_endpoints_hook_is_registered_and_filters():
+    from django.conf import settings
+
+    from core.openapi import exclude_internal_endpoints
+
+    hooks = settings.SPECTACULAR_SETTINGS["PREPROCESSING_HOOKS"]
+    assert "core.openapi.exclude_internal_endpoints" in hooks
+    endpoints = [
+        ("/api/v1/animals/", "", "GET", None),
+        ("/api/v1/internal/commercial/accounts/", "", "GET", None),
+        ("/internal/commercial/plans/", "", "POST", None),
+    ]
+    kept = exclude_internal_endpoints(endpoints)
+    assert [e[0] for e in kept] == ["/api/v1/animals/"]

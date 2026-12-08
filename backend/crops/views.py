@@ -7,12 +7,13 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from core.spreadsheet import import_records
+from core.spreadsheet import BoundedImportJSONParser, import_records
 from facilities.services import apply_import_facility
 from notifications.activity import activity_batch
 
@@ -158,6 +159,7 @@ def _format_import_errors(serializer_errors, record):
     destroy=extend_schema(tags=["Crops"]),
 )
 class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = CropSerializer
     permission_classes = [
         IsAuthenticated,
@@ -200,6 +202,8 @@ class CropViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsSemillaOrAbove, IsAdminRole],
     )
     def bulk_import(self, request):

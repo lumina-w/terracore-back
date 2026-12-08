@@ -1,10 +1,10 @@
 name: Commit lint
 
-# Thin caller. Logic in lumina-w/agents (shared-commitlint.yml).
+# Thin caller. Logic in lumina-w/engineering-standards (shared-commitlint.yml).
 # Lints only the commits each push introduces, against .commitlintrc.json,
-# which extends @lumina-w/dev-standards/commitlint. That package is a private
-# repo pinned over git+ssh in package-lock.json, so the reusable runs npm ci
-# with the read-only DEV_STANDARDS_DEPLOY_KEY before linting.
+# which extends @lumina-w/dev-standards/commitlint. That package is pinned in
+# package-lock.json; it is public, so the reusable runs npm ci with no key
+# before linting.
 on:
   push:
     branches: ['**']
@@ -14,9 +14,7 @@ permissions:
 
 jobs:
   commitlint:
-    uses: lumina-w/agents/.github/workflows/shared-commitlint.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-commitlint.yml@v1.13.0
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       install-dependencies: true
-    secrets:
-      DEV_STANDARDS_DEPLOY_KEY: ${{ secrets.DEV_STANDARDS_DEPLOY_KEY }}

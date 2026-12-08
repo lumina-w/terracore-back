@@ -114,7 +114,7 @@ class TenantMiddleware:
                 )
             except InvalidToken, TokenError:
                 # Expected for expired/invalid tokens — not an error
-                logger.debug("JWT validation failed in TenantMiddleware", exc_info=True)
+                logger.debug("JWT validation failed in TenantMiddleware")
                 validated = None
             if validated is not None:
                 user = None

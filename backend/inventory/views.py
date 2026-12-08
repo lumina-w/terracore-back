@@ -7,15 +7,20 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsProfessionalOrEnterprise
-from core.spreadsheet import import_records
+from core.spreadsheet import BoundedImportJSONParser, import_records
 from core.validators import parse_quantity
-from facilities.services import apply_import_facility, scope_to_permitted_facilities
+from facilities.services import (
+    apply_import_facility,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 
 from .models import StockMovement, Supply, Tool, ToolMaintenance
 from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
@@ -122,6 +127,7 @@ def _bulk_soft_delete(request, model, audit_name, done_text):
     destroy=extend_schema(tags=["Inventory"]),
 )
 class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = SupplySerializer
     permission_classes = [
         IsAuthenticated,
@@ -164,6 +170,8 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
@@ -274,6 +282,48 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         )
 
     @extend_schema(tags=["Inventory"])
+    @action(detail=True, methods=["post"], url_path="sell")
+    def sell(self, request, pk=None):
+        instance = self.get_object()
+        quantity = parse_quantity(request.data.get("quantity"), "quantity")
+        price = parse_quantity(request.data.get("unit_price"), "unit_price")
+        if price < 0:
+            raise ValidationError({"unit_price": "El precio no puede ser negativo."})
+        sale_date = request.data.get("sale_date") or timezone.localdate()
+        with transaction.atomic():
+            locked = Supply.objects.select_for_update().get(pk=instance.pk, tenant=request.tenant)
+            if quantity > locked.quantity:
+                raise ValidationError(
+                    {"quantity": f"Stock insuficiente. Disponible: {locked.quantity}."}
+                )
+            previous = locked.quantity
+            locked.quantity = previous - quantity
+            locked.version = next_version()
+            locked.save(update_fields=["quantity", "version", "updated_at"])
+            movement = StockMovement.objects.create(
+                tenant=request.tenant,
+                supply=locked,
+                user=request.user,
+                tipo=StockMovement.Tipo.SALIDA,
+                cantidad=quantity,
+                cantidad_anterior=previous,
+                cantidad_nueva=locked.quantity,
+                reason=StockMovement.StockReason.VENTA,
+                nota=request.data.get("nota", "") or "",
+                sale_date=sale_date,
+                sale_unit_price=price,
+                sale_total=quantity * price,
+                sale_customer=request.data.get("customer", "") or "",
+            )
+            log_action(request.user, "UPDATE", "Supply", locked.pk)
+        return Response(
+            {
+                "supply": SupplySerializer(locked, context={"request": request}).data,
+                "movement": StockMovementSerializer(movement).data,
+            }
+        )
+
+    @extend_schema(tags=["Inventory"])
     @action(detail=True, methods=["get"], url_path="movements")
     def movements(self, request, pk=None):
         from core.pagination import FlexiblePageNumberPagination
@@ -299,7 +349,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             ),
         ],
     )
-    @action(detail=False, methods=["get"], url_path="stats")
+    @action(detail=False, methods=["get"], url_path="stats", throttle_scope="costly_read")
     def stats(self, request):
         tenant = request.tenant
         if tenant is None:
@@ -313,6 +363,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="bulk-delete",
+        throttle_scope="bulk_operation",
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_delete(self, request):
@@ -404,6 +455,7 @@ class SupplyViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
     destroy=extend_schema(tags=["Inventory"]),
 )
 class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = ToolSerializer
     permission_classes = [
         IsAuthenticated,
@@ -439,6 +491,7 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="bulk-delete",
+        throttle_scope="bulk_operation",
         permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
     )
     def bulk_delete(self, request):
@@ -449,6 +502,8 @@ class ToolViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsProfessionalOrEnterprise, IsAdminRole],
     )
     def bulk_import(self, request):
@@ -672,6 +727,9 @@ class ToolMaintenanceViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
             deleted_at__isnull=True, tool__deleted_at__isnull=True
         )
         qs = scope_to_permitted_facilities(qs, self.request.user, field="tool__facility")
+        facility = resolve_facility(tenant, self.request.query_params)
+        if facility is not None:
+            qs = qs.filter(tool__facility=facility)
         if tool := self.request.query_params.get("tool"):
             qs = qs.filter(tool_id=tool)
         return qs.select_related("created_by")

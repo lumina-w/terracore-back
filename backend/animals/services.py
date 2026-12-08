@@ -13,6 +13,12 @@ ALLOWED_ORDERING = {
     "-name",
     "code",
     "-code",
+    "breed",
+    "-breed",
+    "sex",
+    "-sex",
+    "location",
+    "-location",
     "weight_kg",
     "-weight_kg",
     "birth_date",
@@ -27,6 +33,8 @@ ALLOWED_ORDERING = {
     "-created_at",
     "health_status",
     "-health_status",
+    "health_before_exit",
+    "-health_before_exit",
     "type",
     "-type",
     "species",
@@ -64,6 +72,10 @@ def get_filtered_animals(tenant, params, user=None) -> object:
     if facility is not None:
         qs = qs.filter(facility=facility)
 
+    facility_ids = [fid for fid in params.getlist("facility_in") if fid]
+    if facility_ids:
+        qs = qs.filter(facility_id__in=facility_ids)
+
     # ── type (multi-valor) ────────────────────────────────────────────────────
     types = params.getlist("type")
     if types:
@@ -83,6 +95,26 @@ def get_filtered_animals(tenant, params, user=None) -> object:
                 {"detail": f"Estado de salud inválido: {invalid}. Opciones: {valid_statuses}."}
             )
         qs = qs.filter(health_status__in=statuses)
+
+    # ── health_before_exit (multi-valor) ──────────────────────────────────────
+    health_before = params.getlist("health_before_exit")
+    if health_before:
+        valid_statuses = Animal.HealthStatus.values
+        invalid = [s for s in health_before if s not in valid_statuses]
+        if invalid:
+            raise ValidationError(
+                {"detail": f"Salud previa inválida: {invalid}. Opciones: {valid_statuses}."}
+            )
+        qs = qs.filter(health_before_exit__in=health_before)
+
+    # ── sex (multi-valor) ─────────────────────────────────────────────────────
+    sexes = params.getlist("sex")
+    if sexes:
+        valid_sexes = Animal.Sex.values
+        invalid = [s for s in sexes if s not in valid_sexes]
+        if invalid:
+            raise ValidationError({"detail": f"Sexo inválido: {invalid}. Opciones: {valid_sexes}."})
+        qs = qs.filter(sex__in=sexes)
 
     # ── location (multi-valor, icontains OR) ──────────────────────────────────
     locations = params.getlist("location")
@@ -109,10 +141,13 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             q |= Q(purposes__icontains=f'"{p}"')
         qs = qs.filter(q)
 
-    # ── mother (código o nombre de la madre) ──────────────────────────────────
-    mother = params.get("mother", "").strip()
-    if mother:
-        qs = qs.filter(Q(mother__code__icontains=mother) | Q(mother__name__icontains=mother))
+    # ── mother (código o nombre de la madre, multi-valor OR) ──────────────────
+    mothers = [m.strip() for m in params.getlist("mother") if m.strip()]
+    if mothers:
+        q = Q()
+        for m in mothers:
+            q |= Q(mother__code__icontains=m) | Q(mother__name__icontains=m)
+        qs = qs.filter(q)
 
     # ── breed (multi-valor, icontains OR) ─────────────────────────────────────
     breeds = params.getlist("breed")
@@ -138,14 +173,14 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             raise ValidationError({"detail": "weight_max debe ser un número válido."}) from None
 
     # ── purchase_price ────────────────────────────────────────────────────────
-    price_min = params.get("price_min")
+    price_min = params.get("purchase_price_min") or params.get("price_min")
     if price_min:
         try:
             qs = qs.filter(purchase_price__gte=float(price_min))
         except ValueError, TypeError:
             raise ValidationError({"detail": "price_min debe ser un número válido."}) from None
 
-    price_max = params.get("price_max")
+    price_max = params.get("purchase_price_max") or params.get("price_max")
     if price_max:
         try:
             qs = qs.filter(purchase_price__lte=float(price_max))
@@ -211,6 +246,10 @@ def get_filtered_animals(tenant, params, user=None) -> object:
             qs = qs.filter(created_at__year=int(year), created_at__month=int(month))
         except ValueError, AttributeError:
             raise ValidationError({"detail": "created_month debe tener formato YYYY-MM."}) from None
+
+    created_at = params.get("created_at", "").strip()
+    if created_at:
+        qs = qs.filter(created_at__icontains=created_at)
 
     # ── exited (salida del hato) ──────────────────────────────────────────────
     # `?exited=false` deja solo los animales que siguen en el hato; `true`, solo los

@@ -160,7 +160,7 @@ class LoteCost(models.Model):
 
 
 class LossRecord(SyncFieldsMixin, models.Model):
-    """Registro de pérdidas (Enterprise): CRUD del usuario, con soft-delete."""
+    """Registro de pérdidas (Profesional+): CRUD del usuario, con soft-delete."""
 
     class Cause(models.TextChoices):
         ENFERMEDAD = "enfermedad", "Enfermedad"
@@ -181,6 +181,7 @@ class LossRecord(SyncFieldsMixin, models.Model):
     )
     cause = models.CharField(max_length=20, choices=Cause.choices)
     description = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
     estimated_value = models.DecimalField(max_digits=14, decimal_places=2)
     occurred_at = models.DateField()
     animal = models.ForeignKey(
@@ -383,6 +384,13 @@ class Worker(SyncFieldsMixin, models.Model):
     class Meta:
         db_table = "workers"
         ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(user__isnull=False),
+                name="one_worker_profile_per_user",
+            )
+        ]
 
     def __str__(self):
         return self.name

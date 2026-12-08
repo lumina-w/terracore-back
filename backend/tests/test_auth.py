@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import User
 from core.models import Tenant
+from tests.auth_helpers import refresh_of
 
 LOGIN_URL = "/api/v1/auth/login/"
 REFRESH_URL = "/api/v1/auth/refresh/"
@@ -19,7 +20,10 @@ class TestLogin:
         resp = APIClient().post(LOGIN_URL, {"email": "valid@t.com", "password": "pass1234"})
         assert resp.status_code == 200
         assert "access" in resp.data
-        assert "refresh" in resp.data
+        # The refresh token travels only as an HttpOnly cookie.
+        assert "refresh" not in resp.data
+        cookie = resp.cookies["tc_refresh"]
+        assert cookie.value and cookie["httponly"] and cookie["samesite"] == "Strict"
 
     def test_invalid_credentials_returns_400_generic(self):
         resp = APIClient().post(LOGIN_URL, {"email": "ghost@x.com", "password": "wrong"})
@@ -42,7 +46,7 @@ class TestRefresh:
         tenant = Tenant.objects.create(name="T2")
         User.objects.create_user(email="refresh@t.com", password="pass1234", tenant=tenant)
         login = APIClient().post(LOGIN_URL, {"email": "refresh@t.com", "password": "pass1234"})
-        resp = APIClient().post(REFRESH_URL, {"refresh": login.data["refresh"]})
+        resp = APIClient().post(REFRESH_URL, {"refresh": refresh_of(login)})
         assert resp.status_code == 200
 
 
@@ -52,7 +56,7 @@ class TestLogout:
         tenant = Tenant.objects.create(name="TLogout")
         user = User.objects.create_user(email=email, password="pass1234", tenant=tenant)
         login = APIClient().post(LOGIN_URL, {"email": email, "password": "pass1234"})
-        return user, login.data["refresh"]
+        return user, refresh_of(login)
 
     def test_valid_refresh_returns_205(self, auth_client):
         user, refresh_token = self._login("logout1@t.com")
@@ -81,7 +85,7 @@ class TestLoginLocation:
         tenant = Tenant.objects.create(name=f"Tenant {email}")
         user = User.objects.create_user(email=email, password="pass1234", tenant=tenant)
         login = APIClient().post(LOGIN_URL, {"email": email, "password": "pass1234"})
-        return user, login.data["refresh"]
+        return user, refresh_of(login)
 
     def test_saves_authorized_rounded_location(self, users, auth_client):
         user, *_ = users

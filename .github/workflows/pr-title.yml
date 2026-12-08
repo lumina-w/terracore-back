@@ -1,10 +1,10 @@
 name: PR title
 
-# Thin caller. Logic in lumina-w/agents (shared-pr-title.yml).
-# PRs are squash-merged, so the PR title becomes the commit that lands on the
-# base branch: it is checked with the same .commitlintrc.json as every commit.
+# Thin caller. Logic in lumina-w/engineering-standards (shared-pr-title.yml).
+# PRs are merged with a merge commit whose message carries the PR title, so
+# the title is checked with the same .commitlintrc.json as every commit.
 # The config extends @lumina-w/dev-standards/commitlint, installed with npm ci
-# and the read-only DEV_STANDARDS_DEPLOY_KEY (see commit-lint.yml).
+# (see commit-lint.yml).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
@@ -14,9 +14,7 @@ permissions:
 
 jobs:
   pr-title:
-    uses: lumina-w/agents/.github/workflows/shared-pr-title.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-pr-title.yml@v1.13.0
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       install-dependencies: true
-    secrets:
-      DEV_STANDARDS_DEPLOY_KEY: ${{ secrets.DEV_STANDARDS_DEPLOY_KEY }}

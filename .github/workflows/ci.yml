@@ -1,6 +1,6 @@
 name: CI
 
-# Thin caller. Logic in lumina-w/agents (shared-ci-django.yml, shared-gitleaks.yml).
+# Thin caller. Logic in lumina-w/engineering-standards (shared-ci-django.yml, shared-gitleaks.yml).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -14,16 +14,25 @@ concurrency:
 
 jobs:
   ci:
-    uses: lumina-w/agents/.github/workflows/shared-ci-django.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-ci-django.yml@v1.13.0
     with:
       # docker-compose.prod.yml / docker-compose.stg.yml run the image CD pushes to GHCR
       # and have no build section. The check builds the same Dockerfiles through this
       # CI-only file (relative to working-directory, backend/).
       compose-file: docker-compose.ci.yml
       compose-services: web nginx
+      # Container dependencies standard: lint and tests run inside the `dev` stage of
+      # backend/Dockerfile, built with the BuildKit cache, so nothing installs on the
+      # runner. Same PostgreSQL major as docker-compose.prod.yml.
+      test-image-target: dev
+      postgres-image: postgres:16-alpine
+      # The suite takes about 23 minutes in the image against the PostgreSQL
+      # service container (about 14 on the runner's own PostgreSQL), so the
+      # default 20 minutes cancels it.
+      timeout-minutes-test: 35
 
   gitleaks:
-    uses: lumina-w/agents/.github/workflows/shared-gitleaks.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-gitleaks.yml@v1.13.0
     # gitleaks-action lists the PR's commits to scan only the diff, which
     # needs pull-requests: read. GITLEAKS_LICENSE has to exist in both the
     # Actions and the Dependabot secret stores (see shared-gitleaks.yml).
@@ -31,6 +40,17 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
     secrets:
       GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  deploy-runner:
+    name: Deploy runner entry point (shellcheck, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck deploy/runner/terracore-deploy deploy/tests/runner/terracore-deploy.test.sh
+      - name: Entry point tests
+        run: bash deploy/tests/runner/terracore-deploy.test.sh

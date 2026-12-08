@@ -102,14 +102,14 @@ class TestPlanRestriction:
         assert "errors" not in body
 
     def test_required_plan_follows_the_endpoint(self):
-        resp = _client(_user(Tenant.Plan.PROFESIONAL)).get(LOSSES_URL)
+        resp = _client(_user(Tenant.Plan.SEMILLA)).get(LOSSES_URL)
 
         assert resp.status_code == 403
         body = resp.json()
         assert (body["code"], body["current_plan"], body["required_plan"]) == (
             "module_not_available",
+            "semilla",
             "profesional",
-            "enterprise",
         )
 
     def test_a_role_refusal_is_not_a_plan_restriction(self):

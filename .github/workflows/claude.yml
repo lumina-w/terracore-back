@@ -18,21 +18,22 @@ jobs:
       (github.event_name == 'issues' && (github.event.label.name == 'dev-ft-ready' || github.event.label.name == 'dev-ft-small')) ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '@claude')) ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure')
-    uses: lumina-w/agents/.github/workflows/dev-agent.yml@v4
+    uses: lumina-w/agents/.github/workflows/dev-agent.yml@v5
     permissions:
       contents: write
       pull-requests: write
       issues: write
+      packages: read
       id-token: write
       actions: read
     secrets: inherit
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       docs_repo: terracore-docs
       toolchain: python
       python_version: "3.14"
-      python_cache_path: backend/requirements/base.txt
-      install_command: pip install -r backend/requirements/base.txt "ruff==0.16.0" black
+      python_cache_path: backend/requirements/dev.txt
+      install_command: pip install -r backend/requirements/dev.txt
       env_vars: |
         DJANGO_SETTINGS_MODULE=config.settings.test
       verify_commands: |

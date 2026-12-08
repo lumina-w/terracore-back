@@ -1,0 +1,23 @@
+name: Claude Code Review
+
+# Thin caller. Logic in lumina-w/agents (shared-claude-code-review.yml).
+# Claude reviews the PR and leaves inline comments; a new push cancels the
+# review in progress for the same ref.
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  id-token: write
+
+jobs:
+  review:
+    uses: lumina-w/agents/.github/workflows/shared-claude-code-review.yml@v5
+    with:
+      runner-label: ubuntu-latest
+      model: claude-sonnet-5
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

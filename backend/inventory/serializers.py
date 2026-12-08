@@ -179,6 +179,10 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "reason",
             "nota",
             "unit_cost",
+            "sale_date",
+            "sale_unit_price",
+            "sale_total",
+            "sale_customer",
             "user_id",
             "user_name",
             "user_full_name",
@@ -218,6 +222,10 @@ class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
             "notes",
             "purchase_cost",
             "maintenance_cost",
+            "exit_reason",
+            "exited_at",
+            "sale_value",
+            "exit_note",
             "created_at",
             "version",
         ]
@@ -242,6 +250,28 @@ class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
             if taken.exists():
                 raise serializers.ValidationError(DUPLICATE_TOOL_CODE_MSG)
         return value
+
+    def validate(self, data):
+        data = super().validate(data)
+        reason = data.get("exit_reason", getattr(self.instance, "exit_reason", None))
+        exited_at = data.get("exited_at", getattr(self.instance, "exited_at", None))
+        sale_value = data.get("sale_value", getattr(self.instance, "sale_value", None))
+        if reason is None:
+            if any(
+                data.get(field) not in (None, "")
+                for field in ("exited_at", "sale_value", "exit_note")
+            ):
+                raise serializers.ValidationError(
+                    {"exit_reason": "El motivo de salida es obligatorio."}
+                )
+            return data
+        if exited_at is None:
+            raise serializers.ValidationError({"exited_at": "La fecha de salida es obligatoria."})
+        if reason == Tool.ExitReason.VENTA and sale_value is None:
+            raise serializers.ValidationError({"sale_value": "El valor de venta es obligatorio."})
+        if reason != Tool.ExitReason.VENTA and sale_value not in (None, 0):
+            raise serializers.ValidationError({"sale_value": "Solo una venta puede tener valor."})
+        return data
 
 
 class ToolMaintenanceSerializer(serializers.ModelSerializer):
