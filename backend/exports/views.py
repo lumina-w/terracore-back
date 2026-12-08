@@ -9,10 +9,9 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core.audit import log_action
 from core.permissions import IsAdminOrOperator, IsAdminRole, IsProfessionalOrEnterprise
+from exports.models import ExportRequest
+from exports.services import self_approved_export
 from notifications.models import Notification
-
-from .models import ExportRequest
-from .services import self_approved_export
 
 logger = logging.getLogger(__name__)
 

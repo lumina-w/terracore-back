@@ -270,7 +270,9 @@ class TestGetTransactionAndVoidRequests:
 
     def test_get_transaction_does_not_let_the_id_change_the_path(self):
         with _wompi("get", 200, {}) as get:
-            wompi_service.get_transaction("../payment_sources/1?x=1")
+            wompi_service.get_transaction(
+                "../payment_sources/1?x=1"  # allow-parent-path: test input
+            )
 
         assert get.call_args.args == (f"{BASE_URL}/transactions/..%2Fpayment_sources%2F1%3Fx%3D1",)
 

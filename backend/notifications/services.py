@@ -14,9 +14,8 @@ from facilities.services import permitted_facility_ids
 from health.models import VaccineRecord
 from health.services import get_filtered_vaccine_records
 from inventory.models import Supply
-
-from . import webpush, whatsapp
-from .models import (
+from notifications import webpush, whatsapp
+from notifications.models import (
     TENANT_WIDE,
     WHATSAPP_CATEGORY_LABELS,
     WHATSAPP_CATEGORY_TYPES,
@@ -509,7 +508,7 @@ def dispatch_whatsapp(notifications):
     try:
         from django.db import transaction
 
-        from .tasks import send_whatsapp_notification
+        from notifications.tasks import send_whatsapp_notification
 
         for notification in notifications:
             if whatsapp_category(notification.type) is None:
@@ -746,7 +745,7 @@ def dispatch_webpush(notifications):
     try:
         from django.db import transaction
 
-        from .tasks import send_webpush_notification
+        from notifications.tasks import send_webpush_notification
 
         for notification in notifications:
             if whatsapp_category(notification.type) is None:

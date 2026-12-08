@@ -4,9 +4,8 @@ from datetime import datetime
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
+from crops.models import Crop
 from facilities.services import resolve_facility, scope_to_permitted_facilities
-
-from .models import Crop
 
 ALLOWED_ORDERING = {
     "code",

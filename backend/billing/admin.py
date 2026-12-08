@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import LicenseCode, Payment
+from billing.models import LicenseCode, Payment
 
 
 @admin.register(LicenseCode)

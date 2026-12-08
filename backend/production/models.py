@@ -8,8 +8,7 @@ from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from facilities.models import Facility
-
-from .catalog import AGRICOLA, PECUARIA, type_prefix
+from production.catalog import AGRICOLA, PECUARIA, type_prefix
 
 # Old product types still accepted on write (an offline client may push a batch
 # saved before the rename) and what they became. `queso`, `miel` and `lana` keep

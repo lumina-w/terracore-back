@@ -1,8 +1,7 @@
 from django.contrib import admin
 
+from animals.models import Animal
 from core.admin_mixins import ReadOnlyModelAdmin
-
-from .models import Animal
 
 
 @admin.register(Animal)

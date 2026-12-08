@@ -1,8 +1,8 @@
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from .models import Tool
-from .services import record_tool_maintenance_from_tool
+from inventory.models import Tool
+from inventory.services import record_tool_maintenance_from_tool
 
 
 @receiver(post_save, sender=Tool, dispatch_uid="inventory_tool_first_maintenance")
