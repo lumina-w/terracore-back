@@ -1,0 +1,42 @@
+name: QA agent
+
+# Thin caller. The QA agent lives once in lumina-w/agents (qa-agent.yml). It runs when an
+# issue gets the testing-qa-ready label and validates what is already on dev; toolchain
+# and checks are the same as the dev agent caller (claude.yml).
+on:
+  issues:
+    types: [labeled]
+
+jobs:
+  qa:
+    if: github.event.label.name == 'testing-qa-ready'
+    uses: lumina-w/agents/.github/workflows/qa-agent.yml@v5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      packages: read
+      id-token: write
+      actions: read
+    secrets: inherit
+    with:
+      runner-label: ubuntu-latest
+      docs_repo: terracore-docs
+      toolchain: python
+      python_version: "3.14"
+      python_cache_path: backend/requirements/dev.txt
+      install_command: pip install -r backend/requirements/dev.txt
+      env_vars: |
+        DJANGO_SETTINGS_MODULE=config.settings.test
+      verify_commands: |
+        ruff check .
+        black --check .
+        make -C backend test
+        make -C backend check
+        python backend/manage.py makemigrations --check --dry-run
+      extra_allowed_tools: |
+        Bash(black .)
+        Bash(ruff check --fix:*)
+        Bash(python3 -m pytest:*)
+        Bash(cd backend && python3 -m pytest:*)
+        Bash(python backend/manage.py makemigrations:*)
