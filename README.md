@@ -10,9 +10,9 @@
 
 Last updated: 2026-11-17
 
-[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://app.terracoreapp.co/api/v1/schema/)
-[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://app.terracoreapp.co/api/v1/docs/)
 [![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/terracore-front)
+
+API reference (staff only: sign in at the admin first): `https://app.terracoreapp.co/api/v1/docs/`.
 
 ## Table of Contents
 
