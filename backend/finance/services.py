@@ -23,12 +23,19 @@ from facilities.services import (
     resolve_facility,
     scope_to_permitted_facilities,
 )
+from finance import ledger
+from finance.models import (
+    Expense,
+    FinancialStatement,
+    LossRecord,
+    LoteCost,
+    Payment,
+    Purchase,
+    Sale,
+)
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 from production.models import ProductionBatch
-
-from . import ledger
-from .models import Expense, FinancialStatement, LossRecord, LoteCost, Payment, Purchase, Sale
 
 _ZERO = Decimal("0")
 _DEC = DecimalField(max_digits=16, decimal_places=2)
@@ -897,7 +904,7 @@ def compute_lote_cost(batch):
     its sales brought in; until something is sold, the projected price
     (`sale_price`) stands in so the over-budget alert still has a reference.
     """
-    from .ledger import batch_expenses
+    from finance.ledger import batch_expenses
 
     supplies_cost = _supplies_cost(batch)
     # Sin vínculo entre un evento de salud y un lote: los animales se atienden,

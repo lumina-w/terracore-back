@@ -11,8 +11,7 @@ from core.fields import (
 from core.models import Tenant
 from core.validators import validate_not_future
 from finance.models import Supplier
-
-from .models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 
 DUPLICATE_SUPPLY_NAME_MSG = "Ya existe un insumo con ese nombre en esta sede."
 UNKNOWN_SUPPLIER_MSG = "Elige un proveedor registrado en Finanzas."
@@ -232,7 +231,7 @@ class ToolSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSerializer):
         read_only_fields = ["id", "created_at", "version"]
 
     def update(self, instance, validated_data):
-        from .services import record_tool_maintenance_from_tool
+        from inventory.services import record_tool_maintenance_from_tool
 
         tool = super().update(instance, validated_data)
         if "last_maintenance" in validated_data or "maintenance_cost" in validated_data:

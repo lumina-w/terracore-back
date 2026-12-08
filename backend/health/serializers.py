@@ -18,10 +18,9 @@ from facilities.services import (
     ensure_facility_permitted,
     scope_to_permitted_facilities,
 )
+from health.models import VaccineRecord
 from inventory.models import Supply
 from inventory.units import dose_to_stock
-
-from .models import VaccineRecord
 
 User = get_user_model()
 

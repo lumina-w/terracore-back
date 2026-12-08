@@ -2,10 +2,9 @@ from django.db.models import Count
 from django.views.generic import DetailView, ListView
 
 from billing.models import Payment
+from console.access import OpsConsoleRequiredMixin
 from core.admin import _MRR
 from core.models import Tenant
-
-from .access import OpsConsoleRequiredMixin
 
 BILLING_STATUS_ORDER = ["active", "trial", "past_due", "cancelled"]
 

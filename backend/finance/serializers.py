@@ -7,9 +7,8 @@ from rest_framework import serializers
 from core.fields import PermittedFacilityField, RequiredFieldsOnCreateMixin
 from core.validators import validate_nit as validate_nit_value
 from facilities.services import ensure_facility_permitted
-
-from . import ledger
-from .models import (
+from finance import ledger
+from finance.models import (
     Expense,
     FinancialStatement,
     LossRecord,
@@ -22,7 +21,7 @@ from .models import (
     Worker,
     WorkLog,
 )
-from .services import plan_to_level
+from finance.services import plan_to_level
 
 # Campos que solo se exponen a partir de cierto nivel de plan.
 _PROFESIONAL_FIELDS = {"tool_expenses", "loss_total"}

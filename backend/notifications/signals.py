@@ -15,11 +15,10 @@ from facilities.models import Facility, UserFacilityPermission
 from finance.models import LossRecord, Purchase, Supplier
 from health.models import VaccineRecord
 from inventory.models import Supply, Tool
+from notifications.activity import actor_name, emit
+from notifications.middleware import get_current_user
+from notifications.models import TENANT_WIDE, Notification, notify_admins
 from production.models import ProductionBatch
-
-from .activity import actor_name, emit
-from .middleware import get_current_user
-from .models import TENANT_WIDE, Notification, notify_admins
 
 logger = logging.getLogger(__name__)
 

@@ -11,12 +11,11 @@ LoteCost.is_over_budget.
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from finance.models import FinancialStatement, Worker
+from finance.services import generate_lote_cost, tenant_plan_level
 from notifications.middleware import get_current_user
 from notifications.models import Notification, notify_admins
 from production.models import ProductionBatch
-
-from .models import FinancialStatement, Worker
-from .services import generate_lote_cost, tenant_plan_level
 
 _ALERT_LEVELS = (
     FinancialStatement.PlanLevel.PROFESIONAL,
