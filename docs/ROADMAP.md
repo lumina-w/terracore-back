@@ -6,6 +6,30 @@ Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
 `terracore-docs` (`docs/roadmap-*.md`). This file only lists what changes here.
 
+## Contents
+
+<!-- toc -->
+- [Done (2026-10-04, in dev, pending promotion to stg/main)](#done-2026-10-04-in-dev-pending-promotion-to-stgmain)
+- [Done (2026-11-12, in dev, pending promotion to stg/main)](#done-2026-11-12-in-dev-pending-promotion-to-stgmain)
+- [Done (2026-11-15)](#done-2026-11-15)
+- [Pending](#pending)
+- [Planned: shared product catalog](#planned-shared-product-catalog)
+- [Engineering standards adoption (audit 2026-12-07)](#engineering-standards-adoption-audit-2026-12-07)
+  - [Repo settings and metadata](#repo-settings-and-metadata)
+  - [1. Agent and git flow text](#1-agent-and-git-flow-text)
+  - [2. Enforcement layers](#2-enforcement-layers)
+  - [3. Path standard](#3-path-standard)
+  - [4. Pull request flow into dev](#4-pull-request-flow-into-dev)
+  - [5. Promotion and release](#5-promotion-and-release)
+  - [6. Delivery](#6-delivery)
+  - [7. Container dependencies](#7-container-dependencies)
+  - [8. AI agents](#8-ai-agents)
+  - [9. Release propagation](#9-release-propagation)
+  - [10. Environment and API reference](#10-environment-and-api-reference)
+  - [Documentation standard](#documentation-standard)
+  - [Security testing](#security-testing)
+<!-- tocstop -->
+
 ## Done (2026-10-04, in dev, pending promotion to stg/main)
 
 - **An admin cannot modify another admin.** `PATCH /auth/users/{id}/` refuses to change the `role` or
@@ -107,3 +131,83 @@ The product-wide roadmap, with the full description of each item, lives in
 ## Planned: shared product catalog
 
 - Integrate TerraCore with the central product catalog once its service and ownership are defined. Keep published plan prices, billing intervals, limits and feature availability aligned with backend enforcement and Wompi charges; isolate environments and verify prices server-side at checkout. Define secure publication, outage and stale-data behavior, rollback and auditability before implementation.
+
+## Engineering standards adoption (audit 2026-12-07)
+
+Read-only audit of this repository against engineering-standards v1.14.1, taken on 2026-12-08 (UTC). Each item is a gap to close, normally through the repository's `Adopt engineering-standards` issue. Branch protection details (reviews, admins, push allowlist) could not be read and are not listed.
+
+### Repo settings and metadata
+
+- [ ] **License detected**: GitHub license `NOASSERTION`: LICENSE text is not the `templates/docs/licenses/PROPRIETARY` text (holder "Lúmina W S.A.S", own wording). Recopy the template.
+
+### 1. Agent and git flow text
+
+- [ ] **`AGENTS.md` points to `.agents/agent-standard.md`**: No `AGENTS.md`; only lowercase `agents.md` (142 lines, Spanish, last updated 2026-11-17) with no reference to `.agents/agent-standard.md`. Create `AGENTS.md` from `templates/agents/AGENTS.md`.
+- [ ] **`CLAUDE.md` imports `@AGENTS.md` and `@.claude/shared-git-flow.md`**: `CLAUDE.md` (787 lines) imports only `@.claude/shared-git-flow.md` (line 638); no `@AGENTS.md`, no `@.agents/agent-standard.md`; not the template shape (Critical / Claude Code / Shared git flow).
+- [ ] **Language English**: `CLAUDE.md`, `agents.md` and workflow comments (`codeql.yml`, `security.yml`, `deploy-on-dispatch.yml`) are in Spanish (agent standard "Language and writing").
+
+### 2. Enforcement layers
+
+- [ ] **Layer 1 hooks installed by `setup.sh`**: `package.json` has `@lumina-w/dev-standards: github:lumina-w/dev-standards#v0.6.0` but no `prepare`/`postinstall`; no `.devcontainer/install-standards.sh`. Nothing installs the hooks; pinned package is v0.6.0 (current 1.14.1).
+- [ ] **Code owner review on dev**: repo-sync log: `code owner review: waiting for a CODEOWNERS that covers /.github/workflows/`. Cause: `.github/CODEOWNERS` is `* @wavival`, not `templates/codeowners/CODEOWNERS`. Copy the template unchanged.
+
+### 3. Path standard
+
+- [ ] **`shared-no-parent-paths.yml` on every PR**: No caller in `.github/workflows/`. Add a `paths` job to `ci.yml` and require it.
+- [ ] **ruff bans relative imports (`TID252`)**: `pyproject.toml` `[tool.ruff.lint] select = E,W,F,I,UP,B,DJ`; no `TID252` / `ban-relative-imports`. 80 `.py` files under `backend/` use `from .` imports.
+
+### 4. Pull request flow into dev
+
+- [ ] **commitlint config current**: Resolves `@lumina-w/dev-standards` v0.6.0 (no `release` scope). Bump the package to the current release.
+- [ ] **`validate-pr-base` caller**: `validate-pr-base.yml` types lack `auto_merge_enabled`.
+- [ ] **CODEOWNERS from template**: See section 2 (`* @wavival`).
+- [ ] **Claude Code Review**: `claude-code-review.yml` -> `agents/shared-claude-code-review.yml@v5`; fails (not skips) on `lumina-w-automerge[bot]` PRs (run `47942023656`), blocking promotion. Fix lives in `lumina-w/agents` (allowed bots / skip list).
+- [ ] **Workflow refs at current release**: 10 refs `@v1.13.0`, 1 `@v1.12.0`; current is v1.14.1. v1.14.0 upgrade PR #396 closed as superseded; v1.14.1 PR #397 open (checks running, `ci / Lint & test (in image)` pending).
+
+### 5. Promotion and release
+
+- [ ] **Promotion actually merging**: Runs `47944471038` (2026-12-07) and `47684914612` (2026-12-06) failed; PR #327 open since 2026-12-06; non-green: `review / Claude Code Review` fail. stg unchanged since 2026-12-05.
+- [ ] **stg/main workflows current**: stg and main `ci.yml`/`validate-pr-base.yml` call `lumina-w/agents/...@v4`; `.github/dependabot.yml` still on stg and main. Resolves once promotion runs.
+- [ ] **`release.yml` -> `shared-release-flow.yml`**: Missing (v1.12.0 adoption). No tags `vX.Y.Z`/rc.
+- [ ] **`images` job -> `shared-release-image-tags.yml`**: Missing (v1.13.0 adoption); repo publishes `ghcr.io/lumina-w/terracore-back`.
+
+### 6. Delivery
+
+- [ ] **CD builds `runtime`, Trivy, push by digest**: `cd-staging.yml`/`cd-production.yml` are local copies (build `target: runtime`, digest check) instead of calling `shared-cd-docker-publish.yml`; Trivy `severity: CRITICAL` only, the standard fails on fixable CRITICAL **and HIGH**. No `.trivyignore`. Last CD runs success (stg `47554892012`, main `47557089726`).
+- [ ] **`DEPLOY_ENABLED_STG` / `_PROD` gating**: Deploy jobs have no condition on these variables (checklist section 6); variables themselves not readable (403).
+
+### 7. Container dependencies
+
+- [ ] **`HEALTHCHECK` in image**: None in `backend/Dockerfile` (only compose healthchecks).
+- [ ] **One lockfile `uv.lock`, no `requirements*.txt`**: `backend/requirements/{base,dev}.{in,txt}` + `pip install --require-hashes`; no `pyproject` deps/`uv.lock`.
+- [ ] **Language version from `.python-version`**: No `.python-version`; `3.14` hard-coded in Dockerfile `FROM` and workflows.
+- [ ] **`.devcontainer/devcontainer.json`**: Missing.
+
+### 8. AI agents
+
+- [ ] **Adopt issue sections resolved**: #380: 7 sections pending, none ticked; stale agent PR #374 (v1.9.0 recopy) is `DIRTY`.
+
+### 9. Release propagation
+
+- [ ] **Upgrade PRs merge by themselves**: v1.13.0 #392 merged; v1.11.x, v1.12.0 and v1.14.0 (#396) closed as superseded without merging (back CI ~23 min outruns release cadence). #397 (v1.14.1) open.
+- [ ] **Renovate preset pin current**: `renovate.json` `#v1.13.0`.
+
+### 10. Environment and API reference
+
+- [ ] **Ports / hostnames**: `backend/docker-compose.yml` publishes `8000:8000` and DB `5433:5432`; `rules/environments.json` gives api 8003, db 55430, `api.terracore.localhost`.
+- [ ] **Committed `openapi.yaml` + oasdiff**: No `openapi.yaml` in tree (drf-spectacular serves `/api/v1/schema/`). Planned check, but the committed file is a standard rule.
+
+### Documentation standard
+
+- [ ] **README.md template / title / description**: Opens `# TerraCore • API`; docs_check: must open with `# TerraCore Backend` and repeat the description.
+- [ ] **AGENTS.md**: Missing (see section 1).
+- [ ] **SECURITY.md**: Missing.
+- [ ] **LICENSE**: See repo settings (not template).
+- [ ] **CHANGELOG.md**: Missing.
+- [ ] **`docs/architecture.md`, `docs/runbooks/`**: Both missing (docs_check "required for a backend repository").
+- [ ] **Table of contents**: `docs_toc.py`: 7 files missing (CLAUDE.md, README.md, agents.md, docs/API.md, docs/DEPLOYMENT.md, docs/PRODUCTION_READINESS.md, docs/ROADMAP.md).
+- [ ] **Stray files**: `tmp/pr-check.txt` committed on dev.
+
+### Security testing
+
+- [ ] **DAST baseline after stg deploy + full weekly vs stg, signed in**: No `shared-dast-zap.yml` caller, no `.zap/`, no test account wiring.
