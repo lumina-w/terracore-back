@@ -10,8 +10,7 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 
 from core.models import Tenant
-
-from .services import redeliver_unlocked_models
+from sync.services import redeliver_unlocked_models
 
 
 @receiver(pre_save, sender=Tenant, dispatch_uid="sync_remember_previous_plan")

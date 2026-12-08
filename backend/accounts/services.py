@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .constants import LEGAL_DOCUMENT_VERSIONS, TERMS_ACCEPTANCE_DOCUMENTS
+from accounts.constants import LEGAL_DOCUMENT_VERSIONS, TERMS_ACCEPTANCE_DOCUMENTS
 
 
 def _ascii_safe(text: str) -> str:
@@ -253,7 +253,7 @@ def set_new_password(user, raw_password: str) -> None:
 
 def record_login_location(user, **location):
     """Persiste una ubicación que el usuario autorizó compartir en su acceso."""
-    from .models import LoginLocation
+    from accounts.models import LoginLocation
 
     return LoginLocation.objects.create(user=user, tenant_id=user.tenant_id, **location)
 
@@ -387,7 +387,7 @@ def changes_peer_admin_protected_fields(target, actor, data) -> bool:
     la regla propia de la vista. Reenviar el valor que ya tiene no cuenta como
     cambio: el formulario reenvía todos los campos.
     """
-    from .models import User
+    from accounts.models import User
 
     if target.pk == actor.pk or target.role != User.Role.ADMIN:
         return False

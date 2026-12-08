@@ -5,10 +5,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from dashboard.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from dashboard.services import get_dashboard_metrics
 from facilities.services import resolve_facility
-
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .services import get_dashboard_metrics
 
 
 @extend_schema(

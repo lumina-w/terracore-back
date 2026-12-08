@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import TenantDetailView, TenantListView
+from console.views import TenantDetailView, TenantListView
 
 app_name = "console"
 
