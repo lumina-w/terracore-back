@@ -7,8 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from core.mixins import next_version
-
-from .models import Facility, UserFacilityPermission
+from facilities.models import Facility, UserFacilityPermission
 
 
 def resolve_facility(tenant, params, key="facility"):

@@ -14,19 +14,15 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from core import plan_limits
-from core.audit import log_action
-from core.permissions import IsAdminRole
-
-from .avatar import process_avatar
-from .cookies import (
+from accounts.avatar import process_avatar
+from accounts.cookies import (
     clear_refresh_cookie,
     has_refresh_header,
     move_refresh_to_cookie,
     refresh_from_request,
 )
-from .models import PasswordResetToken, User
-from .serializers import (
+from accounts.models import PasswordResetToken, User
+from accounts.serializers import (
     AcceptTermsSerializer,
     ConfirmEmailSerializer,
     CustomTokenObtainPairSerializer,
@@ -37,7 +33,7 @@ from .serializers import (
     ResetPasswordSerializer,
     SessionTokenRefreshSerializer,
 )
-from .serializers_users import (
+from accounts.serializers_users import (
     CompanyProfileSerializer,
     MeSerializer,
     UserCreateSerializer,
@@ -45,7 +41,7 @@ from .serializers_users import (
     UserListSerializer,
     UserUpdateSerializer,
 )
-from .services import (
+from accounts.services import (
     PEER_ADMIN_MSG,
     TERMS_REQUIRED_CODE,
     TERMS_REQUIRED_MSG,
@@ -63,7 +59,10 @@ from .services import (
     touch_last_login_from_refresh,
     update_tenant_company,
 )
-from .verification import submit_verification, verification_status
+from accounts.verification import submit_verification, verification_status
+from core import plan_limits
+from core.audit import log_action
+from core.permissions import IsAdminRole
 
 logger = logging.getLogger(__name__)
 
@@ -235,8 +234,8 @@ class ForgotPasswordView(APIView):
 
     @staticmethod
     def _resend_confirmation(user):
-        from .models import EmailConfirmationToken
-        from .services import send_confirmation_email
+        from accounts.models import EmailConfirmationToken
+        from accounts.services import send_confirmation_email
 
         token = EmailConfirmationToken.create_for_user(user)
         try:
@@ -245,7 +244,7 @@ class ForgotPasswordView(APIView):
             logger.error("Failed to resend confirmation email to user %s", user.pk)
 
     def post(self, request):
-        from .services import send_password_reset_email
+        from accounts.services import send_password_reset_email
 
         serializer = ForgotPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -282,7 +281,7 @@ class ResetPasswordView(APIView):
         from django.db import transaction
         from django.utils import timezone
 
-        from .models import PasswordResetToken
+        from accounts.models import PasswordResetToken
 
         serializer = ResetPasswordSerializer(data=request.data)
         if not serializer.is_valid():
@@ -328,8 +327,8 @@ class ResendConfirmationView(APIView):
     def post(self, request):
         from django.core.cache import cache
 
-        from .models import EmailConfirmationToken
-        from .services import send_confirmation_email
+        from accounts.models import EmailConfirmationToken
+        from accounts.services import send_confirmation_email
 
         email = request.data.get("email", "").strip().lower()
         if not email:
@@ -426,8 +425,7 @@ class UserListCreateView(APIView):
         serializer = UserCreateSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         from accounts.models import User as _User
-
-        from .services import INVITATION_TTL_DAYS, send_invitation_email
+        from accounts.services import INVITATION_TTL_DAYS, send_invitation_email
 
         # Alta y envío son una sola unidad: si el correo no sale, el usuario y su
         # token no deben quedar (un usuario sin acceso ocuparía un cupo del plan
@@ -549,8 +547,7 @@ class UserResetPasswordView(APIView):
         from django.shortcuts import get_object_or_404
 
         from accounts.models import User as _User
-
-        from .services import INVITATION_TTL_DAYS, send_invitation_email
+        from accounts.services import INVITATION_TTL_DAYS, send_invitation_email
 
         user = get_object_or_404(_User, pk=pk, tenant=request.tenant)
         token_str = secrets.token_hex(24)
@@ -712,10 +709,9 @@ class CompanyListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsAdminRole]
 
     def get(self, request):
+        from accounts.serializers import CompanySerializer
         from core.models import Company
         from core.pagination import FlexiblePageNumberPagination
-
-        from .serializers import CompanySerializer
 
         companies = Company.objects.filter(tenant=request.tenant).order_by("created_at")
         paginator = FlexiblePageNumberPagination()
@@ -723,7 +719,7 @@ class CompanyListCreateView(APIView):
         return paginator.get_paginated_response(CompanySerializer(page, many=True).data)
 
     def post(self, request):
-        from .serializers import CompanySerializer
+        from accounts.serializers import CompanySerializer
 
         # Company son los datos legales del tenant, no una sede ni un recurso
         # medido por plan: sin tope. El límite de sedes por plan vive en

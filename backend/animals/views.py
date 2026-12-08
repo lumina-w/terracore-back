@@ -13,6 +13,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from animals.models import Animal
+from animals.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from animals.serializers import AnimalSerializer
+from animals.services import get_filtered_animals
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
 from core.pagination import FlexiblePageNumberPagination
@@ -23,11 +27,6 @@ from facilities.services import (
     scope_to_permitted_facilities,
 )
 from notifications.activity import activity_batch
-
-from .models import Animal
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import AnimalSerializer
-from .services import get_filtered_animals
 
 # Reused by perform_create and perform_update: both hit the same
 # `animal_tenant_code_live_uniq` constraint (live animals only) on IntegrityError.

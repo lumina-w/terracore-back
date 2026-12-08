@@ -4,8 +4,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from core.models import Tenant
-
-from .models import ExportRequest
+from exports.models import ExportRequest
 
 
 def needs_approval(tenant, user) -> bool:

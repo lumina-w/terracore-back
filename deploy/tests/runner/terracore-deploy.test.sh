@@ -6,7 +6,8 @@
 # Run: bash deploy/tests/runner/terracore-deploy.test.sh
 set -euo pipefail
 
-SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/runner/terracore-deploy"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT="${here%/tests/runner}/runner/terracore-deploy"
 T="$(mktemp -d "${TMPDIR:-/tmp}/terracore-deploy-test.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
