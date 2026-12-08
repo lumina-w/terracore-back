@@ -42,7 +42,7 @@ def _valid_ip(value):
 
 
 def log_action(user, action, model_name="", object_id="", *, tenant=None, detail=None, email=None):
-    from .models import AuditEvent
+    from core.models import AuditEvent
 
     is_user = getattr(user, "pk", None) is not None and hasattr(user, "tenant_id")
     user_email = email or (getattr(user, "email", "") if is_user else "")

@@ -3,8 +3,7 @@ from django.contrib import admin, messages
 from django.db.models import Count, Max, Sum
 
 from billing.wompi_service import PLAN_AMOUNTS_CENTS
-
-from .models import AuditEvent, ReferralCode, Tenant
+from core.models import AuditEvent, ReferralCode, Tenant
 
 # Monthly price per plan, taken from what Wompi charges so the console estimate
 # cannot drift from the price the customer pays.

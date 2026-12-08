@@ -17,23 +17,22 @@ from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
 from core.spreadsheet import BoundedImportJSONParser, import_records
 from facilities.models import Facility
-from notifications.activity import activity_batch
-
-from .models import VaccineRecord
-from .permissions import (
+from health.models import VaccineRecord
+from health.permissions import (
     IsAdminRole,
     IsOperatorOrAbove,
     IsSafeMethodOnly,
     IsSemillaOrAbove,
 )
-from .serializers import VaccineRecordSerializer
-from .services import (
+from health.serializers import VaccineRecordSerializer
+from health.services import (
     apply_health_event,
     apply_status_change,
     delete_vaccine_record,
     get_filtered_vaccine_records,
     link_previous_dose,
 )
+from notifications.activity import activity_batch
 
 logger = logging.getLogger(__name__)
 

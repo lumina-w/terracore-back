@@ -9,10 +9,13 @@ from core import plan_limits as plan_limits_module
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin, next_version
 from core.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-
-from .models import Facility, Location, UserFacilityPermission
-from .serializers import FacilitySerializer, LocationSerializer, UserFacilityPermissionSerializer
-from .services import (
+from facilities.models import Facility, Location, UserFacilityPermission
+from facilities.serializers import (
+    FacilitySerializer,
+    LocationSerializer,
+    UserFacilityPermissionSerializer,
+)
+from facilities.services import (
     delete_facility,
     resolve_facility,
     save_facility,

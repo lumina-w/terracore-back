@@ -8,10 +8,9 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
 from accounts.models import User
+from billing import wompi_service
+from billing.models import LicenseCode, Payment, PaymentMethod
 from core.models import TRIAL_DAYS, ReferralCode, Tenant
-
-from . import wompi_service
-from .models import LicenseCode, Payment, PaymentMethod
 
 logger = logging.getLogger(__name__)
 

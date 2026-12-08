@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from animals.models import Animal, format_animal_age
 from core.fields import (
     PermittedFacilityField,
     RequiredFieldsOnCreateMixin,
@@ -12,8 +13,6 @@ from core.fields import (
 )
 from core.validators import validate_not_future
 from facilities.services import ensure_facility_permitted
-
-from .models import Animal, format_animal_age
 
 EXIT_FIELDS = ("exit_reason", "sale_value", "exited_at")
 EXIT_SALE_VALUE_REQUIRED = (

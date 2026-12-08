@@ -21,11 +21,10 @@ from facilities.services import (
 )
 from inventory.models import Supply
 from inventory.services import IMPORT_ROW_ERROR
-
-from .models import BatchMovement, ProductionBatch
-from .permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import BatchMovementSerializer, ProductionBatchSerializer
-from .services import (
+from production.models import BatchMovement, ProductionBatch
+from production.permissions import IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
+from production.serializers import BatchMovementSerializer, ProductionBatchSerializer
+from production.services import (
     consume_supply_for_batch,
     delete_batch,
     delete_batch_movement,
