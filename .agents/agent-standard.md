@@ -97,6 +97,16 @@ make an agent stricter, never looser: it cannot lift a rule of this file.
    `refactor`, `docs`, `test`, `security`; a ticket goes after the type). Never
    a `claude/` prefix or any other tool's auto-generated name.
 5. One task, one branch, one PR. Unrelated work goes on its own branch.
+6. Work in a worktree of the one clone, on any machine. A repository has a
+   single clone per machine, and every task runs in a `git worktree` of it,
+   created inside that clone under `.worktrees/`, on a branch named as in
+   step 4:
+   `git worktree add -b <type>/<description> .worktrees/<type>-<description> <start point>`.
+   Never a second clone, a copied folder or a sibling directory of the same
+   code (`<repo>-dev`, `<repo>-billing`): they share no branches, stashes or
+   worktree list with the clone, so the collision checks and the cleanup
+   cannot see the work in them. `.worktrees/` is in the repository's
+   `.gitignore`.
 
 ## User interface
 
@@ -277,7 +287,8 @@ produced it. Layers 1 and 2 only make the agent find out earlier.
 
 ## Setting up a collaborator's machine
 
-Once per clone of a product repo:
+Once per clone of a product repo (one clone per repo on each machine; tasks
+run in worktrees of it, see [Before the first change](#before-the-first-change)):
 
 1. Install the repo's dependencies, which include `@lumina-w/dev-standards`.
 2. Run `bash node_modules/@lumina-w/dev-standards/setup.sh --claude`. It
