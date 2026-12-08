@@ -1,7 +1,26 @@
 {
-  "permissions": {
-    "allow": [
-      "Bash(TEST_DIR=\"backend/tests\" *)"
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_protected_commit.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_branch_scoped_git.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard_merge_confirmation.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
