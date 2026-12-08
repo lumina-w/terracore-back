@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>lumina-w/engineering-standards//configs/renovate/default.json#v1.15.4"],
+  "extends": ["github>lumina-w/engineering-standards//configs/renovate/default.json#v1.15.5"],
   "pip-compile": {
     "managerFilePatterns": ["/(^|/)backend/requirements/(base|dev)\\.txt$/"]
   },
