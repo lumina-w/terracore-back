@@ -10,10 +10,9 @@ from animals.models import Animal
 from core.audit import log_action
 from core.mixins import next_version
 from facilities.services import resolve_facility, scope_to_permitted_facilities
+from health.models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 from inventory.models import StockMovement, Supply
 from inventory.units import dose_to_stock
-
-from .models import DosisVacunacion, RegistroVacunacion, VaccineRecord
 
 
 def _record_ident(record):

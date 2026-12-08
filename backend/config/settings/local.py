@@ -1,4 +1,4 @@
-from .base import *
+from config.settings.base import *
 
 CORS_ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:3000", "http://localhost:4321"]
 CORS_ALLOW_CREDENTIALS = True

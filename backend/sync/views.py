@@ -5,7 +5,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .services import apply_push, build_pull
+from sync.services import apply_push, build_pull
 
 
 @extend_schema(tags=["Sync"])
