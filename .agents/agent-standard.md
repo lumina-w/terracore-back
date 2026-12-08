@@ -29,7 +29,6 @@ stricter than this file, it applies to the owner's sessions only.
 - [Merging](#merging)
 - [Cleanup](#cleanup)
 - [Documentation](#documentation)
-- [Credentials and remote access](#credentials-and-remote-access)
 - [Asking for confirmation](#asking-for-confirmation)
 - [How it is enforced](#how-it-is-enforced)
 - [Setting up a collaborator's machine](#setting-up-a-collaborators-machine)
@@ -264,23 +263,6 @@ regenerates its table of contents with `docs_toc.py --fix`
   formatting.
 - It writes for scanning: tables for values that share fields, numbered
   lists for steps, bullets for rules, paragraphs of at most 6 lines.
-
-## Credentials and remote access
-
-- An agent reaches GitHub only through the API and HTTPS, authenticated with
-  its own token (`gh` or a token the operator gave it). It never uses SSH:
-  no `git@github.com:` remotes, no `ssh` to servers, no SSH keys. SSH is for
-  the human owner only.
-- An agent never reads local credential files: `~/.ssh/`, `~/.cloudflared/`,
-  `~/.railway/`, `~/.git-credentials`, `~/.netrc`, or a backup of any of
-  them. A task that seems to need one stops and asks the human.
-- `~/.npmrc` (the GitHub Packages token), `~/.docker/` and `~/.config/gh/`
-  stay readable: package installs, the Docker CLI and `gh` need them. An
-  agent uses them through those tools and never prints or copies their
-  contents.
-- Enforcement on the owner's machine: Claude Code `permissions.deny` `Read`
-  rules for those paths in the user-level `settings.json` (managed in
-  `lumina-w/wavival-coding-config`). Other agents follow the rule as written.
 
 ## Asking for confirmation
 
