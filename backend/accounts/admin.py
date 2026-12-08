@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from .models import LoginLocation, User, VerificationRequest
+from accounts.models import LoginLocation, User, VerificationRequest
 
 
 @admin.register(User)
@@ -80,7 +80,7 @@ class VerificationRequestAdmin(admin.ModelAdmin):
 
     @admin.action(description="Aprobar las solicitudes seleccionadas")
     def approve(self, request, queryset):
-        from .verification import review_verification
+        from accounts.verification import review_verification
 
         done = 0
         for req in queryset.filter(status=VerificationRequest.Status.PENDING):
@@ -90,7 +90,7 @@ class VerificationRequestAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         # Writing a reason on a pending request refuses it (and deletes its files).
-        from .verification import review_verification
+        from accounts.verification import review_verification
 
         reason = (obj.rejection_reason or "").strip()
         if change and obj.status == VerificationRequest.Status.PENDING and reason:

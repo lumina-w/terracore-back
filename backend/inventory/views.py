@@ -21,16 +21,20 @@ from facilities.services import (
     resolve_facility,
     scope_to_permitted_facilities,
 )
-
-from .models import StockMovement, Supply, Tool, ToolMaintenance
-from .permissions import IsAdminOrOperator, IsAdminRole, IsOperatorOrAbove, IsSafeMethodOnly
-from .serializers import (
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.permissions import (
+    IsAdminOrOperator,
+    IsAdminRole,
+    IsOperatorOrAbove,
+    IsSafeMethodOnly,
+)
+from inventory.serializers import (
     StockMovementSerializer,
     SupplySerializer,
     ToolMaintenanceSerializer,
     ToolSerializer,
 )
-from .services import (
+from inventory.services import (
     IMPORT_ROW_ERROR,
     InsufficientStockError,
     check_can_modify_movement,

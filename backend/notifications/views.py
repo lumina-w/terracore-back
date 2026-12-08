@@ -12,12 +12,11 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core.audit import log_action
 from core.pagination import FlexiblePageNumberPagination
-
-from . import whatsapp
-from .labels import MODULE_LABELS
-from .models import TENANT_WIDE, Notification, notify_admins
-from .serializers import NotificationSerializer
-from .services import (
+from notifications import whatsapp
+from notifications.labels import MODULE_LABELS
+from notifications.models import TENANT_WIDE, Notification, notify_admins
+from notifications.serializers import NotificationSerializer
+from notifications.services import (
     apply_whatsapp_statuses,
     ensure_notification_plan_access,
     serialize_preferences,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from decouple import Csv, config
 
-from ..cache import default_cache_url
+from config.cache import default_cache_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 

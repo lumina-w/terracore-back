@@ -13,9 +13,8 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from accounts.admin_views import verification_file
 from animals.views import AnimalHealthView, BulkDeleteAnimalView
+from config.api_router import router
 from health.views import HealthCheckView
-
-from .api_router import router
 
 # Bajo /api/ responden con el contrato de errores (`{"detail": ...}`); el admin y
 # el panel interno conservan las páginas HTML de Django. Ver core/exception_handler.py.
