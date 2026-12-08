@@ -9,7 +9,7 @@ permissions: {}
 
 jobs:
   enable:
-    uses: lumina-w/engineering-standards/.github/workflows/automerge-dev.yml@v1.15.6
+    uses: lumina-w/engineering-standards/.github/workflows/automerge-dev.yml@v1.15.7
     secrets: inherit
     with:
       runner-label: ubuntu-latest
