@@ -26,4 +26,4 @@ sh:
 	python manage.py shell
 
 db-shell:
-	docker compose exec db psql -U $$(grep DB_USER ../.env | cut -d= -f2) $$(grep DB_NAME ../.env | cut -d= -f2)
+	docker compose exec db psql -U $$(grep DB_USER $(dir $(CURDIR)).env | cut -d= -f2) $$(grep DB_NAME $(dir $(CURDIR)).env | cut -d= -f2)

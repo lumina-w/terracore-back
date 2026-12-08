@@ -57,7 +57,11 @@ class TestAvatarUpload:
 
     def test_name_from_client_is_never_used(self, users, auth_client):
         admin, _, _ = users
-        _upload(auth_client(admin), _image_bytes(), name="../../evil.php.jpg")
+        _upload(
+            auth_client(admin),
+            _image_bytes(),
+            name="../../evil.php.jpg",  # allow-parent-path: test input
+        )
         admin.refresh_from_db()
         assert "evil" not in admin.avatar.name
         assert ".." not in admin.avatar.name

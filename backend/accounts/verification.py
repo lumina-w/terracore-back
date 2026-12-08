@@ -12,8 +12,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .avatar import read_upload, reencode_image
-from .models import VerificationRequest
+from accounts.avatar import read_upload, reencode_image
+from accounts.models import VerificationRequest
 
 DOC_MAX_BYTES = 5 * 1024 * 1024
 DOC_MAX_SIZE = 2000

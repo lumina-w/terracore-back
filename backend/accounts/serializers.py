@@ -8,20 +8,9 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 
-from core.models import Company, Tenant
-from core.validators import (
-    validate_address_text,
-    validate_company_text,
-    validate_documento_for_type,
-    validate_job_title,
-    validate_nit,
-    validate_person_name,
-    validate_phone_with_dial_code,
-)
-
-from .constants import GOOGLE_PROVISIONAL_TENANT_NAME
-from .models import EmailConfirmationToken, PasswordResetToken, User
-from .services import (
+from accounts.constants import GOOGLE_PROVISIONAL_TENANT_NAME
+from accounts.models import EmailConfirmationToken, PasswordResetToken, User
+from accounts.services import (
     SESSION_VERSION_CLAIM,
     TERMS_REQUIRED_MSG,
     TermsAcceptanceRequired,
@@ -31,6 +20,16 @@ from .services import (
     send_confirmation_email,
     terms_acceptance_fields,
     terms_acceptance_required,
+)
+from core.models import Company, Tenant
+from core.validators import (
+    validate_address_text,
+    validate_company_text,
+    validate_documento_for_type,
+    validate_job_title,
+    validate_nit,
+    validate_person_name,
+    validate_phone_with_dial_code,
 )
 
 logger = logging.getLogger(__name__)

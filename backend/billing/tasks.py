@@ -4,9 +4,8 @@ from celery import shared_task
 from django.core.management import call_command
 from django.utils import timezone
 
+from billing import services, wompi_service
 from core.models import Tenant
-
-from . import services, wompi_service
 
 logger = logging.getLogger(__name__)
 

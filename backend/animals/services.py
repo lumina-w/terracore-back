@@ -4,9 +4,8 @@ from decimal import Decimal, InvalidOperation
 from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
+from animals.models import Animal
 from facilities.services import resolve_facility, scope_to_permitted_facilities
-
-from .models import Animal
 
 ALLOWED_ORDERING = {
     "name",

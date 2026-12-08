@@ -5,4 +5,4 @@ class InventoryConfig(AppConfig):
     name = "inventory"
 
     def ready(self):
-        from . import signals  # noqa: F401
+        from inventory import signals  # noqa: F401
