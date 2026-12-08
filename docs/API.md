@@ -23,6 +23,21 @@ Authorization: Bearer <access_token>
 | Access | 24 hours | Include in every request |
 | Refresh | 180 days | Rotate on use — old token invalidated; each refresh returns a new 180-day token (sliding session) |
 
+### Refresh token cookie
+
+The refresh token never appears in a JSON body. Every response that issues tokens (`login/`,
+`google/`, `confirm-email/`, `refresh/`, `users/me/change-password/`) returns `access` in the body
+and sets the refresh token as the cookie `tc_refresh`: `HttpOnly`, `Secure` (except local
+development, `REFRESH_COOKIE_SECURE`), `SameSite=Strict`, `Path=/api/v1/auth/`, `Max-Age` equal
+to the refresh lifetime. The SPA and the API share one origin in every environment, so the
+browser sends it with `credentials: "same-origin"` (the `fetch` default).
+
+`refresh/` and `logout/` read the cookie when the body has no `refresh`, and then require the
+header `X-TerraCore-Auth: 1` (`403` without it): a cross-site form cannot set a custom header,
+and CORS only lets `CORS_ALLOWED_ORIGINS` send it. A `refresh` in the body is still accepted, so a
+device that stored its token before this change moves it to the cookie with one call. A refresh
+with no token at all is `401` and clears the cookie; `logout/` always clears it.
+
 ## Response Format
 
 ### Success (2xx)
@@ -282,6 +297,16 @@ Access is restricted to internal staff (`is_staff`, DRF `IsAdminUser`), set by
 staff JWT (`Authorization: Bearer ...`) or the Django admin session: log in at
 `/lw-console/` (through the SSH tunnel in production) and open the docs on the same host.
 
+They are served by this backend on the app domain of each environment, never on a landing:
+`https://app.terracoreapp.co/api/v1/docs/` in production and
+`https://stg.terracoreapp.co/api/v1/docs/` in staging (`nginx.prod.conf` and
+`nginx.stg.conf` proxy all three paths to `web`). Swagger UI and ReDoc load their assets from
+`/static/drf_spectacular_sidecar/` (`drf-spectacular-sidecar`, `SWAGGER_UI_DIST`/`REDOC_DIST`
+set to `SIDECAR`), never from a CDN; ReDoc uses `core/templates/core/redoc.html`, which drops
+the Google Fonts link of the stock template. Service-to-service routes under `/internal/`
+are removed from the served schema by `core.openapi.exclude_internal_endpoints`
+(`PREPROCESSING_HOOKS`). `tests/test_api_docs_access.py` covers all of the above.
+
 ---
 
 ## Endpoints
@@ -346,7 +371,7 @@ dígitos y . , ' - ( ) / # ° : & +); `<`, `>`, llaves, comillas dobles, `;`, sa
 línea y similares se rechazan con `400` y el campo en `errors`. `password` pasa por la misma política que `change-password/` y
 `reset-password/` (`accounts/services.py:password_policy_errors`, espejo de
 `src/lib/password.ts` en el frontend): mínimo 10 caracteres, una mayúscula,
-una minúscula y un carácter especial. `email`, `documento` y `nit` deben ser
+una minúscula y un carácter especial. `documento` y `nit` deben ser
 únicos; el mensaje de `documento`/`nit` solo dice que ya está en uso, nunca de
 qué tenant, porque el endpoint es público. `license_code` válido activa el
 plan de la licencia de una vez (`billing_status="active"`, sin prueba); sin
@@ -354,7 +379,11 @@ código el tenant nace en `semilla` con trial de 14 días que corre desde el
 registro, sin tarjeta: `trial_ends_at` queda fijado en ese momento (ver
 Billing, "Fin de la prueba"). `nombre_legal` vacío toma `farm_name`.
 
-**Response (201):** `{ "detail": "Cuenta creada. Revisa tu email para confirmar." }`
+**Response (201):** `{ "detail": "Si la información es válida, revisa tu email para continuar." }`
+
+The response is the same for a new or existing email address. A new account
+receives its confirmation code; an existing account receives a registration
+notice and its credentials, confirmation code and license remain unchanged.
 
 #### POST `/login/`
 Autentica y entrega los tokens. Sin envoltorio `data`: la respuesta es la del
@@ -367,7 +396,7 @@ serializer directamente.
 
 **Response (200):**
 ```json
-{ "access": "<jwt>", "refresh": "<jwt>", "must_change_password": false, "terms_acceptance_required": false }
+{ "access": "<jwt>", "must_change_password": false, "terms_acceptance_required": false }  (refresh in the `tc_refresh` cookie)
 ```
 
 `terms_acceptance_required` es el mismo valor de `GET /auth/users/me/` (ver
@@ -404,9 +433,10 @@ registros para análisis de uso.
 Rota el refresh token (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`):
 el que llega queda invalidado y la respuesta trae uno nuevo.
 
-**Body:** `{ "refresh": "<refresh_token>" }`
+**Body:** `{}` with the `tc_refresh` cookie and `X-TerraCore-Auth: 1`, or
+`{ "refresh": "<refresh_token>" }` (one-time migration of a token stored before the cookie).
 
-**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`
+**Response (200):** `{ "access": "<jwt>" }` and a rotated `tc_refresh` cookie (see "Refresh token cookie").
 
 El refresh de una sesión cerrada por un cambio de contraseña (ver "Cambio de
 contraseña y sesiones") responde
@@ -420,7 +450,8 @@ Blacklist del refresh token, igual que la rotación de `refresh/`. **Público**
 la credencial es el propio refresh. El cliente suele cerrar sesión con el
 access ya vencido, y exigir auth dejaba el refresh vivo sus 180 días.
 
-**Body:** `{ "refresh": "<refresh_token>" }`
+**Body:** `{}` with the `tc_refresh` cookie and `X-TerraCore-Auth: 1`, or `{ "refresh": "<refresh_token>" }`.
+The response always clears the cookie.
 
 **Response:** `205` sin cuerpo; después, `POST refresh/` con ese token responde
 `401`. Un `refresh` ausente, vacío o que no es string (o un body que no es
@@ -463,7 +494,7 @@ ajena y devolvía sus JWT. El token se invalida tras 5 intentos fallidos, y
 todos los fallos (email desconocido, código incorrecto, código expirado,
 token quemado) responden `400` con el mismo mensaje.
 
-**Response (200):** `{ "access": "<jwt>", "refresh": "<jwt>" }`, igual que
+**Response (200):** `{ "access": "<jwt>" }` plus the `tc_refresh` cookie, igual que
 `login/`.
 
 #### POST `/google/`
@@ -480,7 +511,7 @@ el endpoint rechaza todo, no pasa de largo.
 **Response (200):**
 ```json
 {
-  "access": "<jwt>", "refresh": "<jwt>", "is_new_user": true,
+  "access": "<jwt>", "is_new_user": true,
   "terms_acceptance_required": false,
   "profile": {
     "name": "José Ángel Muñoz", "given_name": "José Ángel", "family_name": "Muñoz",
@@ -699,7 +730,7 @@ registro con Google) define la primera con solo `new_password`: no se le pide
 `current_password`; la política sigue aplicando. Con contraseña usable,
 `current_password` es obligatoria. El backend solo
 define `POST`; un `PUT` a esta ruta responde `405`. Respuesta:
-`{"detail": "Contraseña actualizada correctamente.", "access": "<jwt>", "refresh": "<jwt>"}`.
+`{"detail": "Contraseña actualizada correctamente.", "access": "<jwt>"}` and a new `tc_refresh` cookie.
 **Cierra todas las sesiones del usuario, también la de la petición** (ver "Cambio
 de contraseña y sesiones"): el cliente tiene que guardar el par de la respuesta
 para seguir dentro; el access y el refresh que tenía dejan de servir. Un cambio
@@ -857,9 +888,12 @@ Límites y rechazos (todos `400 {"detail": ...}`, nunca se crea nada):
 | Tipo | Se decide por el contenido, no por el nombre ni el `Content-Type`. Solo un `.xlsx` (ZIP OOXML con `xl/workbook.xml`) |
 | `.xls` (OLE2, Excel 97-2003) | Rechazado |
 | `.xlsm` (con `vbaProject.bin`) | Rechazado: no se admiten macros |
-| Tamaño | Máximo 5 MB subido y 50 MB ya descomprimido (bomba zip) |
+| Tamaño | Maximum 5 MB per JSON body or uploaded XLSX file, and 50 MB uncompressed XLSX |
 | Filas / columnas | Máximo 5000 filas de datos y 50 columnas |
 | Fórmulas | Nunca se evalúan: se lee el valor que Excel guardó (`openpyxl` con `read_only` y `data_only`) |
+
+JSON and XLSX imports share the same row and column limits. Import endpoints allow
+20 requests per hour per user.
 
 La autorización, el tope de plan y el aislamiento por tenant son los del endpoint
 sin cambios: solo Admin importa, y el tenant sale del JWT.
@@ -914,8 +948,8 @@ Campos que se **añadieron** a la lista de obligatorios (los demás ya lo eran p
 **Se dejan opcionales a propósito** (y por qué):
 
 - Notas: `Animal.note`, `Crop.note`, `Supply.nota`, `Tool.notes`, `ProductionBatch.notes`,
-  `Purchase.notes`, `Supplier.notes`. `LossRecord.description` es el único texto libre de una pérdida
-  (su "nota").
+  `Purchase.notes`, `Supplier.notes`, `LossRecord.notes`. `LossRecord.description` (qué se perdió)
+  también es opcional.
 - `code` de insumos, herramientas y vacunas: identificador asignado, puede quedar vacío.
   El `code` de una herramienta es único entre las herramientas vigentes del tenant (uno vacío no
   choca y una borrada lo libera): REST, importe y `/sync/` responden `400` en `errors.code` con
@@ -1063,6 +1097,10 @@ responde `404`, no `500`. Devuelve:
 }
 ```
 
+The vaccination history accepts `page` and `page_size` (default 50, maximum
+500) and includes `count`, `next` and `previous`. `upcoming_boosters` contains
+the upcoming boosters on the current page.
+
 **`POST /animals/bulk-delete/`.** Body `{"ids": [...]}`. Un id fuera de las
 sedes permitidas del usuario cuenta como no encontrado, igual que uno
 inexistente o de otro tenant: `400` con la lista de ids que fallaron, todo o
@@ -1194,6 +1232,7 @@ Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
 | `POST` | `/inventory/supplies/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin) |
 | `POST` | `/inventory/supplies/{id}/adjust-stock/` | Adjust stock: `tipo` = `entrada` or `salida` |
 | `POST` | `/inventory/supplies/{id}/decrease-stock/` | Consume stock by `quantity` with a `reason` and optional `nota` |
+| `POST` | `/inventory/supplies/{id}/sell/` | Registra venta: `quantity`, `unit_price`, `sale_date`, `customer` y `nota` opcionales |
 | `GET` | `/inventory/supplies/{id}/movements/` | Paginated movement history for that supply |
 
 **Supply fields:** `id`, `facility`, `code`, `name`, `category`, `quantity`,
@@ -1202,6 +1241,11 @@ Insumos y herramientas tienen un campo `facility`, obligatorio al crear (ver
 de `content_unit` trae cada `unit`, `200` `ml` por `caja`; con ella una dosis en ml se descuenta de un
 stock en cajas, ver Health), `is_low_stock` (solo lectura, `quantity < min_quantity`), `version` (solo
 lectura, ver [`version` y conflictos](#version-y-conflictos)).
+
+**Venta de insumos.** `POST /inventory/supplies/{id}/sell/` descuenta el stock y crea un
+`StockMovement` de salida con motivo `Venta`. Requiere `quantity`, `unit_price` y `sale_date`; acepta
+`customer` y `nota`. El movimiento expone además `sale_date`, `sale_unit_price`, `sale_total` y
+`sale_customer` de solo lectura. Su total entra como ingreso de insumos en Finanzas.
 
 **`unit_cost` es obligatorio al crear** (`0` = sin costo; ver
 [Costos obligatorios al crear](#costos-obligatorios-al-crear)); un insumo anterior lo puede tener en
@@ -1274,12 +1318,16 @@ Disponible desde el plan Profesional.
 | `PUT`, `PATCH`, `DELETE` | `/inventory/tool-maintenances/{id}/` | Edit or soft delete one maintenance (delete: Admin) |
 
 **Tool fields:** `id`, `facility`, `code`, `name`, `condition`,
-`last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost` (ambos
+`last_maintenance`, `notes`, `purchase_cost`, `maintenance_cost`, `exit_reason` (`venta`, `baja` u
+`otro`), `exited_at`, `sale_value` y `exit_note` (los costos son ambos
 obligatorios al crear, `0` = sin costo, por REST, importe y `/sync/`; usados por Finanzas
 para el patrimonio y el gasto de mantenimiento; ninguno puede ser negativo, ver
 [Costos obligatorios al crear](#costos-obligatorios-al-crear)), `version` (solo lectura). El
 importe (`records` o `.xlsx`) acepta y exige las columnas `purchase_cost` (Costo de compra) y
 `maintenance_cost` (Costo mantenimiento).
+
+Una salida requiere `exit_reason` y `exited_at`; si es `venta`, también `sale_value`. Una herramienta
+vendida deja de contar en el valor de herramientas y su venta entra como ingreso en Finanzas.
 
 **Historial de mantenimientos.** Cada `ToolMaintenance` (`tool`, `date`, `cost`, `notes`,
 `created_by_name` y `created_at` de solo lectura, `version`) queda guardado: el gasto de herramientas
@@ -1389,7 +1437,7 @@ tiene un campo `facility`, obligatorio al crear (ver [Sede obligatoria](#sede-ob
 | `POST` | `/production/batches/bulk-delete/` | Soft delete an `ids` list, acotado a las sedes permitidas (Admin); devuelve el stock de cada lote |
 | `POST` | `/production/batches/{id}/void/` | Anula un lote cargado por error (`{"reason"}`): devuelve sus insumos y lo deja `anulado` (Admin) |
 | `GET`, `POST` | `/production/movements/` | Salidas y ajustes de existencias de los lotes (`?batch=<uuid>`) |
-| `DELETE` | `/production/movements/{id}/` | Borra una salida o un ajuste; el saldo del lote vuelve |
+| `DELETE` | `/production/movements/{id}/` | Borra una salida o un ajuste; el saldo del lote vuelve (nunca por debajo de 0) |
 
 **`POST .../bulk-delete/`.** Un id fuera de las sedes permitidas del usuario
 cuenta como no encontrado: `400` con la lista de ids que fallaron, todo o nada.
@@ -1459,12 +1507,23 @@ recalcula cada salida, ajuste o venta (`production.services.refresh_batch_status
   `reason_detail`), `quantity` > 0 que no pase de lo que queda, `date` desde la del lote.
   Una venta no es una salida: es un `Sale` de Finanzas con el lote.
 - `ajuste`: corrección de la cantidad, `quantity` con signo, `reason_detail` obligatorio;
-  no puede dejar el saldo por debajo de 0. El servidor guarda `reason: correccion`.
+  no puede dejar el saldo por debajo de 0. `reason` no se manda: el servidor guarda
+  `reason: correccion`.
 
-`POST .../{id}/void/` anula: devuelve los insumos consumidos (entradas "Producción
+El saldo nunca queda por debajo de 0, por REST ni por `/sync/`:
+
+- Borrar un ajuste positivo cuyas unidades ya usaron ventas o salidas responde `400` con
+  el motivo en `detail` (en `/sync/`, el borrado vuelve en `rejected`). Primero se borra
+  la venta o la salida. Borrar una salida o un ajuste negativo siempre se puede.
+- Bajar `quantity` de un lote por debajo de lo ya vendido o sacado responde `400` en
+  `errors.quantity`. Cambiar la cantidad recalcula `status`.
+
+`POST .../{id}/void/` anula (`production.services.apply_batch_void`): borra sus ventas y
+los gastos vinculados con sus pagos, devuelve los insumos consumidos (entradas "Producción
 registrada"), borra sus salidas y deja `voided_at` y `void_reason`; el lote queda en el
-historial y ya no se edita. Con ventas o gastos vinculados vivos responde `400`. Las
-salidas viajan por `/sync/` (`batch_movements`); anular necesita conexión.
+historial y ya no se edita. Sin conexión, el cliente manda por `/sync/` un update del lote
+con `voided_at` y `void_reason` (solo Admin): el push hace lo mismo y descarta el resto de
+la copia; un lote creado y anulado sin conexión llega con `voided_at` y no consume nada.
 
 #### Costo aplicado de los insumos
 
@@ -1618,9 +1677,9 @@ es la "próxima dosis") y su estado `next_dose_applied` (bool, por defecto `fals
 - Una próxima dosis ya aplicada (`next_dose_applied: true`) se ignora, esté o no pasada su fecha.
 
 **Filtros del listado:** `facility`, `expired=true` (vencidas), `due_soon=true` (por vencer en los
-próximos 30 días), ambos con las reglas de arriba y sin mirar `result`; `animal_id`. El Panel
-(`vaccines_expired`, `vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen
-las mismas reglas.
+próximos 30 días), ambos con las reglas de arriba, sin mirar `result` y solo sobre animales
+activos en el hato (`Animal.in_herd_q`); `animal_id`. El Panel (`vaccines_expired`,
+`vaccines_due_soon`) y `upcoming_boosters` de `/animals/{id}/health/` siguen las mismas reglas.
 
 **Vaccine record fields:** `id`, `code`, `event_type` (solo al crear), `dose`, `unit`, `animal`,
 `vaccine_name` (vacuna o medicamento; vacío en revisión y cambio de estado), `applied_at`,
@@ -1920,6 +1979,12 @@ y ninguna de un registro que el push rechazó.
 | `DELETE` | `/notifications/{id}/` | Yes | Elimina esa notificación |
 | `GET` `PATCH` `DELETE` | `/notifications/{id}/mark-read/` | Yes | Misma vista que `/notifications/{id}/`: la ruta es un alias, no un endpoint aparte |
 
+Notification lists accept `page` and `page_size`. `/notifications/` defaults to
+50 entries and caps pages at 500; `count` retains its existing meaning, `total`
+is the total number of matching entries, and `next` and `previous` link to pages.
+`/notifications/recent/` defaults to and caps pages at 10 entries, retains its
+existing `count` and `unread_count`, and also returns `next` and `previous`.
+
 **`/notifications/preferences/`** (cualquier rol autenticado, siempre las propias). `GET` responde:
 
 ```json
@@ -1965,6 +2030,8 @@ navegador (`notifications/webpush.py`, tarea `send_webpush_notification`). `PATC
 rol y categorías (no exige teléfono). `webpush/subscribe/` recibe la `PushSubscription` del
 navegador (`endpoint` HTTPS y `keys.p256dh` / `keys.auth`; `400` en `endpoint` si no son
 válidas, en `webpush_enabled` si el rol no recibe notificaciones) y responde las preferencias.
+The endpoint host must match `WEBPUSH_ALLOWED_HOSTS` and resolve only to public addresses;
+the backend checks it both when subscribing and when sending. Redirects are rejected.
 `webpush_vapid_public_key` es la llave para `pushManager.subscribe` y llega vacía, como
 `webpush_available: false`, sin `WEBPUSH_ENABLED` y las llaves VAPID (`docs/DEPLOYMENT.md`). Una
 suscripción que el servicio de push da por perdida (`404`/`410`) se borra sola.
@@ -2097,7 +2164,7 @@ creados en el mismo outbox ya existen cuando el registro que los usa se valida):
 | `production_batches` | Lote | todos | Admin/Operario | Admin | `facility` |
 | `vaccine_records` | Vacuna | todos | Admin/Operario | Admin | `animal__facility` |
 | `purchases` | Compra (con `items`) | Profesional+ | Admin/Operario | Admin | `facility` |
-| `losses` | Pérdida | Enterprise | Admin/Operario | Admin | `facility` |
+| `losses` | Pérdida | Profesional+ | Admin/Operario | Admin | `facility` |
 
 #### GET `/sync/`
 
@@ -2311,8 +2378,8 @@ Cada registro del outbox cae en una de tres listas:
 **Motivos de rechazo, además de los validadores de cada serializer REST:**
 
 - Rol sin permiso de escritura (Readonly) o de borrado (no-Admin).
-- `tools`, `suppliers` o `purchases` en un tenant que no es Profesional/Enterprise,
-  y `losses` en uno que no es Enterprise (`"Este módulo no está disponible en tu plan."`).
+- `tools`, `suppliers`, `purchases` o `losses` en un tenant que no es Profesional/Enterprise
+  (`"Este módulo no está disponible en tu plan."`).
 - `facilities` por un rol que no es Admin (crear, editar o borrar), igual que
   `FacilityViewSet`.
 - Crear una sede por encima del tope del plan (Semilla 1, Profesional 5): `detail` y
@@ -2463,7 +2530,7 @@ fija el servidor. Ejemplos de push:
                   "date": "2026-09-30", "invoice_number": "F-1", "status": "pendiente", "notes": "",
                   "items": [{ "id": "<uuid>", "supply": "<uuid o null>", "description": "Sal",
                               "quantity": "2", "unit_cost": "10.00" }] }],
-  "losses": [{ "id": "<uuid>", "cause": "clima", "description": "Granizada",
+  "losses": [{ "id": "<uuid>", "cause": "clima", "description": "Granizada", "notes": "",
                "estimated_value": "150000.00", "occurred_at": "2026-09-30",
                "facility": null, "animal": null, "batch": null, "supply": null, "quantity": null }]
 }
@@ -2543,7 +2610,7 @@ Niveles de plan usados abajo:
 | `GET/PATCH/DELETE` | `/finance/suppliers/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de proveedor |
 | `GET/POST` | `/finance/purchases/` | Yes | Profesional+ | CRUD de compras (con ítems anidados; `total_amount` se calcula de los ítems; `paid_amount` y `outstanding` de sus pagos) |
 | `GET/PATCH/DELETE` | `/finance/purchases/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de compra |
-| `GET/POST` | `/finance/workers/` | Yes | Semilla+ | Trabajadores vinculados a un usuario activo de TerraCore; `pay_type` salario/jornal/contratista |
+| `GET/POST` | `/finance/workers/` | Yes | Semilla+ | Un perfil de trabajador por cada usuario de TerraCore; `POST` configura el perfil existente; `pay_type` salario/jornal/contratista |
 | `GET/PATCH/DELETE` | `/finance/workers/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de trabajador |
 | `GET/POST` | `/finance/expenses/` | Yes | Semilla+ | Gastos por categoría, con `paid_amount` y `outstanding` (ver abajo) |
 | `GET/PATCH/DELETE` | `/finance/expenses/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de gasto |
@@ -2553,8 +2620,8 @@ Niveles de plan usados abajo:
 | `GET/PATCH/DELETE` | `/finance/sales/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de venta |
 | `GET/POST` | `/finance/payments/` | Yes | Semilla+ | Cobros y pagos, parciales o totales. `?sale=`, `?expense=` o `?purchase=` listan los de un registro |
 | `GET/PATCH/DELETE` | `/finance/payments/{id}/` | Yes | Semilla+ | Detalle/edición/soft-delete de pago |
-| `GET/POST` | `/finance/losses/` | Yes | Enterprise | CRUD de registro de pérdidas |
-| `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Enterprise | Detalle/edición/soft-delete de pérdida |
+| `GET/POST` | `/finance/losses/` | Yes | Profesional+ | CRUD de registro de pérdidas |
+| `GET/PATCH/DELETE` | `/finance/losses/{id}/` | Yes | Profesional+ | Detalle/edición/soft-delete de pérdida |
 
 Ningún registro con borrado suave cuenta en `summary/`, `statements/` ni en
 `/dashboard/`: solo se suman filas vivas (`deleted_at__isnull=True`).
@@ -2583,7 +2650,8 @@ sigue siendo el mes anterior.
 - **Todos los planes (Semilla incluido):** `ingresos_mes` (= `ingresos_produccion` +
   `ingresos_animales`), `ingresos_produccion` (las `Sale` del período, a su precio real; el
   `sale_price` de un lote es un estimado y no cuenta), `ingresos_animales` (valor de venta de los
-  animales con `exited_at` en el período), `ingresos_detalle` (por producto de cada venta; suma la
+  animales con `exited_at` en el período), `ingresos_insumos`, `ingresos_herramientas`,
+  `ingresos_lotes_pecuarios`, `ingresos_lotes_agricolas`, `ingresos_detalle` (por producto de cada venta; suma la
   clave `animales`), `gastos_salud_mes`, `utilidad_estimada` (resultado = `ingresos_mes` -
   `gastos.total`), `valor_inventario`, `valor_herramientas`, `valor_hato`, `patrimonio_estimado`,
   el bloque `gastos`: `{"animales", "insumos", "salud", "cultivos", "produccion", "personal",
@@ -2605,9 +2673,9 @@ sigue siendo el mes anterior.
   - `saldos`: lo que falta cobrar de las ventas y pagar de los gastos y compras no canceladas, al
     último día del período.
 - **Profesional:** el mismo bloque `gastos` + la clave `herramientas` (costo de cada
-  mantenimiento de herramientas con fecha del período).
-- **Enterprise:** lo anterior + `costos_fijos`, `costos_variables`, `perdidas` (suma de
-  `LossRecord` del período; también entra en `gastos.total`). `costos_fijos` = salarios + gastos
+  mantenimiento de herramientas con fecha del período) + `perdidas` (suma de `LossRecord` del
+  período; también entra en `gastos.total`).
+- **Enterprise:** lo anterior + `costos_fijos` y `costos_variables`. `costos_fijos` = salarios + gastos
   generales + mantenimiento de herramientas del período; `costos_variables` = `gastos.total` -
   `costos_fijos` - `perdidas`. Los dos reparten el total, no se suman otra vez. `cost_structure` de
   la fila persistida trae `salarios`, `gastos_generales` y `mantenimiento_herramientas`.
@@ -2623,14 +2691,19 @@ movimiento de stock sin `unit_cost` (anteriores a esta regla) no cuentan como ga
 `other_expenses`, `cash_in`, `cash_out`, `receivable` y `payable`. Una fila de un mes anterior
 generada antes de esta regla trae esas cifras en 0.
 
-**`GET /finance/summary/detail/?figure=<cifra>`** (Semilla+, solo lectura): `figure` es `ventas`,
-`costo_ventas`, `personal`, `otros_gastos`, `salud`, `cobros`, `pagos`, `por_cobrar`,
-`por_pagar`, `herramientas` (Profesional+) o `perdidas` (Enterprise); otra responde `400` y una
+**`GET /finance/summary/detail/?figure=<cifra>`** (Semilla+, solo lectura): `figure` es `ventas`, `lotes_vendidos`,
+`lotes_pecuarios_vendidos`, `lotes_agricolas_vendidos`, `animales_vendidos`, `insumos_vendidos`,
+`herramientas_vendidas`, `costo_ventas`, `personal`, `otros_gastos`, `salud`, `cobros`, `pagos`, `por_cobrar`,
+`por_pagar`, `herramientas` o `perdidas` (Profesional+); otra responde `400` y una
 cifra fuera del plan, `403`. Acepta `?start=&end=` y `?facility=` como `summary/`. Respuesta:
 `{figure, period_start, period_end, count, total, results: [{model, id, date, label, amount}]}`;
 `model` es `sale`, `expense`, `purchase`, `payment`, `animal`, `health_event`, `tool` (una fila
 por mantenimiento, con el id de la herramienta) o `loss`, y un `payment` trae
 `parent_model` y `parent_id` del registro que salda.
+
+Summary detail and crop and animal profitability accept `page` and `page_size`,
+default to 50 results and cap pages at 500. `count` and summary detail `total`
+cover all matching rows; `next` and `previous` identify adjacent pages.
 
 **Ventas, gastos y pagos** (`sales/`, `expenses/`, `payments/`, Semilla+, sincronizados por
 `/sync/`). Una `Sale` con `batch` no puede pasar de lo que el lote tiene disponible (su cantidad menos
@@ -2732,11 +2805,14 @@ La utilidad es el valor de venta menos la compra y el costo directo de sus event
 aplicados, costo extra del tratamiento y la parte proporcional de los gastos vinculados a esos eventos.
 No incluye producción ni alimentación porque esos registros no se vinculan a un animal individual.
 
-**Personal.** Al crear un trabajador, `user` es obligatorio y debe ser un usuario activo del mismo
-tenant. Un `work-log` y un gasto de categoría `salario`, `jornal` o `contratista` exigen un trabajador
-vinculado a esa cuenta y horas positivas registradas por esa cuenta en Producción o Salud Animal de la
-misma sede. Estas reglas aplican también al push de `/sync/`; los registros anteriores se mantienen
-legibles y no pierden sus campos al editarse.
+**Personal.** Cada usuario del tenant recibe automáticamente una ficha única de trabajador. La ficha
+mantiene sincronizados nombre, documento, teléfono y estado del usuario; los datos operativos, como
+sede, forma de pago, valor acordado y notas, se conservan en Personal. `POST /finance/workers/`
+configura esa ficha existente y requiere un usuario activo del mismo tenant. Un `work-log` y un gasto
+de categoría `salario`, `jornal` o `contratista` exigen un trabajador vinculado a esa cuenta y horas
+positivas registradas por esa cuenta en Producción o Salud Animal de la misma sede. Estas reglas aplican
+también al push de `/sync/`; los registros anteriores se mantienen legibles y no pierden sus campos al
+editarse.
 
 **Alerta automática (Profesional+):** al guardar un lote de producción, si su costo
 supera el ingreso proyectado (`total_cost > quantity × sale_price`), se genera una
@@ -2886,6 +2962,13 @@ REST, por importe CSV (`POST .../import/`) y por el push de `/sync/` (los
 errores de arriba). La implementa `PermittedFacilityField` (`core/fields.py`), así que la
 misma regla de sede permitida, tenant y sede borrada corre en el mismo punto.
 
+Financial records reject referenced resources from another tenant or facility. Purchase
+items, production sales, losses, expenses, and work logs apply this rule on create and
+update, including sync writes. Suppliers belong to the tenant rather than a facility.
+Production origins and stock references, animal mothers, and health supplies also require
+access to the referenced facility. Historical unassigned references remain available to
+unrestricted users where the relevant serializer permits them.
+
 - **Datos existentes.** La regla es solo de escritura nueva; no hay migración ni se toca
   ningún registro. Uno anterior sin sede se sigue leyendo y editando (`PATCH`, `PUT` u outbox)
   sin mandar `facility`. Se le puede asignar una sede. Lo que se rechaza es quitarle la sede a
@@ -2977,6 +3060,14 @@ además requieren específicamente rol Admin (`IsAdminRole`, ya excluía a Colab
 Operador). Un Colaborador recibe `403` incluso para consultar o consumir una solicitud ya
 aprobada de otro usuario del mismo tenant: el rol bloquea el endpoint entero, no solo la
 creación.
+
+**Where approval is enforced.** The CSV is built on the device from data the user can already
+read (offline included), so the approval governs the export flow, not access to the rows.
+The server enforces what it can: `consume/` is a conditional update, so one approval yields one
+consume; every step (`EXPORT_REQUEST`, `EXPORT_APPROVE`, `EXPORT_REJECT`, `EXPORT_CONSUME`) and
+every exported file reported through `POST /notifications/log-csv/` (`EXPORT`, with
+`detail.approved` false when no approval of that user and module exists in the last 24 h) is
+written to the audit trail (see "Audit trail").
 
 | Method | Path | Auth | Plan | Rol | Description |
 |--------|------|:----:|------|-----|-------------|
@@ -3431,10 +3522,8 @@ cancelación con `DELETE /billing/cancel/` si quiere seguir.
 
 ## Rate limiting
 
-Los endpoints públicos (los que no piden JWT) están limitados por IP. Los de
-negocio no: un usuario autenticado no se topa con esto en uso normal. La
-excepción es el alta de tarjeta, que llama a Wompi con la llave del comercio, y las subidas de
-archivos del perfil (foto y documentos de verificación).
+Public endpoints use per-IP limits. Authenticated import, export, sync, bulk
+delete, report, payment method and profile upload operations use per-user limits.
 
 | Endpoint | Límite | Dónde se aplica |
 |---|---|---|
@@ -3448,6 +3537,11 @@ archivos del perfil (foto y documentos de verificación).
 | `POST /billing/payment-method/` | 10/hora por usuario | DRF |
 | `POST`, `DELETE /auth/users/me/avatar/` | 20/hora por usuario | DRF |
 | `POST /auth/verification/` | 10/hora por usuario | DRF |
+| Import actions | 20/hour per user | DRF, shared scope |
+| Export workflow, CSV activity and health import template | 60/hour per user | DRF, shared scope |
+| Sync pull and push | 120/min per user | DRF, shared scope |
+| Bulk delete | 30/hour per user | DRF, shared scope |
+| Finance reports and statements, dashboard, inventory statistics and animal health history | 120/min per user | DRF, shared scope |
 | `POST /waitlist/` | 20/min | nginx (es vista Django, fuera de DRF) |
 
 Al excederlos la respuesta es `429` con el cuerpo
@@ -3470,3 +3564,17 @@ mismo vale para el tope de 3 reenvíos por correo y hora de
 que limita DRF contestan `500` con el `detail` genérico y no se atienden (falla
 cerrado, en vez de dejar pasar sin contar); el resto de la API no depende de
 Redis. Ver `docs/DEPLOYMENT.md § Shared cache (throttle counters)`.
+
+## Audit trail
+
+`core.AuditEvent` (table `audit_events`) is the append-only record of sensitive actions:
+tenant, user, the email typed on a failed login, action, model, object id, client IP
+(`core.audit.client_ip`, the last `X-Forwarded-For` entry behind one proxy, the same rule as
+`NUM_PROXIES`), JSON `detail` and time. `core.audit.log_action` writes it and the
+`terracore.audit` log line. Recorded: `LOGIN`, `LOGIN_FAILED`, `LOGIN_GOOGLE`, `LOGOUT`,
+`PASSWORD_CHANGE`, `PASSWORD_RESET`, `PASSWORD_RESET_LINK`; user `CREATE`/`UPDATE` (role,
+status, email and position before and after)/`DELETE`; `CREATE`/`UPDATE`/`DELETE` of finance
+records and the existing operational ones; the export steps above. No endpoint lists, edits or
+deletes it: `save()` on an existing row, `delete()`, `QuerySet.update()` and `QuerySet.delete()`
+raise, and `/lw-console/` shows it read-only. Deleting a notification does not touch it.
+

@@ -137,7 +137,7 @@ _METHODOLOGY = (
             ),
             "profesional": (
                 "Compra de animales + insumos + salud + cultivos + costo de lo vendido + "
-                "personal + otros gastos + mantenimiento de herramientas."
+                "personal + otros gastos + mantenimiento de herramientas + pérdidas."
             ),
             "enterprise": (
                 "Compra de animales + insumos + salud + cultivos + costo de lo vendido + "
@@ -250,7 +250,7 @@ _METHODOLOGY = (
     ),
     (
         "perdidas",
-        "enterprise",
+        "profesional",
         "Pérdidas",
         "Suma del valor estimado de las pérdidas registradas con fecha del mes.",
     ),
@@ -376,7 +376,9 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     # Revenue: only registered sales, at their real price, in the month of
     # their date. The batch's `sale_price` is an estimate, never revenue.
     sales = _scope(
-        _live(Sale, tenant).filter(date__range=(period_start, period_end)), facility, user
+        _live(Sale, tenant).filter(date__range=(period_start, period_end), batch__isnull=False),
+        facility,
+        user,
     )
     production_revenue = _sum(sales, "total")
     revenue_by_product = {
@@ -398,11 +400,36 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         ),
         "sale_value",
     )
+    supply_sales = _sum(
+        _scope(
+            StockMovement.objects.for_tenant(tenant).filter(
+                reason=StockMovement.StockReason.VENTA, sale_date__range=(period_start, period_end)
+            ),
+            facility,
+            user,
+            field="supply__facility",
+        ),
+        "sale_total",
+    )
+    tool_sales = _sum(
+        _scope(
+            _live(Tool, tenant).filter(
+                exit_reason=Tool.ExitReason.VENTA, exited_at__range=(period_start, period_end)
+            ),
+            facility,
+            user,
+        ),
+        "sale_value",
+    )
     if animal_sales:
         revenue_by_product["animales"] = str(
             Decimal(revenue_by_product.get("animales", "0")) + animal_sales
         )
-    revenue_total = production_revenue + animal_sales
+    if supply_sales:
+        revenue_by_product["insumos"] = str(supply_sales)
+    if tool_sales:
+        revenue_by_product["herramientas"] = str(tool_sales)
+    revenue_total = production_revenue + animal_sales + supply_sales + tool_sales
 
     # Compra de animales: el precio cuenta en el mes de la fecha de adquisición (el
     # animal que salió del hato también se compró). Sin fecha de adquisición no cuenta.
@@ -474,7 +501,12 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
         facility,
         user,
     )
-    cash_in = _sum(payments.filter(direction=Payment.Direction.COBRO), "amount") + animal_sales
+    cash_in = (
+        _sum(payments.filter(direction=Payment.Direction.COBRO), "amount")
+        + animal_sales
+        + supply_sales
+        + tool_sales
+    )
     cash_out = _sum(payments.filter(direction=Payment.Direction.PAGO), "amount")
 
     # Balances still owed at the end of the period.
@@ -506,7 +538,10 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
     # Semilla no incluye el módulo Herramientas: su valor no aplica y no suma al
     # patrimonio (aunque queden filas de un plan anterior).
     tools_value = (
-        _sum(_scope(_live(Tool, tenant), facility, user), "purchase_cost")
+        _sum(
+            _scope(_live(Tool, tenant).filter(exit_reason__isnull=True), facility, user),
+            "purchase_cost",
+        )
         if tools_apply(plan_level)
         else _ZERO
     )
@@ -571,7 +606,7 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
             "cost",
         )
 
-    if is_enterprise:
+    if is_pro:
         data["loss_total"] = _sum(
             _scope(
                 _live(LossRecord, tenant).filter(occurred_at__range=(period_start, period_end)),
@@ -580,6 +615,7 @@ def build_statement_data(tenant, period_start, period_end, plan_level, facility=
             ),
             "estimated_value",
         )
+    if is_enterprise:
         salaries = _sum(expenses.filter(category=Expense.Category.SALARIO), "amount")
         general = _sum(expenses.filter(category=Expense.Category.GENERAL), "amount")
         # Strings: it is stored in a JSONField, which does not take Decimal.
@@ -924,15 +960,22 @@ def crop_profitability(tenant, facility=None, user=None):
     """
     crops = list(_scope(_live(Crop, tenant), facility, user).order_by("-planting_date", "code"))
     batches_by_crop = {}
-    batches = _live(ProductionBatch, tenant).filter(crop_id__in=[c.pk for c in crops])
+    batches = _scope(
+        _live(ProductionBatch, tenant).filter(crop_id__in=[c.pk for c in crops]),
+        facility,
+        user,
+    )
     for batch in batches:
         batches_by_crop.setdefault(batch.crop_id, []).append(batch)
 
     # Revenue: the registered sales of the crop's batches, at their real price.
     sales_by_batch = {
         row["batch_id"]: row["t"]
-        for row in _live(Sale, tenant)
-        .filter(batch__crop_id__in=[c.pk for c in crops])
+        for row in _scope(
+            _live(Sale, tenant).filter(batch__crop_id__in=[c.pk for c in crops]),
+            facility,
+            user,
+        )
         .values("batch_id")
         .annotate(t=Sum("total"))
     }

@@ -83,7 +83,7 @@ def blacklist_refresh_token(token_str: str) -> None:
     try:
         RefreshToken(token_str).blacklist()
     except Exception:
-        logger.exception("Error blacklisting refresh token")
+        logger.error("Error blacklisting refresh token")
         raise
 
 
@@ -98,10 +98,10 @@ def send_confirmation_email(email: str, code: str) -> None:
         )
     except smtplib.SMTPException:
         # Sin el email: el log no es lugar para datos personales del usuario.
-        logger.exception("SMTP error sending confirmation email")
+        logger.error("SMTP error sending confirmation email")
         raise
     except Exception:
-        logger.exception("Unexpected error sending confirmation email")
+        logger.error("Unexpected error sending confirmation email")
         raise
 
 
@@ -134,11 +134,25 @@ def send_password_reset_email(user, token: str) -> None:
             fail_silently=False,
         )
     except smtplib.SMTPException:
-        logger.exception("SMTP error sending password reset email to user %s", user.pk)
+        logger.error("SMTP error sending password reset email to user %s", user.pk)
         raise
     except Exception:
-        logger.exception("Unexpected error sending password reset email to user %s", user.pk)
+        logger.error("Unexpected error sending password reset email to user %s", user.pk)
         raise
+
+
+def send_existing_registration_email(user) -> None:
+    send_mail(
+        subject="TerraCore: intento de registro con tu correo",
+        message=(
+            "Alguien intentó crear una cuenta con este correo. Tu cuenta no cambió. "
+            "Si fuiste tú, inicia sesión o pide recuperar la contraseña o un nuevo código de confirmación. "
+            "Si no fuiste tú, puedes ignorar este mensaje."
+        ),
+        from_email=None,
+        recipient_list=[user.email],
+        fail_silently=False,
+    )
 
 
 # "Último acceso" es la última vez que la persona usó la app, no solo la última
@@ -236,6 +250,7 @@ def set_new_password(user, raw_password: str) -> None:
     # El valor que quedó guardado, para los tokens que se emitan con este objeto.
     user.refresh_from_db(fields=["session_version"])
 
+
 def record_login_location(user, **location):
     """Persiste una ubicación que el usuario autorizó compartir en su acceso."""
     from .models import LoginLocation
@@ -256,7 +271,7 @@ def generate_tokens_for_user(user) -> dict:
             "refresh": str(refresh),
         }
     except Exception:
-        logger.exception("Error generating tokens for user %s", user.pk)
+        logger.error("Error generating tokens for user %s", user.pk)
         raise
 
 
@@ -355,10 +370,10 @@ def send_invitation_email(user, token: str, invited_by=None) -> None:
             connection=get_connection(timeout=settings.INVITATION_EMAIL_TIMEOUT),
         )
     except smtplib.SMTPException:
-        logger.exception("SMTP error sending invitation email to user %s", user.pk)
+        logger.error("SMTP error sending invitation email to user %s", user.pk)
         raise
     except Exception:
-        logger.exception("Unexpected error sending invitation email to user %s", user.pk)
+        logger.error("Unexpected error sending invitation email to user %s", user.pk)
         raise
 
 

@@ -23,7 +23,7 @@ class TestConfirmEmailRequiresEmail:
         user, token = _pending_user()
         resp = APIClient().post(CONFIRM_URL, {"email": user.email, "code": token.code})
         assert resp.status_code == 200
-        assert "access" in resp.data and "refresh" in resp.data
+        assert "access" in resp.data and resp.cookies["tc_refresh"].value
         user.refresh_from_db()
         assert user.is_active is True
 

@@ -278,8 +278,17 @@ class TestSoftDeletedRowsDoNotCount:
 
     def test_a_live_row_still_counts_next_to_a_deleted_one(self, deleted_world):
         tenant, admin = deleted_world
+        batch = ProductionBatch.objects.create(
+            tenant=tenant,
+            date=_first_of_month(),
+            batch_code="L-LIVE",
+            product_type="leche",
+            quantity=Decimal("10.00"),
+            unit="L",
+        )
         Sale.objects.create(
             tenant=tenant,
+            batch=batch,
             date=_first_of_month(),
             product="leche",
             quantity=Decimal("10.00"),

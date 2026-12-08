@@ -1,3 +1,4 @@
+import calendar
 import uuid
 from datetime import date
 
@@ -9,6 +10,45 @@ from core.mixins import SyncFieldsMixin
 from core.models import Tenant
 from core.querysets import TenantManager
 from facilities.models import Facility
+
+
+def _add_calendar_months(base: date, months: int) -> date:
+    year = base.year + (base.month - 1 + months) // 12
+    month = (base.month - 1 + months) % 12 + 1
+    day = min(base.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def format_animal_age(birth_date, today=None) -> str:
+    """Format an animal's age as 'X años, Y meses, Z semanas, W días'."""
+    if not birth_date:
+        return ""
+    if isinstance(birth_date, str):
+        birth_date = date.fromisoformat(birth_date[:10])
+    ref = today or timezone.localdate()
+    if ref <= birth_date:
+        return "0 días"
+
+    total_months = (ref.year - birth_date.year) * 12 + (ref.month - birth_date.month)
+    anchor = _add_calendar_months(birth_date, total_months)
+    if anchor > ref:
+        total_months -= 1
+        anchor = _add_calendar_months(birth_date, total_months)
+
+    years, months = divmod(total_months, 12)
+    rem_days = (ref - anchor).days
+    weeks, days = divmod(rem_days, 7)
+
+    parts = []
+    if years:
+        parts.append(f"{years} {'año' if years == 1 else 'años'}")
+    if months:
+        parts.append(f"{months} {'mes' if months == 1 else 'meses'}")
+    if weeks:
+        parts.append(f"{weeks} {'semana' if weeks == 1 else 'semanas'}")
+    if days:
+        parts.append(f"{days} {'día' if days == 1 else 'días'}")
+    return ", ".join(parts) if parts else "0 días"
 
 
 class Animal(SyncFieldsMixin, models.Model):
@@ -65,6 +105,12 @@ class Animal(SyncFieldsMixin, models.Model):
         "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="offspring"
     )
     birth_date = models.DateField()
+    age = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Edad del animal en años, meses, semanas y días",
+    )
     weight_kg = models.DecimalField(max_digits=7, decimal_places=2)
     health_status = models.CharField(
         max_length=20, choices=HealthStatus.choices, default=HealthStatus.SANO
@@ -155,6 +201,8 @@ class Animal(SyncFieldsMixin, models.Model):
     def save(self, *args, **kwargs):
         if self.type:
             self.type = self.type.lower()
+        if self.birth_date:
+            self.age = format_animal_age(self.birth_date)
         previous = None
         if not self._state.adding:
             previous = Animal.objects.filter(pk=self.pk).values("facility_id", "location").first()

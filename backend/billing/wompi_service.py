@@ -4,16 +4,13 @@ Lo que se cobra, cuándo y qué le pasa al tenant lo decide `billing/services.py
 Este módulo solo arma las peticiones tal como las describe la documentación de
 Wompi (docs.wompi.co, leída el 2026-11-12) y traduce sus errores.
 
-Nunca se registran en el log la llave privada, los secretos, los tokens de
-tarjeta ni los tokens de aceptación: de un error de Wompi solo se guarda su
-`type`, `reason` y `messages`, y aun así pasan por `_redact`.
+Provider error values and exception text are not logged.
 """
 
 import hashlib
 import hmac
 import json
 import logging
-import re
 import time
 from urllib.parse import quote
 
@@ -89,30 +86,35 @@ def _get_admin_email(tenant) -> str:
     return user.email if user else ""
 
 
-# Cualquier cosa con forma de llave, secreto o token de Wompi, o de JWT (los
-# tokens de aceptación lo son). Un mensaje de error de Wompi no debería traer
-# ninguno, pero el log no depende de eso.
-_SECRET_LIKE = re.compile(
-    r"\b(?:prv|pub|tok|test|prod|nequi|daviplata)_[A-Za-z0-9_]{6,}|eyJ[A-Za-z0-9_\-.]{10,}"
-)
-
-
-def _redact(text: str) -> str:
-    return _SECRET_LIKE.sub("[redactado]", text)[:500]
-
-
 def _error_summary(response) -> tuple[str, str]:
     """(`error.type`, resumen para el log) del cuerpo de un error de Wompi."""
     try:
         error = response.json().get("error")
     except Exception:
-        logger.exception("Wompi respondió un error con un cuerpo que no es JSON")
+        logger.error("Wompi returned an invalid JSON error response")
         return "", ""
     if not isinstance(error, dict):
         return "", ""
-    error_type = str(error.get("type") or "")
-    kept = {key: error[key] for key in ("type", "reason", "messages") if key in error}
-    return error_type, _redact(json.dumps(kept, ensure_ascii=False, default=str))
+    allowed_types = {
+        "INPUT_VALIDATION_ERROR",
+        "NOT_FOUND_ERROR",
+        "UNPROCESSABLE",
+        "INVALID_ACCESS_TOKEN",
+    }
+    raw_type = error.get("type")
+    error_type = raw_type if isinstance(raw_type, str) and raw_type in allowed_types else ""
+    messages = error.get("messages")
+    allowed_fields = {
+        "token",
+        "acceptance_token",
+        "accept_personal_auth",
+        "signature",
+        "amount_in_cents",
+        "currency",
+        "reference",
+    }
+    fields = sorted(allowed_fields.intersection(messages)) if isinstance(messages, dict) else []
+    return error_type, json.dumps({"type": error_type, "fields": fields, "details": "[redactado]"})
 
 
 def _require_settings(*names: str) -> None:
@@ -177,22 +179,21 @@ def _request(method: str, path: str, payload: dict | None = None) -> dict:
         error_type, summary = _error_summary(exc.response) if exc.response is not None else ("", "")
         if status_code == 401:
             logger.critical(
-                "[%s] Wompi rechazó la llave privada en %s %s: %s",
+                "[%s] Wompi rejected the private key for %s: %s",
                 MISCONFIGURED_LOG_MARKER,
                 method,
-                path,
                 summary,
             )
             raise WompiIntegrationError(
                 f"Wompi error 401: {summary}", status_code=401, error_type=error_type
-            ) from exc
-        logger.exception("Wompi %s %s HTTP %s: %s", method, path, status_code, summary)
+            ) from None
+        logger.error("Wompi %s HTTP %s: %s", method, status_code, summary)
         raise WompiError(
             f"Wompi error {status_code}: {summary}", status_code=status_code, error_type=error_type
-        ) from exc
+        ) from None
     except Exception as exc:
-        logger.exception("Wompi %s %s unexpected error", method, path)
-        raise WompiError(f"Wompi connection error: {type(exc).__name__}") from exc
+        logger.error("Wompi %s unexpected error (%s)", method, type(exc).__name__)
+        raise WompiError(f"Wompi connection error: {type(exc).__name__}") from None
 
     data = body.get("data") if isinstance(body, dict) else None
     return data if isinstance(data, dict) else {}

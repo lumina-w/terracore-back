@@ -12,6 +12,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from accounts.services import LAST_LOGIN_THROTTLE, generate_tokens_for_user, touch_last_login
 from core.models import Tenant
+from tests.auth_helpers import refresh_of
 
 ME = "/api/v1/auth/users/me/"
 LOGIN = "/api/v1/auth/login/"
@@ -67,7 +68,7 @@ class TestLastLogin:
         assert timezone.now() - user.last_login < timedelta(minutes=1)
         # Un segundo refresh dentro del tope no vuelve a escribir.
         stamp = user.last_login
-        APIClient().post(REFRESH, {"refresh": resp.data["refresh"]}, format="json")
+        APIClient().post(REFRESH, {"refresh": refresh_of(resp)}, format="json")
         user.refresh_from_db()
         assert user.last_login == stamp
 

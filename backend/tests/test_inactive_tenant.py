@@ -12,6 +12,7 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from billing.models import LicenseCode
 from core.models import Tenant
+from tests.auth_helpers import refresh_of
 
 STATUS_URL = "/api/v1/billing/status/"
 ACTIVATE_URL = "/api/v1/billing/activate/"
@@ -92,7 +93,7 @@ def test_logout_still_works(inactive_admin):
     login = APIClient().post(
         "/api/v1/auth/login/", {"email": "admin@apagada.com", "password": "pass1234"}
     )
-    resp = _client(inactive_admin).post(LOGOUT_URL, {"refresh": login.data["refresh"]})
+    resp = _client(inactive_admin).post(LOGOUT_URL, {"refresh": refresh_of(login)})
 
     assert resp.status_code == 205
 

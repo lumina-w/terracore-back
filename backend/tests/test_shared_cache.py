@@ -328,9 +328,10 @@ class TestRedisDown:
         assert resp.json() == {
             "detail": "Ocurrió un error interno. Por favor intenta de nuevo más tarde."
         }
-        # El error no se traga: queda registrado con su excepción.
+        # The exception type is logged without its potentially sensitive text.
         [record] = [r for r in caplog.records if r.name == "core.exception_handler"]
-        assert "ConnectionError" in record.exc_info[0].__name__
+        assert "ConnectionError" in record.getMessage()
+        assert not record.exc_info
 
     def test_endpoints_without_throttle_scope_do_not_need_redis(
         self, redis_down, users, auth_client

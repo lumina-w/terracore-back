@@ -358,7 +358,7 @@ class TestStatementsEndpoint:
 
         pro_row = by_start["2026-08-01"]
         assert pro_row["supply_expenses"] == "1500.00"
-        assert "loss_total" not in pro_row
+        assert "loss_total" in pro_row
         assert "fixed_costs" not in pro_row
 
         # La fila del mes en curso se generó con el plan actual: trae todo.
@@ -858,9 +858,13 @@ class TestPurchaseEndpoint:
 
 @pytest.mark.django_db
 class TestLossEndpoint:
-    def test_profesional_blocked(self):
-        _, user = _user(Tenant.Plan.PROFESIONAL)
+    def test_semilla_blocked(self):
+        _, user = _user(Tenant.Plan.SEMILLA)
         assert _api(user).get(LOSSES_URL).status_code == 403
+
+    def test_profesional_allowed(self):
+        _, user = _user(Tenant.Plan.PROFESIONAL)
+        assert _api(user).get(LOSSES_URL).status_code == 200
 
     def test_enterprise_crud_sets_recorded_by(self):
         tenant, user = _user(Tenant.Plan.ENTERPRISE)
@@ -873,6 +877,28 @@ class TestLossEndpoint:
         assert resp.status_code == 201
         loss = LossRecord.objects.get(pk=resp.data["id"])
         assert loss.recorded_by == user
+
+    def test_notes_are_optional_saved_and_editable(self):
+        _, user = _user(Tenant.Plan.ENTERPRISE)
+        api = _api(user)
+        payload = {
+            "cause": "clima",
+            "estimated_value": "15000.00",
+            "occurred_at": date.today().isoformat(),
+        }
+        bare = api.post(LOSSES_URL, payload, format="json")
+        assert bare.status_code == 201
+        assert bare.data["notes"] == ""
+
+        resp = api.post(LOSSES_URL, {**payload, "notes": "Granizo en el lote norte"}, format="json")
+        assert resp.status_code == 201
+        assert resp.data["notes"] == "Granizo en el lote norte"
+
+        patched = api.patch(
+            f"{LOSSES_URL}{resp.data['id']}/", {"notes": "Revisado con el seguro"}, format="json"
+        )
+        assert patched.status_code == 200
+        assert LossRecord.objects.get(pk=resp.data["id"]).notes == "Revisado con el seguro"
 
 
 @pytest.mark.django_db

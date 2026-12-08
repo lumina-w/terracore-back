@@ -8,14 +8,20 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.audit import log_action
 from core.mixins import VersionedUpdateMixin
-from core.spreadsheet import import_records
-from facilities.services import apply_import_facility, scope_to_permitted_facilities
+from core.pagination import FlexiblePageNumberPagination
+from core.spreadsheet import BoundedImportJSONParser, import_records
+from facilities.services import (
+    apply_import_facility,
+    resolve_facility,
+    scope_to_permitted_facilities,
+)
 from notifications.activity import activity_batch
 
 from .models import Animal
@@ -151,6 +157,7 @@ def _format_import_errors(serializer_errors, record):
     destroy=extend_schema(tags=["Animals"]),
 )
 class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = AnimalSerializer
     permission_classes = [
         IsAuthenticated,
@@ -228,6 +235,8 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["post"],
         url_path="import",
+        parser_classes=[BoundedImportJSONParser, MultiPartParser],
+        throttle_scope="bulk_import",
         permission_classes=[IsAuthenticated, IsAdminRole],
     )
     def bulk_import(self, request):
@@ -352,6 +361,7 @@ class AnimalViewSet(VersionedUpdateMixin, viewsets.ModelViewSet):
 
 @extend_schema(tags=["Animals"])
 class AnimalHealthView(APIView):
+    throttle_scope = "costly_read"
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk):
@@ -360,6 +370,9 @@ class AnimalHealthView(APIView):
             raise PermissionDenied("Tenant no identificado.")
         qs = Animal.objects.for_tenant(tenant).filter(deleted_at__isnull=True)
         qs = scope_to_permitted_facilities(qs, request.user)
+        facility = resolve_facility(tenant, request.query_params)
+        if facility is not None:
+            qs = qs.filter(facility=facility)
         try:
             animal = qs.get(pk=pk)
         except Animal.DoesNotExist:
@@ -369,7 +382,14 @@ class AnimalHealthView(APIView):
         vaccinations = []
         upcoming_boosters = []
 
-        for vr in animal.vaccine_records.filter(deleted_at__isnull=True):
+        records = (
+            animal.vaccine_records.filter(deleted_at__isnull=True)
+            .select_related("responsible")
+            .order_by("-applied_at", "pk")
+        )
+        paginator = FlexiblePageNumberPagination()
+        page = paginator.paginate_queryset(records, request, view=self)
+        for vr in page:
             vaccinations.append(
                 {
                     "vaccine": vr.vaccine_name,
@@ -379,8 +399,8 @@ class AnimalHealthView(APIView):
                     "next_dose_applied": vr.next_dose_applied,
                 }
             )
-            days_until = (vr.expires_at - today).days
-            if not vr.next_dose_applied and 0 <= days_until <= 30:
+            days_until = (vr.expires_at - today).days if vr.expires_at else None
+            if days_until is not None and not vr.next_dose_applied and 0 <= days_until <= 30:
                 upcoming_boosters.append(
                     {
                         "vaccine": vr.vaccine_name,
@@ -392,6 +412,9 @@ class AnimalHealthView(APIView):
             {
                 "animal_id": animal.code,
                 "name": animal.name,
+                "count": paginator.page.paginator.count,
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
                 "vaccinations": vaccinations,
                 "upcoming_boosters": upcoming_boosters,
             }
@@ -400,6 +423,7 @@ class AnimalHealthView(APIView):
 
 @extend_schema(tags=["Animals"])
 class BulkDeleteAnimalView(APIView):
+    throttle_scope = "bulk_operation"
     # Solo Admin, igual que el DELETE individual (`AnimalViewSet` deja fuera a
     # Operador en ese método). Esta vista es un POST y no pasa por ese corte.
     permission_classes = [IsAuthenticated, IsAdminRole]

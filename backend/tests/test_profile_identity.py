@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from accounts.serializers import normalize_google_phone, split_e164
 from core.models import Company, Tenant
+from tests.auth_helpers import refresh_of
 
 REGISTER_URL = "/api/v1/auth/register/"
 ME_URL = "/api/v1/auth/users/me/"
@@ -464,8 +465,8 @@ class TestSession:
         login = APIClient().post(
             "/api/v1/auth/login/", {"email": "s@t.com", "password": "pass1234"}
         )
-        resp = APIClient().post("/api/v1/auth/refresh/", {"refresh": login.data["refresh"]})
+        resp = APIClient().post("/api/v1/auth/refresh/", {"refresh": refresh_of(login)})
         assert resp.status_code == 200
-        new = RefreshToken(resp.data["refresh"])
+        new = RefreshToken(refresh_of(resp))
         assert new["exp"] - new["iat"] == 180 * 24 * 3600
-        assert resp.data["refresh"] != login.data["refresh"]
+        assert refresh_of(resp) != refresh_of(login)

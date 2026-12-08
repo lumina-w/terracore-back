@@ -70,10 +70,10 @@ def _animal(tenant, code, facility=None):
         name=f"Animal {code}",
         type="bovino",
         breed="Holstein",
-        birth_date=date(2020, 1, 15),
+        birth_date=date(2021, 3, 1),
         weight_kg=Decimal("500.00"),
         location="establo",
-        purchase_price=Decimal("1000.00"),
+        purchase_price=Decimal("1500000.00"),
         facility=facility,
     )
 

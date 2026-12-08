@@ -25,6 +25,7 @@ from accounts.serializers import CustomTokenObtainPairSerializer
 from accounts.services import SESSION_VERSION_CLAIM, generate_tokens_for_user
 from core.models import Tenant
 from notifications.authentication import JWTAuthenticationWithUser
+from tests.auth_helpers import refresh_of, tokens_of
 
 LOGIN_URL = "/api/v1/auth/login/"
 REFRESH_URL = "/api/v1/auth/refresh/"
@@ -68,7 +69,7 @@ def _login(email, password=OLD_PW):
     """Una sesión como la abre un dispositivo: el par que entrega el login."""
     resp = APIClient().post(LOGIN_URL, {"email": email, "password": password}, format="json")
     assert resp.status_code == 200, resp.data
-    return resp.data
+    return tokens_of(resp)
 
 
 def _api(access):
@@ -202,7 +203,7 @@ def test_change_keeps_this_device_and_closes_the_others(user):
 
     assert resp.status_code == 200
     assert resp.data["detail"] == "Contraseña actualizada correctamente."
-    fresh = {"access": resp.data["access"], "refresh": resp.data["refresh"]}
+    fresh = {"access": resp.data["access"], "refresh": refresh_of(resp)}
     # El dispositivo que hizo el cambio sigue dentro con el par de la respuesta...
     _assert_session_open(fresh)
     assert _api(fresh["access"]).post(SYNC_URL, {}, format="json").status_code == 200
@@ -216,11 +217,11 @@ def test_the_returned_pair_keeps_refreshing(user):
     su refresh rota y el par rotado también sirve."""
     resp = _change(_login(user.email)["access"])
 
-    rotated = _refresh(resp.data["refresh"])
+    rotated = _refresh(refresh_of(resp))
 
     assert rotated.status_code == 200
     _assert_session_open(rotated.data)
-    assert _refresh(rotated.data["refresh"]).status_code == 200
+    assert _refresh(refresh_of(rotated)).status_code == 200
 
 
 def test_change_does_not_touch_other_users_of_the_tenant(user, teammate):
@@ -314,7 +315,7 @@ def test_tokens_minted_in_the_same_second_are_told_apart(user):
     with patch("rest_framework_simplejwt.tokens.aware_utcnow", return_value=frozen):
         before = _login(user.email)
         resp = _change(before["access"])
-        after = resp.data
+        after = tokens_of(resp)
 
         assert AccessToken(before["access"])["iat"] == AccessToken(after["access"])["iat"]
         assert RefreshToken(before["refresh"])["iat"] == RefreshToken(after["refresh"])["iat"]
@@ -324,8 +325,8 @@ def test_tokens_minted_in_the_same_second_are_told_apart(user):
 
 def test_every_issued_token_carries_the_session_version(user):
     login = _login(user.email)
-    rotated = _refresh(login["refresh"]).data
-    changed = _change(rotated["access"]).data
+    rotated = tokens_of(_refresh(login["refresh"]))
+    changed = tokens_of(_change(rotated["access"]))
 
     for pair, expected in ((login, 0), (rotated, 0), (changed, 1)):
         assert AccessToken(pair["access"])[SESSION_VERSION_CLAIM] == expected
@@ -350,7 +351,7 @@ def test_a_session_older_than_the_claim_works_until_the_first_change(user):
 
     _reset(user)
 
-    _assert_session_closed(rotated.data)
+    _assert_session_closed(tokens_of(rotated))
 
 
 def test_the_session_check_costs_no_extra_query(user, django_assert_num_queries):

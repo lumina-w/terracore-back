@@ -21,12 +21,12 @@ jobs:
   # el escaneo por defecto de GitHub no corta nada. bandit (SAST del código
   # propio) es informativo: el check queda en verde aunque encuentre algo, de
   # eso se encarga la revisión humana. Tests, migraciones y entornos virtuales
-  # quedan fuera de bandit. Lógica en lumina-w/agents
+  # quedan fuera de bandit. Lógica en lumina-w/engineering-standards
   # (shared-security-audit-python.yml).
   audit:
-    uses: lumina-w/agents/.github/workflows/shared-security-audit-python.yml@v4
+    uses: lumina-w/engineering-standards/.github/workflows/shared-security-audit-python.yml@v1.13.0
     with:
-      runner-label: '["self-hosted", "build", "lumina-w"]'
+      runner-label: ubuntu-latest
       python-version: "3.14"
       working-directory: backend
       requirements-file: requirements/base.txt

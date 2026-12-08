@@ -103,3 +103,7 @@ The product-wide roadmap, with the full description of each item, lives in
   cap, is a product decision still open.
 - **The Alerts tab, the Panel and `?expired=true` still count records of deleted or exited animals.**
   Only the reminders leave them out (`Animal.in_herd_q`). Aligning the listing is a visible change.
+
+## Planned: shared product catalog
+
+- Integrate TerraCore with the central product catalog once its service and ownership are defined. Keep published plan prices, billing intervals, limits and feature availability aligned with backend enforcement and Wompi charges; isolate environments and verify prices server-side at checkout. Define secure publication, outage and stale-data behavior, rollback and auditability before implementation.

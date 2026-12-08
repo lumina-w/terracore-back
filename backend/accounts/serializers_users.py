@@ -87,6 +87,7 @@ class UserListSerializer(AvatarUrlMixin, serializers.ModelSerializer):
             "position",
             "documento_tipo",
             "documento",
+            "notes",
             "company_direction",
             "avatar",
             "is_active",
@@ -135,6 +136,8 @@ class UserCreateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
             "position",
             "documento_tipo",
             "documento",
+            "is_active",
+            "notes",
             "date_joined",
         ]
         extra_kwargs = {
@@ -144,6 +147,8 @@ class UserCreateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
             "position": {"required": True, "allow_blank": False},
             "documento_tipo": {"required": True, "allow_blank": False},
             "documento": {"required": True, "allow_blank": False},
+            "is_active": {"required": False},
+            "notes": {"required": False, "allow_blank": True},
             "date_joined": {"required": False},
         }
 
@@ -183,6 +188,7 @@ class UserUpdateSerializer(ProfileFieldsMixin, serializers.ModelSerializer):
             "documento_tipo",
             "documento",
             "is_active",
+            "notes",
         ]
 
     def validate_role(self, value):
@@ -278,6 +284,7 @@ class MeSerializer(ProfileFieldsMixin, AvatarUrlMixin, serializers.ModelSerializ
             "position",
             "documento_tipo",
             "documento",
+            "notes",
             "company_direction",
             "avatar",
             "is_active",

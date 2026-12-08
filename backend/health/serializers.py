@@ -391,6 +391,26 @@ class VaccineRecordSerializer(RequiredFieldsOnCreateMixin, serializers.ModelSeri
             except ValidationError as exc:
                 raise serializers.ValidationError(exc.detail) from None
         self._validate_location(data)
+        animal = data.get("animal", getattr(self.instance, "animal", None))
+        event_facility = data.get("facility_id", getattr(self.instance, "facility_id", None))
+        if self.instance is None or any(
+            k in data for k in ("animal", "facility_id", "supply_used", "dose_supply")
+        ):
+            if event_facility is None and animal is not None:
+                event_facility = animal.facility_id
+            ensure_facility_permitted(
+                self.context["request"].user, event_facility, allow_unassigned=False
+            )
+            for field in ("supply_used", "dose_supply"):
+                supply = data.get(field, getattr(self.instance, field, None))
+                if (
+                    supply is not None
+                    and supply.facility_id is not None
+                    and supply.facility_id != event_facility
+                ):
+                    raise serializers.ValidationError(
+                        {field: "El insumo debe pertenecer a la misma sede."}
+                    )
         supply_used = data.get("supply_used")
         quantity_used = data.get("quantity_used")
         if supply_used and not quantity_used:

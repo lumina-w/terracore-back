@@ -20,7 +20,7 @@ Staging: **https://stg.terracoreapp.co**, en el mismo VPS. Su nginx publica `205
 | Caché | Redis 7, el mismo de Celery en otra base de datos (`RedisCache` de Django): contadores de throttling comunes a todos los workers |
 | Scheduler | Celery Beat (`django_celery_beat`, tareas de billing: las diarias y `poll_pending_payments` cada 10 min) + `django-apscheduler` (`manage.py runscheduler`) |
 | Containers | Docker, Docker Compose |
-| CI/CD | GitHub Actions (pytest + pip-audit + deploy SSH a Hostinger) |
+| CI/CD | GitHub Actions (pytest + pip-audit; deploy from the `terracore-vps` runner on the VPS) |
 
 ## Multitenancy
 
@@ -50,7 +50,7 @@ expone: el cliente lo lee en `GET /api/v1/billing/status/`.
 Los topes de usuarios y sedes viven en `core/plan_limits.py` (Semilla 5/1, Profesional 10/5,
 Enterprise sin tope); al superarlos la respuesta es `400` con `code: "plan_limit_reached"`,
 `resource` y `next_plan`, y `GET /billing/status/` los publica en `limits` junto con
-`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante).
+`tools_enabled`. El JWT dura 24 h (access) y 180 días (refresh con rotación y blacklist: cada refresh entrega uno nuevo de 180 días, sesión deslizante). The refresh token only travels as the HttpOnly cookie `tc_refresh` (`accounts/cookies.py`); a cookie-based `refresh/` or `logout/` needs the `X-TerraCore-Auth: 1` header (`docs/API.md § Refresh token cookie`).
 
 No existe un plan `trial`. Un tenant en prueba se gatea por el plan que está probando;
 que esté en prueba lo dicen `Tenant.trial_ends_at`/`billing_status`. Toda prueba tiene fecha
@@ -232,7 +232,7 @@ resume ni se cuenta, sale una por registro.
 
 `CACHES["default"]` (`config/settings/base.py`) es Redis con el backend de Django
 (`django.core.cache.backends.redis.RedisCache`, sin `django-redis`). Ahí viven los contadores de
-`ScopedRateThrottle` (los `throttle_scope` de `accounts/views.py` y `billing/views.py`) y el de
+`ScopedRateThrottle` (including auth, billing, import, export, sync, bulk and report scopes) y el de
 reenvíos por correo de `ResendConfirmationView`: son uno solo para los workers de gunicorn y
 sobreviven a un deploy. Antes no había `CACHES`, Django usaba una caché por proceso y cada worker
 contaba por su lado.
@@ -256,10 +256,10 @@ contaba por su lado.
 - **Sin Redis**: `test.py` (y `ci.py`) usan `LocMemCache` siempre, y `local.py` también salvo
   que se defina `CACHE_URL`.
 - **Redis caído**: un endpoint con `throttle_scope` responde `500` con el contrato de errores
-  (`detail`, sin traza; el error queda en el log con `logger.exception`) y la vista no se ejecuta:
+  (`detail`, sin traza; the log records the exception type without its message) y la vista no se ejecuta:
   falla cerrado. Tarda como mucho los timeouts de `OPTIONS` (2 s de conexión, 2 s de lectura) y se
-  recupera solo cuando Redis vuelve. Los endpoints sin `throttle_scope` (los de negocio,
-  `/health/`, `refresh`) no tocan la caché.
+  recupera solo cuando Redis vuelve. Endpoints without `throttle_scope`, including
+  `/health/` and `refresh`, do not access the cache.
 
 Un uso nuevo de `django.core.cache` queda en Redis y hace que su endpoint dependa de él: no lo
 metas en un endpoint de negocio sin decidir qué pasa cuando Redis no responde. Detalle en
@@ -335,8 +335,8 @@ anteriores (`huevo`, `miel`...) se aceptan al escribir (`LEGACY_TYPES`).
 - **Existencias**: `status` es derivado (`refresh_batch_status`): `agotado` cuando
   `finance.ledger.available_quantity` (cantidad menos ventas y salidas, más ajustes) llega a 0,
   `anulado` con `voided_at`. Las salidas y ajustes son `BatchMovement` (`record_batch_movement`;
-  una venta es un `finance.Sale`). Anular (`void_batch`) devuelve los insumos y se niega con ventas o
-  gastos vinculados; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
+  una venta es un `finance.Sale`). Ningún camino deja el saldo bajo 0: tampoco borrar un ajuste positivo ya usado (`ensure_movement_deletable`) ni bajar la cantidad del lote (`ensure_batch_quantity_fits`). Anular (`void_batch`, y por `/sync/` un update con `voided_at`) borra sus ventas
+  y gastos vinculados con sus pagos y devuelve los insumos; un lote anulado no se edita y borrarlo no devuelve nada otra vez.
 - **Costo aplicado**: al consumir, cada línea de `supplies_used` guarda el `unit_cost` del insumo
   (`stamp_applied_costs`) y el `StockMovement` lo guarda en `applied_unit_cost` con su `batch`.
   `finance.services._supplies_cost` usa ese valor congelado primero.
@@ -466,7 +466,7 @@ la cuenta sin constancia a propósito (la invitación). En los tests, `conftest.
 
 ```
 backend/
-  core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit, validators
+  core/          # Tenant model, TenantMiddleware, TenantManager, permissions, audit (AuditEvent: append-only trail with IP, `log_action`), validators
   accounts/      # User, PasswordResetToken, EmailConfirmationToken, LoginLocation, VerificationRequest; auth + user management, foto de perfil (avatar.py), verificación (verification.py)
   animals/       # Animal, AnimalLocation (historial de ubicaciones)
   crops/         # Crop; mismo patrón que animals/ (código único entre los vigentes del tenant, borrado suave, import CSV)
@@ -489,9 +489,12 @@ backend/
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
   docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
+  CONTRIBUTING.md     # branches, commits and checks (the "Branches and commits" section is copied from engineering-standards)
+  renovate.json       # Renovate: engineering-standards preset + pip-compile + repo-specific version caps
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
-  deploy.sh           # production deploy script, run over SSH by the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then SSH deploy by digest), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml (every 12h, deletes branches of PRs merged into `dev`), automerge-dev.yml (arms squash auto-merge on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
+  deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v5`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass, as the `lumina-w-automerge` App), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/engineering-standards` workflows at `@v1.0.1`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, as the `lumina-w-automerge` App; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -503,9 +506,9 @@ Environment correspondiente.
 
 | Workflow | Job con `environment:` | Environment | Llave SSH | Runner |
 |---|---|---|---|---|
-| `cd-staging.yml` | `deploy` | `staging` | `HOSTINGER_SSH_KEY_STG` | `ubuntu-latest` (hosted) |
-| `cd-production.yml` | `deploy` | `production` | `HOSTINGER_SSH_KEY` | `ubuntu-latest` (hosted) |
-| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[self-hosted, terracore-vps]` |
+| `cd-staging.yml` | `deploy` | `staging` | ninguna | `[terracore-vps]` |
+| `cd-production.yml` | `deploy` | `production` | ninguna | `[terracore-vps]` |
+| `deploy-on-dispatch.yml` | `deploy` | `${{ needs.validate.outputs.environment }}` | ninguna | `[terracore-vps]` |
 
 `deploy-on-dispatch.yml` corre en un runner self-hosted registrado en el propio VPS
 (usuario de sistema `gh-runner`, en el grupo `docker`) en vez de en un runner hosted de
@@ -514,20 +517,29 @@ IP de proveedores cloud (Azure, donde corren los runners hosted), sin ninguna re
 ni en el firewall del propio VPS ni en el panel de Hostinger — así que un runner hosted nunca
 lograba conectar (`dial tcp ...: i/o timeout`, reproducible al 100%). El runner self-hosted
 solo necesita salida hacia github.com, no conexión entrante, así que evita el problema por
-completo. `cd-staging.yml`/`cd-production.yml` siguen en `ubuntu-latest` con SSH porque
-corren sobre el propio checkout del repo (no reciben un `client_payload` externo) y no se han
-migrado.
+completo. Since 2026-12-04 `terracore-vps` is an organization-level runner in the runner group
+`terracore-deploy` (systemd unit `actions.runner.lumina-w.terracore-vps.service`, same user and
+directory, `/home/gh-runner/actions-runner`), which admits only `deploy-on-dispatch.yml` on `dev`,
+`stg` and `main`, `cd-staging.yml` on `stg` and `cd-production.yml` on `main`: see
+`docs/runner-standard.md` in `lumina-w/engineering-standards`.
+The `deploy` job of `cd-staging.yml`/`cd-production.yml` runs there too, but `gh-runner` cannot
+write the checkouts (they belong to `deploy`): it runs only
+`sudo -n -u deploy /usr/local/sbin/terracore-deploy <stg|prod> <sha> <digest>`
+(`deploy/runner/terracore-deploy`, allowed by `deploy/runner/sudoers`). The entry point refuses a
+commit that is not on `origin/stg` / `origin/main`, resets the checkout to it and runs
+`deploy-stg.sh` / `deploy.sh` with the digest. Install steps in `docs/DEPLOYMENT.md § Deploy runner`.
+Their `test` and `image` jobs stay on `ubuntu-latest`.
 
 **`gh-runner` en el grupo `docker` equivale a acceso root sobre el VPS** (Docker no aísla al
-usuario que puede hablarle sin sudo). Por eso el runner `terracore-vps` va **solo** en el job
-`deploy` de `deploy-on-dispatch.yml`, que únicamente dispara el propio `repository_dispatch`
+usuario que puede hablarle sin sudo). Por eso el runner `terracore-vps` va **solo** en los jobs
+`deploy` de `deploy-on-dispatch.yml` (que únicamente dispara el propio `repository_dispatch`
 de terracore-front o un `workflow_dispatch` manual de alguien con acceso de escritura a este
-repo. Nunca lo pongas en `ci.yml` ni en ningún job que corra sobre `pull_request`: un PR
+repo) y de `cd-staging.yml`/`cd-production.yml` (push a `stg`/`main`). Nunca lo pongas en `ci.yml` ni en ningún job que corra sobre `pull_request`: un PR
 externo con ese runner ganaría control del VPS de producción.
 
-Staging y producción siguen usando llaves distintas en los otros dos workflows:
-`HOSTINGER_SSH_KEY_STG` para staging y `HOSTINGER_SSH_KEY` para producción. Ambas son
-secrets de Actions a nivel de repo.
+No workflow uses SSH anymore. The repo secrets `HOSTINGER_SSH_KEY_STG` and `HOSTINGER_SSH_KEY`
+are unused and wait for the owner to delete them, with their keys in
+`~deploy/.ssh/authorized_keys`, once a staging and a production deploy have gone through the runner.
 
 `deploy-on-dispatch.yml` está partido en dos jobs porque `environment:` no admite
 expresiones que dependan de pasos del propio job — el valor tiene que venir de `needs`:
@@ -546,45 +558,34 @@ expresiones que dependan de pasos del propio job — el valor tiene que venir de
   un dispatch del front y un push directo a `stg`/`main` nunca corran a la vez contra la
   misma ruta del VPS.
 
-`cd-staging.yml`/`cd-production.yml` siguen corriendo antes un step **SSH key fingerprint
-(diagnóstico)** que imprime solo el fingerprint SHA256 (`ssh-keygen -lf`) de la llave que ese
-run va a usar, nunca la llave — útil cuando un deploy por SSH falla por auth. No aplica a
-`deploy-on-dispatch.yml`, que ya no usa SSH.
-
 `ci.yml` no despliega ni publica imagen, solo hace un build de comprobación, así que no hay
 Environment ni llave SSH que declarar ahí. La imagen del backend la construye, escanea (Trivy)
 y publica en GHCR el job `image` de `cd-staging.yml` / `cd-production.yml` (tag `stg-<sha>` /
 `main-<sha>`), sin `environment:` porque el build no usa secrets. El job `deploy` baja esa imagen
-en el VPS por digest: SSH a `deploy-stg.sh <digest>` / `deploy.sh <digest>`, con el checkout
+en el VPS por digest: `terracore-deploy` corre `deploy-stg.sh <digest>` / `deploy.sh <digest>`, con el checkout
 fijado al commit del build (`DEPLOY_SHA`). Los scripts registran el digest en
 `BACK_IMAGE_TAG_STG` (`.env.stg`) / `BACK_IMAGE_TAG` (`.env`) solo después de migrar, y el VPS
 ya no construye la imagen de la app (solo nginx). El usuario `deploy` del VPS necesita
 `docker login ghcr.io` con un token de solo lectura de paquetes.
+`gh-runner` no guarda ningún login: `deploy-on-dispatch.yml` entra a GHCR con el
+`GITHUB_TOKEN` del job (`packages: read`) en un `DOCKER_CONFIG` temporal y lo borra al final, así
+que el paquete `terracore-front` tiene que dar acceso Read a los Actions de `terracore-back`.
 El check `ci / Docker build (backend)` construye `web` y `nginx` con `backend/docker-compose.ci.yml`
 (solo CI, inputs `compose-file` / `compose-services` de `ci.yml`): los compose de stg y prod ya no
 tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 
-## CI — runner efímero `[self-hosted, build, lumina-w]`
+## CI runner: GitHub-hosted `ubuntu-latest`
 
-Los jobs de CI/automatización corren en runners JIT efímeros de la org `lumina-w` sobre el
-build VPS (VPS A): un listener (`gha-listener-lumina-w.service`, usuario de sistema
-`gha-runner`, Docker rootless) registra un runner de un solo uso por job dentro de un
-contenedor `--rm` sin volúmenes, sin el socket de Docker del host y con `cap-drop ALL` +
-`no-new-privileges`. Un job a la vez: los jobs de todos los repos de la org hacen fila. No es
-el runner `terracore-vps` del VPS de producción (ese solo va en `deploy-on-dispatch.yml`).
+Los jobs de CI y automatización de este repo (y de todos los repos de apps, `*-back` y `*-front`)
+corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/engineering-standards` lo
+reciben con `runner-label: ubuntu-latest`. Solo los repos `*-docs` y `*-page` siguen en el runner
+efímero de la org `[self-hosted, build, lumina-w]`, que corre un job a la vez para toda la org:
+un job de app ahí haría fila detrás de ellos (y se bloquea cuando un job espera checks que
+necesitan el mismo runner).
 
-Los workflows compartidos de `lumina-w/agents` reciben el runner por su input
-`runner-label: '["self-hosted", "build", "lumina-w"]'`.
-
-| Migrado a `[self-hosted, build, lumina-w]` | Sigue en `ubuntu-latest` | Por qué |
-|---|---|---|
-| `ci.yml` → `gitleaks`; `commit-lint.yml`; `promote-dev-to-stg.yml`; `automerge-dev.yml`, `delete-merged-branches.yml`, `claude.yml` | `ci.yml` → `lint-and-test`; `cd-*.yml` → `test` | Usan `services:` (Postgres) y el runner efímero no tiene daemon Docker |
-| | `cd-*.yml` → `image` | Construye la imagen de la app: necesita daemon Docker |
-| `codeql.yml`, `security.yml`, `pr-title.yml`, `validate-pr-base.yml` | `ci.yml` → `docker-build` | Build de imagen: pendiente del diseño con kaniko (build sin daemon Docker) |
-| `deploy-on-dispatch.yml` → `validate` | `cd-*.yml` → `deploy` | Llevan las llaves SSH de producción/staging; no se mueven al build VPS sin decisión explícita |
-
-Un job nuevo solo puede ir al runner efímero si no necesita Docker (`services:`,
-`container:`, actions que hacen `docker run`, builds de imagen) ni `sudo`/`apt-get`.
+The only exception is the `deploy` job of `deploy-on-dispatch.yml`, `cd-staging.yml` and
+`cd-production.yml`, which runs on `terracore-vps` (the production VPS runner) because it deploys
+on that VPS; every other job of those workflows runs on `ubuntu-latest`.
 
 ## Convención de Branches
 
@@ -594,22 +595,30 @@ head `dev`, base `main` only accepts head `stg`, and any base other than `dev`/`
 fails. With base `dev` it accepts any head branch name.
 
 La default branch del repo es `dev` (GitHub settings, no está en el repo). No es cosmético:
-Dependabot lee `.github/dependabot.yml` de la default branch y abre sus PRs contra ella, así
-que con `dev` por defecto sus PRs nacen con base válida. Cambiarla a `main` volvería a abrirlos
-contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `stg`.
+Renovate (y Dependabot mientras exista `.github/dependabot.yml`) lee su configuración de la
+default branch y abre sus PRs contra ella, así que con `dev` por defecto sus PRs nacen con base
+válida. Cambiarla a `main` volvería a abrirlos contra `main`, donde `validate-pr-base.yml` los
+rechaza porque el head no es `stg`.
+
+Las dependencias las actualiza Renovate con `renovate.json` (raíz): el preset de
+`lumina-w/engineering-standards` más el manager `pip-compile` sobre
+`backend/requirements/{base,dev}.txt` (recompila con hashes desde el comando del encabezado) y
+los topes del repo: Django `<6.1` (django-celery-beat 2.9.0), `redis` `<9` (kombu) y sin subir
+mayor ni menor de la imagen `python`. Un tope nuevo va en `packageRules` con su motivo.
 
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
 `validate-base / PR base must follow dev -> stg -> main`, `ci / Lint & test (pytest)`, `ci / Docker build (backend)`,
 `ci / gate`, `gitleaks / Secret scan (gitleaks)`. Since `ci.yml`'s `ci` job calls
-`lumina-w/agents`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
+`lumina-w/engineering-standards`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
 `<job name>`; a required-checks list still carrying the pre-migration bare names never
 resolves. `gate` needs every job in that reusable workflow, so it is the one to actually mark
-required once `lumina-w/agents`' repo-sync workflow manages this list (see `rules/flow.json` in
+required once `lumina-w/engineering-standards`' repo-sync workflow manages this list (see `rules/flow.json` in
 `@lumina-w/dev-standards`); the two others are kept required here in the meantime, since that
 workflow does not exist yet. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
-pip-audit are informational and never required. The `pytest` check comes from the CD workflows
-(push only), not from PRs: never mark it as required.
+pip-audit are informational and never required. Since `ci.yml` sets `test-image-target: dev`,
+lint and tests run in `ci / Lint & test (in image)` and `ci / Lint & test (pytest)` reports as
+skipped; `ci / gate` covers both. The CD workflows no longer run pytest.
 
 Since nobody can push to `dev`, bring `stg`/`main` back into `dev` through a temporary branch
 cut from `dev` with them merged in, opened as a PR against `dev`.
@@ -651,6 +660,7 @@ es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas
 | Migraciones pendientes | `python manage.py makemigrations --check --dry-run` |
 | Dev server | `make dev` |
 | Auditoría de dependencias | `pip-audit --requirement requirements/base.txt --strict` |
+| Lockfiles | `pip-compile --allow-unsafe --generate-hashes --strip-extras --output-file=base.txt base.in` (y lo mismo con `dev.in` → `dev.txt`), desde `backend/requirements/` con Python 3.14 |
 
 No hay typecheck configurado (sin mypy/django-stubs en `requirements/`) — `ruff` + el
 Django system check cubren ese rol. No inventes un paso de typecheck que no existe.
@@ -695,7 +705,7 @@ return Response({"detail": "Stock insuficiente.", "available": 5.0, "requested":
 - ✅ "tienes", "debes", "inicia", "revisa"
 - ❌ "tenés", "debés", "iniciá", "revisá"
 
-**`logger.exception` obligatorio** en todo `except` que no re-lance la excepción.
+**Logging:** handled exceptions are logged without tracebacks when they may contain credentials or provider responses.
 
 **Restricción de plan**: `ModuleNotAvailableError` (`core/permissions.py`) sale como `403` con el
 motivo en `detail` y, al mismo nivel, `code: "module_not_available"`, `current_plan`,
@@ -721,6 +731,8 @@ de Django) y dejan la página HTML de Django en `/lw-console/` y `/console/`. So
    `/api/v1/schema/`, `/api/v1/docs/` y `/api/v1/redoc/` no son públicas: exigen
    `is_staff` (`SERVE_PERMISSIONS` en `SPECTACULAR_SETTINGS`), por JWT o por la sesión
    de `/lw-console/`. Un admin de tenant (`role=admin`) no es `is_staff` y recibe 403.
+   Swagger UI and ReDoc assets are self-hosted (`drf-spectacular-sidecar`, no CDN), and
+   `/internal/` routes never appear in the served schema (`core/openapi.py`).
 3. Permisos por rol en cada ViewSet — `IsAdminRole`, `IsOperatorOrAbove`, `IsSafeMethodOnly` en `core/permissions.py` ✅
 4. Nunca exponer stack traces en respuestas de producción
 5. HTTPS obligatorio — no aceptar HTTP en producción
@@ -760,8 +772,8 @@ Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch 
 - Modificar modelos sin migración
 - Eliminar campos existentes sin instrucción explícita
 - Cambiar la estrategia de multitenancy
-- Instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto;
-  `local.txt` solo hace `-r base.txt`)
+- Instalar dependencias sin declararlas en `backend/requirements/base.in` (runtime) o `dev.in`
+  (tests y tooling) y recompilar los lockfiles con hashes (`base.txt`, `dev.txt`)
 - Escribir lógica de negocio en views ni en serializers
 - Crear endpoints que omitan el filtro de `tenant_id`
 

@@ -88,4 +88,4 @@ class Command(BaseCommand):
                 Company.objects.create(tenant=tenant, owner=owner, nombre_legal=TENANT_NAME)
                 self.stdout.write("  Company created for the demo tenant.")
 
-        self.stdout.write(self.style.SUCCESS(f"Demo users ready. Password: {password}"))
+        self.stdout.write(self.style.SUCCESS("Demo users ready."))
