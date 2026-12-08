@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Payment, PaymentMethod
+from billing.models import Payment, PaymentMethod
 
 
 class PaymentMethodSerializer(serializers.ModelSerializer):

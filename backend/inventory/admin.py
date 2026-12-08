@@ -1,8 +1,7 @@
 from django.contrib import admin
 
 from core.admin_mixins import ReadOnlyModelAdmin
-
-from .models import Supply, Tool
+from inventory.models import Supply, Tool
 
 
 @admin.register(Supply)

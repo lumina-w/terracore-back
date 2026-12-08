@@ -14,10 +14,9 @@ from core.fields import (
 from core.validators import validate_not_future
 from crops.models import Crop
 from facilities.services import ensure_facility_permitted
-
-from .catalog import AGRICOLA, PECUARIA, type_branch
-from .models import LEGACY_TYPES, BatchMovement, ProductionBatch
-from .services import stamp_applied_costs, validate_batch_origin
+from production.catalog import AGRICOLA, PECUARIA, type_branch
+from production.models import LEGACY_TYPES, BatchMovement, ProductionBatch
+from production.services import stamp_applied_costs, validate_batch_origin
 
 User = get_user_model()
 

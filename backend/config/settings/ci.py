@@ -9,8 +9,8 @@ CI uses this module instead, pointed at the `postgres` service container. Local
 defaults are untouched — `pytest` with no settings override still runs on SQLite.
 """
 
-from . import base
-from .test import *  # noqa: F401, F403
+from config.settings import base
+from config.settings.test import *  # noqa: F401, F403
 
 # Undo the SQLite override from test.py. base.DATABASES reads DB_* from the
 # environment, which is what the CI workflow provides.

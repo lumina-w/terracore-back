@@ -248,7 +248,7 @@ def notify_admins(
     trabaja solo, o el único admin, no veía en su actividad ni en su historial
     nada de lo que hacía. Las copias comparten `event_id`.
     """
-    from .services import dispatch_webpush, dispatch_whatsapp, event_recipients
+    from notifications.services import dispatch_webpush, dispatch_whatsapp, event_recipients
 
     recipients = {u.pk: u for u in event_recipients(tenant, facility_id)}
     if actor is not None and include_actor and getattr(actor, "tenant_id", None) == tenant.pk:

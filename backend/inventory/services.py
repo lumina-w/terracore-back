@@ -8,8 +8,7 @@ from rest_framework.exceptions import ErrorDetail, PermissionDenied, ValidationE
 
 from core.audit import log_action
 from facilities.services import resolve_facility, scope_to_permitted_facilities
-
-from .models import StockMovement, Supply, Tool, ToolMaintenance
+from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
 
 # Un operario solo corrige (edita, borra o invierte) sus propios movimientos y
 # solo durante esta ventana. El admin no tiene límite.

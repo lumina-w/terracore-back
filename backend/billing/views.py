@@ -9,14 +9,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from billing import services, wompi_service
+from billing.models import Payment, PaymentMethod
+from billing.serializers import PaymentMethodSerializer, PaymentSerializer
 from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
-
-from . import services, wompi_service
-from .models import Payment, PaymentMethod
-from .serializers import PaymentMethodSerializer, PaymentSerializer
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 # Roadmap (terracore-back)
 
-Last updated: 2026-11-17
+Last updated: 2026-12-07
 
 Items for this repo, from the product owner's decisions of 2026-10-03.
 The product-wide roadmap, with the full description of each item, lives in
@@ -110,6 +110,14 @@ The product-wide roadmap, with the full description of each item, lives in
   `WebPushSubscription` (`notifications` migration `0010_webpush_notifications`), endpoints
   `POST /api/v1/notifications/webpush/subscribe/` and `POST /api/v1/notifications/webpush/unsubscribe/`, and Celery
   task `notifications.tasks.send_webpush_notification` (prunes `404`/`410` subscriptions and retries `429`/`5xx`).
+
+## Done (2026-12-07, refactor/adopt-path-standard)
+
+- **Path standard of engineering-standards adopted.** `.github/workflows/paths.yml` calls
+  `shared-no-parent-paths.yml` on every PR. Python imports are absolute from the Django root (`backend/`) and ruff
+  bans relative ones (`TID`, `ban-relative-imports = "all"` in `pyproject.toml`). `backend/Makefile` reads `.env`
+  from `$(dir $(CURDIR))` and `deploy/tests/runner/terracore-deploy.test.sh` derives its root from its own
+  directory. Test inputs that climb out of a directory carry an `allow-parent-path` comment.
 
 ## Pending
 

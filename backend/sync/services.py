@@ -53,8 +53,7 @@ from production.services import (
     return_batch_supplies,
     settle_batch_supplies,
 )
-
-from .serializers import (
+from sync.serializers import (
     AnimalSyncSerializer,
     AnimalSyncWriteSerializer,
     BatchMovementSyncSerializer,

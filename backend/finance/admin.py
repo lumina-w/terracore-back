@@ -1,8 +1,7 @@
 from django.contrib import admin
 
 from core.admin_mixins import ReadOnlyModelAdmin
-
-from .models import (
+from finance.models import (
     FinancialStatement,
     LossRecord,
     LoteCost,
