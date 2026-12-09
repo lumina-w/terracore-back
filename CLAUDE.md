@@ -488,7 +488,7 @@ backend/
 ```
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
-  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), roadmap.md (pendientes)
   CONTRIBUTING.md     # branches, commits and checks (the "Branches and commits" section is copied from engineering-standards)
   renovate.json       # Renovate: engineering-standards preset + pip-compile + repo-specific version caps
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
