@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-ci-django.yml@v1.15.8
+    uses: lumina-w/engineering-standards/.github/workflows/shared-ci-django.yml@v2.1.0
     with:
       # docker-compose.prod.yml / docker-compose.stg.yml run the image CD pushes to GHCR
       # and have no build section. The check builds the same Dockerfiles through this
@@ -32,7 +32,7 @@ jobs:
       timeout-minutes-test: 35
 
   gitleaks:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-gitleaks.yml@v1.15.8
+    uses: lumina-w/engineering-standards/.github/workflows/shared-gitleaks.yml@v2.1.0
     # gitleaks-action lists the PR's commits to scan only the diff, which
     # needs pull-requests: read. GITLEAKS_LICENSE has to exist in both the
     # Actions and the Dependabot secret stores (see shared-gitleaks.yml).
