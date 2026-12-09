@@ -5,7 +5,7 @@ from commercial import views
 urlpatterns = [
     path("meta", views.MetaView.as_view()),
     path("health", views.HealthView.as_view()),
-    path("profile", views.NotSupportedView.as_view()),
+    path("profile", views.ProfileView.as_view()),
     path("accounts", views.AccountListView.as_view()),
     path("accounts/<str:account_id>", views.AccountDetailView.as_view()),
     path("plans", views.PlanListView.as_view()),

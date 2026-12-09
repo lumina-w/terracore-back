@@ -43,6 +43,7 @@ from commercial.selectors import (
 )
 from commercial.services.activity import EVENT_RETENTION_DAYS
 from commercial.services.outbox import committed_watermark
+from commercial.services.profile import build_profile, product_slug
 from commercial.snapshots import (
     ACTIVE,
     DELETED,
@@ -54,7 +55,7 @@ from commercial.snapshots import (
 
 CONTRACT_VERSION = "1.1.0"
 STANDARD_VERSION = "1.3.0"
-CAPABILITIES = ["accounts", "events", "activity", "plans", "subscriptions", "payments"]
+CAPABILITIES = ["accounts", "events", "activity", "profile", "plans", "subscriptions", "payments"]
 STATEMENT_TIMEOUT_MS = 5000
 MAX_LIMIT = 500
 
@@ -115,11 +116,6 @@ def _date(request: Request, name: str) -> date:
 
 def _page(next_cursor: str | None, has_more: bool) -> dict[str, Any]:
     return {"next_cursor": next_cursor, "has_more": has_more}
-
-
-def product_slug() -> str:
-    """Contract `product` identifier, the first part of the `<product>:<env>` audience."""
-    return str(settings.INTERNAL_COMMERCIAL_AUDIENCE).split(":", 1)[0]
 
 
 class InternalView(APIView):
@@ -270,13 +266,13 @@ class UnknownPathView(InternalView):
         raise InternalProblem(404, "not_found")
 
 
-class NotSupportedView(InternalView):
-    """The commercial profile: TerraCore has no catalog records yet."""
-
-    required_scope = None
+class ProfileView(InternalView):
+    """Commercial profile built from the catalog records Lúmina OS edits."""
 
     def get(self, request: Request) -> Response:
-        raise InternalProblem(404, "capability_not_supported")
+        body = build_profile()
+        self.record_count = 1
+        return Response(body)
 
 
 def _filter(request: Request, name: str, allowed: set[str]) -> str | None:

@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "sync",
     "console",
     "commercial",
+    "catalog",
     "drf_spectacular",
     "drf_spectacular_sidecar",
     "django_apscheduler",
@@ -153,6 +154,7 @@ REST_FRAMEWORK = {
         "bulk_operation": "30/hour",
         "costly_read": "120/min",
         "internal": "120/min",
+        "public_catalog": "300/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -481,3 +483,19 @@ INTERNAL_COMMERCIAL_EDGE = config("INTERNAL_COMMERCIAL_EDGE", default="private-n
 CF_ACCESS_TEAM_DOMAIN = config("CF_ACCESS_TEAM_DOMAIN", default="")
 CF_ACCESS_AUD = config("CF_ACCESS_AUD", default="")
 INTERNAL_COMMERCIAL_HASH_KEY = config("INTERNAL_COMMERCIAL_HASH_KEY", default="") or SECRET_KEY
+
+# Product catalog (`catalog` app): public read at /api/v1/public/ for the landing,
+# the guide and the app, and /internal/catalog/v1/ for Lúmina OS to edit it, with
+# the same service JWT and network check as the commercial API. The values below
+# only fill the product record when it is first created; Lúmina OS edits it after.
+APP_NAME = config("APP_NAME", default="TerraCore")
+SUPPORT_EMAIL = config("SUPPORT_EMAIL", default="contact@luminaw.co")
+CATALOG_PRODUCT_SLUG = config(
+    "CATALOG_PRODUCT_SLUG", default=INTERNAL_COMMERCIAL_AUDIENCE.split(":", 1)[0]
+)
+CATALOG_DOCS_URL = config("CATALOG_DOCS_URL", default="https://docs.terracoreapp.co")
+INTERNAL_CATALOG_API_ENABLED = config("INTERNAL_CATALOG_API_ENABLED", cast=bool, default=False)
+# HTTPS deploy hooks of the static consumers (landing, guide), called once per
+# burst of catalog writes so they rebuild with the new copy.
+CATALOG_REBUILD_WEBHOOK_URLS = config("CATALOG_REBUILD_WEBHOOK_URLS", cast=Csv(), default="")
+CATALOG_REBUILD_DEBOUNCE_SECONDS = 15
