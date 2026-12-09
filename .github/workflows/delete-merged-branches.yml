@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   sweep:
-    uses: lumina-w/engineering-standards/.github/workflows/delete-merged-branches.yml@v1.15.8
+    uses: lumina-w/engineering-standards/.github/workflows/delete-merged-branches.yml@v3.0.1
     with:
       runner-label: ubuntu-latest
       dry_run: ${{ inputs.dry_run || false }}
