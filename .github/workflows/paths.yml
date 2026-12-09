@@ -16,6 +16,6 @@ concurrency:
 
 jobs:
   paths:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-no-parent-paths.yml@v1.15.8
+    uses: lumina-w/engineering-standards/.github/workflows/shared-no-parent-paths.yml@v2.1.0
     with:
       runner-label: ubuntu-latest
