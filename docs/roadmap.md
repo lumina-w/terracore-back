@@ -141,6 +141,7 @@ Read-only audit of this repository against engineering-standards v1.14.1, taken 
 ### 2. Enforcement layers
 
 - [ ] **Layer 1 hooks installed by `setup.sh`**: `package.json` has `@lumina-w/dev-standards: github:lumina-w/dev-standards#v0.6.0` but no `prepare`/`postinstall`; no `.devcontainer/install-standards.sh`. Nothing installs the hooks.
+- [ ] **Local `pre-push` hook runs on the host**: the owner's clone has a hand-written `.git/hooks/pre-push` that activates a host `.venv`, runs `pip install --dry-run`, `ruff` and `black` on the workstation and reaches `pypi.org`, against the container standard (checks run in the `dev` image: `docker compose run --rm -w /workspace web ruff check .`). On 2026-12-09 it blocked a docs-only push in an agent session. Replace it with the standard hooks installed by the devcontainer, or make it call the `dev` image. Depends on: Claude, on the owner's machine.
 - [ ] **Code owner review on dev**: repo-sync log: `code owner review: waiting for a CODEOWNERS that covers /.github/workflows/`. Cause: `.github/CODEOWNERS` is `* @wavival`, not `templates/codeowners/CODEOWNERS`. Copy the template unchanged.
 
 ### 4. Pull request flow into dev
