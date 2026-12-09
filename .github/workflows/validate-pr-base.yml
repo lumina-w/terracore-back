@@ -11,6 +11,6 @@ permissions:
 
 jobs:
   validate-base:
-    uses: lumina-w/engineering-standards/.github/workflows/shared-validate-pr-base.yml@v1.15.8
+    uses: lumina-w/engineering-standards/.github/workflows/shared-validate-pr-base.yml@v3.0.1
     with:
       runner-label: ubuntu-latest
