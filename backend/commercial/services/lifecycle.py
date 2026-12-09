@@ -11,17 +11,25 @@ from typing import Any
 from django.utils import timezone
 
 from billing.models import Payment
+from billing.wompi_service import tenant_amount_cents
 from commercial.models import CommercialEventType as Event
 from commercial.services.outbox import record_erasure, record_event
 from commercial.snapshots import (
     SUBSCRIPTION_STATUS,
     account_snapshot,
+    money,
     payment_snapshot,
     subscription_snapshot,
 )
 from core.models import Tenant
 
-TENANT_FIELDS = ("active", "plan", "billing_status", "cancellation_effective_at")
+TENANT_FIELDS = (
+    "active",
+    "plan",
+    "custom_price_cents",
+    "billing_status",
+    "cancellation_effective_at",
+)
 _PREVIOUS = "_commercial_previous"
 
 
@@ -93,8 +101,12 @@ def on_tenant_saved(
         account["previous"] = {"status": "active" if previous["active"] else "suspended"}
         record_event(Event.ACCOUNT_UPDATED, account_id, account, now)
     subscription = subscription_snapshot(instance)
-    if "plan" in changed:
-        data = {**subscription, "previous": {"plan_code": previous["plan"]}}
+    if "plan" in changed or "custom_price_cents" in changed:
+        old = Tenant(plan=previous["plan"], custom_price_cents=previous["custom_price_cents"])
+        prior = {"plan_code": previous["plan"]} if "plan" in changed else {}
+        if subscription["price"] is not None:
+            prior["price"] = money(tenant_amount_cents(old))
+        data = {**subscription, "previous": prior}
         record_event(Event.SUBSCRIPTION_PLAN_CHANGED, account_id, data, now, sub_id)
     if "billing_status" in changed:
         old = previous["billing_status"]

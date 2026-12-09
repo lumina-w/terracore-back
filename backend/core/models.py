@@ -45,6 +45,23 @@ class Tenant(models.Model):
         ),
     )
     trial_ends_at = models.DateTimeField(null=True, blank=True)
+    erased_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=(
+            "Cuándo se borraron los datos del cliente. La fila queda, sin datos personales, "
+            "solo para que sus pagos sigan atados a un id opaco (IPI-DATA-08)."
+        ),
+    )
+    custom_price_cents = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Precio acordado por periodo, en centavos de COP, para un plan con precio a la "
+            "medida (Enterprise). Vacío: se cobra el precio de lista del plan."
+        ),
+    )
     next_billing_date = models.DateField(null=True, blank=True)
     billing_status = models.CharField(
         max_length=20,

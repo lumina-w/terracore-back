@@ -125,7 +125,7 @@ def account_detail(account_id: str) -> dict[str, Any] | None:
         pk = uuid.UUID(account_id)
     except ValueError:
         return None
-    tenant = Tenant.objects.filter(pk=pk).first()
+    tenant = Tenant.objects.filter(pk=pk, erased_at__isnull=True).first()
     if tenant is not None:
         return account_snapshot(tenant)
     tombstone = CommercialTombstone.objects.filter(account_id=pk).first()
@@ -140,8 +140,9 @@ def account_page(
     status: str | None,
     include_deleted: bool,
 ) -> Page:
-    """Live tenants. TerraCore never soft-deletes one: erased tenants come only via detail and events."""
-    tenants = Tenant.objects.all()
+    """Live tenants. Erased ones (deleted, or kept only for their payments) come only via
+    detail and events."""
+    tenants = Tenant.objects.filter(erased_at__isnull=True)
     if status == ACTIVE:
         tenants = tenants.filter(active=True)
     elif status == SUSPENDED:

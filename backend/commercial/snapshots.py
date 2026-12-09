@@ -12,7 +12,12 @@ from django.conf import settings
 
 from billing.models import Payment
 from billing.services import PAID_PERIOD_DAYS
-from billing.wompi_service import CURRENCY, PLAN_AMOUNTS_CENTS
+from billing.wompi_service import (
+    CURRENCY,
+    CUSTOM_PRICED_PLANS,
+    PLAN_AMOUNTS_CENTS,
+    tenant_amount_cents,
+)
 from core.models import Tenant
 
 ACTIVE = "active"
@@ -36,7 +41,6 @@ FAILURE_CODE = {
     Payment.Status.ERROR: "processing_error",
 }
 # DR-14: Enterprise is sold at a negotiated price per customer.
-CUSTOM_PRICED_PLANS = frozenset({Tenant.Plan.ENTERPRISE})
 
 
 def iso(value: datetime | None) -> str | None:
@@ -149,7 +153,7 @@ def subscription_snapshot(tenant: Tenant) -> dict[str, Any]:
             if canceled
             else None
         ),
-        "price": money(PLAN_AMOUNTS_CENTS[tenant.plan]) if charged else None,
+        "price": money(tenant_amount_cents(tenant)) if charged else None,
         "billing_interval": "day" if charged else None,
         "interval_count": PAID_PERIOD_DAYS if charged else None,
         "updated_at": iso(tenant.updated_at),

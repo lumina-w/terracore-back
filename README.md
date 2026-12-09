@@ -202,6 +202,9 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `WEBPUSH_ENABLED` / `WEBPUSH_VAPID_PUBLIC_KEY` / `WEBPUSH_VAPID_PRIVATE_KEY` / `WEBPUSH_VAPID_SUBJECT` | No | Web Push switch (`False` by default) and VAPID keypair; nothing is sent without them |
 | `INTERNAL_COMMERCIAL_API_ENABLED` / `INTERNAL_COMMERCIAL_PUBLIC_KEYS` / `INTERNAL_COMMERCIAL_AUDIENCE` / `INTERNAL_COMMERCIAL_ISSUER` | No | Internal commercial API for Lúmina OS, off by default; keys is a JSON object of key id to PEM public key. See [docs/API.md](docs/API.md) § Internal commercial API |
 | `INTERNAL_COMMERCIAL_EDGE` / `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` / `INTERNAL_COMMERCIAL_HASH_KEY` | No | Network check of that API (`private-network` by default) and the key that hashes logged token ids (defaults to `SECRET_KEY`) |
+| `INTERNAL_CATALOG_API_ENABLED` | No | Lets Lúmina OS edit the product catalog at `/internal/catalog/v1/` (off by default; same keys and edge as the commercial API). `/api/v1/public/*` is always served. See [docs/API.md](docs/API.md) § Product catalog |
+| `APP_NAME` / `SUPPORT_EMAIL` / `CATALOG_PRODUCT_SLUG` / `CATALOG_DOCS_URL` | No | Product name and the values the catalog's product record starts with |
+| `CATALOG_REBUILD_WEBHOOK_URLS` | No | Comma-separated HTTPS deploy hooks called once per burst of catalog edits |
 | `PRIVATE_MEDIA_ROOT` | No | Directory of identity documents sent for verification (default `backend/private_media`, never served) |
 
 ## API Reference

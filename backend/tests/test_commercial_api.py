@@ -8,11 +8,13 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from django.core.management import call_command
 from django.db.models import ProtectedError
 from rest_framework.test import APIClient
 
 from accounts.models import User
 from billing.models import Payment
+from billing.wompi_service import PLAN_AMOUNTS_CENTS
 from commercial.models import CommercialEvent, CommercialTombstone
 from commercial.services.activity import activity_counts, snapshot_day
 from core.models import AuditEvent, Tenant
@@ -86,6 +88,7 @@ def test_meta_declares_the_billing_capabilities(api, tenant):
         "accounts",
         "events",
         "activity",
+        "profile",
         "plans",
         "subscriptions",
         "payments",
@@ -121,7 +124,16 @@ def test_unknown_path_is_a_problem(api, tenant):
     response = api("/nothing")
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
-    assert api("/profile").json()["code"] == "capability_not_supported"
+
+
+def test_profile_comes_from_the_catalog_records(api, tenant):
+    call_command("seed_catalog")
+    body = api("/profile").json()
+    assert body["product"] == "terracore"
+    assert body["display_name"] == "TerraCore"
+    assert body["summary"].startswith("Centraliza la gestión de tu finca")
+    assert body["commercial_status"] is None
+    assert body["environments"] == []
 
 
 def test_accounts_are_organizations_without_personal_data(api, tenant):
@@ -231,7 +243,10 @@ def test_lifecycle_events(api, tenant):
     ]
     events = api("/events").json()["data"]
     plan_changed = next(e for e in events if e["type"] == "subscription.plan_changed")
-    assert plan_changed["data"]["previous"] == {"plan_code": "profesional"}
+    assert plan_changed["data"]["previous"] == {
+        "plan_code": "profesional",
+        "price": {"amount_minor": PLAN_AMOUNTS_CENTS["profesional"], "currency": "COP"},
+    }
     assert plan_changed["subject_id"] == f"sub_{tenant.pk}"
 
 
@@ -282,3 +297,51 @@ def test_activity_counts_people_from_the_audit_trail(api, tenant):
     far = (today - timedelta(days=200)).isoformat()
     too_long = api("/activity/daily", **{"from": far, "to": today.isoformat()})
     assert too_long.json()["code"] == "range_too_large"
+
+
+def test_erasing_a_tenant_with_payments_keeps_them_under_an_opaque_id(api, tenant):
+    from commercial.services.erasure import ERASED_NAME, erase_tenant
+    from facilities.models import Facility
+
+    user = User.objects.create_user(email="owner@erase.example.com", tenant=tenant)
+    from finance.models import Worker
+
+    farm = Facility.objects.create(tenant=tenant, name="Finca", type=Facility.Type.FARM)
+    # Worker.facility is PROTECT: both go in the same erasure.
+    Worker.objects.create(tenant=tenant, facility=farm, name="Jornalero")
+    payment = Payment.objects.create(
+        tenant=tenant,
+        amount_in_cents=PLAN_AMOUNTS_CENTS["semilla"],
+        status=Payment.Status.APPROVED,
+        wompi_reference="ref-erase",
+        referral_code="AMIGO",
+        period_start=date(2026, 12, 1),
+        period_end=date(2026, 12, 31),
+    )
+    tenant.billing_status = "active"
+    tenant.save()
+
+    erase_tenant(tenant)
+
+    tenant.refresh_from_db()
+    assert tenant.erased_at is not None and tenant.name == ERASED_NAME
+    assert tenant.billing_status == "cancelled" and tenant.active is False
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not Facility.objects.filter(tenant=tenant).exists()
+    assert not Worker.objects.filter(tenant=tenant).exists()
+    payment.refresh_from_db()
+    assert payment.tenant_id == tenant.pk and payment.referral_code is None
+    assert types(tenant.pk)[-2:] == ["subscription.canceled", "account.erased"]
+    assert api(f"/accounts/{tenant.pk}").json()["erased"] is True
+    assert str(tenant.pk) not in {a["id"] for a in api("/accounts").json()["data"]}
+    paid = {p["id"]: p for p in api("/payments").json()["data"]}
+    assert paid[str(payment.pk)]["account_id"] == str(tenant.pk)
+
+
+def test_erasing_a_tenant_without_payments_deletes_it(tenant):
+    from commercial.services.erasure import erase_tenant
+
+    pk = tenant.pk
+    erase_tenant(tenant)
+    assert not Tenant.objects.filter(pk=pk).exists()
+    assert CommercialTombstone.objects.filter(account_id=pk).exists()
