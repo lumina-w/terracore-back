@@ -74,8 +74,12 @@ class Payment(models.Model):
         ERROR = "error", "Error"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="payments")
+    # PROTECT: a payment is a commercial fact that must outlive its tenant
+    # (Lúmina OS reconciles revenue from it), so a tenant with payments
+    # cannot be deleted by cascade.
+    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="payments")
     amount_in_cents = models.IntegerField()
+    currency = models.CharField(max_length=3, default="COP")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     # null=True vs. an empty-string default is a schema/data decision, not a lint
     # fix — changing it needs a migration and a call on existing NULL rows.

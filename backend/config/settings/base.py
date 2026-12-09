@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -40,6 +41,7 @@ INSTALLED_APPS = [
     "exports",
     "sync",
     "console",
+    "commercial",
     "drf_spectacular",
     "drf_spectacular_sidecar",
     "django_apscheduler",
@@ -150,6 +152,7 @@ REST_FRAMEWORK = {
         "sync": "120/min",
         "bulk_operation": "30/hour",
         "costly_read": "120/min",
+        "internal": "120/min",
     },
     # Detrás de nginx el REMOTE_ADDR es el del contenedor. Con NUM_PROXIES=1
     # DRF toma la última entrada de X-Forwarded-For, que es la que añade nginx
@@ -347,6 +350,18 @@ CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 # de beat. `expires`, la de Celery, se descarta al copiar la entrada a la base.
 _BEAT_EXPIRE_SECONDS = 12 * 60 * 60
 CELERY_BEAT_SCHEDULE = {
+    # Internal commercial API for Lúmina OS: yesterday's activity counts and
+    # the retention of its tables (commercial/services/activity.py).
+    "commercial-snapshot-daily-activity": {
+        "task": "commercial.tasks.snapshot_daily_activity",
+        "schedule": crontab(hour=0, minute=30),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
+    },
+    "commercial-prune": {
+        "task": "commercial.tasks.prune_commercial_data",
+        "schedule": crontab(hour=5, minute=0),
+        "options": {"expire_seconds": _BEAT_EXPIRE_SECONDS},
+    },
     "charge-monthly-subscriptions": {
         "task": "billing.tasks.charge_monthly_subscriptions",
         "schedule": crontab(hour=2, minute=0),
@@ -446,3 +461,23 @@ GOOGLE_OAUTH_ALLOWED_CLIENT_IDS = [
 ]
 
 GOOGLE_OAUTH_CLIENT_SECRET = config("GOOGLE_OAUTH_CLIENT_SECRET", default="")
+
+# Internal commercial API for Lúmina OS (`/internal/commercial/v1/`, LW-STD-IPI).
+# Off unless enabled. Callers sign a short JWT with a key listed in
+# INTERNAL_COMMERCIAL_PUBLIC_KEYS (JSON object: key id -> PEM public key).
+COMMERCIAL_REPORTING_TIMEZONE = "America/Bogota"
+INTERNAL_COMMERCIAL_API_ENABLED = config(
+    "INTERNAL_COMMERCIAL_API_ENABLED", cast=bool, default=False
+)
+INTERNAL_COMMERCIAL_PUBLIC_KEYS = json.loads(
+    config("INTERNAL_COMMERCIAL_PUBLIC_KEYS", default="{}")
+)
+INTERNAL_COMMERCIAL_AUDIENCE = config("INTERNAL_COMMERCIAL_AUDIENCE", default="terracore:dev")
+INTERNAL_COMMERCIAL_ISSUER = config("INTERNAL_COMMERCIAL_ISSUER", default="lumina-os:dev")
+# `private-network`: only the proxy's private server sets X-TerraCore-Internal-Hop
+# (ADR-013). `cloudflare-access`: verified against CF_ACCESS_AUD, skipped when it
+# is empty (local only).
+INTERNAL_COMMERCIAL_EDGE = config("INTERNAL_COMMERCIAL_EDGE", default="private-network")
+CF_ACCESS_TEAM_DOMAIN = config("CF_ACCESS_TEAM_DOMAIN", default="")
+CF_ACCESS_AUD = config("CF_ACCESS_AUD", default="")
+INTERNAL_COMMERCIAL_HASH_KEY = config("INTERNAL_COMMERCIAL_HASH_KEY", default="") or SECRET_KEY

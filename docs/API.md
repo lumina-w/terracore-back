@@ -3575,3 +3575,31 @@ records and the existing operational ones; the export steps above. No endpoint l
 deletes it: `save()` on an existing row, `delete()`, `QuerySet.update()` and `QuerySet.delete()`
 raise, and `/lw-console/` shows it read-only. Deleting a notification does not touch it.
 
+## Internal commercial API
+
+`/internal/commercial/v1/` serves Lúmina OS, and only Lúmina OS, the commercial facts of
+TerraCore under contract v1 of LW-STD-IPI (the contract is vendored in luminaw-os-back,
+`contract/internal-commercial/v1`). It is off unless `INTERNAL_COMMERCIAL_API_ENABLED`, has no
+public schema and answers every error as an RFC 9457 problem.
+
+- **Authentication**: a network check (`INTERNAL_COMMERCIAL_EDGE`: `private-network` needs
+  `X-TerraCore-Internal-Hop: 1`, set only by the proxy's private server; `cloudflare-access`
+  verifies `Cf-Access-Jwt-Assertion` against `CF_ACCESS_AUD`, skipped when it is empty) plus a
+  single-use EdDSA JWT signed by Lúmina OS with a key of `INTERNAL_COMMERCIAL_PUBLIC_KEYS`,
+  audience `INTERNAL_COMMERCIAL_AUDIENCE` and a scope per resource. Every request is logged in
+  `commercial_internal_access_log`, never the token.
+- **Accounts**: each tenant is an `organization` account. Only ids, dates, status, plan, member
+  count and subscription status leave: never the name, NIT, people or farm data.
+- **Plans, subscriptions, payments**: the three plans with their Wompi list price in COP every
+  30 days (`custom_pricing` for Enterprise, DR-14); one subscription per tenant
+  (`sub_<tenant id>`) from its `billing_status`; `Payment` rows with their status mapped
+  (`approved` to `succeeded`, `declined` and `error` to `failed`). `Payment.tenant` is
+  `PROTECT`, so a tenant with payments cannot be deleted.
+- **Events**: an outbox (`commercial_events`, gap-free `sequence`) written by `Tenant` and
+  `Payment` signals in the same transaction as the change; kept 180 days.
+- **Activity**: `commercial.tasks.snapshot_daily_activity` (beat, 00:30 Bogotá) counts people
+  with an audit action (sign-in or audited write) per day; no user id is stored.
+
+Local: `docker compose -f docker-compose.yml -f docker-compose.os.yml up -d` with the OS stack
+up joins `os-net` as `terracore-api`; `python manage.py seed_commercial_demo` fills fictitious
+tenants (DEBUG only).

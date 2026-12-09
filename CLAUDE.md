@@ -481,6 +481,7 @@ backend/
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan; el Admin de Profesional o Enterprise exporta sin aprobación (services.self_approved_export)
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, locations, animals, crops, supplies, tools, suppliers, production_batches, batch_movements, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
+  commercial/    # internal commercial API for Lúmina OS (`/internal/commercial/v1/`, LW-STD-IPI, off unless INTERNAL_COMMERCIAL_API_ENABLED): signed service JWT, outbox of account/subscription/payment events from Tenant and Payment signals (`QuerySet.update()` emits none), daily activity from AuditEvent, `seed_commercial_demo` (local and dev), `docker-compose.os.yml` joins the local OS network as `terracore-api`; docs/API.md § Internal commercial API
 ```
 
 ## Estructura del Repositorio

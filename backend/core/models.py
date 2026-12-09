@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import models
+from django.db.models.functions import Now
 from django.utils import timezone
 
 # Días de la prueba gratuita. Corre desde el registro, con o sin tarjeta: es lo
@@ -78,6 +79,9 @@ class Tenant(models.Model):
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Bumped by every save and by `commercial` when a billing field changes
+    # through `save(update_fields=...)`; Lúmina OS pages accounts by it.
+    updated_at = models.DateTimeField(auto_now=True, db_index=True, db_default=Now())
 
     class Meta:
         db_table = "tenants"

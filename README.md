@@ -200,6 +200,8 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
 | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | WhatsApp | Verify token of Meta's webhook challenge and App Secret for its `X-Hub-Signature-256`; empty rejects the webhook |
 | `WEBPUSH_ENABLED` / `WEBPUSH_VAPID_PUBLIC_KEY` / `WEBPUSH_VAPID_PRIVATE_KEY` / `WEBPUSH_VAPID_SUBJECT` | No | Web Push switch (`False` by default) and VAPID keypair; nothing is sent without them |
+| `INTERNAL_COMMERCIAL_API_ENABLED` / `INTERNAL_COMMERCIAL_PUBLIC_KEYS` / `INTERNAL_COMMERCIAL_AUDIENCE` / `INTERNAL_COMMERCIAL_ISSUER` | No | Internal commercial API for Lúmina OS, off by default; keys is a JSON object of key id to PEM public key. See [docs/API.md](docs/API.md) § Internal commercial API |
+| `INTERNAL_COMMERCIAL_EDGE` / `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` / `INTERNAL_COMMERCIAL_HASH_KEY` | No | Network check of that API (`private-network` by default) and the key that hashes logged token ids (defaults to `SECRET_KEY`) |
 | `PRIVATE_MEDIA_ROOT` | No | Directory of identity documents sent for verification (default `backend/private_media`, never served) |
 
 ## API Reference
