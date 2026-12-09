@@ -23,7 +23,11 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from commercial.authentication import ServiceAssertionAuthentication, ServicePrincipal
+from commercial.authentication import (
+    ServiceAssertionAuthentication,
+    ServicePrincipal,
+    claimed_kid,
+)
 from commercial.models import CommercialEventType, InternalAccessLog
 from commercial.problems import (
     REQUEST_ID_HEADER,
@@ -163,7 +167,7 @@ class InternalView(APIView):
         if not isinstance(principal, ServicePrincipal):
             principal = None
         InternalAccessLog.objects.create(
-            kid=principal.kid if principal else "",
+            kid=principal.kid if principal else claimed_kid(self.request),
             jti_hash=principal.jti_hash if principal else "",
             scope=self.required_scope or "",
             path=self.request.path[:200],

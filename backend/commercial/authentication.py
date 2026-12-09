@@ -104,6 +104,26 @@ def _bearer(request: Request) -> str:
     return token.strip()
 
 
+def claimed_kid(request: Any) -> str:
+    """The `kid` a refused assertion claims, unverified, for the access log only.
+
+    Step 4 of the key rotation procedure (standard 15.3) traces any use of a
+    retired or compromised key, and those requests are exactly the ones refused
+    with `unknown_key`. Never use this value to authorize anything.
+    """
+    header = request.META.get("HTTP_AUTHORIZATION", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        return ""
+    try:
+        kid = jwt.get_unverified_header(token.strip()).get("kid")
+    except jwt.PyJWTError:
+        return ""
+    if not isinstance(kid, str):
+        return ""
+    return "".join(c for c in kid if c.isprintable())[:64]
+
+
 def verify_assertion(token: str) -> ServicePrincipal:
     try:
         header = jwt.get_unverified_header(token)

@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 from accounts.models import User
 from billing.models import Payment
 from billing.wompi_service import PLAN_AMOUNTS_CENTS
-from commercial.models import CommercialEvent, CommercialTombstone
+from commercial.models import CommercialEvent, CommercialTombstone, InternalAccessLog
 from commercial.services.activity import activity_counts, snapshot_day
 from core.models import AuditEvent, Tenant
 
@@ -345,3 +345,23 @@ def test_erasing_a_tenant_without_payments_deletes_it(tenant):
     erase_tenant(tenant)
     assert not Tenant.objects.filter(pk=pk).exists()
     assert CommercialTombstone.objects.filter(account_id=pk).exists()
+
+
+@pytest.mark.django_db
+def test_a_refused_assertion_logs_the_kid_it_claims(api):
+    """Standard 15.3 step 4: use of a retired key must be traceable."""
+    retired = Ed25519PrivateKey.generate()
+    now = int(time.time())
+    claims = {"iss": "lumina-os:dev", "aud": "terracore:dev", "iat": now, "exp": now + 30}
+    for kid in ("retired-2026", "evil\nkid" + "x" * 80):
+        token = jwt.encode(
+            {**claims, "jti": str(uuid.uuid4())}, retired, algorithm="EdDSA", headers={"kid": kid}
+        )
+        assert api("/meta", token=token).status_code == 401
+    assert api("/meta", token="not-a-jwt").status_code == 401
+    rows = list(InternalAccessLog.objects.order_by("id"))
+    assert [(r.status, r.kid) for r in rows] == [
+        (401, "retired-2026"),
+        (401, "evilkid" + "x" * 57),
+        (401, ""),
+    ]
