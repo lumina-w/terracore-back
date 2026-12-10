@@ -6,8 +6,8 @@ schedule lo corría: nadie recibía esos avisos. Ahora lo envuelve la tarea
 `billing.tasks.check_trial_notifications`, programada en `CELERY_BEAT_SCHEDULE`.
 
 Al ponerlo a correr, el comando solo avisa a los usuarios de un tenant que
-sigue en `trial`: el registro fija `User.trial_end_date` también con licencia,
-y un tenant que ya paga o canjeó una licencia no debe leer "tu trial ha
+sigue en `trial`, y la fecha de fin es la del tenant (`Tenant.trial_ends_at`):
+un tenant que ya paga o canjeó una licencia no debe leer "tu trial ha
 expirado, adquiere un plan".
 """
 
@@ -28,8 +28,12 @@ TASK_NAME = "billing.tasks.check_trial_notifications"
 
 
 def _admin(billing_status, days_left, email):
-    tenant = Tenant.objects.create(name="Finca Avisos", billing_status=billing_status)
     now = timezone.now()
+    tenant = Tenant.objects.create(
+        name="Finca Avisos",
+        billing_status=billing_status,
+        trial_ends_at=now + timedelta(days=days_left),
+    )
     user = User.objects.create_user(
         email=email,
         password="pass1234",

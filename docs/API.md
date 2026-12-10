@@ -3410,6 +3410,14 @@ leía solo de `signature.timestamp`, que la documentación no trae, y un evento
 real se rechazaba; esa posición se acepta aún como respaldo cuando la raíz no lo
 trae. Sin `WOMPI_EVENTS_SECRET` se rechaza todo.
 
+Every signed `transaction.updated` is stored once in `wompi_events` (unique by
+transaction id, status and `timestamp`; only the checked fields, never the raw
+payload) with its outcome: `applied`, `duplicate` events are answered 200 and not
+applied again, `mismatch` when the amount or currency differs from the charge or the
+`environment` is not the one of the keys in use (`test` for the sandbox, `prod`
+otherwise), and `unknown_payment`. A mismatch never moves the charge. The periodic
+poll applies the same amount and currency check. Admin: "Wompi events", read only.
+
 - Firma inválida o evento fuera de la ventana anti-replay: `400`.
 - Evento válido: `200`, también si no es `transaction.updated` o no se encuentra
   el pago (Wompi reintenta todo lo que no sea `200`).
@@ -3575,3 +3583,82 @@ records and the existing operational ones; the export steps above. No endpoint l
 deletes it: `save()` on an existing row, `delete()`, `QuerySet.update()` and `QuerySet.delete()`
 raise, and `/lw-console/` shows it read-only. Deleting a notification does not touch it.
 
+## Internal commercial API
+
+`/internal/commercial/v1/` serves Lúmina OS, and only Lúmina OS, the commercial facts of
+TerraCore under contract v1 of LW-STD-IPI (the contract is vendored in luminaw-os-back,
+`contract/internal-commercial/v1`). It is off unless `INTERNAL_COMMERCIAL_API_ENABLED`, has no
+public schema and answers every error as an RFC 9457 problem.
+
+- **Authentication**: a network check (`INTERNAL_COMMERCIAL_EDGE`: `private-network` needs
+  `X-TerraCore-Internal-Hop: 1`, set only by the proxy's private server; `cloudflare-access`
+  verifies `Cf-Access-Jwt-Assertion` against `CF_ACCESS_AUD`, skipped when it is empty) plus a
+  single-use EdDSA JWT signed by Lúmina OS with a key of `INTERNAL_COMMERCIAL_PUBLIC_KEYS`,
+  audience `INTERNAL_COMMERCIAL_AUDIENCE` and a scope per resource. Every request is logged in
+  `commercial_internal_access_log`, never the token.
+- **Accounts**: each tenant is an `organization` account. Only ids, dates, status, plan, member
+  count and subscription status leave: never the name, NIT, people or farm data.
+- **Plans, subscriptions, payments**: the three plans with their Wompi list price in COP every
+  30 days (`custom_pricing` for Enterprise, DR-14); one subscription per tenant
+  (`sub_<tenant id>`) from its `billing_status`, priced at what the tenant is charged
+  (`billing.wompi_service.tenant_amount_cents`: the agreed `Tenant.custom_price_cents` on
+  Enterprise, set in the admin, else the list price); `Payment` rows with their status
+  mapped (`approved` to `succeeded`, `declined` and `error` to `failed`). A new agreed
+  price emits `subscription.plan_changed` with the previous price.
+- **Erasure (V-09)**: `Payment.tenant` is `PROTECT`, so a tenant that ever paid is not
+  deleted but erased (`commercial.services.erasure.erase_tenant`, admin action "Borrar los
+  datos del cliente"): users, farm data and the stored card are deleted, the row keeps
+  only the opaque id its payments point to (`erased_at`, name "Cuenta eliminada"), the
+  subscription ends as `canceled` and `account.erased` is emitted. Audit events and
+  license rows are kept. A tenant without payments is simply deleted.
+- **MRR**: the console and the admin compute it per `commercial-model.md`
+  (`commercial.metrics`): only provider-charged subscriptions in `active` or `past_due`,
+  at their own price normalized to a month (price / (30 x 12/365)); trials, licenses and
+  cancelled tenants count zero.
+- **Events**: an outbox (`commercial_events`, gap-free `sequence`) written by `Tenant` and
+  `Payment` signals in the same transaction as the change; kept 180 days.
+- **Profile**: `/profile` builds the commercial profile from the catalog's product and
+  technical records (§ Product catalog), the ones Lúmina OS edits.
+- **Activity**: `commercial.tasks.snapshot_daily_activity` (beat, 00:30 Bogotá) counts people
+  with an audit action (sign-in or audited write) per day; no user id is stored.
+
+Local: `docker compose -f docker-compose.yml -f docker-compose.os.yml up -d` with the OS stack
+up joins `os-net` as `terracore-api`; `python manage.py seed_commercial_demo` fills fictitious
+tenants (DEBUG only).
+
+## Product catalog
+
+The `catalog` app keeps the facts TerraCore's landing, guide and app share: product
+identity and value proposition, features, plans with their prices and limits, FAQs and
+the product's technical map. Contract: `contract/catalog/v1/openapi.yaml` (with
+`SHA256SUMS`), adopted from mikairo-back so Lúmina OS reads every product the same way;
+only `PublicParameters` is TerraCore's.
+
+- **Public read** (`/api/v1/public/`, no authentication, `GET` only): `product`,
+  `features[/{code}]`, `plans[/{code}]`, `faqs[/{code}]` and `parameters`. Without
+  `?lang` every text is `{"es", "en"}`; `?lang=es|en` resolves it. `plans` takes
+  `?currency=COP|USD`, `features` takes `status`, `category` and `highlighted`, `faqs`
+  takes `surface` and `category`. Answers carry `ETag` and `Cache-Control` (`304` on
+  `If-None-Match`), are throttled per IP (`public_catalog`) and fail as RFC 9457
+  problems. Only active plans, published FAQs and features that are not deprecated
+  are shown. `parameters` publishes what the app enforces in code: legal document
+  versions, currency, trial days, billing period and cancellation notice.
+- **Internal management** (`/internal/catalog/v1/`, off unless
+  `INTERNAL_CATALOG_API_ENABLED`): `product` and `technical` (`GET`, `PATCH`),
+  `features`, `plans` and `faqs` (`GET`, `POST` with an optional `Idempotency-Key`,
+  `PATCH` and `DELETE` by code). Same service JWT and network check as the commercial
+  API, scopes `catalog:read` and `catalog:write`; `PATCH` honours
+  `If-Unmodified-Since` (`409 stale_update`). Every request lands in the internal access
+  log and every change in `CatalogChangeLog`. A feature still linked to a plan cannot be
+  deleted.
+- **Rebuilds**: after a change, one debounced task calls each HTTPS hook in
+  `CATALOG_REBUILD_WEBHOOK_URLS` so the static sites rebuild with the new copy.
+- **First load**: `python manage.py seed_catalog` (`--sync` rewrites the seeded
+  records). The copy is the landing's; paid prices come from
+  `billing.wompi_service.PLAN_AMOUNTS_CENTS` and limits from `core/plan_limits.py`, so
+  the catalog never advertises what the app does not charge or enforce. Enterprise is
+  `custom` with no price. The technical map starts empty: Lúmina OS fills it, or
+  `python manage.py import_technical_profile <file>` loads a JSON file kept on the
+  server.
+- The catalog is the advertised copy, not what billing charges: changing a price here
+  does not change `PLAN_AMOUNTS_CENTS`.
