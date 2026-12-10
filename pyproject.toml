@@ -41,7 +41,7 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.isort]
 known-first-party = [
-    "accounts", "animals", "billing", "console", "core", "crops", "dashboard",
+    "accounts", "animals", "billing", "catalog", "commercial", "console", "core", "crops", "dashboard",
     "exports", "facilities", "finance", "health", "inventory",
     "notifications", "production",
 ]

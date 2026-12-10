@@ -32,7 +32,7 @@ Product-wide items with no single repository: business decisions, pricing and ow
 - [ ] **Realistic seed data and final legal checklist** before a demo or sale. Depends on: the owner.
 - [ ] **Not available, do not announce as available**: custom management reports, integrations API, DIAN/NIIF base.
 - [ ] **Out of the MVP scope**: financial forecasting, full electronic invoicing, multi-currency, automated PDF reports.
-- [ ] **Shared product catalog**: integrate TerraCore with the central product catalog once its service and ownership are defined.
+- [ ] **Read the product catalog from the apps**: terracore-page, terracore-docs and terracore-front still carry their own copy of plans, prices and FAQs; switch them to `/api/v1/public/*` and set `CATALOG_REBUILD_WEBHOOK_URLS` to their deploy hooks. Repos: `terracore-page`, `terracore-docs`, `terracore-front`.
   - Keep published plan prices, billing intervals, limits and feature availability aligned with backend enforcement and Wompi charges.
   - Isolate environments and verify prices server-side at checkout.
   - Define secure publication, outage and stale-data behavior, rollback and auditability before implementation.
@@ -56,6 +56,7 @@ Server, account and secret tasks that agents cannot do or verify (the VPS and re
   - Approve and activate the templates (`terracore_alerta` and per module).
   - Load `WHATSAPP_*` on the VPS and set `WHATSAPP_ENABLED=True`; checklist in `docs/DEPLOYMENT.md`, "WhatsApp notifications".
   - Update the Habeas Data text and register a payment method in Meta.
+- [ ] **Enterprise agreed prices (DR-14)**: enter each Enterprise customer's agreed price in the admin (`Tenant.custom_price_cents`); until then an Enterprise tenant is charged and counted at the 10,000,000 COP list price. Depends on: the owner.
 - [ ] **`SELLABLE_PLANS`**: when Profesional or Enterprise open for sale, widen `SELLABLE_PLANS` in the production `.env` (default `semilla`); until then redeeming licenses of those plans is refused and the app hides their offers. Depends on: the owner.
 - [ ] **Required checks**: confirm that branch protection on `dev`, `stg` and `main` requires the `ci / ...` names documented in `CLAUDE.md` (`ci / Lint & test (pytest)`, `ci / Docker build (backend)`, `ci / gate`) and `pr-title / PR title (Conventional Commits)`; with the old bare names the check never resolves. Real branch protection state not verified (needs the owner's admin access). Depends on: the owner.
 - [ ] **Re-register the `terracore-vps` deploy runner** with `register-deploy-runner.sh --reconfigure` (user `terracore-runner`, `/opt/actions-runner/terracore-deploy`). Depends on: the owner.
