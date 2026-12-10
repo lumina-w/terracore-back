@@ -1,0 +1,22 @@
+# Optional overlay: joins the local API to the Lúmina OS network so a local OS
+# pulls /internal/commercial/v1 from http://terracore-api:8000 (luminaw-os-back
+# `connect_local_producers`). Needs the OS stack up first (it creates `os-net`):
+#   docker compose -f docker-compose.yml -f docker-compose.os.yml up -d
+# or set COMPOSE_FILE=docker-compose.yml:docker-compose.os.yml in .env.
+# The OS database is `db` on os-net too, so web reaches its own as `terracore-db`.
+services:
+  db:
+    networks:
+      default:
+        aliases: [terracore-db]
+  web:
+    environment:
+      DB_HOST: terracore-db
+    networks:
+      default: {}
+      os-net:
+        aliases: [terracore-api]
+
+networks:
+  os-net:
+    external: true

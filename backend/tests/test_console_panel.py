@@ -5,8 +5,8 @@ from django.urls import reverse
 
 from accounts.models import User
 from billing.models import Payment
+from commercial.metrics import monthly_recurring_revenue
 from console.access import OPS_CONSOLE_GROUP
-from core.admin import _MRR
 from core.models import Tenant
 from facilities.models import Facility
 
@@ -102,11 +102,14 @@ class TestConsoleContent:
     def _superuser_client(self):
         return _session_client(_user("root3@a.com", is_staff=True, is_superuser=True))
 
-    def test_mrr_total_matches_tenantadmin_formula(self):
-        Tenant.objects.create(name="A", plan="semilla")
-        Tenant.objects.create(name="B", plan="profesional")
-        Tenant.objects.create(name="C", plan="enterprise")
-        expected = _MRR["semilla"] + _MRR["profesional"] + _MRR["enterprise"]
+    def test_mrr_total_counts_only_paying_tenants(self):
+        a = Tenant.objects.create(name="A", plan="semilla", billing_status="active")
+        b = Tenant.objects.create(
+            name="B", plan="enterprise", billing_status="past_due", custom_price_cents=2_000_000_00
+        )
+        Tenant.objects.create(name="C", plan="profesional")
+        Tenant.objects.create(name="D", plan="semilla", billing_status="cancelled")
+        expected = monthly_recurring_revenue(a) + monthly_recurring_revenue(b)
         resp = self._superuser_client().get(LIST_URL)
         assert resp.context["mrr_total"] == expected
 

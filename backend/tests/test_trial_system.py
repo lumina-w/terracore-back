@@ -17,8 +17,10 @@ ME_URL = "/api/v1/auth/users/me/"
 
 def _make_tenant_and_admin(email="admin@trial.com", plan="semilla", days_left=14):
     # `Tenant.plan` no tiene valor `trial`: un trial vive con el default `semilla`.
-    tenant = Tenant.objects.create(name="Trial Farm", plan=plan)
     now = timezone.now()
+    tenant = Tenant.objects.create(
+        name="Trial Farm", plan=plan, trial_ends_at=now + timedelta(days=days_left)
+    )
     user = User.objects.create_user(
         email=email,
         password="Pass1234!",
@@ -300,6 +302,30 @@ class TestTrialNotifications:
         assert Notification.objects.filter(
             recipient=user,
             type=Notification.Type.TRIAL_EXPIRED,
+        ).exists()
+
+    def test_trial_dates_come_from_the_tenant_not_the_user(self):
+        """The user's copy can drift; the tenant's trial is the one that ends."""
+        from core.management.commands.check_trial_notifications import Command
+
+        tenant, user = _make_tenant_and_admin(days_left=10)
+        User.objects.filter(pk=user.pk).update(
+            trial_status=User.TrialStatus.EXPIRED,
+            trial_end_date=timezone.now() + timedelta(days=40),
+        )
+        Command()._notify_expiring(10)
+        assert Notification.objects.filter(
+            recipient=user, type=Notification.Type.TRIAL_10_DAYS
+        ).exists()
+
+    def test_no_expiry_notice_once_the_tenant_left_the_trial(self):
+        from core.management.commands.check_trial_notifications import Command
+
+        tenant, user = _make_tenant_and_admin(days_left=-1)
+        Tenant.objects.filter(pk=tenant.pk).update(billing_status="active")
+        Command()._expire_trials()
+        assert not Notification.objects.filter(
+            recipient=user, type=Notification.Type.TRIAL_EXPIRED
         ).exists()
 
 

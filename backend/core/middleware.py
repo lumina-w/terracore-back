@@ -52,6 +52,8 @@ class TenantMiddleware:
             "/api/v1/auth/logout/",
         }
     )
+    # Product catalog read by the landing, the guide and the app, signed in or not.
+    PUBLIC_PREFIXES = ("/api/v1/public/",)
     INACTIVE_TENANT_WRITE_PATHS = PUBLIC_PATHS | frozenset(
         {
             # De la cuenta del usuario, no de los datos del tenant.
@@ -140,7 +142,9 @@ class TenantMiddleware:
                     # demás escriben `tenant_id="None"`, que ya caía aquí): abre
                     # schema/docs/redoc con la sesión de /lw-console/, que no
                     # manda Bearer y no pasa por este bloque.
-                    if request.path not in self.PUBLIC_PATHS:
+                    if request.path not in self.PUBLIC_PATHS and not request.path.startswith(
+                        self.PUBLIC_PREFIXES
+                    ):
                         return self._invalid_token_response()
                 else:
                     request.authenticated_user = user
