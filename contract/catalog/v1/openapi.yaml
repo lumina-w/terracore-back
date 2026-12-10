@@ -1,0 +1,1872 @@
+openapi: 3.1.0
+info:
+  title: Product Catalog API (Public Read and Internal Management)
+  version: 1.1.0
+  description: >
+    Resource-oriented catalog API owned by the product backend (`terracore-back`).
+    Public read endpoints (`/api/v1/public/*`) serve product identity, value
+    proposition, feature catalog, plans, FAQs and read-only product parameters to
+    the landing (`terracore-page`), product guide (`terracore-docs`) and app
+    (`terracore-front`). Internal write endpoints (`/internal/catalog/v1/*`) are
+    reachable only over the private network with a signed Lúmina OS JWT.
+    Adopted from mikairo-back `contract/catalog/v1` 1.1.0 (ADR 0016 and 0017):
+    every `/internal/catalog/v1` operation and every shared schema is identical,
+    so Lúmina OS reads each product the same way. Only `PublicParameters`, read
+    by TerraCore's own sites and never by Lúmina OS, is TerraCore's.
+
+servers:
+  - url: https://{app_domain}
+    description: Public origin (serves /api/v1/public/* only; /internal/* returns 404)
+    variables:
+      app_domain:
+        default: app.terracoreapp.co
+  - url: http://{edge_alias}:8081
+    description: Private internal network for Lúmina OS (serves /internal/catalog/v1/*)
+    variables:
+      edge_alias:
+        default: terracore-edge
+
+tags:
+  - name: public-catalog
+    description: Unauthenticated, cacheable read-only endpoints for landing, docs and PWA.
+  - name: internal-catalog
+    description: Authenticated management endpoints for Lúmina OS over the private network.
+
+paths:
+  /api/v1/public/product:
+    get:
+      operationId: public_get_product
+      tags: [public-catalog]
+      summary: Get public product profile and value proposition
+      parameters:
+        - $ref: "#/components/parameters/LangQuery"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Product profile.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicProduct"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/public/features:
+    get:
+      operationId: public_list_features
+      tags: [public-catalog]
+      summary: List public product features
+      parameters:
+        - $ref: "#/components/parameters/LangQuery"
+        - name: status
+          in: query
+          required: false
+          description: Filter by feature lifecycle status.
+          schema:
+            $ref: "#/components/schemas/FeatureStatus"
+        - name: category
+          in: query
+          required: false
+          description: Filter by feature category code.
+          schema:
+            type: string
+            pattern: "^[a-z0-9]+(?:_[a-z0-9]+)*$"
+        - name: highlighted
+          in: query
+          required: false
+          description: Filter by landing highlight flag.
+          schema:
+            type: boolean
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Ordered list of features.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PublicFeature"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/public/features/{code}:
+    get:
+      operationId: public_get_feature
+      tags: [public-catalog]
+      summary: Get a single public feature by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/LangQuery"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Feature detail.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicFeature"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/public/plans:
+    get:
+      operationId: public_list_plans
+      tags: [public-catalog]
+      summary: List active public plans and prices
+      parameters:
+        - $ref: "#/components/parameters/LangQuery"
+        - name: currency
+          in: query
+          required: false
+          description: Optional ISO 4217 currency filter for returned prices.
+          schema:
+            $ref: "#/components/schemas/CurrencyCode"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Ordered list of active plans.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PublicPlan"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/public/plans/{code}:
+    get:
+      operationId: public_get_plan
+      tags: [public-catalog]
+      summary: Get a single active public plan by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/LangQuery"
+        - name: currency
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/CurrencyCode"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Plan detail.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPlan"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/public/faqs:
+    get:
+      operationId: public_list_faqs
+      tags: [public-catalog]
+      summary: List published FAQs
+      parameters:
+        - $ref: "#/components/parameters/LangQuery"
+        - name: surface
+          in: query
+          required: false
+          description: Filter FAQs targeted at a specific surface.
+          schema:
+            $ref: "#/components/schemas/FaqSurface"
+        - name: category
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/FaqCategory"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Ordered list of FAQs.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PublicFaq"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/public/faqs/{code}:
+    get:
+      operationId: public_get_faq
+      tags: [public-catalog]
+      summary: Get a single published FAQ by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/LangQuery"
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: FAQ detail.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicFaq"
+        "304":
+          description: Not modified.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/public/parameters:
+    get:
+      operationId: public_get_parameters
+      tags: [public-catalog]
+      summary: Get read-only public product parameters from backend settings
+      parameters:
+        - $ref: "#/components/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Public engine and legal parameters.
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+            Cache-Control:
+              $ref: "#/components/headers/PublicCacheControl"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicParameters"
+        "304":
+          description: Not modified.
+
+  /internal/catalog/v1/product:
+    get:
+      operationId: internal_catalog_get_product
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Read editable product profile (bilingual)
+      responses:
+        "200":
+          description: Full bilingual product profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalProduct"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: internal_catalog_patch_product
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Update product profile and value proposition
+      parameters:
+        - $ref: "#/components/parameters/IfUnmodifiedSince"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalProductPatch"
+      responses:
+        "200":
+          description: Updated product profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalProduct"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/technical:
+    get:
+      operationId: internal_catalog_get_technical
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Read the commercial status and technical map (ADR 0017)
+      responses:
+        "200":
+          description: Commercial status, surfaces per environment, repositories, stack, clients, links and the backend runtime.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TechnicalProfile"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      operationId: internal_catalog_patch_technical
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Update the commercial status and technical map; each list given replaces the stored one
+      parameters:
+        - $ref: "#/components/parameters/IfUnmodifiedSince"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TechnicalProfilePatch"
+      responses:
+        "200":
+          description: Updated technical profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TechnicalProfile"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/features:
+    get:
+      operationId: internal_catalog_list_features
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: List all features including deprecated ones
+      responses:
+        "200":
+          description: Ordered list of features.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InternalFeature"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: internal_catalog_create_feature
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Create a feature
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalFeatureWrite"
+      responses:
+        "201":
+          description: Created feature.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalFeature"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/features/{code}:
+    patch:
+      operationId: internal_catalog_patch_feature
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Update a feature by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/IfUnmodifiedSince"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalFeaturePatch"
+      responses:
+        "200":
+          description: Updated feature.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalFeature"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: internal_catalog_delete_feature
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Delete a feature by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/plans:
+    get:
+      operationId: internal_catalog_list_plans
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: List all plans including drafts and archived plans
+      responses:
+        "200":
+          description: Ordered list of plans.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InternalPlan"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: internal_catalog_create_plan
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Create a plan
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalPlanWrite"
+      responses:
+        "201":
+          description: Created plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalPlan"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/plans/{code}:
+    patch:
+      operationId: internal_catalog_patch_plan
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Update a plan by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/IfUnmodifiedSince"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalPlanPatch"
+      responses:
+        "200":
+          description: Updated plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalPlan"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: internal_catalog_delete_plan
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Delete a plan by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /internal/catalog/v1/faqs:
+    get:
+      operationId: internal_catalog_list_faqs
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: List all FAQs including unpublished ones
+      responses:
+        "200":
+          description: Ordered list of FAQs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InternalFaq"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: internal_catalog_create_faq
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Create a FAQ
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalFaqWrite"
+      responses:
+        "201":
+          description: Created FAQ.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalFaq"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /internal/catalog/v1/faqs/{code}:
+    patch:
+      operationId: internal_catalog_patch_faq
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Update a FAQ by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+        - $ref: "#/components/parameters/IfUnmodifiedSince"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalFaqPatch"
+      responses:
+        "200":
+          description: Updated FAQ.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalFaq"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: internal_catalog_delete_faq
+      tags: [internal-catalog]
+      security:
+        - luminaOsJwt: []
+      summary: Delete a FAQ by code
+      parameters:
+        - $ref: "#/components/parameters/CodePath"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    luminaOsJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Signed Lúmina OS client assertion (EdDSA or ES256), max 60s lifetime,
+        single-use jti cached in Redis, over the private Docker network with
+        the internal hop header (ADR 0015 and ADR 0016).
+
+  headers:
+    ETag:
+      description: Strong or weak entity tag for conditional GET requests.
+      schema:
+        type: string
+    PublicCacheControl:
+      description: Cache policy for public catalog responses (e.g. public, max-age=300, stale-while-revalidate=600).
+      schema:
+        type: string
+
+  parameters:
+    CodePath:
+      name: code
+      in: path
+      required: true
+      description: Stable snake_case identifier.
+      schema:
+        $ref: "#/components/schemas/ResourceCode"
+    LangQuery:
+      name: lang
+      in: query
+      required: false
+      description: >
+        Optional locale filter. When provided, localized fields resolve to
+        plain strings. When omitted, localized fields return {es, en} objects.
+      schema:
+        type: string
+        enum: [es, en]
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      schema:
+        type: string
+    IfUnmodifiedSince:
+      name: If-Unmodified-Since
+      in: header
+      required: false
+      description: Optimistic concurrency check against updated_at.
+      schema:
+        type: string
+        format: date-time
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Client-generated UUID for safe retries on POST.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Validation error (RFC 9457).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing or invalid Lúmina OS JWT assertion.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Forbidden:
+      description: Token lacks required scope or request did not arrive over the private network.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Duplicate code, stale concurrency precondition or referenced resource.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  schemas:
+    ResourceCode:
+      type: string
+      minLength: 2
+      maxLength: 64
+      pattern: "^[a-z0-9]+(?:_[a-z0-9]+)*$"
+
+    LocalizedText:
+      type: object
+      additionalProperties: false
+      required: [es, en]
+      properties:
+        es:
+          type: string
+          minLength: 1
+        en:
+          type: string
+          minLength: 1
+
+    PublicLocalizedText:
+      description: >
+        Resolves to a plain string when ?lang=es|en is provided, or a
+        LocalizedText object when ?lang is omitted.
+      oneOf:
+        - type: string
+        - $ref: "#/components/schemas/LocalizedText"
+
+    DecimalMoney:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]{2}$"
+      description: Non-negative decimal string with two fractional digits (never a float).
+
+    CurrencyCode:
+      type: string
+      enum: [COP, USD]
+
+    BillingInterval:
+      type: string
+      enum: [month, year, one_time]
+
+    ProductAvailability:
+      type: string
+      enum: [waitlist, beta, open, maintenance]
+
+    FeatureStatus:
+      type: string
+      enum: [available, beta, coming_soon, deprecated]
+
+    PlanStatus:
+      type: string
+      enum: [draft, active, archived]
+
+    PricingMode:
+      type: string
+      enum: [free, paid, waitlist, custom]
+
+    FaqSurface:
+      type: string
+      enum: [landing, docs]
+
+    FaqCategory:
+      type: string
+      enum: [pricing, product, privacy, offline, calendar, account]
+
+    LimitValueType:
+      type: string
+      enum: [integer, boolean, string]
+
+    AnnouncementInternal:
+      type: object
+      additionalProperties: false
+      required: [is_active, text]
+      properties:
+        is_active:
+          type: boolean
+        text:
+          $ref: "#/components/schemas/LocalizedText"
+        cta_label:
+          oneOf:
+            - $ref: "#/components/schemas/LocalizedText"
+            - type: "null"
+        cta_url:
+          type: [string, "null"]
+          format: uri
+
+    AnnouncementPublic:
+      type: object
+      additionalProperties: false
+      required: [is_active, text]
+      properties:
+        is_active:
+          type: boolean
+        text:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        cta_label:
+          oneOf:
+            - $ref: "#/components/schemas/PublicLocalizedText"
+            - type: "null"
+        cta_url:
+          type: [string, "null"]
+          format: uri
+
+    ValueItemInternal:
+      type: object
+      additionalProperties: false
+      required: [code, title, description]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        title:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+
+    ValueItemPublic:
+      type: object
+      additionalProperties: false
+      required: [code, title, description]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        title:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        description:
+          $ref: "#/components/schemas/PublicLocalizedText"
+
+    ValuePropositionInternal:
+      type: object
+      additionalProperties: false
+      required: [headline, subheadline, differentiators, audiences]
+      properties:
+        headline:
+          $ref: "#/components/schemas/LocalizedText"
+        subheadline:
+          $ref: "#/components/schemas/LocalizedText"
+        differentiators:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValueItemInternal"
+        audiences:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValueItemInternal"
+
+    ValuePropositionPublic:
+      type: object
+      additionalProperties: false
+      required: [headline, subheadline, differentiators, audiences]
+      properties:
+        headline:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        subheadline:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        differentiators:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValueItemPublic"
+        audiences:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValueItemPublic"
+
+    PublicProduct:
+      type: object
+      required:
+        - slug
+        - name
+        - availability
+        - app_url
+        - docs_url
+        - support_email
+        - supported_locales
+        - tagline
+        - summary
+        - value_proposition
+        - announcement
+        - updated_at
+      properties:
+        slug:
+          $ref: "#/components/schemas/ResourceCode"
+        name:
+          type: string
+        availability:
+          $ref: "#/components/schemas/ProductAvailability"
+        waitlist_url:
+          type: [string, "null"]
+          format: uri
+        app_url:
+          type: string
+          format: uri
+        docs_url:
+          type: string
+          format: uri
+        support_email:
+          type: string
+          format: email
+        contact_whatsapp:
+          type: [string, "null"]
+          pattern: "^[0-9]{8,15}$"
+        supported_locales:
+          type: array
+          items:
+            type: string
+            enum: [es, en]
+        tagline:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        summary:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        value_proposition:
+          $ref: "#/components/schemas/ValuePropositionPublic"
+        announcement:
+          oneOf:
+            - $ref: "#/components/schemas/AnnouncementPublic"
+            - type: "null"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalProduct:
+      type: object
+      required:
+        - slug
+        - name
+        - availability
+        - app_url
+        - docs_url
+        - support_email
+        - supported_locales
+        - tagline
+        - summary
+        - value_proposition
+        - announcement
+        - updated_at
+      properties:
+        slug:
+          $ref: "#/components/schemas/ResourceCode"
+        name:
+          type: string
+        availability:
+          $ref: "#/components/schemas/ProductAvailability"
+        waitlist_url:
+          type: [string, "null"]
+          format: uri
+        app_url:
+          type: string
+          format: uri
+        docs_url:
+          type: string
+          format: uri
+        support_email:
+          type: string
+          format: email
+        contact_whatsapp:
+          type: [string, "null"]
+          pattern: "^[0-9]{8,15}$"
+        supported_locales:
+          type: array
+          items:
+            type: string
+            enum: [es, en]
+        tagline:
+          $ref: "#/components/schemas/LocalizedText"
+        summary:
+          $ref: "#/components/schemas/LocalizedText"
+        value_proposition:
+          $ref: "#/components/schemas/ValuePropositionInternal"
+        announcement:
+          oneOf:
+            - $ref: "#/components/schemas/AnnouncementInternal"
+            - type: "null"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalProductPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        availability:
+          $ref: "#/components/schemas/ProductAvailability"
+        waitlist_url:
+          type: [string, "null"]
+          format: uri
+        support_email:
+          type: string
+          format: email
+        contact_whatsapp:
+          type: [string, "null"]
+          pattern: "^[0-9]{8,15}$"
+        tagline:
+          $ref: "#/components/schemas/LocalizedText"
+        summary:
+          $ref: "#/components/schemas/LocalizedText"
+        value_proposition:
+          $ref: "#/components/schemas/ValuePropositionInternal"
+        announcement:
+          oneOf:
+            - $ref: "#/components/schemas/AnnouncementInternal"
+            - type: "null"
+
+    CommercialStatus:
+      type: string
+      enum: [internal, beta, presale, live, paused, discontinued]
+
+    DeployEnvironment:
+      type: string
+      enum: [prod, stg, dev, local]
+
+    SurfaceKind:
+      type: string
+      enum: [landing, app, api, api_docs, docs, storybook, admin, other]
+
+    HostingProvider:
+      type: string
+      enum: [vercel, vps, cloudflare, github, other]
+
+    RepositoryRole:
+      type: string
+      enum: [backend, frontend, landing, docs, design_system, infrastructure, other]
+
+    StackLayer:
+      type: string
+      enum: [backend, frontend, landing, docs, design_system, infrastructure, tooling]
+
+    StackCategory:
+      type: string
+      enum: [language, framework, library, component_library, database, cache, queue, hosting, ci, monitoring, analytics, email, payments, design, testing, other]
+
+    LinkKind:
+      type: string
+      enum: [repository, documentation, design, dashboard, monitoring, status, support, legal, marketing, other]
+
+    NullableUri:
+      type: [string, "null"]
+      format: uri
+      maxLength: 2000
+
+    NullableResourceCode:
+      oneOf:
+        - $ref: "#/components/schemas/ResourceCode"
+        - type: "null"
+
+    Surface:
+      type: object
+      additionalProperties: false
+      description: One deployed surface of the product in one environment.
+      required: [code, environment, kind, label, url, provider, service, internal_port, health_url, repository]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        environment:
+          $ref: "#/components/schemas/DeployEnvironment"
+        kind:
+          $ref: "#/components/schemas/SurfaceKind"
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+          maxLength: 2000
+        provider:
+          oneOf:
+            - $ref: "#/components/schemas/HostingProvider"
+            - type: "null"
+        service:
+          type: [string, "null"]
+          maxLength: 120
+          description: Container, service or project name at the provider.
+        internal_port:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 65535
+        health_url:
+          $ref: "#/components/schemas/NullableUri"
+        repository:
+          $ref: "#/components/schemas/NullableResourceCode"
+
+    Repository:
+      type: object
+      additionalProperties: false
+      required: [code, name, role, url, default_branch, description]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        role:
+          $ref: "#/components/schemas/RepositoryRole"
+        url:
+          type: string
+          format: uri
+          maxLength: 2000
+        default_branch:
+          type: [string, "null"]
+          maxLength: 100
+        description:
+          type: [string, "null"]
+          maxLength: 500
+
+    StackItem:
+      type: object
+      additionalProperties: false
+      description: A language, framework, library, service or tool the product uses.
+      required: [code, layer, category, name, version, url, repository]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        layer:
+          $ref: "#/components/schemas/StackLayer"
+        category:
+          $ref: "#/components/schemas/StackCategory"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        version:
+          type: [string, "null"]
+          maxLength: 40
+        url:
+          $ref: "#/components/schemas/NullableUri"
+        repository:
+          $ref: "#/components/schemas/NullableResourceCode"
+
+    ReferenceClient:
+      type: object
+      additionalProperties: false
+      description: A reference organization; never an individual user.
+      required: [name, url, segment]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        url:
+          $ref: "#/components/schemas/NullableUri"
+        segment:
+          type: [string, "null"]
+          maxLength: 80
+
+    ProductLink:
+      type: object
+      additionalProperties: false
+      required: [kind, label, url]
+      properties:
+        kind:
+          $ref: "#/components/schemas/LinkKind"
+        label:
+          type: string
+          minLength: 1
+          maxLength: 120
+        url:
+          type: string
+          format: uri
+          maxLength: 2000
+
+    BackendRuntime:
+      type: object
+      additionalProperties: false
+      description: Versions the backend reports about itself at request time; never edited.
+      required: [python, django, djangorestframework, postgresql]
+      properties:
+        python:
+          type: string
+        django:
+          type: string
+        djangorestframework:
+          type: string
+        postgresql:
+          type: [string, "null"]
+
+    TechnicalProfile:
+      type: object
+      additionalProperties: false
+      required: [commercial_status, in_production, launched_on, surfaces, repositories, stack, clients, links, runtime, updated_at]
+      properties:
+        commercial_status:
+          oneOf:
+            - $ref: "#/components/schemas/CommercialStatus"
+            - type: "null"
+        in_production:
+          type: [boolean, "null"]
+        launched_on:
+          type: [string, "null"]
+          format: date
+        surfaces:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Surface"
+        repositories:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Repository"
+        stack:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/StackItem"
+        clients:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/ReferenceClient"
+        links:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/ProductLink"
+        runtime:
+          $ref: "#/components/schemas/BackendRuntime"
+        updated_at:
+          type: string
+          format: date-time
+
+    TechnicalProfilePatch:
+      type: object
+      additionalProperties: false
+      description: >
+        Partial update. Each list given replaces the stored list; codes are unique
+        within a list and every `repository` reference must name a repository of
+        the resulting profile. Optional item fields default to null.
+      properties:
+        commercial_status:
+          oneOf:
+            - $ref: "#/components/schemas/CommercialStatus"
+            - type: "null"
+        in_production:
+          type: [boolean, "null"]
+        launched_on:
+          type: [string, "null"]
+          format: date
+        surfaces:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Surface"
+        repositories:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Repository"
+        stack:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/StackItem"
+        clients:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/ReferenceClient"
+        links:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/ProductLink"
+
+    PublicFeature:
+      type: object
+      required:
+        - code
+        - category
+        - status
+        - is_highlighted
+        - sort_order
+        - name
+        - summary
+        - description
+        - docs_path
+        - updated_at
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/FeatureStatus"
+        is_highlighted:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        summary:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        description:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        docs_path:
+          type: [string, "null"]
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalFeature:
+      type: object
+      required:
+        - code
+        - category
+        - status
+        - is_highlighted
+        - sort_order
+        - name
+        - summary
+        - description
+        - docs_path
+        - updated_at
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/FeatureStatus"
+        is_highlighted:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        summary:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        docs_path:
+          type: [string, "null"]
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalFeatureWrite:
+      type: object
+      additionalProperties: false
+      required: [code, category, status, name, summary, description]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/FeatureStatus"
+        is_highlighted:
+          type: boolean
+          default: false
+        sort_order:
+          type: integer
+          minimum: 0
+          default: 100
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        summary:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        docs_path:
+          type: [string, "null"]
+
+    InternalFeaturePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        category:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/FeatureStatus"
+        is_highlighted:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        summary:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        docs_path:
+          type: [string, "null"]
+
+    PlanPrice:
+      type: object
+      additionalProperties: false
+      required: [currency, interval, amount, launch_amount]
+      properties:
+        currency:
+          $ref: "#/components/schemas/CurrencyCode"
+        interval:
+          $ref: "#/components/schemas/BillingInterval"
+        amount:
+          $ref: "#/components/schemas/DecimalMoney"
+        launch_amount:
+          oneOf:
+            - $ref: "#/components/schemas/DecimalMoney"
+            - type: "null"
+
+    PlanLimitInternal:
+      type: object
+      additionalProperties: false
+      required: [key, value, value_type, label]
+      properties:
+        key:
+          $ref: "#/components/schemas/ResourceCode"
+        value:
+          description: Null means unlimited.
+          type: [integer, boolean, string, "null"]
+        value_type:
+          $ref: "#/components/schemas/LimitValueType"
+        label:
+          $ref: "#/components/schemas/LocalizedText"
+
+    PlanLimitPublic:
+      type: object
+      additionalProperties: false
+      required: [key, value, value_type, label]
+      properties:
+        key:
+          $ref: "#/components/schemas/ResourceCode"
+        value:
+          description: Null means unlimited.
+          type: [integer, boolean, string, "null"]
+        value_type:
+          $ref: "#/components/schemas/LimitValueType"
+        label:
+          $ref: "#/components/schemas/PublicLocalizedText"
+
+    PublicPlan:
+      type: object
+      required:
+        - code
+        - status
+        - is_featured
+        - sort_order
+        - name
+        - description
+        - badge
+        - pricing_mode
+        - prices
+        - limits
+        - feature_codes
+        - cta_label
+        - updated_at
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/PlanStatus"
+        is_featured:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        description:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        badge:
+          oneOf:
+            - $ref: "#/components/schemas/PublicLocalizedText"
+            - type: "null"
+        pricing_mode:
+          $ref: "#/components/schemas/PricingMode"
+        prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanPrice"
+        limits:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanLimitPublic"
+        feature_codes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceCode"
+        cta_label:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalPlan:
+      type: object
+      required:
+        - code
+        - status
+        - is_featured
+        - sort_order
+        - name
+        - description
+        - badge
+        - pricing_mode
+        - prices
+        - limits
+        - feature_codes
+        - cta_label
+        - updated_at
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/PlanStatus"
+        is_featured:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        badge:
+          oneOf:
+            - $ref: "#/components/schemas/LocalizedText"
+            - type: "null"
+        pricing_mode:
+          $ref: "#/components/schemas/PricingMode"
+        prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanPrice"
+        limits:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanLimitInternal"
+        feature_codes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceCode"
+        cta_label:
+          $ref: "#/components/schemas/LocalizedText"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalPlanWrite:
+      type: object
+      additionalProperties: false
+      required: [code, status, name, description, pricing_mode, prices, limits, feature_codes, cta_label]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        status:
+          $ref: "#/components/schemas/PlanStatus"
+        is_featured:
+          type: boolean
+          default: false
+        sort_order:
+          type: integer
+          minimum: 0
+          default: 100
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        badge:
+          oneOf:
+            - $ref: "#/components/schemas/LocalizedText"
+            - type: "null"
+        pricing_mode:
+          $ref: "#/components/schemas/PricingMode"
+        prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanPrice"
+        limits:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanLimitInternal"
+        feature_codes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceCode"
+        cta_label:
+          $ref: "#/components/schemas/LocalizedText"
+
+    InternalPlanPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          $ref: "#/components/schemas/PlanStatus"
+        is_featured:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        name:
+          $ref: "#/components/schemas/LocalizedText"
+        description:
+          $ref: "#/components/schemas/LocalizedText"
+        badge:
+          oneOf:
+            - $ref: "#/components/schemas/LocalizedText"
+            - type: "null"
+        pricing_mode:
+          $ref: "#/components/schemas/PricingMode"
+        prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanPrice"
+        limits:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlanLimitInternal"
+        feature_codes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceCode"
+        cta_label:
+          $ref: "#/components/schemas/LocalizedText"
+
+    PublicFaq:
+      type: object
+      required: [code, category, surfaces, sort_order, question, answer, updated_at]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/FaqCategory"
+        surfaces:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/FaqSurface"
+        sort_order:
+          type: integer
+          minimum: 0
+        question:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        answer:
+          $ref: "#/components/schemas/PublicLocalizedText"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalFaq:
+      type: object
+      required: [code, category, surfaces, is_published, sort_order, question, answer, updated_at]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/FaqCategory"
+        surfaces:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/FaqSurface"
+        is_published:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        question:
+          $ref: "#/components/schemas/LocalizedText"
+        answer:
+          $ref: "#/components/schemas/LocalizedText"
+        updated_at:
+          type: string
+          format: date-time
+
+    InternalFaqWrite:
+      type: object
+      additionalProperties: false
+      required: [code, category, surfaces, question, answer]
+      properties:
+        code:
+          $ref: "#/components/schemas/ResourceCode"
+        category:
+          $ref: "#/components/schemas/FaqCategory"
+        surfaces:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/FaqSurface"
+        is_published:
+          type: boolean
+          default: true
+        sort_order:
+          type: integer
+          minimum: 0
+          default: 100
+        question:
+          $ref: "#/components/schemas/LocalizedText"
+        answer:
+          $ref: "#/components/schemas/LocalizedText"
+
+    InternalFaqPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        category:
+          $ref: "#/components/schemas/FaqCategory"
+        surfaces:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/FaqSurface"
+        is_published:
+          type: boolean
+        sort_order:
+          type: integer
+          minimum: 0
+        question:
+          $ref: "#/components/schemas/LocalizedText"
+        answer:
+          $ref: "#/components/schemas/LocalizedText"
+
+    PublicParameters:
+      type: object
+      description: Facts the app enforces in code, published so the sites never restate them.
+      required: [legal_versions, billing]
+      properties:
+        legal_versions:
+          type: object
+          description: Version (date) of each legal document in force.
+          required: [terms, privacy, habeas_data]
+          properties:
+            terms:
+              type: string
+              format: date
+            privacy:
+              type: string
+              format: date
+            habeas_data:
+              type: string
+              format: date
+        billing:
+          type: object
+          required: [currency, trial_days, billing_period_days, cancellation_notice_days]
+          properties:
+            currency:
+              $ref: "#/components/schemas/CurrencyCode"
+            trial_days:
+              type: integer
+              minimum: 0
+            billing_period_days:
+              type: integer
+              minimum: 1
+            cancellation_notice_days:
+              type: integer
+              minimum: 0
+
+    ProblemDetails:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+        detail:
+          type: string
+        errors:
+          type: object
+          additionalProperties: true
