@@ -74,8 +74,12 @@ class Payment(models.Model):
         ERROR = "error", "Error"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="payments")
+    # PROTECT: a payment is a commercial fact that must outlive its tenant
+    # (Lúmina OS reconciles revenue from it), so a tenant with payments
+    # cannot be deleted by cascade.
+    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="payments")
     amount_in_cents = models.IntegerField()
+    currency = models.CharField(max_length=3, default="COP")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     # null=True vs. an empty-string default is a schema/data decision, not a lint
     # fix — changing it needs a migration and a call on existing NULL rows.
@@ -101,3 +105,49 @@ class Payment(models.Model):
 
     def __str__(self):
         return f"{self.tenant} · {self.status} · {self.amount_in_cents} COP"
+
+
+class WompiEvent(models.Model):
+    """Every signed Wompi event received, once.
+
+    Kept so a result can be traced and a repeated event recognised. Only the
+    fields TerraCore checks are stored, never the raw payload (it carries
+    customer data).
+    """
+
+    class Outcome(models.TextChoices):
+        APPLIED = "applied", "Aplicado"
+        DUPLICATE = "duplicate", "Repetido"
+        MISMATCH = "mismatch", "No coincide con el cobro"
+        UNKNOWN_PAYMENT = "unknown_payment", "Cobro desconocido"
+        IGNORED = "ignored", "Ignorado"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event = models.CharField(max_length=60)
+    transaction_id = models.CharField(max_length=100)
+    status = models.CharField(max_length=20, blank=True, default="")
+    reference = models.CharField(max_length=100, blank=True, default="")
+    amount_in_cents = models.BigIntegerField(null=True, blank=True)
+    currency = models.CharField(max_length=3, blank=True, default="")
+    environment = models.CharField(max_length=10, blank=True, default="")
+    event_timestamp = models.BigIntegerField()
+    payment = models.ForeignKey(
+        Payment, on_delete=models.SET_NULL, null=True, blank=True, related_name="wompi_events"
+    )
+    outcome = models.CharField(max_length=20, choices=Outcome.choices)
+    detail = models.CharField(max_length=200, blank=True, default="")
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "wompi_events"
+        ordering = ["-received_at"]
+        constraints = [
+            # Wompi events have no id of their own: a transaction reaches a status once.
+            models.UniqueConstraint(
+                fields=["transaction_id", "status", "event_timestamp"],
+                name="wompi_event_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.event} {self.transaction_id} {self.status} ({self.outcome})"
