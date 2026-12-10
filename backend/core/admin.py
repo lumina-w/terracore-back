@@ -2,20 +2,15 @@ from django import forms
 from django.contrib import admin, messages
 from django.db.models import Count, Max, Sum
 
-from billing.wompi_service import PLAN_AMOUNTS_CENTS
-
-from .models import AuditEvent, ReferralCode, Tenant
-
-# Monthly price per plan, taken from what Wompi charges so the console estimate
-# cannot drift from the price the customer pays.
-_MRR = {plan: cents // 100 for plan, cents in PLAN_AMOUNTS_CENTS.items()}
+from billing.wompi_service import CUSTOM_PRICED_PLANS
+from core.models import AuditEvent, ReferralCode, Tenant
 
 
 class TenantAdminForm(forms.ModelForm):
     class Meta:
         model = Tenant
         # ModelAdmin builds the full form from its own fields; this one only adds the rule.
-        fields = ("plan",)
+        fields = ("plan", "custom_price_cents")
 
     def clean_plan(self):
         """Not even by hand: a plan outside `SELLABLE_PLANS` is not opened from here
@@ -29,6 +24,15 @@ class TenantAdminForm(forms.ModelForm):
                 "Este plan todavía no está habilitado (SELLABLE_PLANS). Solo se activa Semilla."
             )
         return plan
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("custom_price_cents") and cleaned.get("plan") not in CUSTOM_PRICED_PLANS:
+            self.add_error(
+                "custom_price_cents",
+                "Solo un plan con precio a la medida (Enterprise) lleva precio acordado.",
+            )
+        return cleaned
 
 
 @admin.register(Tenant)
@@ -59,7 +63,7 @@ class TenantAdmin(admin.ModelAdmin):
     # notice window can be adjusted for a specific customer.
     readonly_fields = ("id", "created_at", "cancellation_requested_at")
     ordering = ("-created_at",)
-    actions = ["schedule_cancellation"]
+    actions = ["schedule_cancellation", "erase_customer_data"]
 
     def get_queryset(self, request):
         return (
@@ -79,9 +83,23 @@ class TenantAdmin(admin.ModelAdmin):
     def last_activity(self, obj):
         return obj._last_activity or "—"
 
-    @admin.display(description="MRR estimado")
+    @admin.display(description="MRR")
     def estimated_mrr(self, obj):
-        return f"${_MRR.get(obj.plan, 0):,} COP"
+        # Imported here: commercial depends on core, as billing does (see below).
+        from commercial.metrics import monthly_recurring_revenue
+
+        return f"${monthly_recurring_revenue(obj):,} COP"
+
+    @admin.action(description="Borrar los datos del cliente (conserva sus pagos)")
+    def erase_customer_data(self, request, queryset):
+        # Imported here for the same reason as billing below.
+        from commercial.services.erasure import erase_tenant
+
+        count = 0
+        for tenant in queryset:
+            erase_tenant(tenant)
+            count += 1
+        self.message_user(request, f"Datos borrados de {count} cliente(s).", messages.SUCCESS)
 
     @admin.action(description="Cancelar suscripción con 30 días de aviso")
     def schedule_cancellation(self, request, queryset):

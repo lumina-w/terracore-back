@@ -36,7 +36,7 @@ from rest_framework.response import Response
 from rest_framework.views import exception_handler as drf_exception_handler
 from rest_framework_simplejwt.exceptions import InvalidToken
 
-from .permissions import ModuleNotAvailableError
+from core.permissions import ModuleNotAvailableError
 
 logger = logging.getLogger(__name__)
 

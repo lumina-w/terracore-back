@@ -1,0 +1,8 @@
+# Tooling and tests (direct). Compile to dev.txt: see the header of dev.txt.
+-c base.txt
+-r base.in
+pytest==9.2.0
+pytest-django==4.14.0
+model-bakery==1.25.0
+ruff==0.16.0
+black==26.12.0

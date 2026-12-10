@@ -1,0 +1,24 @@
+name: Update behind PRs
+
+# Thin caller. Logic in lumina-w/engineering-standards (shared-update-behind-prs.yml):
+# keeps the open PRs into dev up to date with it, so checks and auto-merge carry on.
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+    types: [opened, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: update-behind-prs-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    uses: lumina-w/engineering-standards/.github/workflows/shared-update-behind-prs.yml@v1.15.8
+    with:
+      runner-label: ubuntu-latest
+    secrets:
+      AUTOMERGE_APP_PRIVATE_KEY: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}

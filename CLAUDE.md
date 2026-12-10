@@ -481,6 +481,8 @@ backend/
   exports/       # flujo request/approve/reject/consume de exportación CSV, gated por plan; el Admin de Profesional o Enterprise exporta sin aprobación (services.self_approved_export)
   sync/          # sincronización offline: SYNC_MODELS en services.py (facilities, locations, animals, crops, supplies, tools, suppliers, production_batches, batch_movements, vaccine_records, purchases con items anidados, workers, sales, expenses, work_logs, payments, losses); un modelo nuevo con SyncFieldsMixin se registra ahí, con el rol, el plan y el recorte por sede de su ViewSet
   console/       # panel interno de solo lectura (ops)
+  commercial/    # internal commercial API for Lúmina OS (`/internal/commercial/v1/`, LW-STD-IPI, off unless INTERNAL_COMMERCIAL_API_ENABLED): signed service JWT, `/profile` built from the catalog records, outbox of account/subscription/payment events from Tenant and Payment signals (`QuerySet.update()` emits none), daily activity from AuditEvent, `seed_commercial_demo` (local and dev), `docker-compose.os.yml` joins the local OS network as `terracore-api`; docs/API.md § Internal commercial API
+  catalog/       # product catalog (pattern of mikairo-back ADR 0016/0017): public read `/api/v1/public/*` (product, features, plans, faqs, parameters; RFC 9457 errors, ETag) for landing, guide and app, and `/internal/catalog/v1/*` for Lúmina OS to edit it (off unless INTERNAL_CATALOG_API_ENABLED; same auth as commercial); contract in `contract/catalog/v1`; `seed_catalog` (copy from the landing, prices from `PLAN_AMOUNTS_CENTS`, limits from `core/plan_limits.py`)
 ```
 
 ## Estructura del Repositorio
@@ -488,11 +490,13 @@ backend/
 ```
 terracore-back/
   backend/           # proyecto Django — ver "Estructura de Apps" abajo
-  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), ROADMAP.md (pendientes)
+  docs/               # API.md (contrato de respuesta y endpoints), DEPLOYMENT.md (VPS Hostinger), PRODUCTION_READINESS.md (checklist para abrir producción), roadmap.md (pendientes)
+  CONTRIBUTING.md     # branches, commits and checks (the "Branches and commits" section is copied from engineering-standards)
+  renovate.json       # Renovate: engineering-standards preset + pip-compile + repo-specific version caps
   ops/                # backup-pg.sh, backup-media.sh, backup-all.sh, restore-pg.sh, install-cron.sh
   deploy.sh           # production deploy script, run by deploy/runner/terracore-deploy from the `deploy` job of .github/workflows/cd-production.yml (deploy-stg.sh is the staging one, run by cd-staging.yml)
   deploy/runner/      # terracore-deploy (CD entry point the terracore-vps runner runs as deploy through sudo) and its sudoers rule; tests in deploy/tests/runner/
-  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: pytest gate, image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v4`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass; needs a `PROMOTE_TOKEN` repo secret), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/agents` workflows at `@v4`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, authenticated with `PROMOTE_TOKEN`; required checks still gate the merge)
+  .github/workflows/  # ci.yml (PRs only: lint+test+docker build+gitleaks, no deploy), cd-staging.yml / cd-production.yml (push to stg / main: image job that builds, scans and pushes the backend image to GHCR, then deploy by digest from the terracore-vps runner), deploy-on-dispatch.yml (repository_dispatch from terracore-front, plus workflow_dispatch to re-apply a digest by hand), security.yml (pip-audit + bandit), codeql.yml, validate-pr-base.yml, claude.yml (runs Claude on an issue labeled `dev-ft-ready`), claude-code-review.yml (caller of `lumina-w/agents` `shared-claude-code-review.yml@v5`: Claude reviews every PR with inline comments; not a required check), commit-lint.yml (commitlint on every push, rules in `.commitlintrc.json`), pr-title.yml (PR title against the same `.commitlintrc.json`), promote-dev-to-stg.yml (daily `dev -> stg` promotion PR, merged once the required checks pass, as the `lumina-w-automerge` App), delete-merged-branches.yml and automerge-dev.yml (thin callers of the shared `lumina-w/engineering-standards` workflows at `@v1.0.1`: every 12h delete branches of PRs merged into `dev`; arm merge-commit auto-merge, never squash, on every non-draft PR into `dev` except Dependabot's, as the `lumina-w-automerge` App; required checks still gate the merge)
 ```
 
 ## Deploy — Environments, llaves SSH y el runner self-hosted
@@ -575,7 +579,7 @@ tienen `build:` y ni siquiera cargan sin `BACK_IMAGE_TAG`.
 ## CI runner: GitHub-hosted `ubuntu-latest`
 
 Los jobs de CI y automatización de este repo (y de todos los repos de apps, `*-back` y `*-front`)
-corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/agents` lo
+corren en runners de GitHub `ubuntu-latest`. Los workflows compartidos de `lumina-w/engineering-standards` lo
 reciben con `runner-label: ubuntu-latest`. Solo los repos `*-docs` y `*-page` siguen en el runner
 efímero de la org `[self-hosted, build, lumina-w]`, que corre un job a la vez para toda la org:
 un job de app ahí haría fila detrás de ellos (y se bloquea cuando un job espera checks que
@@ -593,22 +597,30 @@ head `dev`, base `main` only accepts head `stg`, and any base other than `dev`/`
 fails. With base `dev` it accepts any head branch name.
 
 La default branch del repo es `dev` (GitHub settings, no está en el repo). No es cosmético:
-Dependabot lee `.github/dependabot.yml` de la default branch y abre sus PRs contra ella, así
-que con `dev` por defecto sus PRs nacen con base válida. Cambiarla a `main` volvería a abrirlos
-contra `main`, donde `validate-pr-base.yml` los rechaza porque el head no es `stg`.
+Renovate (y Dependabot mientras exista `.github/dependabot.yml`) lee su configuración de la
+default branch y abre sus PRs contra ella, así que con `dev` por defecto sus PRs nacen con base
+válida. Cambiarla a `main` volvería a abrirlos contra `main`, donde `validate-pr-base.yml` los
+rechaza porque el head no es `stg`.
+
+Las dependencias las actualiza Renovate con `renovate.json` (raíz): el preset de
+`lumina-w/engineering-standards` más el manager `pip-compile` sobre
+`backend/requirements/{base,dev}.txt` (recompila con hashes desde el comando del encabezado) y
+los topes del repo: Django `<6.1` (django-celery-beat 2.9.0), `redis` `<9` (kombu) y sin subir
+mayor ni menor de la imagen `python`. Un tope nuevo va en `packageRules` con su motivo.
 
 Branch protection (GitHub settings, not in the repo) on `dev`, `stg` and `main`: PR required
 (0 approvals), `enforce_admins` on, no force-push, no deletion. Required checks on all three:
 `validate-base / PR base must follow dev -> stg -> main`, `ci / Lint & test (pytest)`, `ci / Docker build (backend)`,
 `ci / gate`, `gitleaks / Secret scan (gitleaks)`. Since `ci.yml`'s `ci` job calls
-`lumina-w/agents`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
+`lumina-w/engineering-standards`' `shared-ci-django.yml`, its checks report as `ci / <job name>`, not bare
 `<job name>`; a required-checks list still carrying the pre-migration bare names never
 resolves. `gate` needs every job in that reusable workflow, so it is the one to actually mark
-required once `lumina-w/agents`' repo-sync workflow manages this list (see `rules/flow.json` in
+required once `lumina-w/engineering-standards`' repo-sync workflow manages this list (see `rules/flow.json` in
 `@lumina-w/dev-standards`); the two others are kept required here in the meantime, since that
 workflow does not exist yet. "Up to date before merging" is on only for `dev`. `pr-title / PR title (Conventional Commits)` from `pr-title.yml` is meant to join that list once it has run on a PR. CodeQL, bandit and
-pip-audit are informational and never required. The `pytest` check comes from the CD workflows
-(push only), not from PRs: never mark it as required.
+pip-audit are informational and never required. Since `ci.yml` sets `test-image-target: dev`,
+lint and tests run in `ci / Lint & test (in image)` and `ci / Lint & test (pytest)` reports as
+skipped; `ci / gate` covers both. The CD workflows no longer run pytest.
 
 Since nobody can push to `dev`, bring `stg`/`main` back into `dev` through a temporary branch
 cut from `dev` with them merged in, opened as a PR against `dev`.
@@ -650,6 +662,7 @@ es un estado conocido y aceptado, no lo "arregles" fusionando o reseteando ramas
 | Migraciones pendientes | `python manage.py makemigrations --check --dry-run` |
 | Dev server | `make dev` |
 | Auditoría de dependencias | `pip-audit --requirement requirements/base.txt --strict` |
+| Lockfiles | `pip-compile --allow-unsafe --generate-hashes --strip-extras --output-file=base.txt base.in` (y lo mismo con `dev.in` → `dev.txt`), desde `backend/requirements/` con Python 3.14 |
 
 No hay typecheck configurado (sin mypy/django-stubs en `requirements/`) — `ruff` + el
 Django system check cubren ese rol. No inventes un paso de typecheck que no existe.
@@ -761,8 +774,8 @@ Lectura y verificación local: `git status`, `git log`, `git diff`, `git branch 
 - Modificar modelos sin migración
 - Eliminar campos existentes sin instrucción explícita
 - Cambiar la estrategia de multitenancy
-- Instalar dependencias sin agregarlas a `backend/requirements/base.txt` (único manifiesto;
-  `local.txt` solo hace `-r base.txt`)
+- Instalar dependencias sin declararlas en `backend/requirements/base.in` (runtime) o `dev.in`
+  (tests y tooling) y recompilar los lockfiles con hashes (`base.txt`, `dev.txt`)
 - Escribir lógica de negocio en views ni en serializers
 - Crear endpoints que omitan el filtro de `tenant_id`
 

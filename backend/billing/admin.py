@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import LicenseCode, Payment
+from billing.models import LicenseCode, Payment, WompiEvent
 
 
 @admin.register(LicenseCode)
@@ -56,4 +56,20 @@ class PaymentAdmin(admin.ModelAdmin):
         return False
 
     def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(WompiEvent)
+class WompiEventAdmin(admin.ModelAdmin):
+    """Read only: what Wompi sent and what TerraCore did with it."""
+
+    list_display = ("received_at", "transaction_id", "status", "outcome", "reference", "detail")
+    list_filter = ("outcome", "status", "environment")
+    search_fields = ("transaction_id", "reference")
+    readonly_fields = [f.name for f in WompiEvent._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False

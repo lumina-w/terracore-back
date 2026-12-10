@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
@@ -9,14 +10,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from billing import services, wompi_service
+from billing.models import Payment, PaymentMethod, WompiEvent
+from billing.serializers import PaymentMethodSerializer, PaymentSerializer
 from core import plan_limits
 from core.audit import log_action
 from core.models import Tenant
 from core.permissions import IsAdminRole
-
-from . import services, wompi_service
-from .models import Payment, PaymentMethod
-from .serializers import PaymentMethodSerializer, PaymentSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -389,11 +389,49 @@ class WompiWebhookView(APIView):
             logger.warning("Wompi webhook: malformed payload")
             return Response({"detail": "Payload inválido."}, status=200)
 
+        return self._handle(event, tx, reference, wompi_status, wompi_tx_id)
+
+    @transaction.atomic
+    def _handle(self, event, tx, reference, wompi_status, wompi_tx_id):
+        """Stored and applied together: a failure leaves no half-recorded event."""
+        stored, created = WompiEvent.objects.get_or_create(
+            transaction_id=str(wompi_tx_id),
+            status=str(wompi_status),
+            event_timestamp=int(event.get("timestamp") or 0),
+            defaults={
+                "event": event["event"],
+                "reference": str(reference),
+                "amount_in_cents": tx.get("amount_in_cents"),
+                "currency": str(tx.get("currency") or ""),
+                "environment": str(event.get("environment") or ""),
+                "outcome": WompiEvent.Outcome.IGNORED,
+            },
+        )
+        if not created:
+            logger.info("Wompi webhook: repeated event for transaction %s", wompi_tx_id)
+            return Response({"detail": "OK."}, status=200)
+
+        def finish(outcome, detail="", payment=None):
+            stored.outcome, stored.detail, stored.payment = outcome, detail[:200], payment
+            stored.save(update_fields=["outcome", "detail", "payment"])
+
         try:
             payment = Payment.objects.select_related("tenant").get(wompi_reference=reference)
         except Payment.DoesNotExist:
             logger.warning("Wompi webhook: payment not found")
+            finish(WompiEvent.Outcome.UNKNOWN_PAYMENT)
             return Response({"detail": "Pago no encontrado."}, status=200)
 
+        environment = event.get("environment")
+        mismatch = services.transaction_mismatch(payment, tx)
+        if environment and environment != wompi_service.expected_environment():
+            mismatch = f"environment {environment} != {wompi_service.expected_environment()}"
+        if mismatch:
+            # Signed but not about this charge: never applied. 200 so Wompi stops retrying.
+            logger.error("Wompi webhook: event does not match charge %s: %s", reference, mismatch)
+            finish(WompiEvent.Outcome.MISMATCH, mismatch, payment)
+            return Response({"detail": "El evento no coincide con el cobro."}, status=200)
+
         services.apply_wompi_transaction(payment, wompi_status, wompi_tx_id)
+        finish(WompiEvent.Outcome.APPLIED, payment=payment)
         return Response({"detail": "OK."}, status=200)

@@ -22,7 +22,7 @@ import logging
 import threading
 from contextlib import contextmanager
 
-from .models import TENANT_WIDE, Notification, notify_admins
+from notifications.models import TENANT_WIDE, Notification, notify_admins
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +208,7 @@ def log_csv_import(tenant, actor, module, *, created=0, updated=0, row_count=Non
     Es de todo el tenant (`TENANT_WIDE`): solo trae el módulo y cuántas filas, no
     qué registros ni de qué sede.
     """
-    from .labels import MODULE_LABELS
+    from notifications.labels import MODULE_LABELS
 
     label = MODULE_LABELS.get(module, module)
     total = row_count if row_count is not None else created + updated

@@ -1,0 +1,21 @@
+name: Path standard
+
+# Thin caller. Logic in lumina-w/engineering-standards (shared-no-parent-paths.yml):
+# fails on a parent-relative path or a relative import (path standard). A line that
+# cannot be written otherwise carries an allow-parent-path comment with the reason.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    uses: lumina-w/engineering-standards/.github/workflows/shared-no-parent-paths.yml@v1.15.8
+    with:
+      runner-label: ubuntu-latest

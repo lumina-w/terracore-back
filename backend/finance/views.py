@@ -27,9 +27,8 @@ from facilities.services import (
     resolve_facility,
     scope_to_permitted_facilities,
 )
-
-from .ledger import DETAIL_FIGURE_MIN_LEVEL, DETAIL_FIGURES, detail_rows
-from .models import (
+from finance.ledger import DETAIL_FIGURE_MIN_LEVEL, DETAIL_FIGURES, detail_rows
+from finance.models import (
     Expense,
     FinancialStatement,
     LossRecord,
@@ -41,7 +40,7 @@ from .models import (
     Worker,
     WorkLog,
 )
-from .serializers import (
+from finance.serializers import (
     ExpenseSerializer,
     FinancialStatementSerializer,
     LossRecordSerializer,
@@ -53,7 +52,7 @@ from .serializers import (
     WorkerSerializer,
     WorkLogSerializer,
 )
-from .services import (
+from finance.services import (
     animal_profitability,
     crop_profitability,
     current_month_bounds,

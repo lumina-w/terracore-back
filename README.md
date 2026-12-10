@@ -10,9 +10,9 @@
 
 Last updated: 2026-11-17
 
-[![Live API](https://img.shields.io/badge/API-live-brightgreen)](https://app.terracoreapp.co/api/v1/schema/)
-[![API Docs](https://img.shields.io/badge/Docs-Swagger-blue)](https://app.terracoreapp.co/api/v1/docs/)
 [![Frontend Repo](https://img.shields.io/badge/Frontend-repo-lightgrey)](https://github.com/lumina-w/terracore-front)
+
+API reference (staff only: sign in at the admin first): `https://app.terracoreapp.co/api/v1/docs/`.
 
 ## Table of Contents
 
@@ -107,7 +107,7 @@ cd terracore-back/backend
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements/base.txt
+pip install --require-hashes -r requirements/dev.txt
 ```
 
 ### 2. Configure environment
@@ -200,6 +200,11 @@ All variables load from `.env` (via `python-decouple`). `.env.example` documents
 | `WHATSAPP_API_VERSION` / `WHATSAPP_TEMPLATE_LANGUAGE` / `WHATSAPP_TEMPLATE_DEFAULT` | No | Defaults `v21.0`, `es`, `terracore_alerta`; optional `WHATSAPP_TEMPLATE_<CATEGORY>` overrides. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) § WhatsApp notifications |
 | `WHATSAPP_WEBHOOK_VERIFY_TOKEN` / `WHATSAPP_APP_SECRET` | WhatsApp | Verify token of Meta's webhook challenge and App Secret for its `X-Hub-Signature-256`; empty rejects the webhook |
 | `WEBPUSH_ENABLED` / `WEBPUSH_VAPID_PUBLIC_KEY` / `WEBPUSH_VAPID_PRIVATE_KEY` / `WEBPUSH_VAPID_SUBJECT` | No | Web Push switch (`False` by default) and VAPID keypair; nothing is sent without them |
+| `INTERNAL_COMMERCIAL_API_ENABLED` / `INTERNAL_COMMERCIAL_PUBLIC_KEYS` / `INTERNAL_COMMERCIAL_AUDIENCE` / `INTERNAL_COMMERCIAL_ISSUER` | No | Internal commercial API for Lúmina OS, off by default; keys is a JSON object of key id to PEM public key. See [docs/API.md](docs/API.md) § Internal commercial API |
+| `INTERNAL_COMMERCIAL_EDGE` / `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` / `INTERNAL_COMMERCIAL_HASH_KEY` | No | Network check of that API (`private-network` by default) and the key that hashes logged token ids (defaults to `SECRET_KEY`) |
+| `INTERNAL_CATALOG_API_ENABLED` | No | Lets Lúmina OS edit the product catalog at `/internal/catalog/v1/` (off by default; same keys and edge as the commercial API). `/api/v1/public/*` is always served. See [docs/API.md](docs/API.md) § Product catalog |
+| `APP_NAME` / `SUPPORT_EMAIL` / `CATALOG_PRODUCT_SLUG` / `CATALOG_DOCS_URL` | No | Product name and the values the catalog's product record starts with |
+| `CATALOG_REBUILD_WEBHOOK_URLS` | No | Comma-separated HTTPS deploy hooks called once per burst of catalog edits |
 | `PRIVATE_MEDIA_ROOT` | No | Directory of identity documents sent for verification (default `backend/private_media`, never served) |
 
 ## API Reference
@@ -358,19 +363,19 @@ terracore-back/
 │   ├── sync/                   # Offline sync for the mobile client
 │   ├── tests/                  # Integration test suite
 │   ├── requirements/
-│   │   ├── base.txt
-│   │   └── local.txt
+│   │   ├── base.in / base.txt  # runtime deps; base.txt is the hashed pip-compile lockfile
+│   │   └── dev.in / dev.txt    # tests and tooling on top of base (dev image stage)
 │   ├── docker-compose.yml      # Local dev (db + web + redis + celery)
 │   ├── docker-compose.prod.yml # Production (db, web, scheduler, nginx,
 │   │                           #             redis, celery, celery-beat)
 │   ├── docker-compose.stg.yml  # Staging, isolated network/volumes/containers
-│   ├── Dockerfile / Dockerfile.prod / Dockerfile.nginx
+│   ├── Dockerfile (stages deps/dev/build/runtime) / Dockerfile.nginx
 │   └── manage.py
 ├── docs/
 │   ├── API.md
 │   ├── DEPLOYMENT.md
 │   ├── PRODUCTION_READINESS.md
-│   └── ROADMAP.md
+│   └── roadmap.md
 ├── agents.md                   # Rules of conduct for the coding agent
 ├── ops/
 │   ├── backup-all.sh           # cron entry point: db + media
@@ -387,14 +392,14 @@ terracore-back/
 │   │                           # check, pending-migration check, pytest, docker
 │   │                           # build validation, gitleaks
 │   ├── promote-dev-to-stg.yml  # daily dev -> stg PR, merged once required checks
-│   │                           # pass (needs a PROMOTE_TOKEN repo secret)
+│   │                           # pass (as the lumina-w-automerge App)
 │   ├── delete-merged-branches.yml  # every 12h: delete branches of PRs merged into dev
 │   ├── automerge-dev.yml       # every non-draft PR into dev except Dependabot's gets
 │   │                           # merge-commit auto-merge armed; required checks gate it
-│   ├── cd-staging.yml          # push to stg: pytest gate, image job (build, Trivy scan,
+│   ├── cd-staging.yml          # push to stg: image job (build, Trivy scan,
 │   │                           # push to GHCR), then deploy job (terracore-vps
 │   │                           # runner, deploy-stg.sh <digest>)
-│   ├── cd-production.yml       # push to main: same three jobs, deploy.sh <digest>
+│   ├── cd-production.yml       # push to main: same two jobs, deploy.sh <digest>
 │   └── deploy-on-dispatch.yml  # repository_dispatch from terracore-front:
 │                               # writes the received digest into FRONT_IMAGE_TAG(_STG)
 │                               # and runs docker compose up -d for that stack.

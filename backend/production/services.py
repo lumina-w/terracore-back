@@ -10,8 +10,7 @@ from core.mixins import next_version
 from facilities.services import resolve_facility, scope_to_permitted_facilities
 from inventory.models import StockMovement, Supply
 from inventory.services import decrease_supply_stock
-
-from .models import CATEGORY_GROUPS, ProductionBatch
+from production.models import CATEGORY_GROUPS, ProductionBatch
 
 
 def get_filtered_batches(tenant, params, user=None) -> object:
@@ -483,7 +482,7 @@ def validate_batch_origin(data, instance=None):
     """
     from rest_framework import serializers
 
-    from .catalog import AGRICOLA, PECUARIA, animal_incompatibility, crop_yields
+    from production.catalog import AGRICOLA, PECUARIA, animal_incompatibility, crop_yields
 
     def current(key, default=None):
         if key in data:
@@ -610,7 +609,7 @@ def movements_delta(batch):
     adjustments add their signed quantity."""
     from django.db.models import Q, Sum
 
-    from .models import BatchMovement
+    from production.models import BatchMovement
 
     live = BatchMovement.objects.filter(batch=batch, deleted_at__isnull=True)
     totals = live.aggregate(
@@ -645,8 +644,7 @@ def record_batch_movement(tenant, user, batch, data):
     take more than what is left (sales included); an adjustment cannot leave the
     balance below zero. Recomputes the status in the same transaction."""
     from finance.ledger import available_quantity
-
-    from .models import BatchMovement
+    from production.models import BatchMovement
 
     with transaction.atomic():
         locked = _lock_live_batch(tenant, batch)
@@ -675,8 +673,7 @@ def ensure_movement_deletable(batch, movement):
     Refuse it when sales or exits already used them, or the balance would go
     below zero. `batch` is the locked row and `movement` is still live."""
     from finance.ledger import available_quantity
-
-    from .models import BatchMovement
+    from production.models import BatchMovement
 
     if movement.kind != BatchMovement.Kind.AJUSTE or movement.quantity <= 0:
         return
@@ -749,8 +746,7 @@ def apply_batch_void(tenant, user, batch, reason, *, voided_at=None):
     from django.utils import timezone
 
     from finance.models import Expense, Payment, Sale
-
-    from .models import BatchMovement
+    from production.models import BatchMovement
 
     sales = list(Sale.objects.filter(batch=batch, deleted_at__isnull=True))
     expenses = list(Expense.objects.filter(batch=batch, deleted_at__isnull=True))

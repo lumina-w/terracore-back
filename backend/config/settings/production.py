@@ -1,5 +1,5 @@
-from ..cache import require_shared_cache
-from .base import *
+from config.cache import require_shared_cache
+from config.settings.base import *
 
 DEBUG = False
 

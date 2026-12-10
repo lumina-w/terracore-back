@@ -25,10 +25,9 @@ from rest_framework.exceptions import ValidationError
 
 from core.audit import log_action
 from facilities.services import ensure_facility_permitted
+from finance.models import Expense, LossRecord, Payment, Purchase, Sale
 from health.models import VaccineRecord
 from inventory.models import StockMovement, Supply, Tool, ToolMaintenance
-
-from .models import Expense, LossRecord, Payment, Purchase, Sale
 
 _ZERO = Decimal("0")
 _CENT = Decimal("0.01")
@@ -80,7 +79,7 @@ def available_quantity(batch, exclude_sale=None):
 def batch_unit_cost(batch):
     """Total batch cost (`compute_lote_cost`) per unit produced, or 0 if the
     batch has no quantity."""
-    from .services import compute_lote_cost
+    from finance.services import compute_lote_cost
 
     quantity = Decimal(str(batch.quantity or 0))
     if quantity <= 0:

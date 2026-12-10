@@ -2,10 +2,9 @@ from django.db.models import Count
 from django.views.generic import DetailView, ListView
 
 from billing.models import Payment
-from core.admin import _MRR
+from commercial.metrics import monthly_recurring_revenue, total_monthly_recurring_revenue
+from console.access import OpsConsoleRequiredMixin
 from core.models import Tenant
-
-from .access import OpsConsoleRequiredMixin
 
 BILLING_STATUS_ORDER = ["active", "trial", "past_due", "cancelled"]
 
@@ -30,8 +29,8 @@ class TenantListView(OpsConsoleRequiredMixin, ListView):
         for row in status_rows:
             status_counts[row["billing_status"]] = row["n"]
 
-        plan_rows = Tenant.objects.values("plan").annotate(n=Count("id"))
-        mrr_total = sum(_MRR.get(row["plan"], 0) * row["n"] for row in plan_rows)
+        paying = Tenant.objects.filter(billing_status__in=("active", "past_due"))
+        mrr_total = total_monthly_recurring_revenue(paying.prefetch_related("licenses"))
 
         context["status_summary"] = [
             {"status": status, "count": status_counts.get(status, 0)}
@@ -60,7 +59,7 @@ class TenantDetailView(OpsConsoleRequiredMixin, DetailView):
             for payment in payments
         ]
 
-        context["estimated_mrr"] = _MRR.get(tenant.plan, 0)
+        context["estimated_mrr"] = monthly_recurring_revenue(tenant)
 
         # No existe ningun modelo de metering/uso en el repo: se muestra
         # explicitamente, nunca un numero inventado.

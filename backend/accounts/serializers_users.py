@@ -1,5 +1,8 @@
 from rest_framework import serializers
 
+from accounts.avatar import avatar_url
+from accounts.models import User
+from accounts.services import terms_acceptance_required
 from core.validators import (
     validate_address_text,
     validate_company_text,
@@ -10,10 +13,6 @@ from core.validators import (
     validate_person_name,
     validate_phone_with_dial_code,
 )
-
-from .avatar import avatar_url
-from .models import User
-from .services import terms_acceptance_required
 
 
 class ProfileFieldsMixin:

@@ -1,7 +1,7 @@
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
 
-from .middleware import set_current_user
+from notifications.middleware import set_current_user
 
 
 class JWTAuthenticationWithUser(JWTAuthentication):

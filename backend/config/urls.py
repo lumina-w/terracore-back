@@ -13,9 +13,8 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from accounts.admin_views import verification_file
 from animals.views import AnimalHealthView, BulkDeleteAnimalView
+from config.api_router import router
 from health.views import HealthCheckView
-
-from .api_router import router
 
 # Bajo /api/ responden con el contrato de errores (`{"detail": ...}`); el admin y
 # el panel interno conservan las páginas HTML de Django. Ver core/exception_handler.py.
@@ -87,6 +86,9 @@ urlpatterns = [
     ),
     path("lw-console/", admin.site.urls),
     path("console/", include("console.urls")),
+    path("api/v1/public/", include("catalog.public_urls")),
+    path("internal/commercial/v1/", include("commercial.urls")),
+    path("internal/catalog/v1/", include("catalog.internal_urls")),
     path("api/v1/finance/", include("finance.urls")),
     path("api/v1/facilities/", include("facilities.urls")),
     path("api/v1/sync/", include("sync.urls")),
