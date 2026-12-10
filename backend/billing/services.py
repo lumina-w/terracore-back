@@ -753,7 +753,7 @@ def process_charge(tenant) -> Payment:
     # hay cobro posible, y eso no es culpa del tenant.
     wompi_service.ensure_can_charge()
 
-    amount = wompi_service.get_plan_amount_cents(tenant.plan)
+    amount = wompi_service.tenant_amount_cents(tenant)
     reference = f"TC-{tenant.id}-{uuid4().hex[:8].upper()}"
     today = timezone.localdate()
 
@@ -869,6 +869,22 @@ def process_charge(tenant) -> Payment:
         payment.save(update_fields=["wompi_transaction_id", "updated_at"])
 
     return payment
+
+
+def transaction_mismatch(payment, transaction_data: dict) -> str:
+    """Why a Wompi transaction cannot be this charge, or "" when it matches.
+
+    A signed event still has to be about the charge it names: same amount and
+    currency. A sandbox event must never move a production charge, nor the other
+    way round (that is checked by the webhook, which receives the environment).
+    """
+    amount = transaction_data.get("amount_in_cents")
+    if amount is not None and int(amount) != payment.amount_in_cents:
+        return f"amount {amount} != {payment.amount_in_cents}"
+    currency = transaction_data.get("currency")
+    if currency and currency != payment.currency:
+        return f"currency {currency} != {payment.currency}"
+    return ""
 
 
 def apply_wompi_transaction(payment, wompi_status: str, wompi_tx_id: str) -> None:
@@ -1031,6 +1047,17 @@ def sync_pending_payments() -> dict:
                 payment.wompi_transaction_id,
                 reference,
                 payment.wompi_reference,
+            )
+            result["failed"] += 1
+            continue
+
+        mismatch = transaction_mismatch(payment, data)
+        if mismatch:
+            logger.error(
+                "sync_pending_payments: la transacción %s no coincide con el cobro %s: %s",
+                payment.wompi_transaction_id,
+                payment.wompi_reference,
+                mismatch,
             )
             result["failed"] += 1
             continue
