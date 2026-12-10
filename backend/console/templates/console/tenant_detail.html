@@ -17,7 +17,7 @@
       <dt>Próximo cobro</dt><dd>{{ tenant.next_billing_date|date:"Y-m-d"|default:"—" }}</dd>
       <dt>Código de referido</dt><dd>{{ tenant.referral_code|default:"—" }}</dd>
       <dt>Creado</dt><dd>{{ tenant.created_at|date:"Y-m-d H:i" }}</dd>
-      <dt>MRR estimado</dt><dd>${{ estimated_mrr|floatformat:0 }} COP</dd>
+      <dt>MRR</dt><dd>${{ estimated_mrr|floatformat:0 }} COP</dd>
     </dl>
   </div>
 
