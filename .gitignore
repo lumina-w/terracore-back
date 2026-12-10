@@ -42,6 +42,8 @@ htmlcov/
 
 # Generated
 openapi.yaml
+# Vendored contracts are source, not generated output.
+!contract/**/openapi.yaml
 
 # IDE
 .vscode/

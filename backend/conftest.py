@@ -12,6 +12,9 @@ from accounts.models import User
 from accounts.serializers import CustomTokenObtainPairSerializer
 from core.models import Tenant
 
+# Signed Lúmina OS requests for the catalog tests.
+pytest_plugins = ["tests.catalog_fixtures"]
+
 
 @pytest.fixture(autouse=True)
 def _clear_cache():

@@ -187,6 +187,17 @@ class TestEachFinalStatus:
         assert tenant.trial_ends_at is None
         assert tenant.next_billing_date == timezone.localdate() + timedelta(days=30)
 
+    def test_a_transaction_for_another_amount_is_not_applied(self):
+        tenant = _tenant(trial_ends_at=timezone.now() - timedelta(days=1))
+        payment = _payment(tenant, "TC-OTRO-MONTO")
+
+        with _wompi_get({"tx-1": _tx(payment, "APPROVED", amount_in_cents=1)}):
+            result = tasks.poll_pending_payments()
+
+        assert result == {"checked": 1, "resolved": 0, "still_pending": 0, "failed": 1}
+        payment.refresh_from_db()
+        assert payment.status == Payment.Status.PENDING
+
     @pytest.mark.parametrize("final_status", ["DECLINED", "VOIDED", "ERROR"])
     def test_a_failed_status_declines_the_payment_and_marks_past_due(self, final_status):
         tenant = _tenant(billing_status="active", next_billing_date=timezone.localdate())
