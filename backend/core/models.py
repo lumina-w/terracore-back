@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import models
+from django.db.models.functions import Now
 from django.utils import timezone
 
 # Días de la prueba gratuita. Corre desde el registro, con o sin tarjeta: es lo
@@ -44,6 +45,23 @@ class Tenant(models.Model):
         ),
     )
     trial_ends_at = models.DateTimeField(null=True, blank=True)
+    erased_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text=(
+            "Cuándo se borraron los datos del cliente. La fila queda, sin datos personales, "
+            "solo para que sus pagos sigan atados a un id opaco (IPI-DATA-08)."
+        ),
+    )
+    custom_price_cents = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Precio acordado por periodo, en centavos de COP, para un plan con precio a la "
+            "medida (Enterprise). Vacío: se cobra el precio de lista del plan."
+        ),
+    )
     next_billing_date = models.DateField(null=True, blank=True)
     billing_status = models.CharField(
         max_length=20,
@@ -78,6 +96,9 @@ class Tenant(models.Model):
         ),
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Bumped by every save and by `commercial` when a billing field changes
+    # through `save(update_fields=...)`; Lúmina OS pages accounts by it.
+    updated_at = models.DateTimeField(auto_now=True, db_index=True, db_default=Now())
 
     class Meta:
         db_table = "tenants"

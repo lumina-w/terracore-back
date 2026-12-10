@@ -71,8 +71,26 @@ class WompiIntegrationError(WompiError):
     """
 
 
+# Plans sold "a la medida": the price agreed with each customer lives on the tenant.
+CUSTOM_PRICED_PLANS = frozenset({"enterprise"})
+
+
+def expected_environment() -> str:
+    """The `environment` a genuine event carries for the keys in use: Wompi's
+    sandbox sends `test`, production sends `prod`."""
+    return "test" if "sandbox" in settings.WOMPI_BASE_URL else "prod"
+
+
 def get_plan_amount_cents(plan: str) -> int:
     return PLAN_AMOUNTS_CENTS[plan]
+
+
+def tenant_amount_cents(tenant) -> int:
+    """What the tenant is charged per period: its agreed price on a custom-priced
+    plan, the plan's list price otherwise."""
+    if tenant.plan in CUSTOM_PRICED_PLANS and tenant.custom_price_cents:
+        return tenant.custom_price_cents
+    return PLAN_AMOUNTS_CENTS[tenant.plan]
 
 
 def _get_admin_email(tenant) -> str:
