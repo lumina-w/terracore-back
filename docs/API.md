@@ -1731,7 +1731,10 @@ anterior a esta aplicación queda `next_dose_applied: true`, con `next_dose_appl
 `next_dose_record` (esta aplicación). Ambas dosis conservan su fila. El importe también enlaza.
 
 **Reglas al crear (REST, importe y `/sync/`):** `applied_at` en el futuro es `400`
-(`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). `result` es obligatorio y
+(`errors.applied_at`: "La fecha de aplicación no puede ser una fecha futura."). Si el animal salió del
+hato (`exited_at`), `applied_at` posterior a ese día también es `400` (`errors.applied_at`, código
+`after_animal_exit`); hasta el día de la salida vale, y un update que no cambia la fecha ni el animal no se
+comprueba. `result` es obligatorio y
 solo admite `exitoso` o `reaccion` (`errors.result`: "El resultado de una dosis aplicada es exitoso o
 reacción adversa."): una dosis que aún no se aplicó no puede verse "exitosa", así que `pendiente` ya no
 se acepta en un registro nuevo. `pendiente` sigue siendo legible, y editable sin cambiarlo, en los
