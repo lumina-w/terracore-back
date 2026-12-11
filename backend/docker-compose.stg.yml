@@ -113,7 +113,7 @@ services:
       - terracore_stg_net
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: terracore-stg-redis
     restart: unless-stopped
     networks:
